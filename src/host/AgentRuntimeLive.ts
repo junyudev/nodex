@@ -68,6 +68,10 @@ import { AgentChatWorktrees } from "../main/codex-application/AgentChatWorktrees
 import { makePluginMcpBroker, PluginMcpBroker } from "./agent-plugins/broker";
 import { makeSkillProjectionStore } from "./agent-plugins/SkillProjection";
 import { make as makeHost } from "../main/agent-runtime/AgentRuntimeHost";
+import {
+  makeMessageWithdrawals,
+  MessageWithdrawals,
+} from "../main/agent-runtime/MessageWithdrawals";
 import { HostDesktopTools } from "./HostDesktopTools";
 import {
   HostAgentPolicy,
@@ -222,6 +226,7 @@ const supervisor = Layer.effectContext(
     const nodeRuntime = yield* ExecutionNode;
     const codexLaunch = yield* CodexLocalLaunch;
     const settings = yield* ApplicationSettings;
+    const withdrawals = makeMessageWithdrawals();
     const nodexAccount = Option.getOrUndefined(yield* Effect.serviceOption(NodexAccount));
     const managedAccount = nodexAccount?.managed ?? Effect.succeed(null);
     const components = Option.getOrUndefined(yield* Effect.serviceOption(AppComponents));
@@ -452,6 +457,7 @@ const supervisor = Layer.effectContext(
         Effect.flatMap((runtime) => runtime.currentConnection),
       ),
       notifyExecutionHoldTarget,
+      withdrawals,
       insightsUsageSources: (connection) =>
         Effect.try(() => {
           const configuration = prepared.get(connection.identity);
@@ -879,6 +885,7 @@ const supervisor = Layer.effectContext(
           desktop,
           workspaceEnvironment: workspace.environment,
           presentation,
+          withdrawals,
           projectlessId,
           get providers() {
             return prepared.get(connection.identity)?.providers ?? configuration.providers;
@@ -1268,6 +1275,7 @@ const supervisor = Layer.effectContext(
       }),
       Context.add(AgentRuntimeSubscriptionUsage, subscriptionUsage),
       Context.add(AgentRuntimeApplication, product),
+      Context.add(MessageWithdrawals, withdrawals),
       Context.add(HostActivation, {
         activate: (tools) => Deferred.succeed(toolsReady, tools).pipe(Effect.asVoid),
         resume: requestProviderComponents.pipe(

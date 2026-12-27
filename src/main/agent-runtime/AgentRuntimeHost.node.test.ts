@@ -46,6 +46,7 @@ import {
 import { resolveAppToolCallingSession } from "../app-tools/AppToolCallingSession";
 import { toCoreAgentTurnProvenance } from "../core-client/core-agent-execution-authorization";
 import { make } from "./AgentRuntimeHost";
+import { makeMessageWithdrawals } from "./MessageWithdrawals";
 import { renderPersonalInstructions } from "@nodex/agent-runtime/instructions";
 import type { InstructionTargetProvider } from "../../shared/agent-instruction-targets";
 import {
@@ -122,6 +123,7 @@ const makeFixture = Effect.fnUntraced(function* ({
   checkClaudeCode,
   instructionProviders,
   sideChatRootThreadId,
+  withdrawals,
 }: {
   readonly readThread?: (
     threadId: string,
@@ -132,6 +134,7 @@ const makeFixture = Effect.fnUntraced(function* ({
     instanceIds: readonly string[],
   ) => Effect.Effect<readonly InstructionTargetProvider[]>;
   readonly sideChatRootThreadId?: string;
+  readonly withdrawals?: ReturnType<typeof makeMessageWithdrawals>;
 } = {}) {
   const events = yield* PubSub.unbounded<AgentRuntimeProcessDelivery>();
   const ended = yield* Deferred.make<never>();
@@ -309,6 +312,7 @@ const makeFixture = Effect.fnUntraced(function* ({
         }
       : {}),
     projectlessId: "projectless",
+    ...(withdrawals ? { withdrawals } : {}),
     get providers() {
       return providers;
     },
@@ -543,6 +547,28 @@ it.effect("a Host answer reaches the Runtime in its own words", () =>
       message: notice,
       code: NODEX_FAILURE_CODES.claudeCodeUnavailable,
     });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a message is either taken back or admitted, whichever came first", () =>
+  Effect.gen(function* () {
+    const withdrawals = makeMessageWithdrawals();
+    const f = yield* makeFixture({ withdrawals });
+    const admit = (messageId: string) =>
+      f.execute({
+        type: "host.request",
+        id: messageId,
+        operation: "message.admit",
+        identity: { runtimeId: "runtime", runtimeGeneration: "lease" },
+        message: { rootThreadId: "thread:root", messageId, requester: { kind: "member" } },
+      } as Extract<AgentHostRequest, { operation: "message.admit" }>);
+    assert.isTrue(withdrawals.withdraw("early"));
+    assert.include(yield* admit("early").pipe(Effect.flip), {
+      message: "This message was taken back before it was sent",
+    });
+    assert.lengthOf(f.coreWrites, 0);
+    yield* admit("late");
+    assert.isFalse(withdrawals.withdraw("late"));
   }).pipe(Effect.scoped),
 );
 

@@ -893,6 +893,9 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
                   error.code === NODEX_FAILURE_CODES.messageAdmissionMissing)
                   ? { code: error.code }
                   : {}),
+                ...("retryable" in error && typeof error.retryable === "boolean"
+                  ? { retryable: error.retryable }
+                  : {}),
               },
             } satisfies AgentHostResult),
         }),

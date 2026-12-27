@@ -52,6 +52,7 @@ const Result = Schema.Union([
           NODEX_FAILURE_CODES.messageAdmissionMissing,
         ]),
       ),
+      retryable: Schema.optionalKey(Schema.Boolean),
     }),
   }),
 ]);

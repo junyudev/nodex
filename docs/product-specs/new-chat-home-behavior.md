@@ -67,6 +67,6 @@ message; see [Projectless Chats](codex-workspace-behavior.md#projectless-chats).
 - Backend discovery and binding must preserve the active Codex Composer subtree while a New Chat Session becomes a Codex Thread. Draft cleanup follows the latest Composer identity after that binding, including the Project Agent Dock surface.
 - Starting a chat never moves the window. The chat is the Session the person sent from. Someone who moves on while the Agent starts stays where they went; the reply makes the chat unread like any other.
 - Sending the first message makes the draft that chat at once, while its Agent is still being prepared: Core names it by the message and the next `New chat` opens a fresh draft. Its sidebar row shows that it is working from the moment of sending.
-- A first message that cannot start returns its draft to the Composer it was sent from. When the person has moved on, the `Message not sent` toast offers `Open` to go back to it.
+- A busy computer delays a first message and does not fail it: see [how sending waits](agent-runtime-behavior.md). A first message that is refused returns its draft to the Composer it was sent from. When the person has moved on, the `Message not sent` toast offers `Open` to go back to it.
 
 Visual motion, edge quality, and repeated-click feel are accepted through manual review in the seeded New Chat surface. Browser automation is not a release gate for this feature.

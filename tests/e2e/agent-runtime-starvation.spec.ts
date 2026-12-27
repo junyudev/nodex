@@ -223,6 +223,106 @@ test("a starved execution process delays a chat without failing it, and Restart 
   }
 });
 
+/** The detached Core that owns this harness's own Profile. */
+const corePid = (nodexHome: string): number => {
+  const { pid } = JSON.parse(
+    fs.readFileSync(path.join(nodexHome, "run/core/core.json"), "utf8"),
+  ) as { pid?: unknown };
+  if (typeof pid !== "number" || pid <= 0) throw new Error("Disposable Core descriptor is invalid");
+  return pid;
+};
+
+// Every send is kept on this computer before a process has to answer for it, so a computer too
+// busy to answer delays a message, and neither loses it nor sends it twice.
+test("a message sent to a busy computer waits, can be taken back, and outlives a crash", async ({}, testInfo) => {
+  test.skip(process.platform === "win32", "Job control signals are POSIX-only.");
+  // oxlint-disable-next-line nodex/no-explicit-test-timeout -- One case freezes Core for 40 seconds and starts the application twice.
+  test.setTimeout(300_000);
+  const stopped = new Set<number>();
+  const stop = (pid: number) => {
+    process.kill(pid, "SIGSTOP");
+    stopped.add(pid);
+  };
+  const resume = (pid: number) => {
+    if (isAlive(pid)) process.kill(pid, "SIGCONT");
+    stopped.delete(pid);
+  };
+  try {
+    await withFinishedChat(
+      { label: "agent-runtime-busy-send" },
+      async ({ fixture, harness, page }) => {
+        const composer = page.locator('[data-codex-composer="true"]').first();
+        const bubble = (text: string) =>
+          harness.page.locator('[data-user-message-bubble="true"]', { hasText: text });
+        const sending = () => harness.page.getByRole("status").filter({ hasText: "Sending…" });
+        const notSent = page.getByText("Message not sent");
+        const turnsOf = (text: string) =>
+          fs
+            .readFileSync(path.join(fixture, "native.jsonl"), "utf8")
+            .split("\n")
+            .filter((line) => line.startsWith('{"method":"turn/start"') && line.includes(text))
+            .length;
+        const send = async (text: string) => {
+          await composer.fill(text);
+          await composer.press("Enter");
+          await expect(bubble(text)).toHaveCount(1);
+        };
+
+        // Core answers nothing for longer than any of its requests may take.
+        const core = corePid(harness.profile.nodexHome);
+        stop(core);
+        await send("Written while Core is busy");
+        await expect(composer).toHaveText("");
+        await expect(sending()).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath("sending.png") });
+        // oxlint-disable-next-line nodex/no-real-time-wait-in-tests -- Outlasts the longest Core request deadline, which runs on Core's own clock.
+        await page.waitForTimeout(40_000);
+        await expect(sending()).toBeVisible();
+        await expect(notSent).toHaveCount(0);
+        resume(core);
+        // oxlint-disable-next-line nodex/no-explicit-test-timeout -- Retries back off by up to ten seconds, and the chat's Agent then starts.
+        await expect.poll(() => turnsOf("Written while Core is busy"), { timeout: 60_000 }).toBe(1);
+        await expect(sending()).toHaveCount(0);
+        await expect(bubble("Written while Core is busy")).toHaveCount(1);
+        // Nobody presses Retry for a Core that was only busy.
+        await expect(page.getByText("Nodex Core is unavailable")).toHaveCount(0);
+
+        // Taking a message back needs no answer from the process that is not answering.
+        const electronPid = harness.application.process().pid!;
+        const execution = executionPid(electronPid);
+        stop(execution);
+        await send("Taken back while Agents are busy");
+        await expect(sending()).toBeVisible();
+        await page.getByRole("button", { name: "Cancel sending" }).click();
+        await expect(bubble("Taken back while Agents are busy")).toHaveCount(0);
+        await expect(composer).toHaveText("Taken back while Agents are busy");
+        await expect(notSent).toHaveCount(0);
+        await page.screenshot({ path: testInfo.outputPath("taken-back.png") });
+
+        // The application dies before its chat could receive the message.
+        await send("Written just before the crash");
+        await expect(sending()).toBeVisible();
+        harness.application.process().kill("SIGKILL");
+        process.kill(execution, "SIGKILL");
+        stopped.delete(execution);
+        const reopened = await harness.restart({ phase: "first-window" });
+        await harness.waitForApplicationReady();
+        // oxlint-disable-next-line nodex/no-explicit-test-timeout -- The Agent Runtime and the chat's Agent both start again first.
+        await expect
+          .poll(() => turnsOf("Written just before the crash"), { timeout: 60_000 })
+          .toBe(1);
+        await expect(bubble("Written just before the crash")).toHaveCount(1);
+        await expect(sending()).toHaveCount(0);
+        await reopened.screenshot({ path: testInfo.outputPath("after-crash.png") });
+        expect(turnsOf("Written while Core is busy")).toBe(1);
+        expect(turnsOf("Taken back while Agents are busy")).toBe(0);
+      },
+    );
+  } finally {
+    for (const pid of stopped) resume(pid);
+  }
+});
+
 // The process keeps reporting progress, so only the read's own age can reveal it.
 test("a read stuck while the process still answers shows the notice instead of a silent wait", async ({}, testInfo) => {
   test.skip(process.platform === "win32", "The held-read launcher is a POSIX shell script.");

@@ -139,6 +139,8 @@ export class ExecutionHostError extends Schema.TaggedError<ExecutionHostError>()
       NODEX_FAILURE_CODES.claudeCodeUnavailable,
       NODEX_FAILURE_CODES.messageAdmissionMissing,
     ])),
+    /** False when the Host will refuse the same request again. */
+    retryable: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
 

@@ -218,7 +218,10 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
         "not_pending",
         "unsupported",
         "operation_conflict",
+        // Nodex could not decide who sent the message yet; the same submission can ask again.
         "member_admission_unavailable",
+        // Nodex decided against the message, or the person took it back before it was admitted.
+        "member_admission_refused",
       ]),
     ),
     commandId: CommandId,
@@ -6166,11 +6169,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
         return;
     }
-    const unavailable = (cause: string) =>
+    const unadmitted = (
+      cause: string,
+      reason:
+        | "member_admission_unavailable"
+        | "member_admission_refused" = "member_admission_unavailable",
+    ) =>
       new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        reason: "member_admission_unavailable",
+        reason,
         cause,
       });
     const invocation = yield* ExecutionHost.MessageInvocation;
@@ -6188,7 +6196,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       requester = { kind: "continuation", runId: inheritedRunId };
     } else if (senderThreadId !== undefined || command.createdBy === "agent") {
       if (senderThreadId === undefined)
-        return yield* unavailable("Nodex could not identify which Agent sent this message.");
+        return yield* unadmitted(
+          "Nodex could not identify which Agent sent this message.",
+          "member_admission_refused",
+        );
       const sender = yield* projectionStore
         .getThreadShell(ThreadId.make(senderThreadId))
         .pipe(mapDispatchError(command));
@@ -6218,7 +6229,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       rootThreadId: thread.lineage.rootThreadId,
       messageId: command.messageId,
       requester,
-    }).pipe(Effect.mapError((error) => unavailable(error.message)));
+    }).pipe(
+      Effect.mapError((error) =>
+        unadmitted(
+          error.message,
+          error.retryable === false ? "member_admission_refused" : "member_admission_unavailable",
+        ),
+      ),
+    );
     if (requester.kind === "member" && command.createdBy === "user") {
       const timing = yield* MessageDeliveryTiming;
       const queued = pending.some(
@@ -15580,10 +15598,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Core may be temporarily unavailable. The same submission can retry its admission.
+          // An unadmitted message never reached this Thread, so its identity stays free: the same
+          // submission can ask again once Core answers or the reason for the refusal is gone.
           if (
             cause._tag === "OrchestratorDispatchError" &&
-            cause.reason === "member_admission_unavailable"
+            (cause.reason === "member_admission_unavailable" ||
+              cause.reason === "member_admission_refused")
           )
             return yield* cause;
           const rejectedAt = yield* DateTime.now;

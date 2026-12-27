@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AgentRuntimeModeSchema } from "./schemas/agent-runtime-api";
+import { AgentRuntimeModeSchema } from "./schemas/agent-runtime-mode";
 import {
   AgentInstructionsSettingsSchema,
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,

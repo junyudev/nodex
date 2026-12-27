@@ -1,3 +1,4 @@
+import { OutgoingMessageWithdrawnError } from "@/features/conversation-launch/outgoing-message-owner";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
 import { runWithCleanup } from "./run-with-cleanup";
@@ -825,7 +826,7 @@ export function useWorkbenchSessionCommands({
               ready,
             });
       const toastId = `send-page-to-chat:${input.pageId}`;
-      toast.success(
+      const sentToast = toast.success(
         input.target.kind === "thread"
           ? getIntl().formatMessage({
               id: "lib.useWorkbenchSessionCommands.toast.sentToChat",
@@ -838,6 +839,10 @@ export function useWorkbenchSessionCommands({
         { id: toastId },
       );
       void sent.delivered.catch((error: unknown) => {
+        if (error instanceof OutgoingMessageWithdrawnError) {
+          sentToast.close();
+          return;
+        }
         const description = error instanceof Error ? error.message.trim() : "";
         toast.danger(
           getIntl().formatMessage({

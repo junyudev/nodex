@@ -18,6 +18,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import { AgentMessageOutbox } from "../../agent-runtime/AgentMessageOutbox";
 import { AgentRuntimeApplication } from "../../agent-runtime/AgentRuntimeApplication";
 import { AgentRuntimeSupervisor } from "../../agent-runtime/AgentRuntimeSupervisor";
 import * as SessionActivity from "../../agent-runtime/AgentRuntimeSessionActivity";
@@ -181,6 +182,10 @@ describe("AgentRuntimeIpc", () => {
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(AgentRuntimeApplication, application),
+            Layer.succeed(AgentMessageOutbox, {
+              ...application,
+              settlements: Stream.never,
+            } as unknown as AgentMessageOutbox["Service"]),
             Layer.succeed(AgentRuntimeSupervisor, {
               get: () => Effect.sync(() => current),
               restart: (generation: string) =>

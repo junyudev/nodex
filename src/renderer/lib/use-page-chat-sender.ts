@@ -2,7 +2,13 @@ import { getIntl } from "@/lib/i18n";
 import { useCallback } from "react";
 import { prepareAgentMessage } from "../../shared/agent-prompt";
 import { createUuidV7 } from "../../shared/uuid-v7";
-import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
+import {
+  outgoingMessageOwner,
+  OutgoingMessageWithdrawnError,
+  type HandOverOutgoingMessage,
+  type OutgoingMessageFailure,
+  type OutgoingMessageHandle,
+} from "@/features/conversation-launch/outgoing-message-owner";
 import type { EnsureDefaultDraftOptions } from "@/features/local-conversation/thread-stage-types";
 import { agentRuntimePromptImages } from "@/lib/agent-runtime-prompt";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
@@ -51,9 +57,20 @@ const failureMessage = (cause: unknown) => (cause instanceof Error ? cause.messa
 
 /**
  * A send's delivery, held as on its way until it settles. Its caller may observe it or not; an
- * unobserved failure still shows in the chat as Not sent.
+ * unobserved failure still shows in the chat as Not sent. One the person took back leaves the chat,
+ * and nothing is lost: what it said still stands in its Page.
  */
-const tracked = (messageId: string, delivered: Promise<void>): Promise<void> => {
+const tracked = (
+  { launchId, clientUserMessageId: messageId }: OutgoingMessageHandle,
+  threadId: string | null,
+  stage: OutgoingMessageFailure["stage"],
+  deliver: (handOver: HandOverOutgoingMessage) => Promise<void>,
+): Promise<void> => {
+  const delivered = outgoingMessageOwner.send({ messageId, threadId }, deliver).catch((cause) => {
+    if (cause instanceof OutgoingMessageWithdrawnError) outgoingMessageOwner.dismiss(launchId);
+    else outgoingMessageOwner.fail(launchId, { stage, message: failureMessage(cause) });
+    throw cause;
+  });
   delivered.catch(() => {});
   trackPageChatDelivery(messageId, delivered);
   return delivered;
@@ -118,49 +135,42 @@ export function usePageChatSender({
         },
       });
       outgoingMessageOwner.update(submission.launchId, { phase: "startingThread" });
-      const delivered = (async () => {
-        try {
-          const [promptInput, presentationTicket] = await Promise.all([
-            deliverableContent(input, input, submission.launchId),
-            captureCodexTurnPresentation(
-              workbenchOwner,
-              { kind: "session", sessionId: targetSessionId, launchId: submission.launchId },
-              submittedPresentation,
-            ),
-          ]);
-          // Launch links the Page in its binding transaction, so a rejected launch leaves no link.
-          const result = await launchAgentRuntimeSession({
-            projectId: input.projectId,
-            sessionId: targetSessionId,
-            prompt: promptInput.text,
-            promptInput,
-            title: input.threadName,
-            ...pageHandoff(input),
-            presentationTicket,
-            launchIdentity: {
-              launchId: submission.launchId,
-              messageId: submission.clientUserMessageId,
-              acceptedAt: submission.acceptedAt,
-            },
-          });
-          outgoingMessageOwner.update(submission.launchId, {
-            threadId: result.threadId,
-            phase: "startingTurn",
-          });
-          // The chat lists catch up behind the send.
-          void onRefreshSessions(input.projectId).catch(() => {});
-        } catch (cause) {
-          outgoingMessageOwner.fail(submission.launchId, {
-            stage: "startingThread",
-            message: failureMessage(cause),
-          });
-          throw cause;
-        }
-      })();
+      const deliver = async (handOver: HandOverOutgoingMessage) => {
+        const [promptInput, presentationTicket] = await Promise.all([
+          deliverableContent(input, input, submission.launchId),
+          captureCodexTurnPresentation(
+            workbenchOwner,
+            { kind: "session", sessionId: targetSessionId, launchId: submission.launchId },
+            submittedPresentation,
+          ),
+        ]);
+        // Launch links the Page in its binding transaction, so a rejected launch leaves no link.
+        const result = await launchAgentRuntimeSession({
+          projectId: input.projectId,
+          sessionId: targetSessionId,
+          prompt: promptInput.text,
+          promptInput,
+          title: input.threadName,
+          ...pageHandoff(input),
+          presentationTicket,
+          launchIdentity: {
+            launchId: submission.launchId,
+            messageId: submission.clientUserMessageId,
+            acceptedAt: submission.acceptedAt,
+          },
+          handOver,
+        });
+        outgoingMessageOwner.update(submission.launchId, {
+          threadId: result.threadId,
+          phase: "startingTurn",
+        });
+        // The chat lists catch up behind the send.
+        void onRefreshSessions(input.projectId).catch(() => {});
+      };
       return {
         sessionId: targetSessionId,
         messageId: submission.clientUserMessageId,
-        delivered: tracked(submission.clientUserMessageId, delivered),
+        delivered: tracked(submission, null, "startingThread", deliver),
       };
     },
     [
@@ -212,7 +222,7 @@ export function usePageChatSender({
           ? { steerTarget: { turnId: activity.activeRunId, clientUserMessageId: null } }
           : {}),
       });
-      const deliver = async () => {
+      const deliver = async (handOver: HandOverOutgoingMessage) => {
         const [target, promptInput, presentationTicket] = await Promise.all([
           session,
           deliverableContent(input, input, outgoing.launchId),
@@ -246,28 +256,23 @@ export function usePageChatSender({
               ? { agentConfigs: promptInput.agentConfigs }
               : {}),
           },
+          submittedAt: Math.floor(outgoing.acceptedAt),
         };
+        const recipient = { sessionId: target.id, threadId: target.threadId };
         // A Page send into a running chat follows the Composer's own Queue/Steer default,
         // the same one its send controls describe.
         if (!queueFollowUps) {
-          await agentRuntimeRuntime.message(request);
+          await handOver(recipient, () => agentRuntimeRuntime.message(request));
           return;
         }
-        const accepted = await agentRuntimeRuntime.queueMessage(request);
+        const accepted = await handOver(recipient, () => agentRuntimeRuntime.queueMessage(request));
         outgoingMessageOwner.admitQueue(outgoing.clientUserMessageId, accepted.sequence);
       };
-      // One lane per chat keeps this send in order with the Composer's.
-      const delivered = outgoingMessageOwner.deliver(known.threadId, deliver).catch((cause) => {
-        outgoingMessageOwner.fail(outgoing.launchId, {
-          stage: "startingTurn",
-          message: failureMessage(cause),
-        });
-        throw cause;
-      });
       return {
         sessionId: known.id,
         messageId: outgoing.clientUserMessageId,
-        delivered: tracked(outgoing.clientUserMessageId, delivered),
+        // One lane per chat keeps this send in order with the Composer's.
+        delivered: tracked(outgoing, known.threadId, "startingTurn", deliver),
       };
     },
     [onHandOffPageToChat, onResolveChatSessionForThread, queueFollowUps, workbenchOwner],

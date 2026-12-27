@@ -1,5 +1,8 @@
 import { buildCodexSteeringCompareKey } from "../../../../shared/codex-conversation-state/codex-steering-compare";
-import { outgoingMessageOwner } from "../../conversation-launch/outgoing-message-owner";
+import {
+  buildOutgoingMessagePresentationTurn,
+  outgoingMessageOwner,
+} from "../../conversation-launch/outgoing-message-owner";
 import { toast } from "@/components/ui/toast";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
@@ -874,6 +877,30 @@ describe("LocalConversationThreadBody", () => {
     await act(async () => {
       outgoingMessageOwner.complete(steer.launchId);
     });
+
+    // A message that never arrives leaves with its words instead of waiting for its canonical row.
+    const returned = "Take this one back.";
+    const taken = await act(async () =>
+      outgoingMessageOwner.begin({
+        originProjectId: null,
+        originSessionId: "session_1",
+        threadId: "thread_1",
+        prompt: returned,
+      }),
+    );
+    view.rerender(
+      renderOwner(
+        buildOutgoingMessagePresentationTurn(
+          outgoingMessageOwner
+            .getSnapshot()
+            .submissions.find((row) => row.launchId === taken.launchId)!,
+        ),
+      ),
+    );
+    await waitFor(() => expect(view.getAllByText(returned)).toHaveLength(1));
+    await act(async () => outgoingMessageOwner.dismiss(taken.launchId));
+    view.rerender(renderOwner(null));
+    await waitFor(() => expect(view.queryByText(returned)).toBeNull());
     view.unmount();
   });
 

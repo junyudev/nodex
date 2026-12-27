@@ -24,7 +24,8 @@ import { HostWorkspace } from "../../host/HostWorkspace";
 import { createOperationId } from "../core-runtime/operation-identity";
 import { CoreModuleResponseError } from "../core-client/core-client";
 import { CoreResponseError } from "../core-client/core-response-error";
-import { CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
+import { CoreRuntimeError, isTransientCoreFailure } from "../core-runtime/CoreRuntimeError";
+import { MESSAGE_WITHDRAWN, type MessageWithdrawals } from "./MessageWithdrawals";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { effectiveHolds } from "../../host/work-application/execution-holds";
 import {
@@ -79,8 +80,16 @@ export class AgentRuntimeHostError extends Schema.TaggedError<AgentRuntimeHostEr
         NODEX_FAILURE_CODES.messageAdmissionMissing,
       ]),
     ),
+    /** False when the same request will be refused again, however often it is repeated. */
+    retryable: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
+const withdrawn = (operation: string) =>
+  new AgentRuntimeHostError({
+    operation,
+    message: MESSAGE_WITHDRAWN,
+    retryable: false,
+  });
 const unavailable = (operation: string) =>
   new AgentRuntimeHostError({
     operation,
@@ -177,6 +186,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       CodexTurnPresentation["Service"],
       "observeRuntimeMessage" | "finishRuntimeSource" | "finishRuntimeLease" | "finish"
     >;
+    readonly withdrawals?: Pick<MessageWithdrawals["Service"], "withdrawn" | "admit">;
   },
 ) {
   const coreAuthority = yield* CoreAuthority;
@@ -377,6 +387,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
   ) {
     if (!isCurrentLease(request.identity)) return yield* unavailable(request.operation);
     const { rootThreadId, messageId, requester } = request.message;
+    if (options.withdrawals?.withdrawn(messageId)) return yield* withdrawn(request.operation);
     const binding = yield* runtimeBinding(rootThreadId);
     if (!binding) return yield* unavailable(request.operation);
     let source: import("@nodex/core-protocol").components["schemas"]["RuntimeMessageRequester"];
@@ -416,6 +427,9 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         ? { hostInvocation: requester.proof }
         : undefined,
     );
+    // The last moment the person can take the message back; after this answer it is the chat's.
+    if (options.withdrawals && !options.withdrawals.admit(messageId))
+      return yield* withdrawn(request.operation);
     return {};
   });
 
@@ -960,6 +974,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
               ? new AgentRuntimeHostError({
                   operation: request.operation,
                   message: "Nodex could not record who sent this message. Retry the send.",
+                  retryable: isTransientCoreFailure(error),
                 })
               : request.operation === "session.promote-side-chat"
                 ? new AgentRuntimeHostError({

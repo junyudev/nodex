@@ -67,6 +67,10 @@ import { toastFailure } from "@/lib/failure-toast";
 import { useCanonicalOrderHandoff } from "@/lib/use-canonical-order-handoff";
 import { cn } from "@/lib/utils";
 import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
+import {
+  OutgoingMessageStatus,
+  useSlowOutgoingMessage,
+} from "@/features/conversation-launch/outgoing-message-status";
 import type {
   ThreadComposerShellQueuedFollowUpRowModel,
   ThreadFooterModel,
@@ -372,6 +376,7 @@ function QueuedFollowUpRow({
   const isInFlight = row.isInFlight === true;
   const needsRefresh = queueReadFailed && outgoing !== undefined && outgoing.failure === null;
   const disabled = isInFlight || outgoing !== undefined;
+  const slowOutgoing = useSlowOutgoingMessage(outgoing ? row.clientUserMessageId : null);
 
   return (
     <motion.div
@@ -475,11 +480,13 @@ function QueuedFollowUpRow({
                 id: "conversation.localConversationComposerShell.dismissUnsentFollowUp",
                 defaultMessage: "Dismiss unsent message",
               })}
-              onClick={() => outgoingMessageOwner.complete(outgoing.launchId)}
+              onClick={() => outgoingMessageOwner.dismiss(outgoing.launchId)}
             >
               <DeleteIcon className="icon-2xs" />
             </QueueActionButton>
           </div>
+        ) : slowOutgoing ? (
+          <OutgoingMessageStatus message={slowOutgoing} className="me-1 shrink-0" />
         ) : (
           <div className="flex shrink-0 items-center gap-1">
             {row.canSendNow !== false ? (

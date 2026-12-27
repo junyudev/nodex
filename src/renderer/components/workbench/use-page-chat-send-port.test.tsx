@@ -21,7 +21,12 @@ const mocks = vi.hoisted(() => ({
     update: vi.fn(),
     fail: vi.fn(),
     admitQueue: vi.fn(),
-    deliver: (_threadId: string, delivery: () => Promise<unknown>) => delivery(),
+    send: async (
+      _message: object,
+      delivery: (
+        handOver: (recipient: object, submit: () => Promise<unknown>) => Promise<unknown>,
+      ) => Promise<unknown>,
+    ) => await delivery((_recipient, submit) => submit()),
   },
 }));
 vi.mock("@/lib/use-workbench-window-state", () => ({ useWorkbenchWindowOwner: () => ({}) }));
@@ -45,7 +50,8 @@ vi.mock("@/lib/thread-composer-follow-up-mode", () => ({
   readThreadQueueFollowUpsEnabled: () => mocks.queued,
 }));
 vi.mock("@/lib/api", () => ({ readPastedTextAttachment: vi.fn() }));
-vi.mock("@/features/conversation-launch/outgoing-message-owner", () => ({
+vi.mock("@/features/conversation-launch/outgoing-message-owner", async (original) => ({
+  ...(await original<object>()),
   outgoingMessageOwner: mocks.outgoing,
 }));
 

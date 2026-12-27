@@ -61,6 +61,7 @@ import * as ApplicationSettingsIpc from "../ipc/handlers/ApplicationSettingsIpc"
 import * as LinkFaviconsIpc from "../ipc/handlers/LinkFaviconsIpc";
 import * as LinkFavicons from "../link-favicons/LinkFavicons";
 import * as AgentBackendIpc from "../ipc/handlers/AgentBackendIpc";
+import * as AgentMessageOutbox from "../agent-runtime/AgentMessageOutbox";
 import * as AgentRuntimeIpc from "../ipc/handlers/AgentRuntimeIpc";
 import * as AgentsMapIpc from "../ipc/handlers/AgentsMapIpc";
 import * as ChatMemberActionsIpc from "../ipc/handlers/ChatMemberActionsIpc";
@@ -172,7 +173,7 @@ export const live = Layer.mergeAll(
   MiniCompanionIpc.live,
   SpaceAdministrationIpc.live,
   AgentBackendIpc.live,
-  AgentRuntimeIpc.live,
+  AgentRuntimeIpc.live.pipe(Layer.provide(AgentMessageOutbox.live)),
   AgentsMapIpc.live,
   ChatMemberActionsIpc.live,
   SubscriptionUsageIpc.live,

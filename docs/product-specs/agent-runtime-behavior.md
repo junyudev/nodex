@@ -552,8 +552,25 @@ appearance and become interactive once the saved row is available. If the queue 
 the submitted row stays visible with the load error. A confirmed page can retire it when the
 saved row is on another page. A side chat uses its first sent message to choose its title after that Turn appears.
 Stop reaches the reply after its send is admitted, even while a
-follow-up is still waiting for delivery.
-A message that cannot be delivered goes back into an empty composer with `Message not sent` and
+follow-up is still waiting for delivery. Before that, Stop takes the opening message back.
+
+A computer that is too busy to answer delays a message and never refuses it. This computer keeps
+each message before anything has to answer for it, then delivers a chat's messages in order,
+trying again for as long as only a busy or restarting process stands in the way. After two seconds
+the message says `Sending…` with a `Cancel` beside it, in its bubble or its queue row. Cancel takes
+the message back into the composer at once when its chat has not received it, even if no process
+answers. A chat that received it first removes it from the queue or stops its reply, and a new
+chat that already exists stays open with its first reply stopped; the message says `Cancelling…`
+until that is known. Taking a waiting message back never lets a later one pass an earlier one.
+Every message has one outcome: it reaches its chat once, or it is taken back and never runs. A
+message still on its way when Nodex quits or crashes goes out when Nodex opens again; one that was
+to steer a reply then waits in the queue. Cancel still works for it, but asks the chat first,
+because the chat may have received it before Nodex ended.
+A team chat's messages are kept by the computer that hosts it instead: the host waits out a short
+stall, and a longer one returns the message.
+
+Only a refusal that waiting cannot change, such as an archived chat or a missing folder, ends a send.
+A message that is refused goes back into an empty composer with `Message not sent` and
 the reason; when the person has written a newer draft meanwhile, the draft keeps its place and the
 message stays where it was shown, marked `Not sent`. A new chat's first message leaves the
 composer the same way; sending another stays unavailable, without a spinner, until the chat exists.

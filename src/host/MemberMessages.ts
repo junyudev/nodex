@@ -2,13 +2,15 @@ import { createHash } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { z } from "zod";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import type { AgentRuntimeLaunch } from "../shared/agent-runtime-api";
 import {
   AgentRuntimeApplication,
-  type AgentRuntimeApplicationError,
+  AgentRuntimeApplicationError,
+  isTransientAttemptFailure,
 } from "../main/agent-runtime/AgentRuntimeApplication";
 import { CoreModules } from "../main/core-runtime/CoreModules";
 import { FileExportRuntime } from "../main/library-application/FileExportRuntime";
@@ -52,6 +54,16 @@ const missing = () =>
   new MemberMessageRefusal({ reason: "missing", message: "This chat is unavailable." });
 const missingFile = () =>
   new MemberMessageRefusal({ reason: "missing", message: "This file is unavailable." });
+const hostBusy = (cause: unknown) =>
+  new AgentRuntimeApplicationError({
+    operation: "member-message",
+    message: "The computer that hosts this chat is busy. Try again shortly.",
+    retryable: true,
+    cause,
+  });
+/** A busy Core says nothing about what was asked for; only its answer can call that missing. */
+const unlessBusy = (refusal: () => MemberMessageRefusal) => (error: unknown) =>
+  isTransientAttemptFailure(error) ? hostBusy(error) : refusal();
 const direct = { kind: "direct" } as const;
 const resumeToSend = "Resume work to send.";
 const resumeToStart = "Resume work to start this chat.";
@@ -62,6 +74,16 @@ const runtimeRefusal = (resume: string) => (error: AgentRuntimeApplicationError)
     : error.admissionRejected
       ? rejected(error.message)
       : error;
+
+/**
+ * Repeats what only a busy or restarting process failed while the Device still waits for its
+ * answer. Every attempt first looks for the one before it, so none delivers a message twice.
+ */
+const whileBusy = <A, E, R>(attempt: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.retry(attempt, {
+    while: isTransientAttemptFailure,
+    schedule: Schedule.max([Schedule.spaced("500 millis"), Schedule.during("18 seconds")]),
+  });
 
 /** Hash the submitted JSON, before resolving mutable model choices or Library Files. */
 const fingerprint = (operation: "send" | "start", input: unknown) =>
@@ -93,7 +115,9 @@ export const make = Effect.gen(function* () {
   const exports = yield* FileExportRuntime;
   const git = yield* CodexGitProbe;
   const session = Effect.fn("MemberMessages.session")(function* (sessionId: string) {
-    const row = yield* projects.getProjectSession(sessionId).pipe(Effect.mapError(missing));
+    const row = yield* projects
+      .getProjectSession(sessionId)
+      .pipe(Effect.mapError(unlessBusy(missing)));
     if (!row) return yield* missing();
     return row;
   });
@@ -123,12 +147,13 @@ export const make = Effect.gen(function* () {
           .read(libraryContentRoute, {
             read: { mode: "file_presentation", file_id: fileId, source: direct },
           })
-          .pipe(Effect.mapError(missingFile));
-        if (!read.ok || read.value.value.kind !== "file_presentation") return yield* missingFile();
+          .pipe(Effect.mapError(unlessBusy(missingFile)));
+        if (!read.ok) return yield* read.error.retryable ? hostBusy(read.error) : missingFile();
+        if (read.value.value.kind !== "file_presentation") return yield* missingFile();
         const file = read.value.value.value;
         const source = yield* exports
           .materialize(libraryContentRoute, { fileId, source: direct, version: file.version })
-          .pipe(Effect.mapError(missingFile));
+          .pipe(Effect.mapError(unlessBusy(missingFile)));
         return {
           source,
           name: file.default_name,
@@ -270,7 +295,7 @@ export const make = Effect.gen(function* () {
       return yield* rejected(resumeToStart);
     const location = yield* runtime
       .executionWorkspace(input.projectId)
-      .pipe(Effect.mapError(() => missing()));
+      .pipe(Effect.mapError(unlessBusy(missing)));
     if (!location.available)
       return yield* new MemberMessageRefusal({ reason: "rejected", message: location.reason });
     if (input.runInTarget === "newWorktree" && !input.projectId)
@@ -301,7 +326,15 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.mapError(runtimeRefusal(resumeToStart)));
     return { sessionId: input.sessionId, threadId, projectId: input.projectId };
   });
-  return { session, writable, resources, send, queue, rewrite, start };
+  return {
+    session,
+    writable,
+    resources,
+    send: <E = never>(...input: Parameters<typeof send<E>>) => whileBusy(send(...input)),
+    queue,
+    rewrite,
+    start: <E = never>(...input: Parameters<typeof start<E>>) => whileBusy(start(...input)),
+  };
 });
 
 export class MemberMessages extends Context.Service<MemberMessages, Effect.Success<typeof make>>()(

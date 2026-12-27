@@ -138,6 +138,7 @@ import { toastFailure } from "@/lib/failure-toast";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import {
   outgoingMessageOwner,
+  OutgoingMessageWithdrawnError,
   type OutgoingFollowUpIntent,
 } from "@/features/conversation-launch/outgoing-message-owner";
 import {
@@ -2306,6 +2307,26 @@ function HydratedThreadComposer({
       pastedTextOperationGenerations.clear();
     };
   }, []);
+  const { composerChatKey, threadId: composerModelThreadId } = model;
+  useEffect(() => {
+    if (!composerChatKey) return;
+    return outgoingMessageOwner.onReturned((message) => {
+      const isThisChat = message.launch
+        ? composerChatKey.kind === "session" &&
+          composerChatKey.sessionId === message.targetSessionId
+        : message.threadId === composerModelThreadId;
+      // A newer draft keeps its place, as it does for a message this composer sent.
+      if (!isThisChat || hasDraftContentRef.current) return false;
+      hasDraftContentRef.current = true;
+      composerDraftIntents.set(composerChatKey, {
+        prompt: message.prompt,
+        promptInput: message.promptInput,
+        attachmentMode: "append",
+        focusNonce: Date.now(),
+      });
+      return true;
+    });
+  }, [composerChatKey, composerModelThreadId]);
   const recordSuccessfulPromptSubmit = useCallback((text: string) => {
     appendPromptToHistoryRef.current(text);
     resetPromptHistorySelectionRef.current();
@@ -3059,7 +3080,7 @@ function HydratedThreadComposer({
           // Back into an empty composer it goes; a newer draft keeps its place, and the
           // message stays where it was shown, marked Not sent.
           if (composerMountedRef.current && !hasDraftContentRef.current) {
-            outgoingMessageOwner.complete(outgoing.launchId);
+            outgoingMessageOwner.dismiss(outgoing.launchId);
             restoreAdmittedSubmission(handedBack);
             for (const reference of handedBack.pageReferences)
               pageContext.include(reference.pageId);
@@ -3075,6 +3096,8 @@ function HydratedThreadComposer({
               stage: "startingTurn",
             });
           }
+          // The person took it back themselves; there is no failure to report.
+          if (error instanceof OutgoingMessageWithdrawnError) return;
           toastUnsentMessage(
             error,
             reopenWhenLeft(referenceRouter, { sessionId: chatSessionId }, isSourceCurrent),
@@ -3347,6 +3370,7 @@ function HydratedThreadComposer({
               imageEditDraft,
             });
           }
+          if (error instanceof OutgoingMessageWithdrawnError) return false;
           toastUnsentMessage(
             error,
             completedFirstSubmission && target

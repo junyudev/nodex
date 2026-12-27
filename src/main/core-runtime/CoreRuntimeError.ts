@@ -119,19 +119,22 @@ const MAX_CORE_CAUSE_DEPTH = 8;
 
 /**
  * Whether Core, or the transport to it, said the same request can succeed when sent again.
- * A refusal Core marks permanent stays permanent however many runtime layers wrap it, so a
- * caller that retries on this answer never loops on a request Core will always refuse.
+ * A refusal Core marks permanent stays permanent however many layers wrap it, whichever Module
+ * they belong to, so a caller that retries on this answer never loops on a request Core will
+ * always refuse. Without an answer from Core, the runtime that owns its process decides.
  */
 export const isTransientCoreFailure = (error: unknown): boolean => {
   let cause = error;
+  let runtimeVerdict = false;
   for (let depth = 0; depth < MAX_CORE_CAUSE_DEPTH; depth += 1) {
     if (cause instanceof CoreModuleResponseError) return cause.coreError.retryable;
     if (cause instanceof CoreRateLimitError) return true;
     if (cause instanceof CoreTransportError) return isRetryableCoreTransportError(cause);
-    if (!Schema.is(CoreRuntimeError)(cause)) return false;
+    if (Schema.is(CoreRuntimeError)(cause)) runtimeVerdict = cause.retryable;
+    if (typeof cause !== "object" || cause === null || !("cause" in cause)) break;
     cause = cause.cause;
   }
-  return false;
+  return runtimeVerdict;
 };
 
 export const CoreTruthLossEvidence = Schema.Literals([

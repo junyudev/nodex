@@ -1,5 +1,5 @@
 import type { RuntimeMode } from "@nodex/agent-runtime/contracts";
-import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-api";
+import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-mode";
 
 /** Permission modes from narrowest to broadest native execution access. */
 export const AGENT_RUNTIME_MODES: readonly RuntimeMode[] = AgentRuntimeModeSchema.options;
