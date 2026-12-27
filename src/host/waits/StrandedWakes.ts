@@ -43,7 +43,10 @@ export const make = Effect.gen(function* () {
     const session = yield* readSession(wait.session_id);
     if (!session || session.archived) return;
     const chat = { sessionId: wait.session_id, rootThreadId, session };
-    yield* returnToPerson(ports, chat, yield* Clock.currentTimeMillis);
+    yield* returnToPerson(ports, chat, {
+      askedAt: yield* Clock.currentTimeMillis,
+      fromSideChat: false,
+    });
     const { conversation, opens } = sessionNotificationConversation(
       chat.sessionId,
       rootThreadId,

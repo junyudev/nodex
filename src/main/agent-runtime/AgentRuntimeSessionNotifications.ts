@@ -15,7 +15,11 @@ import { parseCodexHeartbeatAssistantMessage } from "../../shared/codex-turn-not
 import { automationNotificationDecision } from "../../shared/automation-notification-policy";
 import type { AutomationTurnPolicy } from "../../host/automation-application/AutomationTurnPolicy";
 import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api";
-import type { AgentRuntimeActivityTransition } from "./AgentRuntimeSessionActivity";
+import type { ProjectSessionAttention } from "../project-application/ProjectWorkspace";
+import type {
+  AgentRuntimeActivityTransition,
+  SessionActivity,
+} from "./AgentRuntimeSessionActivity";
 
 export interface AgentRuntimeNotificationSession {
   readonly title: string | null;
@@ -46,9 +50,7 @@ export interface AgentRuntimeSessionNotificationOptions {
    */
   readonly recordAttention: (
     sessionId: string,
-    seen: boolean,
-    askedAt: number | null,
-    sourceSeen: boolean,
+    attention: ProjectSessionAttention,
   ) => Effect.Effect<void, unknown>;
   readonly readAutomationNotificationPolicy?: (
     messageId: string,
@@ -89,7 +91,8 @@ export const sessionNotificationConversation = (
 /**
  * Brings a chat back to its person: it rises in their chat list, reopens when it was Done and turns
  * unread unless they have it in view. A side chat they see in neither chat turns its source unread.
- * A request or failure gives the moment it asked them, which also ends an earlier snooze.
+ * A request or failure gives the moment it asked them, which also ends an earlier snooze. A request
+ * from a side chat is only asked through its source, whose own conversation has nothing new.
  */
 export const returnToPerson = (
   ports: Pick<AgentRuntimeSessionNotificationOptions, "isSeen" | "recordAttention">,
@@ -98,17 +101,17 @@ export const returnToPerson = (
     readonly rootThreadId: string;
     readonly session: AgentRuntimeNotificationSession;
   },
-  askedAt: number | null,
+  { askedAt, fromSideChat }: Pick<ProjectSessionAttention, "askedAt" | "fromSideChat">,
 ) => {
   const source = chat.session.sideChatSource;
-  return ports.recordAttention(
-    chat.sessionId,
-    ports.isSeen({ rootThreadId: chat.rootThreadId, sessionId: chat.sessionId }),
+  return ports.recordAttention(chat.sessionId, {
+    seen: ports.isSeen({ rootThreadId: chat.rootThreadId, sessionId: chat.sessionId }),
     askedAt,
-    source?.rootThreadId
+    sourceSeen: source?.rootThreadId
       ? ports.isSeen({ rootThreadId: source.rootThreadId, sessionId: source.sessionId })
       : false,
-  );
+    fromSideChat,
+  });
 };
 
 const terminalStatus = (status: string | null): CodexNotificationTurnStatus | null => {
@@ -125,6 +128,9 @@ const waitingFamily = (activity: AgentRuntimeSessionActivity | null) => {
   return activity.activeFlags?.includes("waitingOnApproval") ? "approval" : "question";
 };
 
+/** What the chat itself is doing, apart from a side chat that asks through it. */
+const ownStatusOf = (activity: SessionActivity | null) => activity?.ownStatus ?? activity?.status;
+
 /**
  * Turns Session activity transitions into attention and desktop notifications. A foreground
  * Run ending (including automatic wake Runs) or a new attention request raises the shared
@@ -133,10 +139,10 @@ const waitingFamily = (activity: AgentRuntimeSessionActivity | null) => {
  * Run that ends while the chat goes on, through background work, a Wait or a queued follow-up,
  * neither notifies nor brings it back: whatever carries the chat on tells its person when it ends.
  * User attention replaces completion while the Session waits, including questions revealed at
- * turn end. A side chat's attention surfaces through its source Session; its completion keeps the
- * side chat's own conversation and copy but opens its tab inside the source Session, turns the
- * source unread when neither chat is in view, and does not notify when that source cannot be
- * opened.
+ * turn end. A side chat's attention surfaces through its source Session, whose own Runs still end
+ * as they would without it. A side chat's completion keeps its own conversation and copy but opens
+ * its tab inside the source Session, turns the source unread when neither chat is in view, and does
+ * not notify when that source cannot be opened.
  */
 export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
   options: AgentRuntimeSessionNotificationOptions,
@@ -190,7 +196,8 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
           requestId: runtimeQuestionRequestId(rootThreadId),
           ...(beforeFamily === "approval" ? { family: "approval" } : {}),
         });
-      const turnCompleted = status && endedRun && after?.status !== "waiting";
+      const ownStatus = ownStatusOf(after);
+      const turnCompleted = status && endedRun && ownStatus !== "waiting";
       if (!turnCompleted && !attentionStarted && status !== "failed") return;
       const session = yield* options.readSession(sessionId);
       if (!session) return;
@@ -206,7 +213,7 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
       const continues =
         status !== null &&
         chatContinues(
-          after?.status === "running" && status === "interrupted" ? null : after?.status,
+          ownStatus === "running" && status === "interrupted" ? null : ownStatus,
           session.holdsWait,
         );
       const settledOutcome =
@@ -227,7 +234,7 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
               .pipe(Effect.catchCause(() => Effect.succeed(null)))
           : null;
       // A failure the chat goes on from is not yet its person's move.
-      const asks = attentionStarted || (status === "failed" && !policy && !continues);
+      const failed = status === "failed" && !policy && !continues;
       if (turnCompleted) {
         const reply = yield* finalReply(transition, settledOutcome);
         const heartbeatAssistantMessage = parseCodexHeartbeatAssistantMessage(reply);
@@ -249,7 +256,8 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
           hasPendingContinuation: continues,
         };
       }
-      if ((asks || (completion && turnReturnsToPerson(completion))) && !session.archived) {
+      const ended = failed || (completion !== null && turnReturnsToPerson(completion));
+      if ((attentionStarted || ended) && !session.archived) {
         const failureAt = Date.parse(settledOutcome?.completedAt ?? "");
         const askedAt = Math.max(
           attentionStarted && Number.isFinite(requestAt) ? requestAt : -Infinity,
@@ -258,7 +266,11 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
         yield* returnToPerson(
           options,
           { sessionId, rootThreadId, session },
-          asks ? (Number.isFinite(askedAt) ? askedAt : observedAt) : null,
+          {
+            askedAt:
+              attentionStarted || failed ? (Number.isFinite(askedAt) ? askedAt : observedAt) : null,
+            fromSideChat: !ended && ownStatus !== "waiting",
+          },
         );
       }
       if (!opens) return;

@@ -296,6 +296,7 @@ fn anything_that_asks_for_the_member_again_reopens_a_settled_chat() {
             seen: true,
             asked_at: None,
             source_seen: false,
+            from_side_chat: false,
         },
     ]
     .into_iter()
@@ -332,6 +333,7 @@ fn attention_brings_a_chat_back_and_turns_it_unread_only_when_unseen() {
             seen: false,
             asked_at: None,
             source_seen: false,
+            from_side_chat: false,
         },
     );
     let a = session(&w.module, "session:a");
@@ -357,6 +359,7 @@ fn attention_brings_a_chat_back_and_turns_it_unread_only_when_unseen() {
             seen: true,
             asked_at: None,
             source_seen: false,
+            from_side_chat: false,
         },
     );
     let b = session(&w.module, "session:b");
@@ -391,6 +394,7 @@ fn an_archived_chat_takes_no_done_or_attention() {
                     seen: false,
                     asked_at: None,
                     source_seen: false,
+                    from_side_chat: false,
                 },
             },
         ),
@@ -479,6 +483,7 @@ fn settled_and_attention_belong_to_each_member() {
             seen: false,
             asked_at: None,
             source_seen: false,
+            from_side_chat: false,
         },
     );
     let for_bob = read_session_as(&w.module, &bob, "session:a");

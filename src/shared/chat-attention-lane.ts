@@ -9,7 +9,7 @@ export type ChatAttentionLane = (typeof CHAT_ATTENTION_LANES)[number];
  * Working lane holds it and a Run that ends meanwhile neither notifies nor turns it unread.
  */
 export function chatContinues(
-  rootStatus: "running" | "waiting" | "background" | "queued" | null | undefined,
+  rootStatus: "running" | "waiting" | "background" | "queued" | "idle" | null | undefined,
   holdsWait: boolean,
 ): boolean {
   return rootStatus === "running" || rootStatus === "background" || holdsWait;

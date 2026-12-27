@@ -8,6 +8,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { chatHasNews } from "@nodex/mobile-protocol";
 import { CHAT_STOP_RESERVED_REASON } from "../../shared/space-connection";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
 import {
@@ -921,6 +922,14 @@ describe("catalog", () => {
     expect(catalog.defaultChoice?.reasoningEffort).toBe("high");
   });
 
+  test("a chat that only leads to its side chat has no news of its own until it asks", () => {
+    const summary = projectChatRow(row, metadata, undefined);
+    expect(summary).toMatchObject({ unread: true, unreadFromSideChat: true });
+    expect(chatHasNews(summary)).toBe(false);
+    expect(chatHasNews({ ...summary, status: "waiting" })).toBe(true);
+    expect(chatHasNews({ ...summary, unreadFromSideChat: false })).toBe(true);
+  });
+
   test("chat rows use the exact Agent instance's model name and fall back to slugs", () => {
     expect(projectChatRow(row, metadata, undefined, [provider]).agentLabel).toBe("Model Name");
     expect(projectChatRow(row, metadata, undefined).agentLabel).toBe("model");
@@ -939,6 +948,8 @@ describe("catalog", () => {
         execution_ref: { runtime_id: "runtime", thread_id: "thread" },
         created_at: "2026-11-04T12:00:00Z",
         activity_at: 1,
+        unread: true,
+        unread_from_side_chat: true,
         can_manage: true,
       },
       thread: null,

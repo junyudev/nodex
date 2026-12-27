@@ -2026,7 +2026,11 @@ pub struct ProjectWorkspaceSessionSummary {
     pub pinned_order: Option<i64>,
     pub archived: bool,
     pub archived_at: Option<String>,
+    /// Something here is new to the reader: in the chat's own conversation or in a side chat of it.
     pub unread: bool,
+    /// The chat is unread only to lead the reader to a side chat that replied or asked. Its own
+    /// conversation has nothing new, so nothing may present its last reply as news.
+    pub unread_from_side_chat: bool,
     /// The reader's own snooze.
     #[schema(required = true)]
     pub snooze: Option<SessionSnooze>,
@@ -3146,6 +3150,9 @@ pub enum ProjectSessionIntent {
         /// see in neither turns that chat unread too, so its row leads them back to the side chat.
         #[serde(default)]
         source_seen: bool,
+        /// Only a side chat asks, through this chat, whose own conversation has nothing new.
+        #[serde(default)]
+        from_side_chat: bool,
     },
     /// The requesting Member's own snooze; every Member keeps their own.
     SetSnooze {

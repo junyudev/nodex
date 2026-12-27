@@ -797,6 +797,7 @@ fn settling_the_chat_sets_its_finished_or_failed_turn_aside_until_the_chat_asks_
                 seen: false,
                 asked_at: None,
                 source_seen: false,
+                from_side_chat: false,
             },
         },
     );

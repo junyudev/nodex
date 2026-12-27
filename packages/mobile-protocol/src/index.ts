@@ -1,3 +1,4 @@
+export * from "./chat-news";
 export * from "./models";
 export * from "./device-link";
 export * from "./push";

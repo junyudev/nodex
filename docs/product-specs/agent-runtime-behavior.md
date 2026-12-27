@@ -1899,6 +1899,8 @@ would wait; nested side chats follow the source chain. A message in either chat 
 other chat's questions open. Their execution activity remains
 independent: a side chat's activity names the Session it came from, so that chat shows the
 side chat's work, but the source's own status, lane, Page Turns and Readback never include it.
+While a side chat asks through its source, the source's activity waits and also names what the
+source is doing itself, so the source's own Runs still end and tell their person.
 The Host observes the same execution tree for Page Turns and the sidebar.
 A Session is otherwise running while its root or a delegated conversation has a
 live Run, and background while delegated or native background work is live or a delegated

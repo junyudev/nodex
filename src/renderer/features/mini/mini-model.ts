@@ -1,4 +1,5 @@
-import type { ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
+import type { ChatActivity, ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
+import { chatAsks, chatHasNews } from "@nodex/mobile-protocol/chat-news";
 import { projectCodexMarkdownLabel } from "../../../shared/codex-markdown-text";
 import type { MiniCoverage, MiniTurnRef } from "../../../shared/mini";
 import type { InboxDraft } from "../inbox/inbox-capture-state";
@@ -128,36 +129,36 @@ const TONE_ORDER: Readonly<Record<MiniCardTone, number>> = {
 
 const WORKING = new Set<ChatSummary["status"]>(["running", "background"]);
 
-const waitingOf = (chat: Pick<ChatSummary, "status" | "pendingRequestCount">): boolean =>
-  chat.status === "waiting" || chat.pendingRequestCount > 0;
-
 /** Work under way, as opposed to a chat that asks for the person or has stopped. */
 export const miniChatWorking = (chat: Pick<ChatSummary, "status" | "pendingRequestCount">) =>
-  !waitingOf(chat) && WORKING.has(chat.status);
+  !chatAsks(chat) && WORKING.has(chat.status);
 
 /**
  * What a chat asked or how it ended is news until the person has seen it, by the unread state the
  * chat list, the app badge and system notifications share; work under way is listed however often
- * they have looked.
+ * they have looked. A card tells the chat's own reply, so a side chat's reply is not its news.
  */
 function chatTone(chat: ChatSummary): MiniCardTone | null {
   if (miniChatWorking(chat)) return "working";
-  if (!chat.unread) return null;
-  if (waitingOf(chat)) return "attention";
+  if (!chatHasNews(chat)) return null;
+  if (chatAsks(chat)) return "attention";
   return chat.status === "failed" ? "failed" : "done";
 }
 
 /**
- * Whether a live status change is news the Host has just marked unread: the chat asked for the
- * person, or its Run ended. A row patched from it is unread until the next read says otherwise,
- * so its card turns at once instead of leaving for a moment.
+ * A chat's row with a live status change. News the Host has just marked unread, that the chat asks
+ * for the person or that its own Run ended, makes the row unread until the next read says
+ * otherwise, so its card turns at once instead of leaving for a moment.
  */
-export function miniActivityIsNews(
-  before: Pick<ChatSummary, "status" | "pendingRequestCount">,
-  after: Pick<ChatSummary, "status" | "pendingRequestCount">,
-): boolean {
-  if (waitingOf(after)) return !waitingOf(before);
-  return WORKING.has(before.status) && !WORKING.has(after.status);
+export function miniChatWithActivity(chat: ChatSummary, activity: ChatActivity): ChatSummary {
+  const asked = chatAsks(activity) && !chatAsks(chat);
+  const ended = !chatAsks(activity) && WORKING.has(chat.status) && !WORKING.has(activity.status);
+  return {
+    ...chat,
+    ...activity,
+    unread: chat.unread || asked || ended,
+    unreadFromSideChat: chat.unreadFromSideChat && !ended,
+  };
 }
 
 function turnTone(reason: MiniTurnReason): MiniCardTone {

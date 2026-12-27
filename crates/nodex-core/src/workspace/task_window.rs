@@ -119,12 +119,12 @@ pub(super) fn lifecycle_predicate(
 /// or stop its work.
 pub(super) fn summary_columns(member_parameter: usize) -> String {
     use super::member_attention::{
-        attention_at_sql, pinned_order_sql, pinned_sql, settled_at_sql, snooze_sql, unread_sql,
-        woke_at_sql,
+        attention_at_sql, pinned_order_sql, pinned_sql, settled_at_sql, snooze_sql,
+        unread_from_side_chat_sql, unread_sql, woke_at_sql,
     };
     let member = format!("?{member_parameter}");
     format!(
-        "{}, {} AS can_manage, {} AS can_stop, {}, {}, session.manual_rank",
+        "{}, {} AS can_manage, {} AS can_stop, {}, {}, session.manual_rank, {}",
         TASK_SUMMARY_COLUMNS
             .replace("{pinned_order}", &pinned_order_sql("session.id", &member))
             .replace("{pinned}", &pinned_sql("session.id", &member))
@@ -140,6 +140,7 @@ pub(super) fn summary_columns(member_parameter: usize) -> String {
         ),
         super::chat_folder::SUMMARY_COLUMN,
         woke_at_sql("session.id", &member),
+        unread_from_side_chat_sql("session.id", &member),
     )
 }
 
@@ -707,6 +708,7 @@ pub(super) fn task_summary_from_row(
             archived: row.get::<_, i64>(offset + 6)? == 1,
             archived_at: row.get(offset + 7)?,
             unread: row.get::<_, i64>(offset + 8)? == 1,
+            unread_from_side_chat: row.get(offset + 50)?,
             snooze: super::member_attention::snooze_from_row(row, offset + 41)?,
             woke_at: row.get(offset + 48)?,
             page_turn: super::page_turn::chat_turn_from_row(row)?,

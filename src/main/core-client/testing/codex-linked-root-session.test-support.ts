@@ -61,6 +61,7 @@ export const codexLinkedRootSessionFixture = ({
       snooze: null,
       thread_id: threadId,
       unread: false,
+      unread_from_side_chat: false,
       updated_at: timestamp,
     },
   },

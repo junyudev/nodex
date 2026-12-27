@@ -11941,6 +11941,8 @@ export interface components {
         } | {
             /** Format: int64 */
             readonly asked_at?: number | null;
+            /** @description Only a side chat asks, through this chat, whose own conversation has nothing new. */
+            readonly from_side_chat?: boolean;
             /** @enum {string} */
             readonly kind: "record_attention";
             readonly seen: boolean;
@@ -13863,7 +13865,13 @@ export interface components {
             readonly settled_at?: number | null;
             readonly snooze: components["schemas"]["SessionSnooze"] | null;
             readonly thread_id?: string | null;
+            /** @description Something here is new to the reader: in the chat's own conversation or in a side chat of it. */
             readonly unread: boolean;
+            /**
+             * @description The chat is unread only to lead the reader to a side chat that replied or asked. Its own
+             *     conversation has nothing new, so nothing may present its last reply as news.
+             */
+            readonly unread_from_side_chat: boolean;
             readonly updated_at: string;
             readonly wait?: components["schemas"]["SessionWait"] | null;
             /**

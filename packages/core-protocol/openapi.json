@@ -49526,6 +49526,10 @@
                 ],
                 "format": "int64"
               },
+              "from_side_chat": {
+                "type": "boolean",
+                "description": "Only a side chat asks, through this chat, whose own conversation has nothing new."
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -57753,6 +57757,7 @@
           "managed",
           "archived",
           "unread",
+          "unread_from_side_chat",
           "snooze",
           "page_turn",
           "attention_at",
@@ -57886,7 +57891,12 @@
             ]
           },
           "unread": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Something here is new to the reader: in the chat's own conversation or in a side chat of it."
+          },
+          "unread_from_side_chat": {
+            "type": "boolean",
+            "description": "The chat is unread only to lead the reader to a side chat that replied or asked. Its own\nconversation has nothing new, so nothing may present its last reply as news."
           },
           "updated_at": {
             "type": "string"

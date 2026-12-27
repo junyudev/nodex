@@ -4,9 +4,9 @@ import type { Readback } from "../../../shared/readback";
 import type { ReadbackAction } from "../readback/readback-analytics";
 import { createMiniGlanceStore, type MiniGlance } from "./mini-glances";
 import {
-  miniActivityIsNews,
   miniAttentionCount,
   miniCards,
+  miniChatWithActivity,
   miniCoverage,
   miniRememberDismissals,
   miniSeenTurns,
@@ -28,6 +28,7 @@ const chat = (sessionId: string, fields: Partial<ChatSummary>): ChatSummary => (
   attention: null,
   progress: null,
   unread: false,
+  unreadFromSideChat: false,
   pinned: false,
   archived: false,
   settledAt: null,
@@ -239,6 +240,14 @@ describe("miniCards", () => {
     ]);
   });
 
+  it("leaves a side chat's reply to its own notification, and shows what it asks", () => {
+    const lead = { unread: true, unreadFromSideChat: true, progress: "An older reply" };
+    expect(cardsOf({ chats: [chat("source", lead)] })).toEqual([]);
+    expect(
+      cardsOf({ chats: [chat("source", { ...lead, status: "waiting", attention: "Run it?" })] }),
+    ).toMatchObject([{ sessionId: "source", tone: "attention" }]);
+  });
+
   it("keeps a Page Turn away once its chat is seen, until the Turn moves on", () => {
     const review = turn("p1", "review", { chatSessionId: "watched" });
     const elsewhere = turn("p2", "question", { chatSessionId: "other" });
@@ -375,23 +384,40 @@ describe("Mini glances", () => {
   });
 });
 
-describe("miniActivityIsNews", () => {
-  const status = (value: ChatSummary["status"], pendingRequestCount = 0) => ({
-    status: value,
-    pendingRequestCount,
-  });
+describe("miniChatWithActivity", () => {
+  const change = (
+    before: Partial<ChatSummary>,
+    status: ChatSummary["status"],
+    pendingRequestCount = 0,
+  ) => {
+    const { unread, unreadFromSideChat } = miniChatWithActivity(chat("a", before), {
+      sessionId: "a",
+      status,
+      pendingRequestCount,
+      attention: null,
+    });
+    return { unread, unreadFromSideChat };
+  };
+  const news = { unread: true, unreadFromSideChat: false };
+  const seen = { unread: false, unreadFromSideChat: false };
 
   it("is news when a chat starts asking for the person or its work ends", () => {
-    expect(miniActivityIsNews(status("running"), status("waiting", 1))).toBe(true);
-    expect(miniActivityIsNews(status("idle"), status("waiting"))).toBe(true);
-    expect(miniActivityIsNews(status("running"), status("idle"))).toBe(true);
-    expect(miniActivityIsNews(status("background"), status("failed"))).toBe(true);
+    expect(change({ status: "running" }, "waiting", 1)).toEqual(news);
+    expect(change({ status: "idle" }, "waiting")).toEqual(news);
+    expect(change({ status: "running" }, "idle")).toEqual(news);
+    expect(change({ status: "background" }, "failed")).toEqual(news);
   });
 
   it("is not news while it keeps asking, keeps working, or resumes after an answer", () => {
-    expect(miniActivityIsNews(status("waiting", 1), status("waiting", 2))).toBe(false);
-    expect(miniActivityIsNews(status("running"), status("background"))).toBe(false);
-    expect(miniActivityIsNews(status("waiting", 1), status("running"))).toBe(false);
-    expect(miniActivityIsNews(status("idle"), status("idle"))).toBe(false);
+    expect(change({ status: "waiting", pendingRequestCount: 1 }, "waiting", 2)).toEqual(seen);
+    expect(change({ status: "running" }, "background")).toEqual(seen);
+    expect(change({ status: "waiting", pendingRequestCount: 1 }, "running")).toEqual(seen);
+    expect(change({ status: "idle" }, "idle")).toEqual(seen);
+  });
+
+  it("tells a chat's own Run from the side chat its mark led to", () => {
+    const lead = { unread: true, unreadFromSideChat: true };
+    expect(change({ ...lead, status: "running" }, "idle")).toEqual(news);
+    expect(change({ ...lead, status: "waiting" }, "idle")).toEqual(lead);
   });
 });

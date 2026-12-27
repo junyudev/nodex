@@ -62,6 +62,7 @@ const session = (overrides: Partial<CoreSession> = {}): CoreSession => ({
   archived: false,
   archived_at: null,
   unread: true,
+  unread_from_side_chat: false,
   snooze: null,
   can_manage: true,
   can_stop: true,

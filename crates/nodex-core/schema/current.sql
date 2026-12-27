@@ -5939,6 +5939,7 @@ CREATE INDEX session_requesting_member_order ON session_requesting_members(sessi
 CREATE TABLE member_session_unread (
  member_id TEXT NOT NULL REFERENCES members(id),
  session_id TEXT NOT NULL REFERENCES project_sessions(id) ON DELETE CASCADE,
+ from_side_chat INTEGER NOT NULL DEFAULT 0 CHECK(from_side_chat IN (0,1)),
  PRIMARY KEY(member_id,session_id)
 ) WITHOUT ROWID, STRICT;
 CREATE TABLE member_inbox_preferences (
@@ -6455,4 +6456,4 @@ BEGIN
     WHERE chat_wait.id = NEW.wait_id ON CONFLICT DO NOTHING;
 END;
 
-PRAGMA user_version=242;
+PRAGMA user_version=243;

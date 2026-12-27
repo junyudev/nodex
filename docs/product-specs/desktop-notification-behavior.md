@@ -411,8 +411,9 @@ title is the Session title, and its host is the local host.
   once its Run stops working, including when the provider turn ends. Live delegated
   approvals and delegated questions handed to the person roll up to the root chat under
   this same policy. Agent-owned child questions and provider-native child requests do not
-  independently notify the person. Side-chat attention notifies through the source Session. Attention replaces
-  turn completion while the Session waits, so a question revealed at turn end produces one
+  independently notify the person. Side-chat attention notifies through the source Session, whose own
+  Runs still end and notify as they would without it. The Session's own attention replaces
+  turn completion while it waits, so a question revealed at turn end produces one
   question notification. One identity follows the waiting episode across Run changes and is
   withdrawn when the Session stops waiting.
 
@@ -436,7 +437,10 @@ are read from Core's execution binding, not from live activity. A side chat
 whose source cannot be resolved does not notify. A reply its person has in view
 in neither the side chat nor its source turns the source unread as well, so the
 source's row leads back to the side chat, whose tab keeps its own unread dot
-until the reply is seen.
+until the reply is seen. A question or approval a side chat asks through its source
+marks the source the same way. Such a mark only leads to the side chat: the source's
+own conversation has nothing new, so no surface presents the source's last reply as
+news because of it. Once the source has news of its own, the mark is its own.
 
 ## Readback
 

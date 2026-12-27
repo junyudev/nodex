@@ -9,7 +9,7 @@ import { recordReadback } from "../readback/readback-analytics";
 import { createMiniGlanceStore } from "./mini-glances";
 import { companion, miniHost, MiniCompanionError } from "./mini-host";
 import {
-  miniActivityIsNews,
+  miniChatWithActivity,
   miniCards,
   miniRememberDismissals,
   miniSeenTurns,
@@ -191,11 +191,7 @@ export function useMiniActivity() {
               items: current.items.map((chat): ChatSummary => {
                 if (chat.sessionId !== activity.sessionId) return chat;
                 reread = chat.status !== activity.status;
-                return {
-                  ...chat,
-                  ...activity,
-                  unread: chat.unread || miniActivityIsNews(chat, activity),
-                };
+                return miniChatWithActivity(chat, activity);
               }),
             };
           });

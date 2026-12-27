@@ -358,6 +358,7 @@ const activity = (rootThreadIds?: ReadonlyArray<string>) =>
             status: item.status,
             activeRunId: item.activeRunId,
             pendingRequestCount: item.pendingRequestCount,
+            ...(item.ownStatus === undefined ? {} : { ownStatus: item.ownStatus }),
           },
         ]),
       ),
@@ -778,9 +779,15 @@ it.effect("rolls hidden side-chat attention to its source when its own Thread wa
     for (const id of [root, side])
       assert.equal((yield* activity([id]))[id]?.pendingRequestCount, 1);
     yield* run(side, "completed");
-    assert.equal((yield* activity([root]))[root]?.pendingRequestCount, 1);
+    assert.include((yield* activity([root]))[root], {
+      status: "waiting",
+      ownStatus: "running",
+      pendingRequestCount: 1,
+    });
+    assert.isUndefined((yield* activity([side]))[side]?.ownStatus);
     yield* request(side, "request:side", "resolved");
     assert.equal((yield* activity([root]))[root]?.status, "running");
+    assert.isUndefined((yield* activity([root]))[root]?.ownStatus);
     yield* request(side, "request:side-live", "pending", liveCapability);
     yield* request(side, "request:side-approval", "pending", liveCapability, "permission");
     assert.equal((yield* activity([root]))[root]?.pendingRequestCount, 2);
@@ -808,6 +815,7 @@ it.effect("follows nested side-chat sources through a delegated conversation's r
     yield* request(nested, "request:nested-second", "pending");
     for (const id of [root, side, nested])
       assert.equal((yield* activity([id]))[id]?.pendingRequestCount, 2);
+    assert.equal((yield* activity([root]))[root]?.ownStatus, "idle");
     assert.sameMembers(yield* readActivityRootIds(nested), [root, side, nested]);
     const delegated = yield* thread("child:side", side, {
       lineage: { parentThreadId: side, relationshipToParent: "subagent", rootThreadId: side },
@@ -815,6 +823,8 @@ it.effect("follows nested side-chat sources through a delegated conversation's r
     yield* run(delegated, "running");
     yield* request(delegated, "request:delegated", "pending", liveCapability, "command");
     assert.equal((yield* activity([root]))[root]?.pendingRequestCount, 3);
+    // The side chat's own delegated work asks through the side chat itself.
+    assert.equal((yield* activity([side]))[side]?.ownStatus, "waiting");
     yield* run(delegated, "completed");
     assert.equal((yield* activity([root]))[root]?.pendingRequestCount, 2);
   }).pipe(Effect.provide(layer)),
