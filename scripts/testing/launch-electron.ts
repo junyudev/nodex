@@ -18,6 +18,8 @@ export function launchTestElectron({
     ...options,
     env: electronApplicationEnvironment(options.env ?? process.env),
     args: [
+      "-r",
+      path.resolve("scripts/testing/electron-inspected-globals.cjs"),
       ...(foreground
         ? []
         : ["-r", path.resolve("scripts/testing/electron-background-windows.cjs")]),
