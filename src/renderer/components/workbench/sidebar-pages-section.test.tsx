@@ -6,6 +6,7 @@ import type {
   LibraryPageNavigationNode,
 } from "../../../shared/library-module";
 import { parseDatabaseId, parseDatabaseViewId } from "../../../shared/database-identities";
+import { NodexFloatingLayerHost } from "@/components/ui/floating-layer";
 import { renderWithMaitai as renderInThread } from "@/test/thread-maitai";
 import { createTestQueryClient, TestQueryProvider } from "@/test/query";
 import { PageTitleProjectionProvider } from "@/lib/page-title-projection-context";
@@ -314,19 +315,20 @@ describe("SidebarPagesSection", () => {
     expect(onExtraPagesChange.mock.calls).toEqual([[1], [2], [0]]);
   });
 
-  test("opens a Page's shared resource menu from the whole row context target", async () => {
+  test("opens a Page's shared resource menu, which holds a peeking sidebar, from the whole row", async () => {
     const onOpenRoot = vi.fn();
-    const onHoverSurfaceOpenChange = vi.fn();
+    const onHeldChange = vi.fn();
     renderWithMaitai(
-      <SidebarPagesSection
-        {...baseProps}
-        activeRoot={null}
-        onToggle={vi.fn()}
-        onOpenRoot={onOpenRoot}
-        dataSource={dataSource([makePage(1)])}
-        mutationsEnabled
-        onHoverSurfaceOpenChange={onHoverSurfaceOpenChange}
-      />,
+      <NodexFloatingLayerHost onHeldChange={onHeldChange}>
+        <SidebarPagesSection
+          {...baseProps}
+          activeRoot={null}
+          onToggle={vi.fn()}
+          onOpenRoot={onOpenRoot}
+          dataSource={dataSource([makePage(1)])}
+          mutationsEnabled
+        />
+      </NodexFloatingLayerHost>,
     );
 
     const row = screen.getByText("Page 1").closest<HTMLElement>("[role='listitem']");
@@ -337,13 +339,13 @@ describe("SidebarPagesSection", () => {
     });
 
     expect(await screen.findByRole("menuitem", { name: "Move to" })).not.toBeNull();
-    expect(onHoverSurfaceOpenChange).toHaveBeenLastCalledWith(true);
+    expect(onHeldChange).toHaveBeenLastCalledWith(true);
     expect(onOpenRoot).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
       await Promise.resolve();
     });
-    await waitFor(() => expect(onHoverSurfaceOpenChange).toHaveBeenLastCalledWith(false));
+    await waitFor(() => expect(onHeldChange).toHaveBeenLastCalledWith(false));
   });
 
   test("offers Archive for an ordinary Database but not for a primary one", async () => {
@@ -387,34 +389,6 @@ describe("SidebarPagesSection", () => {
     const primary = await menuItems("Inbox");
     expect(primary).toContain("Move to");
     expect(primary).not.toContain("Archive");
-  });
-
-  test("only an open resource menu releases floating sidebar ownership when rows unmount", async () => {
-    const onHoverSurfaceOpenChange = vi.fn();
-    const props = {
-      ...baseProps,
-      activeRoot: null,
-      mutationsEnabled: true,
-      onHoverSurfaceOpenChange,
-    };
-    const view = renderWithMaitai(
-      <SidebarPagesSection {...props} dataSource={dataSource([makePage(1), makePage(2)])} />,
-    );
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Actions for Page 2" }));
-      await Promise.resolve();
-    });
-    expect(await screen.findByRole("menuitem", { name: "Move to" })).not.toBeNull();
-    expect(onHoverSurfaceOpenChange).toHaveBeenLastCalledWith(true);
-
-    view.rerender(<SidebarPagesSection {...props} dataSource={dataSource([makePage(2)])} />);
-    await waitFor(() => expect(screen.queryByText("Page 1")).toBeNull());
-    expect(onHoverSurfaceOpenChange).toHaveBeenLastCalledWith(true);
-    await act(async () => {
-      view.unmount();
-      await Promise.resolve();
-    });
-    expect(onHoverSurfaceOpenChange).toHaveBeenLastCalledWith(false);
   });
 
   test("restores a remembered depth by reading windows until it is filled", async () => {

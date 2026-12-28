@@ -4,7 +4,7 @@ import { useLibraryImportLauncher } from "@/features/library-import/library-impo
 import { useLibraryImportSourceDrop } from "@/features/library-import/use-library-import-source-drop";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BoardIcon, PageIcon, ProjectActionsIcon, CanvasIcon } from "@/components/shared/icons";
 import type {
@@ -132,7 +132,6 @@ function SidebarPageRootRow({
   mutationsEnabled,
   onOpen,
   onOpenInProject,
-  onHoverSurfaceOpenChange,
 }: {
   readonly node: LibraryRoot;
   readonly active: boolean;
@@ -144,7 +143,6 @@ function SidebarPageRootRow({
     target: ActionableLibraryResourceTarget,
     title: string,
   ) => void | Promise<void>;
-  readonly onHoverSurfaceOpenChange?: (open: boolean) => void;
 }) {
   const intl = useIntl();
   const target = nodeTarget(node);
@@ -167,15 +165,6 @@ function SidebarPageRootRow({
   const lifecycleRevision =
     node.kind === "database" && node.isPrimary ? undefined : node.metadataRevision;
   const [actionsOpen, setActionsOpen] = useState(false);
-  const changeActionsOpen = (open: boolean) => {
-    onHoverSurfaceOpenChange?.(open);
-    setActionsOpen(open);
-  };
-  useEffect(() => {
-    if (!actionsOpen) return;
-    onHoverSurfaceOpenChange?.(true);
-    return () => onHoverSurfaceOpenChange?.(false);
-  }, [actionsOpen, onHoverSurfaceOpenChange]);
   const { setNodeRef, ...dnd } = useSidebarLibraryResourceDnd({
     resource: actionableTarget
       ? {
@@ -221,7 +210,7 @@ function SidebarPageRootRow({
               if (!isEventWithinCurrentTarget(event)) return;
               event.preventDefault();
               event.stopPropagation();
-              changeActionsOpen(true);
+              setActionsOpen(true);
             }
           : undefined
       }
@@ -243,7 +232,7 @@ function SidebarPageRootRow({
                 projects={projects}
                 onOpenInProject={onOpenInProject}
                 open={actionsOpen}
-                onOpenChange={changeActionsOpen}
+                onOpenChange={setActionsOpen}
                 triggerButton={
                   <button
                     type="button"
@@ -292,7 +281,6 @@ export interface SidebarPagesSectionProps {
   ) => void | Promise<void>;
   readonly dataSource?: SidebarPagesDataSource;
   readonly mutationsEnabled?: boolean;
-  readonly onHoverSurfaceOpenChange?: (open: boolean) => void;
 }
 
 export function SidebarPagesSection({
@@ -306,7 +294,6 @@ export function SidebarPagesSection({
   onOpenInProject,
   dataSource = DEFAULT_PAGES_DATA_SOURCE,
   mutationsEnabled: suppliedMutationsEnabled,
-  onHoverSurfaceOpenChange,
 }: SidebarPagesSectionProps) {
   const intl = useIntl();
   const mutationsEnabled =
@@ -434,7 +421,6 @@ export function SidebarPagesSection({
                       mutationsEnabled={mutationsEnabled}
                       onOpen={onOpenRoot}
                       onOpenInProject={onOpenInProject}
-                      onHoverSurfaceOpenChange={onHoverSurfaceOpenChange}
                     />
                   ))}
                 </SidebarPaginatedRows>

@@ -170,13 +170,13 @@ describe("sidebar peek controller", () => {
   test("an open sidebar menu keeps the peek through pointer exits", () => {
     openHome();
     pointer("pointermove", shell.row, 120, 80);
-    controller.setMenuOpen(true);
+    controller.setHeld(true);
     pointer("pointermove", shell.content, 600, 300);
     document.documentElement.dispatchEvent(new MouseEvent("pointerleave"));
     vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_AIM_TIMEOUT_MS * 3);
     expect(peek).toBe("home");
 
-    controller.setMenuOpen(false);
+    controller.setHeld(false);
     pointer("pointermove", shell.content, 640, 320);
     vi.advanceTimersByTime(WORKBENCH_SIDEBAR_PEEK_CLOSE_DELAY_MS);
     expect(peek).toBe(null);

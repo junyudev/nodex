@@ -68,7 +68,7 @@ import {
   NodexHoverCard,
   type NodexHoverCardTakeover,
 } from "@/components/ui/hover-card";
-import type { NodexPopoverOpenChangeDetails } from "@/components/ui/popover";
+import { useNodexFloatingLayerHold } from "@/components/ui/floating-layer";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { NODEX_BUTTON_COLOR_CLASS } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -550,6 +550,7 @@ export const CodexProjectActionsMenu = forwardRef<
     (item) => !item.archived && !item.disabled && item.kind !== "pending-worktree",
   );
   const unreadItems = threadItems.filter((item) => item.unread && !item.archived);
+  useNodexFloatingLayerHold(open);
   const setMenuOpen = (nextOpen: boolean) => {
     setOpen(nextOpen);
     onOpenChange?.(nextOpen);
@@ -1840,12 +1841,10 @@ function CodexSidebarThreadHoverCardLinkedPageStatus({
   page,
   status,
   statusPort,
-  onOpenChange,
 }: {
   page: SessionLinkedPage;
   status: NonNullable<SessionLinkedPage["status"]>;
   statusPort: LinkedPageStatusPort;
-  onOpenChange: (open: boolean, details?: NodexPopoverOpenChangeDetails) => void;
 }) {
   const intl = useIntl();
   const pageTitle =
@@ -1931,7 +1930,6 @@ function CodexSidebarThreadHoverCardLinkedPageStatus({
       searchLeading={null}
       contentClassName="w-[min(220px,calc(100vw-16px))]"
       onRequestOptions={requestOptions}
-      onOpenChange={onOpenChange}
       onChange={handleStatusChange}
       triggerTooltipContent={status.label}
       triggerButton={
@@ -1964,12 +1962,10 @@ function CodexSidebarThreadHoverCardLinkedPage({
   page,
   onOpen,
   statusPort,
-  onStatusPickerOpenChange,
 }: {
   page: SessionLinkedPage;
   onOpen?: (page: SessionLinkedPage) => void;
   statusPort?: LinkedPageStatusPort;
-  onStatusPickerOpenChange?: (open: boolean, details?: NodexPopoverOpenChangeDetails) => void;
 }) {
   const intl = useIntl();
   const titleText =
@@ -1984,7 +1980,7 @@ function CodexSidebarThreadHoverCardLinkedPage({
     </>
   );
 
-  if (page.status && statusPort && onStatusPickerOpenChange) {
+  if (page.status && statusPort) {
     const bodyClassName = "flex h-5 min-w-0 flex-1 items-center gap-1.5 rounded-md pl-0.5 pr-1";
     return (
       <div
@@ -1995,7 +1991,6 @@ function CodexSidebarThreadHoverCardLinkedPage({
           page={page}
           status={page.status}
           statusPort={statusPort}
-          onOpenChange={onStatusPickerOpenChange}
         />
         {onOpen ? (
           <button
@@ -2161,7 +2156,6 @@ function CodexSidebarThreadHoverCard({
   onOpenProject,
   onOpenLinkedPage,
   onCreateLinkedPage,
-  onStatusPickerOpenChange,
   onSnooze,
   onWake,
   onDismiss,
@@ -2189,7 +2183,6 @@ function CodexSidebarThreadHoverCard({
   onOpenProject?: () => void;
   onOpenLinkedPage?: (page: SessionLinkedPage) => void;
   onCreateLinkedPage?: () => void;
-  onStatusPickerOpenChange?: (open: boolean) => void;
   /** Sets the chat aside until a time, from a click the next chat's card may take over. */
   onSnooze?: (until: string, takeover: NodexHoverCardTakeover | null) => void;
   /** Ends the chat's snooze early. */
@@ -2197,7 +2190,6 @@ function CodexSidebarThreadHoverCard({
   onDismiss?: () => void;
 }) {
   const intl = useIntl();
-  const cardRef = useRef<HTMLDivElement>(null);
   const waitLabel = wait
     ? chatWaitWakesBy(chatWaitPhrase(wait), wait)
     : usageLimitWait
@@ -2216,23 +2208,8 @@ function CodexSidebarThreadHoverCard({
       ? item.recencyAt
       : null;
 
-  const handleStatusPickerOpenChange = (
-    nextOpen: boolean,
-    details?: NodexPopoverOpenChangeDetails,
-  ) => {
-    onStatusPickerOpenChange?.(nextOpen);
-    if (
-      !nextOpen &&
-      details?.reason === "outside" &&
-      !(details.event.target instanceof Node && cardRef.current?.contains(details.event.target))
-    ) {
-      onDismiss?.();
-    }
-  };
-
   return (
     <div
-      ref={cardRef}
       className="flex w-fit max-w-[min(20rem,calc(100vw-16px))] min-w-56 flex-col gap-1 px-row-x py-1.5 text-token-foreground has-data-snooze-strip-crowded:max-w-[min(22rem,calc(100vw-16px))]"
       data-app-action-sidebar-thread-hover-card=""
     >
@@ -2358,7 +2335,6 @@ function CodexSidebarThreadHoverCard({
           page={linkedPage}
           onOpen={onOpenLinkedPage}
           statusPort={linkedPageStatus}
-          onStatusPickerOpenChange={handleStatusPickerOpenChange}
         />
       ) : linkedPageResolved && onCreateLinkedPage ? (
         // With no Page yet, the Page's place offers one, quieter than the facts around it.
@@ -2796,6 +2772,8 @@ function CodexSidebarThreadRowView({
   const showActionRail = showRailPinSlot || snoozable || showEndAction;
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const actionsOpen = contextMenuOpen || snoozeMenuOpen;
+  // The system draws the row's own menu, so nothing else tells a peeking sidebar it is open.
+  useNodexFloatingLayerHold(contextMenuOpen);
   // What rests at the row's end makes way for its actions.
   const yieldsToActions = cn(
     showActionRail &&
@@ -2805,12 +2783,8 @@ function CodexSidebarThreadRowView({
   const trailingStatusClassName = cn("-me-1 flex shrink-0", yieldsToActions);
   const [internalHoverCardOpen, setInternalHoverCardOpen] = useState(false);
   const [cardTakeover, setCardTakeover] = useState<NodexHoverCardTakeover | null>(null);
-  const [statusPickerOpen, setStatusPickerOpen] = useState(false);
   const [lazyBranchName, setLazyBranchName] = useState<string | null>(null);
   const resolvedHoverCardOpen = hoverCardOpen ?? internalHoverCardOpen;
-  if (!resolvedHoverCardOpen && statusPickerOpen) {
-    setStatusPickerOpen(false);
-  }
   const normalizedHoverCardCwd = item.cwd?.trim() ?? "";
   const resolvedHoverCardBranchName = hoverCardBranchName ?? lazyBranchName;
 
@@ -3267,12 +3241,9 @@ function CodexSidebarThreadRowView({
                   }
                 : undefined
             }
-            onStatusPickerOpenChange={setStatusPickerOpen}
             onSnooze={
               snoozable
                 ? (until, takeover) => {
-                    // The next chat's card opens before this one closes, so a sidebar that stays
-                    // out only while a card is open never sees them both gone.
                     if (takeover) onPassCard?.(takeover);
                     handleHoverCardOpenChange(false);
                     void onSnooze?.(item, until);
@@ -3292,7 +3263,6 @@ function CodexSidebarThreadRowView({
         }
         // A row's open menu owns the moment; its details wait until the menu closes.
         disabled={item.disabled || actionsOpen}
-        keepOpen={statusPickerOpen}
         open={resolvedHoverCardOpen}
         takeover={cardTakeover}
         onOpenChange={handleHoverCardOpenChange}

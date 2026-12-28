@@ -940,7 +940,6 @@ type SessionRowActions = Pick<
     | "onOpenSessionLinkedPage"
     | "onCreateSessionPage"
   > & {
-    setSidebarHoverSurfaceOpen: (key: string, open: boolean) => void;
     passCardFrom: (sessionId: string, takeover: NodexHoverCardTakeover) => void;
   };
 
@@ -988,7 +987,6 @@ const SessionRowContent = memo(
       onToggleSessionSettled,
       onSnoozeSession,
       onAcceptSessionWork,
-      setSidebarHoverSurfaceOpen,
       passCardFrom,
       onSelectSession,
       onSelectSidebarThread,
@@ -1021,9 +1019,6 @@ const SessionRowContent = memo(
         onPassCard={session ? (takeover) => passCardFrom(session.id, takeover) : undefined}
         onWake={session ? () => onSnoozeSession(session, null) : undefined}
         onAccept={session && canAccept ? () => onAcceptSessionWork(session) : undefined}
-        onHoverCardOpenChange={(open) => {
-          setSidebarHoverSurfaceOpen(`thread:${item.key}`, open);
-        }}
         onSelect={() => {
           if (session) {
             onSelectSession(session);
@@ -1094,7 +1089,6 @@ function SidebarThreadOrganizerSections({
   onLoadMoreTaskWindow,
   onRetryTaskWindow,
   model,
-  onHoverSurfaceOpenChange,
   onTogglePinnedThreadsSectionCollapsed,
   onToggleProjectsSectionCollapsed,
   onToggleChatsSectionCollapsed,
@@ -1165,7 +1159,6 @@ function SidebarThreadOrganizerSections({
   onLoadMoreTaskWindow: (projectId: string | null) => Promise<void>;
   onRetryTaskWindow: (projectId: string | null) => Promise<void>;
   model: CodexSidebarThreadSyncModel;
-  onHoverSurfaceOpenChange?: (open: boolean) => void;
   onTogglePinnedThreadsSectionCollapsed: () => void;
   onToggleProjectsSectionCollapsed: () => void;
   onToggleChatsSectionCollapsed: () => void;
@@ -1336,19 +1329,6 @@ function SidebarThreadOrganizerSections({
   const [previouslyExpandedProjectGroupIds, setPreviouslyExpandedProjectGroupIds] = useState<
     string[]
   >([]);
-  const openHoverSurfaceKeysRef = useRef(new Set<string>());
-  const setSidebarHoverSurfaceOpen = useCallback(
-    (key: string, open: boolean) => {
-      const openKeys = openHoverSurfaceKeysRef.current;
-      if (open) {
-        openKeys.add(key);
-      } else {
-        openKeys.delete(key);
-      }
-      onHoverSurfaceOpenChange?.(openKeys.size > 0);
-    },
-    [onHoverSurfaceOpenChange],
-  );
   const pinnedDropTarget = useSidebarPinnedDropContainer();
   const knownSessions = useMemo(() => {
     const sessions = new Map(directSectionSessions.map((session) => [session.id, session]));
@@ -2134,7 +2114,6 @@ function SidebarThreadOrganizerSections({
     onToggleSessionSettled: useRowAction(onToggleSessionSettled),
     onSnoozeSession: useRowAction(onSnoozeSession),
     onAcceptSessionWork: useRowAction(onAcceptSessionWork),
-    setSidebarHoverSurfaceOpen: useRowAction(setSidebarHoverSurfaceOpen),
     passCardFrom: useRowAction(passCardFrom),
     onSelectSession: useRowAction(onSelectSession),
     onSelectSidebarThread: useRowAction(onSelectSidebarThread),
@@ -2266,9 +2245,6 @@ function SidebarThreadOrganizerSections({
             pinned={project.pinned}
           />
         }
-        onHoverCardOpenChange={(open) => {
-          setSidebarHoverSurfaceOpen(`project:${project.id}`, open);
-        }}
       >
         {arrangedByAttention || hidden ? null : (
           <SidebarProjectThreadRowsContent
@@ -2856,7 +2832,6 @@ export interface ProjectSessionSidebarProps extends Omit<
   onSidebarListExtraPagesChange: (listId: SidebarListId, extraPages: number) => void;
   onLoadMoreTaskWindow: (projectId: string | null) => Promise<void>;
   onRetryTaskWindow: (projectId: string | null) => Promise<void>;
-  onHoverSurfaceOpenChange?: (open: boolean) => void;
   onTogglePinnedProjectsSectionCollapsed: () => void;
   onToggleProjectsSectionCollapsed: () => void;
   onToggleChatsSectionCollapsed: () => void;
@@ -2943,7 +2918,6 @@ export function ProjectSessionSidebar({
   getWindowZoom,
   onResizeWidth,
   onResizeActiveChange,
-  onHoverSurfaceOpenChange,
   onTogglePinnedProjectsSectionCollapsed,
   onToggleProjectsSectionCollapsed,
   onToggleChatsSectionCollapsed,
@@ -3020,12 +2994,6 @@ export function ProjectSessionSidebar({
   ]);
   const moveLibraryRoot = useMoveLibraryRoot();
   const { scrollAreaRef, ...sidebarScrollChrome } = useSidebarScrollChrome();
-  useEffect(
-    () => () => {
-      onHoverSurfaceOpenChange?.(false);
-    },
-    [onHoverSurfaceOpenChange],
-  );
   const handleProjectDrop = useCallback(
     (drop: SidebarProjectDropRequest) => {
       const sectionId = readSidebarSectionContainerId(drop.targetContainerId);
@@ -3282,7 +3250,6 @@ export function ProjectSessionSidebar({
                   onLoadMoreTaskWindow={onLoadMoreTaskWindow}
                   onRetryTaskWindow={onRetryTaskWindow}
                   model={sidebarThreadModel}
-                  onHoverSurfaceOpenChange={onHoverSurfaceOpenChange}
                   onTogglePinnedThreadsSectionCollapsed={onTogglePinnedProjectsSectionCollapsed}
                   onToggleProjectsSectionCollapsed={onToggleProjectsSectionCollapsed}
                   onToggleChatsSectionCollapsed={onToggleChatsSectionCollapsed}

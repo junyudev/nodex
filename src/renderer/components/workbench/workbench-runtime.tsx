@@ -1457,7 +1457,7 @@ export function WorkbenchRuntime({
     peekArea,
     peekDestination,
     setFloatingSidebarResizing,
-    setPeekMenuOpen,
+    setPeekHeld,
     setSidebarCollapsed: setSidebarCollapsedWithCodexState,
     setSidebarClickInFlight,
     sidebarAnimating,
@@ -7352,7 +7352,7 @@ export function WorkbenchRuntime({
                                 resizing: floatingSidebarResizing,
                                 reducedMotion: Boolean(reducedMotion),
                                 onResizeActiveChange: setFloatingSidebarResizing,
-                                onHoverSurfaceOpenChange: setPeekMenuOpen,
+                                onHeldChange: setPeekHeld,
                               }}
                             />
                           }

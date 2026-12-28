@@ -21,11 +21,11 @@ import {
  * The peek stays open while the pointer is on the rail or the surface, while it
  * travels from the peeked destination toward the surface (a safe triangle aimed
  * at the surface's near edge, which also delays switching to a destination
- * crossed on the way), while a sidebar-owned menu is open, while focus is
- * inside, and during a drag that started inside. Leaving all of those closes it
- * after a short grace period. Escape and explicit closes end it at once and keep
- * it closed until the pointer leaves the rail and the surface or reaches a
- * destination.
+ * crossed on the way), while a menu, card or dialog opened from it is open,
+ * while the keyboard is at work inside, and during a drag that started inside.
+ * Leaving all of those closes it after a short grace period. Escape and explicit
+ * closes end it at once and keep it closed until the pointer leaves the rail and
+ * the surface or reaches a destination.
  */
 
 /** Marks a rail destination; its value is the destination whose sidebar it peeks. */
@@ -102,9 +102,11 @@ export interface WorkbenchSidebarPeekControllerOptions {
 }
 
 export interface WorkbenchSidebarPeekController {
-  /** Re-evaluate after an external input (enabled state, menu, focus) changes. */
+  /** Re-evaluate after an external input (enabled state, hold, focus) changes. */
   readonly reconcile: () => void;
-  readonly setMenuOpen: (open: boolean) => void;
+  /** Something opened from the surface, such as a menu, a card or a dialog, is open. */
+  readonly setHeld: (held: boolean) => void;
+  /** Visible focus, from the keyboard or in a text field, is inside the surface. */
   readonly setFocusWithin: (focused: boolean) => void;
   readonly close: () => void;
   readonly dispose: () => void;
@@ -139,7 +141,7 @@ export function createWorkbenchSidebarPeekController({
   let pointerBeyondRail = false;
   let pointerInSurface = false;
   let dragging = false;
-  let menuOpen = false;
+  let held = false;
   let focusWithin = false;
   let suppressed = false;
   let lastPointer: Point | null = null;
@@ -187,14 +189,14 @@ export function createWorkbenchSidebarPeekController({
   const target = () => hovered ?? (current === null ? railZone : null);
 
   const keptAlive = () =>
-    pointerInSurface || pointerOnRail || dragging || menuOpen || focusWithin || releaseAim !== null;
+    pointerInSurface || pointerOnRail || dragging || held || focusWithin || releaseAim !== null;
 
   const reconcile = () => {
     if (!isEnabled() || suppressed) {
       closeNow();
       return;
     }
-    if (current !== null && (menuOpen || focusWithin)) {
+    if (current !== null && (held || focusWithin)) {
       clearSwitchTimer();
       clearCloseTimer();
       return;
@@ -323,7 +325,7 @@ export function createWorkbenchSidebarPeekController({
   };
 
   // Leaving the web contents (including onto a native menu) only ends hover; an
-  // open sidebar menu or focus inside still keeps the peek.
+  // open layer of the sidebar or the keyboard inside still keeps the peek.
   const handleDocumentLeave = (event: PointerEvent) => {
     const hovering = event.pointerType !== "touch" && event.buttons === 0;
     const rail = hovering && document.hasFocus() ? railLeftBehind(event) : null;
@@ -354,7 +356,7 @@ export function createWorkbenchSidebarPeekController({
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || current === null || menuOpen || event.defaultPrevented) return;
+    if (event.key !== "Escape" || current === null || held || event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
     closeUntilPointerLeaves();
@@ -385,10 +387,10 @@ export function createWorkbenchSidebarPeekController({
 
   return {
     reconcile,
-    setMenuOpen: (next) => {
-      if (menuOpen === next) return;
-      menuOpen = next;
-      // A menu can close with the pointer outside the surface (for example after
+    setHeld: (next) => {
+      if (held === next) return;
+      held = next;
+      // A layer can close with the pointer outside the surface (for example after
       // choosing an item); give it the same aimed path back as a rail destination.
       if (!next && current !== null && lastPointer !== null && !pointerInSurface) {
         aimAtSurface(lastPointer, null);

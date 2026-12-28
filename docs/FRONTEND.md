@@ -381,6 +381,11 @@ measured vertical caption clearance. See [Windows host behavior](product-specs/w
   each portalled descendant's next layer through React context, including
   recursively nested surfaces. Feature callers do not assign child-menu
   z-indexes or move them into clipping ancestors.
+- A surface that closes when the pointer leaves, such as a hover card or the
+  peeking sidebar, wraps its content in `NodexFloatingLayerHost` and stays while
+  it is held. Every open layer holds the surface it grew from through the same
+  provider, so features never report their open menus upward. A native menu, or
+  a mode that must not lose its surface, calls `useNodexFloatingLayerHold`.
 - Content-owned context menus are constructed only through the deep module in
   `src/renderer/components/ui/context-menu.tsx`; feature code does not compose
   third-party context-menu parts directly. That module owns immediate pointer

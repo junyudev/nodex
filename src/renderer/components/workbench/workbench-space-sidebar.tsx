@@ -18,11 +18,9 @@ import type { WorkbenchSidebarBodyProps } from "./workbench-sidebar";
 
 export function WorkbenchSpaceSidebar({
   body,
-  onHoverSurfaceOpenChange,
   ...placement
 }: Omit<WorkbenchSidebarFrameProps, "children" | "width" | "onResizeWidth" | "getWindowZoom"> & {
   body: WorkbenchSidebarBodyProps;
-  onHoverSurfaceOpenChange?: (open: boolean) => void;
 }) {
   const intl = useIntl();
   const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, syncScrollChrome } =
@@ -74,7 +72,6 @@ export function WorkbenchSpaceSidebar({
               name: project.name,
             }))}
             onOpenInProject={body.onOpenResourceTargetInProject}
-            onHoverSurfaceOpenChange={onHoverSurfaceOpenChange}
           />
         </div>
       </nav>

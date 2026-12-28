@@ -2,6 +2,7 @@ import { fireEvent } from "@testing-library/react";
 import { act, createRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { render } from "@/test/dom";
+import { useNodexFloatingLayerHold } from "./floating-layer";
 import { NodexHoverCard, NodexHoverCardProvider } from "./hover-card";
 import { dismissNodexFloatingSurfaces } from "./floating-surface";
 import { NodexTooltip, NodexTooltipProvider } from "./tooltip";
@@ -425,47 +426,52 @@ describe("NodexHoverCard", () => {
     expect(view.getByRole("tooltip")).not.toBeNull();
   });
 
-  test("keeps the hover card open across leave, Escape, and outside press while keepOpen is true", async () => {
-    function LockedHarness() {
-      const [locked, setLocked] = useState(true);
-      return (
-        <NodexHoverCardProvider>
-          <NodexHoverCard
-            ariaLabel="Project details"
-            defaultOpen
-            keepOpen={locked}
-            hoverCardContent={
-              <button type="button" onClick={() => setLocked(false)}>
-                Unlock
-              </button>
-            }
-          >
-            <button type="button">Project row</button>
-          </NodexHoverCard>
-          <button type="button">Outside target</button>
-        </NodexHoverCardProvider>
-      );
+  test("stays for what was opened from it, then waits for the pointer to come back", async () => {
+    function Content({ opened }: { readonly opened: boolean }) {
+      useNodexFloatingLayerHold(opened);
+      return <button type="button">Choose a time</button>;
     }
+    const cardWith = (opened: boolean) => (
+      <HoverCardHarness defaultOpen>
+        <Content opened={opened} />
+      </HoverCardHarness>
+    );
+    const view = render(cardWith(true));
+    const card = () => view.queryByRole("dialog", { name: "Project details" });
+    const movePointer = (x: number, y: number) =>
+      act(async () => {
+        document.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y }));
+        await Promise.resolve();
+      });
 
-    const view = render(<LockedHarness />);
-    const reference = view.getByRole("button", { name: "Project row" });
-    const outside = view.getByRole("button", { name: "Outside target" });
-
-    fireEvent.mouseLeave(reference, { clientX: 0, clientY: 0 });
-    await advanceTimers(200);
-    expect(view.getByRole("dialog", { name: "Project details" })).not.toBeNull();
-
-    fireEvent.pointerDown(outside);
+    // The pointer may leave, and Escape pressed in a layer above the card is that layer's.
+    fireEvent.mouseLeave(view.getByRole("button", { name: "Project row" }), { clientX: 0 });
     fireEvent.keyDown(document.body, { key: "Escape" });
-    await advanceTimers(100);
-    expect(view.getByRole("dialog", { name: "Project details" })).not.toBeNull();
+    await advanceTimers(200);
+    expect(card()).not.toBeNull();
 
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Unlock" }));
-      await Promise.resolve();
-    });
+    // Once it closes with the pointer elsewhere, the card gives the pointer a way back.
+    await movePointer(300, 300);
+    view.rerender(cardWith(false));
+    await advanceTimers(200);
+    await movePointer(290, 290);
+    expect(card()).not.toBeNull();
+    await movePointer(400, 400);
+    expect(card()).toBeNull();
+  });
 
-    fireEvent.mouseLeave(reference, { clientX: 0, clientY: 0 });
+  test("closes with everything opened from it when the person presses elsewhere", async () => {
+    function Content() {
+      useNodexFloatingLayerHold(true);
+      return <button type="button">Choose a time</button>;
+    }
+    const view = render(
+      <HoverCardHarness defaultOpen>
+        <Content />
+      </HoverCardHarness>,
+    );
+    await advanceTimers(0);
+    fireEvent.pointerDown(document.body);
     await advanceTimers(100);
     expect(view.queryByRole("dialog", { name: "Project details" })).toBeNull();
   });

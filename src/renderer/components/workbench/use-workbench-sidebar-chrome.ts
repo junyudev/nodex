@@ -166,18 +166,20 @@ export function useWorkbenchSidebarChrome({
       },
     });
     peekControllerRef.current = controller;
+    // Focus a press left behind, such as on the button whose menu just closed, is not someone at
+    // work; the first key pressed there makes it so without moving focus.
     const syncFocusWithin = () => {
-      const activeElement = document.activeElement;
-      controller.setFocusWithin(
-        activeElement instanceof Element &&
-          activeElement.closest(`[${WORKBENCH_SIDEBAR_PEEK_SURFACE_ATTRIBUTE}]`) !== null,
-      );
+      const focused = document.activeElement;
+      const surface = focused?.closest(`[${WORKBENCH_SIDEBAR_PEEK_SURFACE_ATTRIBUTE}]`) ?? null;
+      controller.setFocusWithin(surface !== null && focused?.matches(":focus-visible") === true);
     };
     document.addEventListener("focusin", syncFocusWithin);
     document.addEventListener("focusout", syncFocusWithin);
+    document.addEventListener("keydown", syncFocusWithin);
     return () => {
       document.removeEventListener("focusin", syncFocusWithin);
       document.removeEventListener("focusout", syncFocusWithin);
+      document.removeEventListener("keydown", syncFocusWithin);
       controller.dispose();
       peekControllerRef.current = null;
     };
@@ -192,8 +194,8 @@ export function useWorkbenchSidebarChrome({
     peekControllerRef.current?.reconcile();
   }, [routeHostsSidebar, sidebarAnimating, sidebarLogicalCollapsed]);
 
-  const setPeekMenuOpen = useCallback((open: boolean) => {
-    peekControllerRef.current?.setMenuOpen(open);
+  const setPeekHeld = useCallback((held: boolean) => {
+    peekControllerRef.current?.setHeld(held);
   }, []);
 
   return {
@@ -204,7 +206,7 @@ export function useWorkbenchSidebarChrome({
     peekArea,
     peekDestination,
     setFloatingSidebarResizing,
-    setPeekMenuOpen,
+    setPeekHeld,
     setSidebarCollapsed,
     setSidebarClickInFlight,
     showRealSidebarFromFloatingPanel,
