@@ -10,11 +10,12 @@ you, a Turn that is your move, and what each action does read exactly as they do
 ## On screen
 
 - **Dock.** A small pill: the Nodex mark, then `New chat` and `Dictate` when dictation is
-  available. A dot beside the mark tells how your chats stand: pulsing green while work is under
-  way, blue when something needs you, amber when something failed, none when all is quiet. While
-  anything is your concern, the mark hides or shows the cards; with the cards hidden it carries the
-  number of things waiting on you, never what is merely running. With only work under way, the
-  mark opens and closes the list of chats at work.
+  available. Pointing at `New chat` names the **Open Mini** shortcut beside it, while one is
+  assigned and works. A dot beside the mark tells how your chats stand: pulsing green while work
+  is under way, blue when something needs you, amber when something failed, none when all is quiet.
+  While anything is your concern, the mark hides or shows the cards; with the cards hidden it
+  carries the number of things waiting on you, never what is merely running. With only work under
+  way, the mark opens and closes the list of chats at work.
 - **Shown or hidden.** Mini starts hidden: only its shortcut opens it. **Show Mini** in the
   account menu at the foot of the rail shows it over other apps, and **Hide Mini** hides it again.
   Right-clicking the dock offers the same switch beside `Settings`, which opens Nodex's Settings.

@@ -2,7 +2,9 @@ import { useIntl } from "@/lib/i18n";
 import type { ReactNode } from "react";
 import { DictationMicrophoneIcon, NewChatIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { useMiniShortcut } from "@/lib/use-mini-settings";
 import { cn } from "@/lib/utils";
+import type { CommandShortcutPresentation } from "../../../shared/command-keybindings";
 import { MINI_DOCK_HEIGHT, miniDockWidth } from "../../../shared/mini";
 import { miniHost } from "./mini-host";
 import type { MiniStatus } from "./mini-model";
@@ -20,11 +22,11 @@ const STATUS_DOT: Record<MiniStatus, string | null> = {
 
 /**
  * Mini at rest, drawn on the base it shares with the composer: the Nodex mark, then start a chat
- * or start one by voice. A dot beside the mark
- * tells how your chats stand (pulsing green while work is under way, blue when something needs
- * you, amber when something failed), and the mark shows or hides their cards; with the cards
- * hidden it carries the count of what waits on you, never what is merely running. Right-clicking
- * it offers Mini's own menu: Settings, and hiding Mini.
+ * or start one by voice. `New chat` names the shortcut that does the same from any app. A dot
+ * beside the mark tells how your chats stand (pulsing green while work is under way, blue when
+ * something needs you, amber when something failed), and the mark shows or hides their cards; with
+ * the cards hidden it carries the count of what waits on you, never what is merely running.
+ * Right-clicking it offers Mini's own menu: Settings, and hiding Mini.
  */
 export function MiniDock({
   canDictate,
@@ -46,6 +48,7 @@ export function MiniDock({
   readonly onToggleCards: () => void;
 }) {
   const intl = useIntl();
+  const shortcut = useMiniShortcut();
   const counted = !cardsShown && attentionCount > 0;
   const dot = counted ? null : STATUS_DOT[status];
   const mark = (
@@ -103,6 +106,7 @@ export function MiniDock({
       <DockDivider />
       <DockButton
         label={intl.formatMessage({ id: "mini.dock.newChat", defaultMessage: "New chat" })}
+        shortcut={shortcut}
         onClick={onNewChat}
       >
         <NewChatIcon className="icon-sm" />
@@ -121,20 +125,23 @@ export function MiniDock({
 
 function DockButton({
   label,
+  shortcut,
   expanded,
   onClick,
   children,
 }: {
   readonly label: string;
+  readonly shortcut?: CommandShortcutPresentation | null;
   readonly expanded?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }) {
   return (
-    <NodexTooltip tooltipContent={label} side="top">
+    <NodexTooltip tooltipContent={label} shortcutLabel={shortcut?.label} side="top">
       <button
         type="button"
         aria-label={label}
+        aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
         aria-expanded={expanded}
         className={DOCK_BUTTON_CLASS}
         onClick={onClick}

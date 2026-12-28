@@ -1,8 +1,14 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  getCommandEntry,
+  resolveCommandShortcutPresentation,
+  type CommandShortcutPresentation,
+} from "../../shared/command-keybindings";
 import type { MiniSettingsSnapshot } from "../../shared/ipc-api";
 import { DEFAULT_MINI_SETTINGS, type MiniSettings } from "../../shared/mini";
 import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
 import { resolveRendererTransport } from "./renderer-transport";
+import { useCommandKeymapState } from "./use-command-keymap-state";
 
 const MINI_SETTINGS_KEY = ["settings", "mini"] as const;
 
@@ -34,6 +40,13 @@ export function subscribeMiniSettings(client: QueryClient): () => void {
       applyMiniSettings(client, snapshot),
     ) ?? (() => {})
   );
+}
+
+/** The shortcut that opens Mini now; null while it is unassigned or another app or Nodex holds it. */
+export function useMiniShortcut(): CommandShortcutPresentation | null {
+  const keymap = useCommandKeymapState().data;
+  if (!keymap || getCommandEntry(keymap, "openMini")?.registrationIssue) return null;
+  return resolveCommandShortcutPresentation(keymap, "openMini");
 }
 
 /** Whether Mini is shown over other apps and how it rests, as the Profile keeps it. */

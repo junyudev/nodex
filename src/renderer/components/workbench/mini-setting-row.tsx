@@ -1,8 +1,6 @@
 import { useIntl } from "@/lib/i18n";
 import { NodexSegmentedControl } from "@/components/ui/segmented-control";
-import { useCommandKeymapState } from "@/lib/use-command-keymap-state";
-import { useMiniSettings } from "@/lib/use-mini-settings";
-import { resolveCommandShortcutPresentation } from "../../../shared/command-keybindings";
+import { useMiniSettings, useMiniShortcut } from "@/lib/use-mini-settings";
 import type { MiniResting } from "../../../shared/mini";
 import { NodexSettingsRow } from "../ui/settings";
 import { settingsMessages } from "./workbench-settings-search-catalog";
@@ -16,8 +14,7 @@ type MiniChoice = MiniResting | "off";
 export function MiniSettingRow() {
   const intl = useIntl();
   const { settings, loading, change } = useMiniSettings();
-  const keymap = useCommandKeymapState().data;
-  const shortcut = keymap ? resolveCommandShortcutPresentation(keymap, "openMini")?.label : null;
+  const shortcut = useMiniShortcut()?.label;
   const label = intl.formatMessage(settingsMessages.generalMini);
   return (
     <NodexSettingsRow
