@@ -38,7 +38,7 @@ function AgentMark({ mark }: { readonly mark: FirstRunAgentMark }) {
       return <NodexLogoMarkIcon monochrome className={className} />;
     case "key":
       return mark.preset ? (
-        <ProviderKeyIcon preset={mark.preset} className={className} />
+        <ProviderKeyIcon preset={mark.preset} mark={mark.mark} className={className} />
       ) : (
         <ProviderKeyPresetsIcon className="size-[26px] gap-[2px]" />
       );

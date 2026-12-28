@@ -129,8 +129,8 @@ Agents; opening one reveals its setup, and cards stay open while Settings remain
 result, Manage link or deep link that names an Agent, profile or ACP instance opens its card on
 arrival; one that names only the page opens it with every card closed. Claude Code, Antigravity and OpenCode list
 one row per profile, API keys one row per connected provider, and Other agents one row per ACP
-instance, each expanding in place. API keys owns connecting, renaming, replacing the key of,
-checking the models of and removing [API key connections](agent-backend-behavior.md#api-keys); with
+instance, each expanding in place. API keys owns connecting, renaming, choosing the icon of,
+replacing the key of, checking the models of and removing [API key connections](agent-backend-behavior.md#api-keys); with
 none connected, opening it shows the form directly. Manage from a model on an API key opens its row.
 WorkBuddy groups its China and international connections in one card. Each shows its account, available balance and current model rates.
 Other agents owns ACP instance setup, sign-in and model services, as described in

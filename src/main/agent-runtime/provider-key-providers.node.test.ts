@@ -17,6 +17,7 @@ it("declares isolated bundled Claude providers with their own models and credent
     endpoint: null,
     baseUrl: "https://gateway.example/",
     displayName: "Gateway",
+    mark: "weave",
     enabled: true,
     keyHint: "cret",
     models: [
@@ -86,6 +87,7 @@ it("starts saved DeepSeek connections with Flash and keeps Pro first", () => {
     endpoint: "international",
     baseUrl: null,
     displayName: "DeepSeek's Models",
+    mark: null,
     enabled: true,
     keyHint: "",
     models: [

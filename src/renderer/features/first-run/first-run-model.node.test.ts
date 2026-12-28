@@ -601,6 +601,7 @@ describe("first-run Agents", () => {
       endpoint: "international",
       baseUrl: null,
       displayName: "DeepSeek",
+      mark: null,
       enabled: true,
       models: [{ id: "deepseek-v4-pro", name: "DeepSeek V4 Pro" }],
       keyHint: "3f2a",

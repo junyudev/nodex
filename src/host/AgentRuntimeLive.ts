@@ -369,7 +369,12 @@ const supervisor = Layer.effectContext(
             codexLaunch.declaration,
             yield* readManagedCodexAvailability,
           ],
-          providers: [snapshot.agentProfiles, snapshot.acpAgents, snapshot.providerKeys],
+          providers: [
+            snapshot.agentProfiles,
+            snapshot.acpAgents,
+            // How a connection looks changes nothing an Agent runs on.
+            snapshot.providerKeys.connections.map(({ mark: _mark, ...connection }) => connection),
+          ],
           modelPolicy: snapshot.modelPolicy,
           nodex: managed && { identity: managed.identity, models: managed.access.models },
         };

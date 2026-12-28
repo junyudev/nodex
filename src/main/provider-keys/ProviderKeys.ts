@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
+import { pickConnectionMark } from "../../shared/connection-marks";
 import {
   PROVIDER_KEY_LIMIT,
   providerKeyBaseUrl,
@@ -105,9 +106,10 @@ export function makeProviderKeys(
       const key = Redacted.make(apiKey);
       const found = yield* discover(target, key, input.models);
       if (!found.ok) return found;
+      const id = randomUUID();
       return yield* save(
         {
-          id: randomUUID(),
+          id,
           preset: target.preset,
           agent: target.agent,
           endpoint: target.preset === "custom" ? null : target.endpoint,
@@ -116,6 +118,13 @@ export function makeProviderKeys(
             connections,
             (displayName ?? providerKeyDefaultName(target)).slice(0, 128),
           ),
+          mark:
+            target.preset === "custom"
+              ? pickConnectionMark(
+                  id,
+                  connections.flatMap(({ mark }) => mark ?? []),
+                )
+              : null,
           enabled: true,
           models: found.models,
           keyHint: providerKeyHint(apiKey),
@@ -128,6 +137,7 @@ export function makeProviderKeys(
       const updated = {
         ...current,
         displayName: input.displayName ?? current.displayName,
+        mark: current.mark && (input.mark ?? current.mark),
         enabled: input.enabled ?? current.enabled,
         models: input.models ?? current.models,
       };

@@ -32,6 +32,7 @@ const connection: ProviderKeyConnection = {
   endpoint: "international",
   baseUrl: null,
   displayName: "DeepSeek",
+  mark: null,
   enabled: true,
   models: [{ id: "deepseek-flash", name: "DeepSeek" }],
   keyHint: "3f2a",

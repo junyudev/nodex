@@ -17,6 +17,7 @@ import {
 import { formatNodexCredits } from "../../../shared/nodex-models";
 import type { ProjectCandidate } from "../../../shared/project-discovery";
 import { isManagedRuntimeInstanceId } from "../../../shared/managed-runtime-instances";
+import type { ConnectionMark } from "../../../shared/connection-marks";
 import type { ProviderKeyConnection, ProviderKeyPresetId } from "../../../shared/provider-keys";
 import { acpInstallationReadiness, type AcpInstanceStatus } from "../acp-agents/acp-agent-model";
 import { providerKeyRuntimeInstanceId } from "../../../shared/provider-keys";
@@ -217,7 +218,11 @@ export type FirstRunAgentAction =
 export type FirstRunAgentMark =
   | { readonly kind: "agent"; readonly driver: string; readonly instanceId?: string }
   | { readonly kind: "nodex" }
-  | { readonly kind: "key"; readonly preset: ProviderKeyPresetId | null };
+  | {
+      readonly kind: "key";
+      readonly preset: ProviderKeyPresetId | null;
+      readonly mark?: ConnectionMark | null;
+    };
 
 export interface FirstRunAgentRow {
   readonly id: FirstRunAgentId;
@@ -785,7 +790,7 @@ function providerKeyRows(input: FirstRunAgentInputs, intl: IntlShape): readonly 
       const base = {
         id: `key:${connection.id}`,
         slot: "api-key",
-        mark: { kind: "key", preset: connection.preset },
+        mark: { kind: "key", preset: connection.preset, mark: connection.mark },
         label: connection.displayName,
       } as const;
       if (readiness && provider)

@@ -234,6 +234,15 @@ offer both; the form starts on the one matching the app's language. Each connect
 Profile-local Agent instance that Nodex declares itself, with its own configuration, account and
 history. Its models are listed under the connection's name and default on like any provider's.
 
+A preset connection carries its provider's logo. A custom endpoint has none, so each gets one of 16
+icons that no other connection has, in a color none has while there is one; a Profile keeps at most
+16 connections, so Nodex never repeats an icon. The person can choose another beside the
+connection's name in Settings, including one already in use, which the choices dim and name. The
+icon stands for the connection wherever Nodex shows its Agent: Settings, chats, subagents, the
+Inbox and the model menu. It stays through renaming, a new key and turning the connection off, and
+changing it leaves running work and checked models alone. The key icon stands for API keys
+themselves, and for a chat whose connection is not on this computer, such as a removed one.
+
 Nodex shows the name a provider gives a model. For a model listed by ID alone it reads the ID: the
 maker, when the ID names one Nodex knows, and a name without the gateway's route, prefixes and
 snapshot dates, so `us.anthropic.claude-opus-5-6-v1:0` reads `Opus 5.6`. An ID that names no known

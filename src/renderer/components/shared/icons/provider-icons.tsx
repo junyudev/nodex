@@ -2,11 +2,14 @@ import { agentDefinition } from "../../../../shared/agents/registry";
 import type { ComponentType } from "react";
 import type { AgentBackendBinding } from "../../../../shared/agent-backend";
 import { isNodexProviderId } from "../../../../shared/nodex-models";
+import type { ConnectionMark } from "../../../../shared/connection-marks";
 import {
+  providerKeyConnectionIdOfInstanceId,
   providerKeyPresetOfInstanceId,
   type ProviderKeyPresetId,
 } from "../../../../shared/provider-keys";
 import type { ModelVendor } from "@nodex/insights-cards/model-name";
+import { useConnectionMark } from "@/lib/connection-marks";
 import { cn } from "@/lib/utils";
 import { NodexLogoMarkIcon, GenericAgentIcon } from "./app-icons";
 import {
@@ -28,8 +31,10 @@ import {
   WorkBuddyIcon,
   XiaomiIcon,
 } from "./brand-marks";
+import { ConnectionMarkIcon } from "./connection-mark-icon";
 
 export * from "./brand-marks";
+export { ConnectionMarkIcon } from "./connection-mark-icon";
 
 interface ProviderIconProps {
   readonly className?: string | undefined;
@@ -116,11 +121,19 @@ const PROVIDER_KEY_MARKS: Readonly<Record<ProviderKeyPresetId, ComponentType<Pro
     custom: ApiKeyIcon,
   };
 
-/** The mark of a model provider connected with an API key. */
+/**
+ * The mark of a model provider connected with an API key. A connected custom endpoint shows its
+ * own mark; the key stands for an endpoint that is not connected.
+ */
 export function ProviderKeyIcon({
   preset,
+  mark,
   className,
-}: ProviderIconProps & { readonly preset: ProviderKeyPresetId }) {
+}: ProviderIconProps & {
+  readonly preset: ProviderKeyPresetId;
+  readonly mark?: ConnectionMark | null;
+}) {
+  if (mark) return <ConnectionMarkIcon mark={mark} className={className} />;
   const Mark = PROVIDER_KEY_MARKS[preset];
   return <Mark className={className} />;
 }
@@ -170,6 +183,15 @@ export function ProviderKeyPresetsIcon({ className }: ProviderIconProps) {
   );
 }
 
+function CustomEndpointIcon({
+  connectionId,
+  className,
+}: ProviderIconProps & { readonly connectionId: string }) {
+  return (
+    <ProviderKeyIcon preset="custom" mark={useConnectionMark(connectionId)} className={className} />
+  );
+}
+
 /**
  * Use the connection's mark when its identity has one. Other Agents use their runtime's mark.
  */
@@ -185,6 +207,13 @@ export function AgentInstanceIcon({
   if (instanceId && isNodexProviderId(instanceId))
     return <NodexLogoMarkIcon monochrome className={cn("size-4 shrink-0", className)} />;
   const preset = instanceId ? providerKeyPresetOfInstanceId(instanceId) : null;
+  if (instanceId && preset === "custom")
+    return (
+      <CustomEndpointIcon
+        connectionId={providerKeyConnectionIdOfInstanceId(instanceId)!}
+        className={className}
+      />
+    );
   if (preset) return <ProviderKeyIcon preset={preset} className={className} />;
   return <AgentProviderIcon kind={binding.driver} className={className} />;
 }

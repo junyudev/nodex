@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { CONNECTION_MARKS } from "../../../shared/connection-marks";
 import type { ProviderKeyResult, ProviderKeySettings } from "../../../shared/provider-keys";
 import { AgentRuntimeProviderConfiguration } from "../../agent-runtime/AgentRuntimeProviderConfiguration";
 import { testLayer as mainConfigLayer, testLayer } from "../../app/MainConfig";
@@ -151,6 +152,8 @@ describe("ProviderKeysIpc", () => {
           const added = yield* invoke<ProviderKeyResult>("connect", { target, apiKey: original });
           if (!added.ok) return assert.fail(added.message);
           const id = added.connectionId;
+          const mark = added.settings.connections[0]!.mark!;
+          assert.include(CONNECTION_MARKS, mark);
           assert.match(id, /^[a-z0-9-]{1,64}$/u);
           assert.deepEqual(added.settings.connections, [
             {
@@ -160,6 +163,7 @@ describe("ProviderKeysIpc", () => {
               endpoint: null,
               baseUrl: "https://gateway.example",
               displayName: "gateway.example",
+              mark,
               enabled: true,
               models,
               keyHint: "inal",
@@ -218,7 +222,7 @@ describe("ProviderKeysIpc", () => {
           const refreshed = yield* invoke<ProviderKeyResult>("refresh-models", { id });
           assert.isTrue(refreshed.ok);
           assert.deepEqual((yield* invoke<ProviderKeySettings>("read")).connections[0]?.models, [
-            { id: "model-2", name: "Model 2" },
+            { id: "model-2" },
           ]);
           assert.strictEqual(
             new Headers(request.mock.calls.at(-1)?.[1]?.headers).get("x-api-key"),
@@ -231,10 +235,23 @@ describe("ProviderKeysIpc", () => {
           assert.strictEqual(Redacted.value(yield* settings.providerKeySecret(id)), replacement);
           assert.strictEqual(request.mock.calls.length, 5);
 
+          // A new icon reaches every window, while the Agents running on the key stay as they are.
+          const refreshes = () => calls.splice(0).filter((call) => call === "refresh").length;
+          assert.strictEqual(refreshes(), 3);
+          const other = CONNECTION_MARKS.find((candidate) => candidate !== mark)!;
+          const redrawn = yield* invoke<ProviderKeyResult>("update", { id, mark: other });
+          if (!redrawn.ok) return assert.fail(redrawn.message);
+          assert.strictEqual(redrawn.settings.connections[0]!.mark, other);
+          assert.deepEqual((yield* settings.snapshot()).providerKeys, redrawn.settings);
+          assert.deepEqual(calls.splice(0), [
+            [1, "provider-keys:changed", redrawn.settings],
+            [2, "provider-keys:changed", redrawn.settings],
+          ]);
+
           assert.deepEqual(yield* invoke("remove", { id }), { connections: [] });
           assert.deepEqual(readdirSync(secretDir), []);
           assert.isTrue(Exit.isFailure(yield* Effect.exit(settings.providerKeySecret(id))));
-          assert.strictEqual(calls.filter((call) => call === "refresh").length, 4);
+          assert.strictEqual(refreshes(), 1);
         }),
       ),
   );

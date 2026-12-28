@@ -80,6 +80,7 @@ describe("API key connections", () => {
     endpoint: "china",
     baseUrl: null,
     displayName: "Kimi",
+    mark: null,
     enabled: true,
     models: [
       { id: "kimi-k3", name: "Kimi K3" },
@@ -126,6 +127,7 @@ describe("provider key usage model", () => {
     endpoint: "international",
     baseUrl: null,
     displayName: "DeepSeek",
+    mark: null,
     enabled: true,
     models: [{ id: "deepseek-flash", name: "DeepSeek V4.1 Flash" }],
     keyHint: "3f2a",

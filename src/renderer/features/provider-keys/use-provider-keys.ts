@@ -4,11 +4,12 @@ import { publishAgentCatalogRefresh } from "@/lib/agent-catalog-refresh";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { providerKeysRuntime, type ProviderKeysRuntime } from "@/lib/provider-keys-runtime";
 import { queryKeys } from "@/lib/query-keys";
-import type {
-  ProviderKeyConnectInput,
-  ProviderKeyResult,
-  ProviderKeySettings,
-  ProviderKeyUpdateInput,
+import {
+  isProviderKeyMarkUpdate,
+  type ProviderKeyConnectInput,
+  type ProviderKeyResult,
+  type ProviderKeySettings,
+  type ProviderKeyUpdateInput,
 } from "../../../shared/provider-keys";
 
 /**
@@ -55,10 +56,10 @@ export function useProviderKeys(
         : undefined,
     [client, runtime, enabled],
   );
-  const settle = async (result: ProviderKeyResult) => {
+  const settle = async (result: ProviderKeyResult, agentsChanged = true) => {
     if (result.ok) {
       client.setQueryData(queryKey, result.settings);
-      await refreshAgentCatalog(client);
+      if (agentsChanged) await refreshAgentCatalog(client);
     }
     return result;
   };
@@ -66,7 +67,7 @@ export function useProviderKeys(
     settings: query.data ?? null,
     loadError: query.error ? String(query.error.message) : null,
     connect: async (input) => settle(await runtime.connect(input)),
-    update: async (input) => settle(await runtime.update(input)),
+    update: async (input) => settle(await runtime.update(input), !isProviderKeyMarkUpdate(input)),
     refreshModels: async (id) => settle(await runtime.refreshModels({ id })),
     remove: async (id) => {
       client.setQueryData(queryKey, await runtime.remove({ id }));

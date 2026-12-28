@@ -33,6 +33,7 @@ const deepseek: ProviderKeyConnection = {
   agent: "codex",
   endpoint: "international",
   displayName: "DeepSeek",
+  mark: null,
   enabled: true,
   baseUrl: null,
   models: [{ id: "fixture-model", name: "Fixture model" }],

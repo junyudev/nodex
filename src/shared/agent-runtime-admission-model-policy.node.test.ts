@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { CONNECTION_MARKS, pickConnectionMark, type ConnectionMark } from "./connection-marks";
 import {
   DEFAULT_MODEL_POLICY as defaults,
   ModelPolicySchema,
@@ -286,6 +287,19 @@ describe("provider keys", () => {
       "Opus for everyone",
       "auto",
     ]);
+    // An ID that follows the newest release leaves out which one that is.
+    expect(providerKeyModelName("deepseek", { id: "deepseek-flash" })).toBe("DeepSeek V4.1 Flash");
+  });
+
+  it("gives every connection its own icon, in a new color while there is one", () => {
+    const marks: ConnectionMark[] = [];
+    for (let index = 0; index < PROVIDER_KEY_LIMIT; index += 1)
+      marks.push(pickConnectionMark(`connection-${index}`, marks));
+    expect(new Set(marks).size).toBe(PROVIDER_KEY_LIMIT);
+    // The marks repeat their eight colors in order.
+    expect(new Set(marks.slice(0, 8).map((mark) => CONNECTION_MARKS.indexOf(mark) % 8)).size).toBe(
+      8,
+    );
   });
 
   it("points Claude Code's own model names at the provider's models", () => {

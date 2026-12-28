@@ -1209,7 +1209,8 @@ stood at their source Run, so a fork from before the clear keeps the earlier con
 
 Wherever a conversation shows another Agent's work, Nodex identifies that Agent the same way.
 Its mark stands for the harness that runs it — Claude Code, Codex, OpenCode, Antigravity or an ACP Agent —
-not for the model's maker, so an OpenCode Agent running a GPT model carries the OpenCode mark.
+not for the model's maker, so an OpenCode Agent running a GPT model carries the OpenCode mark. An
+[API key connection](agent-backend-behavior.md#api-keys) shows its provider's logo or its own icon.
 Rows, references and dividers show the mark beside the model, such as GPT-6.1 Sol; cards
 and tooltips spell the configured Agent's name too, and assistive text always does. A
 conversation's own header adds the effort it was given. A model already named after its Agent

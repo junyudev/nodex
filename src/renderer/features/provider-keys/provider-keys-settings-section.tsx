@@ -29,6 +29,7 @@ import {
   type ProviderKeyConnection,
   type ProviderKeyResult,
 } from "../../../shared/provider-keys";
+import { ConnectionMarkPicker } from "./connection-mark-picker";
 import { providerKeyAnchor, providerKeyConnectionOfAnchor } from "./provider-key-anchor";
 import { ProviderKeyForm } from "./provider-key-form";
 import { parseTypedModels } from "./provider-key-form-model";
@@ -275,6 +276,73 @@ function ModelsRow({
   );
 }
 
+/** How people tell the connection apart: its name and, for a custom endpoint, its icon. */
+function NameRow({
+  connection,
+  keys,
+}: {
+  readonly connection: ProviderKeyConnection;
+  readonly keys: ProviderKeysController;
+}) {
+  const intl = useIntl();
+  const { mark } = connection;
+  const [name, setName] = useState(connection.displayName);
+  const rename = async () => {
+    const next = name.trim();
+    if (!next || next === connection.displayName) return setName(connection.displayName);
+    if (!reportFailure(await keys.update({ id: connection.id, displayName: next })))
+      setName(connection.displayName);
+  };
+  return (
+    <NodexSettingsRow
+      variant="nested"
+      label={intl.formatMessage({
+        id: "providerKeys.providerKeysSettingsSection.name",
+        defaultMessage: "Name",
+      })}
+      description={
+        mark
+          ? intl.formatMessage({
+              id: "providerKeys.providerKeysSettingsSection.nameAndIcon",
+              defaultMessage: "The name and icon it has in the model menu.",
+            })
+          : intl.formatMessage({
+              id: "providerKeys.providerKeysSettingsSection.howTheModelMenuNamesIt",
+              defaultMessage: "How the model menu names it.",
+            })
+      }
+    >
+      {mark ? (
+        <ConnectionMarkPicker
+          connection={connection}
+          mark={mark}
+          others={(keys.settings?.connections ?? []).filter(({ id }) => id !== connection.id)}
+          onChange={(next) =>
+            void keys.update({ id: connection.id, mark: next }).then(reportFailure)
+          }
+        />
+      ) : null}
+      <Input
+        variant="settings"
+        aria-label={intl.formatMessage(
+          {
+            id: "providerKeys.providerKeysSettingsSection.connectionName",
+            defaultMessage: "{name} name",
+          },
+          { name: connection.displayName },
+        )}
+        className={fieldClassName}
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onBlur={() => void rename()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+    </NodexSettingsRow>
+  );
+}
+
 function ConnectionDetail({
   connection,
   keys,
@@ -285,46 +353,10 @@ function ConnectionDetail({
   readonly onRemoved: () => void;
 }) {
   const intl = useIntl();
-  const [name, setName] = useState(connection.displayName);
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const rename = async () => {
-    const next = name.trim();
-    if (!next || next === connection.displayName) return setName(connection.displayName);
-    if (!reportFailure(await keys.update({ id: connection.id, displayName: next })))
-      setName(connection.displayName);
-  };
   return (
     <>
-      <NodexSettingsRow
-        variant="nested"
-        label={intl.formatMessage({
-          id: "providerKeys.providerKeysSettingsSection.name",
-          defaultMessage: "Name",
-        })}
-        description={intl.formatMessage({
-          id: "providerKeys.providerKeysSettingsSection.howTheModelMenuNamesIt",
-          defaultMessage: "How the model menu names it.",
-        })}
-      >
-        <Input
-          variant="settings"
-          aria-label={intl.formatMessage(
-            {
-              id: "providerKeys.providerKeysSettingsSection.connectionName",
-              defaultMessage: "{name} name",
-            },
-            { name: connection.displayName },
-          )}
-          className={fieldClassName}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          onBlur={() => void rename()}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
-          }}
-        />
-      </NodexSettingsRow>
       <KeyRow connection={connection} keys={keys} />
       <ModelsRow connection={connection} keys={keys} />
       <NodexSettingsRow
@@ -434,7 +466,7 @@ function ConnectionRow({
       id={providerKeyAnchor(connection.id)}
       label={
         <span className="flex min-w-0 items-center gap-2">
-          <ProviderKeyIcon preset={connection.preset} className="size-3.5" />
+          <ProviderKeyIcon preset={connection.preset} mark={connection.mark} className="size-3.5" />
           <span className="truncate">{connection.displayName}</span>
         </span>
       }
@@ -463,6 +495,7 @@ function ConnectionRow({
         />
       }
     >
+      <NameRow connection={connection} keys={keys} />
       <InstanceModels instanceId={providerKeyRuntimeInstanceId(connection)} variant="nested" />
       <ConnectionDetail
         key={connection.id}

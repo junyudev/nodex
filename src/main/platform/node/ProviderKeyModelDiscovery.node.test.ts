@@ -298,6 +298,7 @@ describe("ProviderKeyUsageReader", () => {
     id: preset,
     agent: "codex",
     displayName: preset,
+    mark: null,
     baseUrl: null,
     enabled: true,
     models: [],

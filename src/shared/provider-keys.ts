@@ -1,5 +1,6 @@
 import { identifyModel } from "@nodex/insights-cards/model-name";
 import { z } from "zod";
+import { CONNECTION_MARKS, type ConnectionMark } from "./connection-marks";
 import { defineMessages } from "./i18n/messages";
 import { codexAgent } from "./agents/codex";
 import { claudeAgent } from "./agents/claude";
@@ -221,6 +222,8 @@ export interface ProviderKeyConnection {
   /** A custom connection's own base URL, serving its Agent's API; null for a preset. */
   readonly baseUrl: string | null;
   readonly displayName: string;
+  /** What tells a custom endpoint from the others; null for a preset, which has its own logo. */
+  readonly mark: ConnectionMark | null;
   readonly enabled: boolean;
   readonly models: readonly ProviderKeyModel[];
   /** The key's last four characters, so a person can tell keys apart. */
@@ -347,12 +350,25 @@ export const ProviderKeyUpdateInputSchema = z
   .object({
     id: text(128),
     displayName: text(128).optional(),
+    /** Only a custom endpoint has a mark to change. */
+    mark: z.enum(CONNECTION_MARKS).optional(),
     enabled: z.boolean().optional(),
     apiKey: ApiKeySchema.optional(),
     models: ModelsSchema.min(1).optional(),
   })
   .strict();
 export type ProviderKeyUpdateInput = z.infer<typeof ProviderKeyUpdateInputSchema>;
+
+/**
+ * Whether an update changes only how a connection looks. Its Agent runs exactly as before, so
+ * nothing about it needs preparing or checking again.
+ */
+export const isProviderKeyMarkUpdate = ({
+  id: _id,
+  mark,
+  ...rest
+}: ProviderKeyUpdateInput): boolean =>
+  mark !== undefined && Object.values(rest).every((value) => value === undefined);
 
 export const ProviderKeyIdInputSchema = z.object({ id: text(128) }).strict();
 

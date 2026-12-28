@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import type { z } from "zod";
 import {
+  isProviderKeyMarkUpdate,
   providerKeyApi,
   ProviderKeyConnectInputSchema,
   ProviderKeyIdInputSchema,
@@ -50,6 +51,10 @@ export const make = (discover = providerKeyModelDiscovery()) =>
             ? Effect.succeed(parsed.data)
             : Effect.fail(new Error("Check the API key connection fields and try again."));
         });
+      const broadcast = (snapshot: ProviderKeySettings) =>
+        Effect.sync(() => {
+          safeBroadcastToWindows(windows.all(), "provider-keys:changed", [snapshot]);
+        });
       const publish = (snapshot: ProviderKeySettings) =>
         runtime.refresh.pipe(
           Effect.catch(() =>
@@ -57,11 +62,7 @@ export const make = (discover = providerKeyModelDiscovery()) =>
               "API key connections were saved; execution configuration could not refresh.",
             ),
           ),
-          Effect.andThen(
-            Effect.sync(() => {
-              safeBroadcastToWindows(windows.all(), "provider-keys:changed", [snapshot]);
-            }),
-          ),
+          Effect.andThen(broadcast(snapshot)),
         );
       const probes = yield* FiberMap.make<string>();
       const schedule = Effect.fn("ProviderKeys.scheduleEffortDiscovery")(function* (
@@ -155,7 +156,17 @@ export const make = (discover = providerKeyModelDiscovery()) =>
         trusted(event).pipe(
           Effect.andThen(parse(ProviderKeyUpdateInputSchema, input)),
           Effect.flatMap((parsed) =>
-            writes.withPermit(keys.update(parsed).pipe(Effect.tap(publishResult))),
+            writes.withPermit(
+              keys
+                .update(parsed)
+                .pipe(
+                  Effect.tap((result) =>
+                    result.ok && isProviderKeyMarkUpdate(parsed)
+                      ? broadcast(result.settings)
+                      : publishResult(result),
+                  ),
+                ),
+            ),
           ),
         ),
       );
