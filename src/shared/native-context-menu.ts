@@ -93,6 +93,13 @@ export interface NativeContextMenuOptions {
   positioningItem?: number;
 }
 
+/** The item a person chose, and where the pointer was then, in the window's CSS pixels. */
+export interface NativeContextMenuChoice {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+}
+
 /** Joins non-empty action groups with a single separator. */
 export function joinNativeContextMenuGroups(
   ...groups: readonly (readonly NativeContextMenuItem[])[]

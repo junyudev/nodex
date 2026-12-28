@@ -2654,6 +2654,27 @@ export function SnoozeIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   );
 }
 
+/** Something set aside without a time to return: it waits for its person. */
+export function NoReturnIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      {...props}
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={ALARM_CLOCK_STROKE_WIDTH}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn("shrink-0", className ?? "icon-xs")}
+      aria-hidden="true"
+    >
+      <path d="M12 12c-1.8-2.6-3.3-4-5.4-4a4 4 0 0 0 0 8c2.1 0 3.6-1.4 5.4-4Zm0 0c1.8 2.6 3.3 4 5.4 4a4 4 0 0 0 0-8c-2.1 0-3.6 1.4-5.4 4Z" />
+    </svg>
+  );
+}
+
 /** The one clock face, for times, reminders, recency and scheduled work. */
 export function ClockIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (

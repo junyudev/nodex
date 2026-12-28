@@ -36,6 +36,7 @@ import {
   BranchStatusIcon,
   CheckmarkIcon,
   ArchiveIcon,
+  NoReturnIcon,
   SnoozeIcon,
   EditIcon,
   NewPageIcon,
@@ -129,7 +130,7 @@ import {
 import type { LinkedPageStatusPort } from "@/lib/linked-page-status-runtime";
 import type { DatabasePropertyOption } from "../../../shared/database-kernel";
 import { StatusIcon } from "@/lib/status-presentation";
-import { SnoozeMenu, SnoozeStrip, useOpenCustomSnooze } from "@/components/shared/snooze-menu";
+import { InlineCustomSnooze, SnoozeMenu, SnoozeStrip } from "@/components/shared/snooze-menu";
 import type { PageTurnPhrase } from "@/lib/page-turn-phrase";
 import { PAGE_TURN_TONE_CLASS_NAME } from "./page-turn-chip";
 import type { SidebarCardRelay } from "./sidebar-card-relay";
@@ -1796,23 +1797,36 @@ function CodexSidebarThreadHoverCardMetadataRow({
 /**
  * The card's last word on the chat: when it comes back. An open chat offers each snooze option in
  * one click, since the card is where its person reads the chat and decides it can wait; a snoozed
- * chat says when it returns and offers Wake. The time is read when the card opens, so "in 1 hour"
- * and "tomorrow" count from that moment.
+ * chat says when it returns and offers Wake. Any other time is picked right here, in the line's
+ * place. The time is read when the card opens, so "in 1 hour" and "tomorrow" count from that moment.
  */
 function CodexSidebarThreadHoverCardSnooze({
   snooze,
   onSnooze,
   onWake,
-  onDismiss,
 }: {
   snooze: ChatSnooze | null;
-  onSnooze?: (until: string, takeover: NodexHoverCardTakeover | null) => void;
+  onSnooze?: (until: SnoozeEnd, takeover: NodexHoverCardTakeover | null) => void;
   onWake?: () => void;
-  onDismiss?: () => void;
 }) {
   const [openedAt] = useState(Date.now);
-  const openCustomSnooze = useOpenCustomSnooze();
+  const [picking, setPicking] = useState(false);
+  // An unfinished choice outlasts the pointer; Escape returns to the line, a press outside closes.
+  useNodexFloatingLayerHold(picking);
   if (!snooze && !onSnooze) return null;
+  if (picking && onSnooze)
+    return (
+      <div
+        className="mt-0.5 border-t-[0.5px] border-token-border pt-2 pb-0.5"
+        data-app-action-sidebar-thread-hover-card-snooze="custom"
+        {...CODEX_SIDEBAR_ROW_ACTIONS_BOUNDARY}
+      >
+        <InlineCustomSnooze
+          onChoose={(until, event) => onSnooze(until, hoverCardTakeoverFrom(event))}
+          onCancel={() => setPicking(false)}
+        />
+      </div>
+    );
   return (
     <div
       className="mt-0.5 border-t-[0.5px] border-token-border pt-1"
@@ -1827,11 +1841,7 @@ function CodexSidebarThreadHoverCardSnooze({
           onSnooze ? (until, event) => onSnooze(until, hoverCardTakeoverFrom(event)) : undefined
         }
         onWake={onWake}
-        // The picker opens over the window; the card it came from steps aside first.
-        onCustom={() => {
-          onDismiss?.();
-          openCustomSnooze({ onChoose: (until) => onSnooze?.(until, null) });
-        }}
+        onCustom={onSnooze ? () => setPicking(true) : undefined}
       />
     </div>
   );
@@ -2158,7 +2168,6 @@ function CodexSidebarThreadHoverCard({
   onCreateLinkedPage,
   onSnooze,
   onWake,
-  onDismiss,
 }: {
   item: CodexSidebarThreadItem;
   runtime: CodexSidebarThreadRowProps["runtime"];
@@ -2183,11 +2192,10 @@ function CodexSidebarThreadHoverCard({
   onOpenProject?: () => void;
   onOpenLinkedPage?: (page: SessionLinkedPage) => void;
   onCreateLinkedPage?: () => void;
-  /** Sets the chat aside until a time, from a click the next chat's card may take over. */
-  onSnooze?: (until: string, takeover: NodexHoverCardTakeover | null) => void;
+  /** Sets the chat aside, from a click the next chat's card may take over. */
+  onSnooze?: (until: SnoozeEnd, takeover: NodexHoverCardTakeover | null) => void;
   /** Ends the chat's snooze early. */
   onWake?: () => void;
-  onDismiss?: () => void;
 }) {
   const intl = useIntl();
   const waitLabel = wait
@@ -2210,7 +2218,7 @@ function CodexSidebarThreadHoverCard({
 
   return (
     <div
-      className="flex w-fit max-w-[min(20rem,calc(100vw-16px))] min-w-56 flex-col gap-1 px-row-x py-1.5 text-token-foreground has-data-snooze-strip-crowded:max-w-[min(22rem,calc(100vw-16px))]"
+      className="flex w-fit max-w-[min(20rem,calc(100vw-16px))] min-w-56 flex-col gap-1 px-row-x py-1.5 text-token-foreground has-data-snooze-options-editor:max-w-[min(22rem,calc(100vw-16px))] has-data-snooze-strip-crowded:max-w-[min(22rem,calc(100vw-16px))]"
       data-app-action-sidebar-thread-hover-card=""
     >
       <div className="flex w-full min-w-0 items-center gap-3 pb-0.5">
@@ -2362,12 +2370,7 @@ function CodexSidebarThreadHoverCard({
           </span>
         </button>
       ) : null}
-      <CodexSidebarThreadHoverCardSnooze
-        snooze={item.snooze}
-        onSnooze={onSnooze}
-        onWake={onWake}
-        onDismiss={onDismiss}
-      />
+      <CodexSidebarThreadHoverCardSnooze snooze={item.snooze} onSnooze={onSnooze} onWake={onWake} />
     </div>
   );
 }
@@ -2493,7 +2496,7 @@ type CodexSidebarThreadRowProps = {
    * latest reply.
    */
   previewLines?: 1 | 2;
-  /** When the chat returns from its snooze, said at the row's end in place of the clock. */
+  /** How long until the chat returns from its snooze, said at the row's end. */
   wakeLabel?: string | null;
   /** The row steps back: its chat returns later than the ones around it. */
   quiet?: boolean;
@@ -3005,7 +3008,7 @@ function CodexSidebarThreadRowView({
                   data-app-action-sidebar-thread-wake=""
                 >
                   <SnoozeIcon className="icon-2xs shrink-0" />
-                  {wake.label}
+                  {wake.at ? wake.label : <NoReturnIcon className="icon-xs" />}
                 </time>
               ) : null}
               {status ? (
@@ -3258,7 +3261,6 @@ function CodexSidebarThreadRowView({
                   }
                 : undefined
             }
-            onDismiss={() => handleHoverCardOpenChange(false)}
           />
         }
         // A row's open menu owns the moment; its details wait until the menu closes.

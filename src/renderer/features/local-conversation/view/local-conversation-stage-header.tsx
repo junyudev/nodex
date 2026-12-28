@@ -100,7 +100,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
         defaultMessage: "Couldn’t snooze the chat",
       }),
     );
-  const customSnooze = useCustomSnoozeHandoff(snoozeChat);
+  const customSnooze = useCustomSnoozeHandoff({ onChoose: snoozeChat });
 
   const forkThread = (target: "local" | "newWorktree") => {
     const { threadId } = model;
@@ -229,7 +229,7 @@ function ChatActionItems({
   menuOpenedAt: Date;
   forkThread: (target: "local" | "newWorktree") => void;
   snoozeChat: (until: SnoozeEnd) => void;
-  onCustomSnooze: () => void;
+  onCustomSnooze: (event: Event) => void;
   afterClose: (show: () => void) => void;
 }) {
   const intl = useIntl();

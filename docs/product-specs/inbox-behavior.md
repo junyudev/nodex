@@ -579,13 +579,15 @@ Turn still defers it.
 - A Turn with a chat also offers `Until I wake it`. Its chat holds that snooze, so nothing brings
   either back but the Member or a new question, approval or failure. A message, and a Turn whose
   Page has no chat, always needs a time: holding one without a time is Add to Todo.
-- `Snooze until…` opens a small dialog in the Member's own time zone. `Date` offers a day on its
-  calendar and a time of day, typed or picked from a half-hour list; it starts at the next 9:00 AM.
+- `Snooze until…` goes on to a small form where it was chosen: over the menu, at the pointer, or in
+  the command palette's place. Its times are in the Member's own time zone. `Date` offers a day on
+  its calendar and a time of day, typed or picked from a half-hour list; it starts at the next
+  9:00 AM.
   `Length` offers a number of minutes, hours or days. Switching between them carries the chosen
-  moment over, and the dialog opens the way it was last used. One line below says what the fields
+  moment over, and the form opens the way it was last used. One line below says what the fields
   leave out: how far off a chosen time is, or when a length ends. It says instead when the time
   can't be read, has passed, or is more than 366 days ahead, and `Snooze` waits until that is fixed.
-  `Edit options` turns the same dialog to the Member's snooze options and back.
+  `Edit options` turns the same form to the Member's snooze options and back.
 - A message then says `Snoozed · tomorrow at 9:00 AM` in its place before it folds away; a Turn
   row simply leaves. Either way a toast confirms the time and offers `Undo`.
 - The header's `Snoozed` view, between Inbox and Activity, lists what the reader set aside in the
@@ -616,7 +618,7 @@ as one hour, three hours, this evening at 6:00 PM, tomorrow at 9:00 AM and Monda
   returns with an earlier one, is left out until it means something again. A weekday is the next one
   after today. `Tomorrow` with a morning time means the morning about to come while it is still
   before 6:00 AM and at least three hours away.
-- `Edit options` in the snooze dialog and Settings → Chats → `Snooze options` open the same editor.
+- `Edit options` beside `Snooze until…`'s fields and Settings → Chats → `Snooze options` open the same editor.
   Each row says what its fields leave out, such as the time a length ends at or the date behind a
   weekday, or why menus leave it out. Changes save as they are made, and `Restore defaults` brings
   the first list back. With no options left, menus still offer `Snooze until…` and, for chats,

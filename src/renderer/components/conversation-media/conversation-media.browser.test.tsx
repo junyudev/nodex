@@ -105,7 +105,7 @@ function silentWav() {
 }
 test("decodes captured file media, preserves grouped image identity through terminal text, and drives silent native audio/video", async (context) => {
   const originalBridge = window.electronBridge;
-  const nativeMenu = vi.fn(async () => "open");
+  const nativeMenu = vi.fn(async () => ({ id: "open", x: 0, y: 0 }));
   window.electronBridge = {
     showContextMenu: nativeMenu,
   } as unknown as typeof window.electronBridge;

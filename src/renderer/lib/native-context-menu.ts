@@ -1,4 +1,5 @@
 import type {
+  NativeContextMenuChoice,
   NativeContextMenuItem,
   NativeContextMenuOptions,
 } from "../../shared/native-context-menu";
@@ -13,6 +14,14 @@ export async function showNativeContextMenu(
   items: NativeContextMenuItem[],
   options?: NativeContextMenuOptions,
 ): Promise<string | null> {
+  return (await chooseFromNativeContextMenu(items, options))?.id ?? null;
+}
+
+/** Shows the menu for an action that goes on where the pointer chose it. */
+export async function chooseFromNativeContextMenu(
+  items: NativeContextMenuItem[],
+  options?: NativeContextMenuOptions,
+): Promise<NativeContextMenuChoice | null> {
   if (!canShowNativeContextMenu()) {
     throw new Error("Native context menus require Electron");
   }

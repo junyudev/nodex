@@ -4,7 +4,6 @@ import type { InboxItem, InboxSnooze } from "../../../shared/inbox";
 import {
   formatChatSnoozeConfirmation,
   formatChatSnoozeTime,
-  formatSnoozeWakeLabel,
   localDayDistance,
   type SnoozeEnd,
 } from "@/lib/chat-snooze";
@@ -150,7 +149,10 @@ export function snoozedSections(
     const { until } = item.snooze;
     const label =
       until === null
-        ? (formatSnoozeWakeLabel(null, now, locale) ?? "")
+        ? getIntl().formatMessage({
+            id: "inbox.inboxSnooze.untilWokenSection",
+            defaultMessage: "Until woken",
+          })
         : snoozedDayLabel(new Date(until), now, locale);
     const key = `day:${label}`;
     const current = sections.at(-1);

@@ -1,7 +1,6 @@
 import type { ChatSnooze } from "../../../shared/chat-snooze";
 import { useCallback, useState, useSyncExternalStore, type FocusEvent } from "react";
 import { presentSnoozedLane, type SnoozedLanePresentation } from "@/lib/chat-snooze";
-import { useIntl } from "@/lib/i18n";
 import { useClockAt } from "@/lib/use-clock-at";
 import {
   observeSidebarWorkingReturns,
@@ -147,16 +146,17 @@ export function useSidebarLaneHold() {
 }
 
 /**
- * The Snoozed lane as it reads now: when each chat returns, which ones return after tomorrow, and
- * what the fold after the last sooner chat hides. It reads again as each day turns and as a return comes within hours.
+ * The Snoozed lane as it reads now: how long until each chat returns, which ones return after
+ * tomorrow, and what the fold after the last sooner chat hides. It reads again as each label
+ * changes, and a snooze set between two readings counts from when it was set.
  */
 export function useSnoozedLanePresentation(
   chats: readonly { readonly id: string; readonly snooze: ChatSnooze | null }[],
   shownId: string | null,
 ): SnoozedLanePresentation {
-  const intl = useIntl();
-  const [now, setNow] = useState(Date.now);
-  const presentation = presentSnoozedLane(chats, new Date(now), intl.locale, shownId);
+  const [readAt, setNow] = useState(Date.now);
+  const now = Math.max(readAt, ...chats.map((chat) => chat.snooze?.setAt ?? 0));
+  const presentation = presentSnoozedLane(chats, new Date(now), shownId);
   useClockAt(presentation.nextChangeAt, setNow);
   return presentation;
 }

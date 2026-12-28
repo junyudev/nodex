@@ -53,7 +53,7 @@ import type {
   CommandPaletteShellCommandContext,
   CommandPaletteShellCommandHandlers,
 } from "@/lib/command-palette-commands";
-import { useOpenCustomSnooze } from "@/components/shared/snooze-menu";
+import { useOpenCustomSnooze, type SnoozePlace } from "@/components/shared/snooze-menu";
 import { useSnoozeOptions } from "@/lib/snooze-options";
 import type { SnoozeCommand } from "@/lib/snooze-palette-commands";
 import type { useWorkbenchSidebarController } from "./use-workbench-sidebar-controller";
@@ -142,6 +142,16 @@ interface WorkbenchCommandPaletteHostProps {
   readonly canReturnToHomeScope: boolean;
   readonly chooseHomeScope: () => void;
   readonly toggleHomeScope: () => void;
+}
+
+/** The custom snooze goes on where the palette stood, below its top edge. */
+function commandPalettePlace(): SnoozePlace {
+  const palette = document.querySelector("[data-command-palette-surface]");
+  return {
+    x: window.innerWidth / 2,
+    y: palette?.getBoundingClientRect().top ?? window.innerHeight / 4,
+    align: "center",
+  };
 }
 
 export function WorkbenchCommandPaletteHost({
@@ -274,7 +284,8 @@ export function WorkbenchCommandPaletteHost({
   const snoozeThread = (command: SnoozeCommand) => {
     if (!activeSession) return;
     if (command.kind === "custom")
-      openCustomSnooze({
+      void openCustomSnooze({
+        place: commandPalettePlace(),
         onChoose: (until) => void sidebarCommands.setSessionSnooze(activeSession, { until }),
       });
     else void sidebarCommands.setSessionSnooze(activeSession, { until: command.until });

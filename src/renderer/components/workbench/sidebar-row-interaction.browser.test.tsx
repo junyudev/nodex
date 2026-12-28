@@ -377,7 +377,7 @@ describe("codex sidebar actions", () => {
     };
 
     await openFirst();
-    await snoozeFor("1 hour");
+    await snoozeFor("1h");
     expect(snoozed).toEqual(["First"]);
     expect(cards()).toEqual(["Chat details for Second"]);
     // The pointer stands where the last card was; only moving off closes the one that came after.
@@ -388,9 +388,9 @@ describe("codex sidebar actions", () => {
 
     // The pointer reaches the next card instead, and a chat with no snooze to offer ends the run.
     await openFirst();
-    await snoozeFor("1 hour");
+    await snoozeFor("1h");
     await waitFor(async () => {
-      await snoozeFor("3 hours");
+      await snoozeFor("3h");
       expect(snoozed).toEqual(["First", "First", "Second"]);
     });
     expect(cards()).toEqual([]);

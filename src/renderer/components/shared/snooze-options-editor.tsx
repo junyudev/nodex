@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   DEFAULT_SNOOZE_OPTIONS,
   formatSnoozeOption,
@@ -18,12 +18,11 @@ import {
 import { ChevronRightIcon, CloseIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
 import {
-  NodexDialogAction,
-  NodexDialogBody,
-  NodexDialogFrame,
-  NodexDialogTitle,
-} from "@/components/ui/dialog";
-import { describeSnoozeOptions, noteSnoozeOption, sortSnoozeOptions } from "@/lib/chat-snooze";
+  SNOOZE_OPTIONS_TITLE,
+  describeSnoozeOptions,
+  noteSnoozeOption,
+  sortSnoozeOptions,
+} from "@/lib/chat-snooze";
 import { formatClockMinutes, parseClockMinutes } from "@/lib/custom-snooze-time";
 import { useIntl } from "@/lib/i18n";
 import { useSnoozeOptionSettings } from "@/lib/snooze-options";
@@ -56,6 +55,7 @@ const listByReturn = (texts: readonly string[], now: Date): readonly EditedOptio
  */
 export function SnoozeOptionsEditor({ onBack }: { readonly onBack?: () => void }) {
   const intl = useIntl();
+  const titleId = useId();
   const { texts, isLoading, update } = useSnoozeOptionSettings();
   const [now] = useState(() => new Date());
   // Null until something is edited, so the list follows the settings that finish loading.
@@ -73,16 +73,31 @@ export function SnoozeOptionsEditor({ onBack }: { readonly onBack?: () => void }
     const option = text ? parseSnoozeOption(text) : null;
     if (option) save([...rows, { id: Math.max(-1, ...rows.map((row) => row.id)) + 1, option }]);
   };
+  // A pressed button can go with its row, or once the list is full or back to the first one. Focus
+  // then stays in the editor, where the keyboard and Escape go on working.
+  const editorRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (edited && (focused === document.body || focused?.matches(":disabled")))
+      editorRef.current?.focus({ preventScroll: true });
+  }, [edited]);
   const seen = new Set<number>();
   return (
-    <NodexDialogFrame data-snooze-options-editor="">
-      <div className="-mt-1 flex h-6 items-center gap-1 pr-7">
+    <div
+      ref={editorRef}
+      role="group"
+      tabIndex={-1}
+      aria-labelledby={titleId}
+      data-snooze-options-editor=""
+      className="flex w-84 max-w-full flex-col gap-2 outline-hidden"
+    >
+      <div className="flex h-6 items-center gap-1">
         {onBack ? (
           <NodexButton
             autoFocus
             size="icon-xs"
             variant="ghost"
-            className="-ml-1.5"
+            className="-ml-1"
             aria-label={intl.formatMessage({
               id: "shared.snoozeOptions.back",
               defaultMessage: "Back",
@@ -92,16 +107,13 @@ export function SnoozeOptionsEditor({ onBack }: { readonly onBack?: () => void }
             <ChevronRightIcon className="icon-xs rotate-180" />
           </NodexButton>
         ) : null}
-        <NodexDialogTitle className="flex-1">
-          {intl.formatMessage({
-            id: "shared.snoozeOptions.title",
-            defaultMessage: "Snooze options",
-          })}
-        </NodexDialogTitle>
+        <span id={titleId} className="min-w-0 flex-1 truncate text-sm font-medium">
+          {intl.formatMessage(SNOOZE_OPTIONS_TITLE)}
+        </span>
       </div>
-      <NodexDialogBody>
+      <div>
         {rows.length > 0 ? (
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-1">
             {rows.map((row, index) => {
               const at = resolveSnoozeOption(row.option, now);
               const past = at <= now;
@@ -139,39 +151,41 @@ export function SnoozeOptionsEditor({ onBack }: { readonly onBack?: () => void }
             {describeSnoozeOptions([], now)}
           </p>
         )}
-      </NodexDialogBody>
-      <NodexDialogBody>
-        <div className="-mx-2.5 flex items-center justify-between gap-3">
-          <NodexDialogAction
-            className="px-2.5"
-            disabled={full || isLoading}
-            data-app-action-add-snooze-option=""
-            onClick={add}
-          >
-            {full
-              ? intl.formatMessage(
-                  { id: "shared.snoozeOptions.full", defaultMessage: "Up to {count}" },
-                  { count: MAX_SNOOZE_OPTIONS },
-                )
-              : intl.formatMessage({
-                  id: "shared.snoozeOptions.add",
-                  defaultMessage: "Add option",
-                })}
-          </NodexDialogAction>
-          {isDefault ? null : (
-            <NodexDialogAction
-              className="px-2.5"
-              onClick={() => save(listByReturn(DEFAULT_SNOOZE_OPTIONS, now))}
-            >
-              {intl.formatMessage({
-                id: "shared.snoozeOptions.reset",
-                defaultMessage: "Restore defaults",
+      </div>
+      <div className="-mx-1 flex items-center justify-between gap-3">
+        <NodexButton
+          size="xs"
+          variant="ghostSecondary"
+          className="text-sm"
+          disabled={full || isLoading}
+          data-app-action-add-snooze-option=""
+          onClick={add}
+        >
+          {full
+            ? intl.formatMessage(
+                { id: "shared.snoozeOptions.full", defaultMessage: "Up to {count}" },
+                { count: MAX_SNOOZE_OPTIONS },
+              )
+            : intl.formatMessage({
+                id: "shared.snoozeOptions.add",
+                defaultMessage: "Add option",
               })}
-            </NodexDialogAction>
-          )}
-        </div>
-      </NodexDialogBody>
-    </NodexDialogFrame>
+        </NodexButton>
+        {isDefault ? null : (
+          <NodexButton
+            size="xs"
+            variant="ghostSecondary"
+            className="text-sm"
+            onClick={() => save(listByReturn(DEFAULT_SNOOZE_OPTIONS, now))}
+          >
+            {intl.formatMessage({
+              id: "shared.snoozeOptions.reset",
+              defaultMessage: "Restore defaults",
+            })}
+          </NodexButton>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -300,7 +314,7 @@ function LengthInputs({
   return (
     <>
       <CommittedInput
-        className="w-10 shrink-0 px-1"
+        className="w-9 shrink-0 px-1"
         inputClassName="text-center"
         inputMode="numeric"
         label={intl.formatMessage({ id: "shared.snoozeMenu.length", defaultMessage: "Length" })}

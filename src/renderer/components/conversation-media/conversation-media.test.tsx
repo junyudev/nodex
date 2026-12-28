@@ -35,9 +35,7 @@ import {
 
 const reads = vi.fn();
 const nativeReads = vi.fn();
-const nativeMenu = vi.fn(
-  async (_items: unknown, _options: unknown): Promise<string | null> => null,
-);
+const nativeMenu = vi.fn(async (_items: unknown, _options: unknown): Promise<null> => null);
 
 const markdownSource: ConversationMarkdownSource = {
   projectId: null,

@@ -6,6 +6,7 @@ import type {
   ClipboardPasteInspectionItem,
 } from "../shared/types";
 import type {
+  NativeContextMenuChoice,
   NativeContextMenuItem,
   NativeContextMenuOptions,
 } from "../shared/native-context-menu";
@@ -102,7 +103,7 @@ declare global {
       showContextMenu: (
         items: NativeContextMenuItem[],
         options?: NativeContextMenuOptions,
-      ) => Promise<string | null>;
+      ) => Promise<NativeContextMenuChoice | null>;
     };
     globalDictation?: import("../shared/i18n/locales").LanguageSettingsReader & {
       invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
