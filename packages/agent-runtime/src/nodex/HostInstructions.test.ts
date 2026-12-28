@@ -17,7 +17,7 @@ import {
 import { ClaudeSettings } from "@nodex/runtime-contracts";
 import * as Schema from "effect/Schema";
 
-const ORCHESTRATION_INSTRUCTIONS = orchestrationInstructions({ listsOwnSteps: false });
+const ORCHESTRATION_INSTRUCTIONS = orchestrationInstructions({ stepList: "nodex" });
 
 it.effect.each(["approval-required", "auto", "full-access"] as const)(
   "sends mode-independent content tool guidance through Codex's trusted channels in %s mode",

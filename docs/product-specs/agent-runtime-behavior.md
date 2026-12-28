@@ -1721,12 +1721,12 @@ Both have full access to the current Profile.
 
 ### Steps an Agent keeps
 
-An Agent lists its [steps](codex-thread-transcript-behavior.md#steps) with its provider's own plan or
-to-do tool when that provider has one that is always there: OpenCode 1 and ACP Agents that publish a
-plan. Nodex gives every other Agent, Claude Code, Codex and OpenCode 2 among them, `update_steps`,
-and never offers it beside a provider's own list, so one Turn has one list. Codex's optional
-checklist stays off in Nodex chats, whatever its configuration says: it can neither state what the
-person gets nor follow a delegated task. The tool is always loaded where the provider lets Nodex ask
+A chat's own Agent lists its [steps](codex-thread-transcript-behavior.md#steps) with its provider's
+own plan or to-do tool when that provider has one that is always there: OpenCode 1 and ACP Agents
+that publish a plan. Nodex gives the others, Claude Code, Codex and OpenCode 2 among them,
+`update_steps`, and never offers it beside a provider's own list, so one Turn has one list. Codex's
+optional checklist stays off in Nodex chats, whatever its configuration says: it can neither state
+what the person gets nor follow a delegated task. The tool is always loaded where the provider lets Nodex ask
 for that, because an Agent that must search for it first never lists its steps. Codex finds tools
 from its scripts instead, so the Agent's rules also say how to call this one.
 
@@ -1762,14 +1762,20 @@ from its scripts instead, so the Agent's rules also say how to call this one.
 - A call that names a missing step, moves a list that does not exist, or links a second task to a step
   whose task is at work is refused with what to send instead.
 
-Every Agent is told that the person follows this list, and gets the same rules for it, whether it
-keeps the list with its provider's own tool or with `update_steps`. A provider's tool says how to
-call it, not when. A list is due whenever a request changes files or content or takes more than one
-command: a rule the Agent can apply before it knows the work. The list goes out with the first tool
-call and moves with the call that begins each next step, so it costs no call of its own. Only
-`update_steps` can link a step to a delegated task. In a provider's own list, the Agent moves on to
-the step that waits for the tasks before it stops, and the chat shows
-[whom it waits for](codex-thread-transcript-behavior.md#steps) there.
+A delegated task lists no steps, and neither does a provider's native subagent. The person follows it
+on the step of the Agent that delegated it, so a list of its own would restate the brief and take the
+subagent's attention from its work. It gets neither `update_steps` nor the rules below, and a call it
+still makes says to return its result instead. Work worth following in more detail is several tasks,
+each with a step in the chat. A provider's own list still shows when a subagent keeps one unasked.
+
+Every chat's own Agent is told that the person follows this list, and gets the same rules for it,
+whether it keeps the list with its provider's own tool or with `update_steps`. A provider's tool
+says how to call it, not when. A list is due whenever a request changes files or content or takes
+more than one command: a rule the Agent can apply before it knows the work. The list goes out with
+the first tool call and moves with the call that begins each next step, so it costs no call of its
+own. Only `update_steps` can link a step to a delegated task. In a provider's own list, the Agent
+moves on to the step that waits for the tasks before it stops, and the chat shows [whom it waits
+for](codex-thread-transcript-behavior.md#steps) there.
 
 ### Warm local Agents
 

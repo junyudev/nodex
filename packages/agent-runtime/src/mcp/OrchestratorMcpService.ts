@@ -2068,11 +2068,13 @@ export const make = Effect.gen(function* () {
           );
       }),
     updateSteps: Effect.fn("OrchestratorMcpService.updateSteps")(function* (callerScope, input) {
-      const { scope } = yield* loadThreadCaller(callerScope, "update_steps");
+      const { scope, parent } = yield* loadThreadCaller(callerScope, "update_steps");
       if (!scope.capabilities.has("steps"))
         return yield* failure(
           "capability_denied",
-          "Nodex already shows the steps from your own plan or to-do tool. Use that instead.",
+          parent.thread.lineage.relationshipToParent === "subagent"
+            ? "The person follows the steps of the Agent that delegated this task. Carry on with your work and return your result to it."
+            : "Nodex already shows the steps from your own plan or to-do tool. Use that instead.",
         );
       const run = yield* sourceRun(scope);
       if (run === undefined)

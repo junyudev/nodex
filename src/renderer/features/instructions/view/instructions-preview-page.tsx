@@ -246,9 +246,11 @@ export function InstructionsPreviewPage({
               "Attached to chats that have Nodex tools. Nodex owns it, so it can’t be edited.",
           })}
           text={orchestrationInstructions({
-            listsOwnSteps:
-              providers.find(({ instanceId }) => instanceId === agent.instanceId)?.listsOwnSteps !==
-              false,
+            stepList:
+              providers.find(({ instanceId }) => instanceId === agent.instanceId)?.listsOwnSteps ===
+              false
+                ? "nodex"
+                : "provider",
           }).trim()}
           initiallyOpen={false}
         />

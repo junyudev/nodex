@@ -5974,10 +5974,14 @@ it.effect.each(["lead", "side", "promoted", "subagent", "withheld"] as const)(
       const subagent = kind === "subagent" || kind === "withheld";
       const state = yield* Ref.make(emptyState);
       const turnInputs = yield* Ref.make<readonly ProviderAdapter.ProviderAdapterV2TurnInput[]>([]);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
       yield* Effect.gen(function* () {
         const ids = yield* IdAllocator.IdAllocatorV2;
         const sink = yield* EventSink.EventSinkV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("host-side-policy");
         const created = yield* makeThreadCreatedEvent({ idAllocator: ids, threadId, now });
@@ -6051,21 +6055,28 @@ it.effect.each(["lead", "side", "promoted", "subagent", "withheld"] as const)(
             : "Host context ready.",
         );
         // A subagent learns its place in the work tree, and whether its delegator withheld more.
+        // The person follows it on its delegator's step, so it hears nothing of listing steps.
         assert.equal(
           turn!.hostOrchestrationInstructions,
           side
             ? undefined
             : subagent
-              ? `Use delegate_task for delegated work.\n\n${subagentInstructions(kind === "withheld")}`
-              : "Use delegate_task for delegated work.",
+              ? `Use delegate_task. Steps: none.\n\n${subagentInstructions(kind === "withheld")}`
+              : "Use delegate_task. Steps: nodex.",
         );
+        const [mcpConfig] = yield* Ref.get(mcpConfigs);
+        const caller = yield* registry.resolve(
+          mcpConfig!.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        assert.equal(caller?.capabilities.has("steps"), !subagent);
         const combined = [turn!.hostInstructions, turn!.hostOrchestrationInstructions].join("\n");
         assert.equal(combined.split(SIDE_CHAT_DEVELOPER_INSTRUCTIONS).length - 1, side ? 1 : 0);
       }).pipe(
-        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, turnInputs })),
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, turnInputs, mcpConfigs })),
         Effect.provideService(ExecutionHost.ExecutionHost, {
           runtimeGeneration: "policy-runtime",
-          orchestrationInstructions: () => "Use delegate_task for delegated work.",
+          orchestrationInstructions: ({ stepList }) =>
+            `Use delegate_task. Steps: ${stepList ?? "none"}.`,
           prepareTurn: () => Effect.succeed({ instructions: "Host context ready." }),
         }),
       );

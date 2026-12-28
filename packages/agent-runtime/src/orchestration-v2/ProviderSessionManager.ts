@@ -470,13 +470,23 @@ export const layerWithOptions = (
       const agentScope = yield* AgentScope;
       const executionHost = yield* ExecutionHost.ExecutionHost;
       const desktopTools = Option.getOrUndefined(yield* Effect.serviceOption(DesktopTools));
-      /** An Agent whose provider keeps no list of steps gets `update_steps` and its rules. */
-      const listsOwnSteps = (providerInstanceId: ProviderInstanceId) =>
-        registry.get(providerInstanceId).pipe(
-          Effect.flatMap((adapter) => adapter.getCapabilities()),
-          Effect.map(({ planning }) => planning.emitsTodoList),
-          Effect.orElseSucceed(() => true),
-        );
+      /**
+       * Where a chat's own Agent lists its steps. The person follows a delegated task on its
+       * delegator's step, so its Agent gets neither the rules for steps nor `update_steps`.
+       */
+      const stepListFor = (
+        thread: Pick<ProviderTurnInput["appThread"], "lineage">,
+        providerInstanceId: ProviderInstanceId,
+      ): Effect.Effect<ExecutionHost.StepList | null> =>
+        thread.lineage.relationshipToParent === "subagent"
+          ? Effect.succeed(null)
+          : registry.get(providerInstanceId).pipe(
+              Effect.flatMap((adapter) => adapter.getCapabilities()),
+              Effect.map(({ planning }): ExecutionHost.StepList =>
+                planning.emitsTodoList ? "provider" : "nodex",
+              ),
+              Effect.orElseSucceed((): ExecutionHost.StepList => "provider"),
+            );
       const launchContextFor = Effect.fnUntraced(function* (
         thread: ProviderTurnInput["appThread"],
         providerInstanceId: ProviderInstanceId,
@@ -488,7 +498,7 @@ export const layerWithOptions = (
         const orchestration = thread.sideChat
           ? undefined
           : executionHost.orchestrationInstructions?.({
-              listsOwnSteps: yield* listsOwnSteps(providerInstanceId),
+              stepList: yield* stepListFor(thread, providerInstanceId),
             });
         const context: ProviderAdapter.ProviderAdapterV2LaunchContext = {
           ...(instructions === undefined ? {} : { hostInstructions: instructions }),
@@ -764,7 +774,11 @@ export const layerWithOptions = (
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
                 if (decisionRun) capabilities.add("decision");
-                const keepsSteps = !(yield* listsOwnSteps(providerInstanceId));
+                const keepsSteps = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.flatMap((thread) => stepListFor(thread, providerInstanceId)),
+                  Effect.map((stepList) => stepList === "nodex"),
+                  Effect.orElseSucceed(() => false),
+                );
                 if (keepsSteps) capabilities.add("steps");
                 const existing = yield* mcpSessions.read(threadId, providerInstanceId);
                 if (existing !== undefined) {

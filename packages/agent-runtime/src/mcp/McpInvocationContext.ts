@@ -21,7 +21,7 @@ const ALL_MCP_CAPABILITIES = [
   "device",
   "pull-requests",
   "decision",
-  // Agents whose provider has no list of its own keep their steps with Nodex.
+  // A chat's own Agent keeps its steps with Nodex when its provider has no list of its own.
   "steps",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];

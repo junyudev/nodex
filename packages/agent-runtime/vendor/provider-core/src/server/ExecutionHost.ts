@@ -192,6 +192,9 @@ type MessageAdmissionHost =
     }
   | { readonly threadCreationOwner?: "execution"; readonly admitMessage?: undefined };
 
+/** Where an Agent keeps the steps the person follows: its provider's own list, or `update_steps`. */
+export type StepList = "provider" | "nodex";
+
 /** A host may admit a Turn and supply trusted CLI/skill context before native execution. */
 export class ExecutionHost extends Context.Reference<{
   /** Physical host generation fences persisted observations across process restarts. */
@@ -204,8 +207,8 @@ export class ExecutionHost extends Context.Reference<{
   /** Attached host toolsets; omitted by hosts that own the complete tool registry. */
   readonly toolAvailability?: { readonly browser: boolean; readonly device: boolean };
   readonly orchestrationInstructions?: (agent: {
-    /** The provider has a list of steps of its own. */
-    readonly listsOwnSteps: boolean;
+    /** Null for an Agent that lists no steps. */
+    readonly stepList: StepList | null;
   }) => string;
   readonly captureNativeToolCall?: (input: {
     readonly identity: HostTurnIdentity;

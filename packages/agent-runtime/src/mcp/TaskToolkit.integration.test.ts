@@ -965,8 +965,15 @@ describe("task tools", () => {
               ),
             );
           expect(declaredFailure(yield* invoke("update_steps", { steps: ["Look"] }))).toMatchObject(
-            { code: "capability_denied" },
+            { code: "capability_denied", message: expect.stringContaining("your own plan") },
           );
+          // A task that still knows the tool learns where its work belongs instead.
+          expect(
+            declaredFailure(yield* invokeAsChild("update_steps", { steps: ["Look"] })),
+          ).toMatchObject({
+            code: "capability_denied",
+            message: expect.stringContaining("return your result"),
+          });
           const listed = yield* invoke(
             "update_steps",
             {
