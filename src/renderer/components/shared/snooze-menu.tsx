@@ -5,12 +5,14 @@ import {
   Suspense,
   useRef,
   useState,
+  type ComponentProps,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from "react";
-import { SnoozeIcon } from "@/components/shared/icons";
+import { NoReturnIcon, SnoozeIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
-import { NodexDialog, NodexDialogContent } from "@/components/ui/dialog";
+import { useNodexFloatingLayerHold } from "@/components/ui/floating-layer";
+import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import {
   NodexDropdownItem,
@@ -19,6 +21,8 @@ import {
 } from "@/components/ui/dropdown";
 import {
   SNOOZE_CUSTOM,
+  SNOOZE_CUSTOM_TITLE,
+  SNOOZE_OPTIONS_TITLE,
   SNOOZE_UNTIL_WOKEN,
   describeChatSnooze,
   describeSnoozeReturn,
@@ -33,7 +37,7 @@ import { cn } from "@/lib/utils";
 
 let customSnoozeFormPromise: Promise<typeof import("./custom-snooze-form")> | undefined;
 
-/** Warms the custom picker, with its calendar and phrase reader, while a snooze menu is open. */
+/** Warms the custom picker, with its calendar and time reader, while a snooze menu is open. */
 export function preloadCustomSnoozeForm() {
   customSnoozeFormPromise ??= import("./custom-snooze-form");
   return customSnoozeFormPromise;
@@ -46,6 +50,15 @@ const LazyCustomSnoozeForm = lazy(async () => ({
 const LazySnoozeOptionsEditor = lazy(async () => ({
   default: (await import("./snooze-options-editor")).SnoozeOptionsEditor,
 }));
+
+/** Picks any other time inside the surface that offered it, such as a hover card. */
+export function InlineCustomSnooze(props: ComponentProps<typeof LazyCustomSnoozeForm>) {
+  return (
+    <Suspense fallback={<div aria-hidden="true" className="h-24 w-72 max-w-full" />}>
+      <LazyCustomSnoozeForm {...props} />
+    </Suspense>
+  );
+}
 
 /**
  * The snooze choices every menu offers, read at `now`: the person's own options with when each
@@ -61,7 +74,7 @@ export function SnoozeMenuItems({
   readonly onChoose: (until: string) => void;
   /** Sets the item aside without a return time; offered where that is possible. */
   readonly onUntilWoken?: () => void;
-  readonly onCustom: () => void;
+  readonly onCustom: (event: Event) => void;
 }) {
   const intl = useIntl();
   const choices = snoozeChoices(useSnoozeOptions(), now, intl.locale);
@@ -89,52 +102,54 @@ export function SnoozeMenuItems({
   );
 }
 
-/**
- * Opens the custom snooze dialog from a menu. The dialog waits until the menu has closed and
- * returned focus to its trigger, then opens over it from the window's modal host, so a row that
- * holds the menu never receives the dialog's clicks; closing it returns focus to that trigger.
- */
-export function useCustomSnoozeHandoff(onChoose: (until: string) => void) {
-  const openCustomSnooze = useOpenCustomSnooze();
-  const requested = useRef(false);
-  return {
-    /** Custom was chosen; the dialog opens as the menu finishes closing. */
-    request: () => {
-      requested.current = true;
-    },
-    /**
-     * Called from the menu's `finalFocus`: true when Custom was chosen, so the menu returns focus
-     * to its trigger before the dialog opens.
-     */
-    handOff: (): boolean => {
-      if (!requested.current) return false;
-      requested.current = false;
-      requestAnimationFrame(() => {
-        const focused = document.activeElement;
-        openCustomSnooze({
-          onChoose,
-          returnFocus: focused instanceof HTMLElement ? focused : null,
-        });
-      });
-      return true;
-    },
-  };
+/** Where the custom picker opens: its top edge, and its left edge or its middle. */
+export interface SnoozePlace {
+  readonly x: number;
+  readonly y: number;
+  readonly align?: "start" | "center";
+}
+
+/** The picker covers the pointer by this much, so the hand that asked for it is already there. */
+const POINTER_INSET = { x: 20, y: 12 };
+
+/** Opens the picker around a pointer. */
+export const snoozePlaceAround = (pointer: {
+  readonly x: number;
+  readonly y: number;
+}): SnoozePlace => ({ x: pointer.x - POINTER_INSET.x, y: pointer.y - POINTER_INSET.y });
+
+/** Opens the picker over the menu item that was chosen, along the menu's own edge. */
+function snoozePlaceOverItem(event: Event): SnoozePlace {
+  const item = event.target instanceof Element ? event.target.closest('[role="menuitem"]') : null;
+  const row = item?.getBoundingClientRect() ?? new DOMRect();
+  const menu = item?.closest('[role="menu"]')?.getBoundingClientRect() ?? row;
+  return { x: menu.left, y: row.top - POINTER_INSET.y };
 }
 
 interface CustomSnoozeRequest {
+  readonly place: SnoozePlace;
   readonly onChoose: (until: string) => void;
+  /** Where focus returns when the picker closes, while that is still on screen. */
   readonly returnFocus?: HTMLElement | null;
 }
 
+let settleOpenPicker = () => {};
+
 /**
- * Opens the custom snooze dialog from the window's modal host, over whatever offered it; closing
- * it returns focus to `returnFocus` while that is still on screen.
+ * Opens the custom picker in place, from the window's modal host: whatever offered it can close or
+ * move without taking the unfinished choice with it. Resolves once the picker closes, so its owner
+ * can keep the item it is about in view until then.
  */
 export function openCustomSnooze(
   appHandle: Parameters<typeof openModal>[0],
-  { onChoose, returnFocus = null }: CustomSnoozeRequest,
-): void {
-  openModal(appHandle, CustomSnoozeDialog, { onChoose, returnFocus });
+  request: CustomSnoozeRequest,
+): Promise<void> {
+  // One picker is open at a time; a second one ends the wait for the first.
+  settleOpenPicker();
+  return new Promise((resolve) => {
+    settleOpenPicker = resolve;
+    openModal(appHandle, CustomSnoozePopover, { ...request, onClose: resolve });
+  });
 }
 
 export function useOpenCustomSnooze() {
@@ -142,60 +157,107 @@ export function useOpenCustomSnooze() {
   return (request: CustomSnoozeRequest) => openCustomSnooze(appHandle, request);
 }
 
-/** Picks any later time to snooze until, in the person's own time zone. */
-function CustomSnoozeDialog({
+function CustomSnoozePopover({
   onClose,
   onChoose,
+  place,
   returnFocus,
-}: ModalCloseProps & {
-  readonly onChoose: (until: string) => void;
-  /** Where focus returns when the dialog closes: the control that offered it. */
-  readonly returnFocus: HTMLElement | null;
-}) {
+}: ModalCloseProps & CustomSnoozeRequest) {
+  const intl = useIntl();
   return (
-    <NodexDialog
+    <NodexPopover
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <NodexDialogContent
-        size="narrow"
+      <NodexPopoverContent
+        aria-label={intl.formatMessage(SNOOZE_CUSTOM_TITLE)}
+        anchor={{ getBoundingClientRect: () => new DOMRect(place.x, place.y, 0, 0) }}
+        align={place.align ?? "start"}
+        sideOffset={0}
+        // Near an edge it slides over the pointer instead of turning away from it.
+        collisionAvoidance={{ side: "shift", align: "shift" }}
         finalFocus={() => (returnFocus?.isConnected ? returnFocus : true)}
+        className={SNOOZE_POPOVER_CLASS}
       >
-        <Suspense fallback={<div aria-hidden="true" className="h-44" />}>
-          <LazyCustomSnoozeForm
-            onChoose={(until) => {
-              onChoose(until);
-              onClose();
-            }}
-          />
-        </Suspense>
-      </NodexDialogContent>
-    </NodexDialog>
+        <InlineCustomSnooze
+          onChoose={(until) => {
+            onChoose(until);
+            onClose();
+          }}
+        />
+      </NodexPopoverContent>
+    </NodexPopover>
   );
 }
 
-/** Opens the snooze options editor on its own, as Settings does. */
-export function useOpenSnoozeOptions() {
-  const appHandle = useScopeHandle(appScope);
-  return () => openModal(appHandle, SnoozeOptionsDialog, {});
+const SNOOZE_POPOVER_CLASS = "w-auto overflow-visible p-2.5";
+
+/**
+ * Hands a menu over to the custom picker, which opens over the item that was chosen. It waits
+ * until the menu has closed and returned focus to its trigger, and holds the surface the menu grew
+ * from until the picker closes.
+ */
+export function useCustomSnoozeHandoff({
+  onChoose,
+  onClosed,
+}: {
+  readonly onChoose: (until: string) => void;
+  readonly onClosed?: () => void;
+}) {
+  const openPicker = useOpenCustomSnooze();
+  const requested = useRef<SnoozePlace | null>(null);
+  const [picking, setPicking] = useState(false);
+  useNodexFloatingLayerHold(picking);
+  return {
+    /** Custom was chosen; the picker opens as the menu finishes closing. */
+    request: (event: Event) => {
+      requested.current = snoozePlaceOverItem(event);
+      setPicking(true);
+    },
+    /** Whether the closing menu is about to hand over. */
+    isRequested: (): boolean => requested.current !== null,
+    /**
+     * Called from the menu's `finalFocus`: true when Custom was chosen, so the menu returns focus
+     * to its trigger before the picker opens.
+     */
+    handOff: (): boolean => {
+      const place = requested.current;
+      if (!place) return false;
+      requested.current = null;
+      requestAnimationFrame(() => {
+        const focused = document.activeElement;
+        void openPicker({
+          place,
+          onChoose,
+          returnFocus: focused instanceof HTMLElement ? focused : null,
+        }).then(() => {
+          setPicking(false);
+          onClosed?.();
+        });
+      });
+      return true;
+    },
+  };
 }
 
-function SnoozeOptionsDialog({ onClose }: ModalCloseProps) {
+/** The button in Settings that edits the snooze options, in place beneath it. */
+export function SnoozeOptionsPopover({ children }: { readonly children: ReactElement }) {
+  const intl = useIntl();
   return (
-    <NodexDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <NodexDialogContent size="narrow">
-        <Suspense fallback={<div aria-hidden="true" className="h-72" />}>
+    <NodexPopover>
+      <NodexPopoverTrigger>{children}</NodexPopoverTrigger>
+      <NodexPopoverContent
+        aria-label={intl.formatMessage(SNOOZE_OPTIONS_TITLE)}
+        align="end"
+        className={SNOOZE_POPOVER_CLASS}
+      >
+        <Suspense fallback={<div aria-hidden="true" className="h-56 w-84 max-w-full" />}>
           <LazySnoozeOptionsEditor />
         </Suspense>
-      </NodexDialogContent>
-    </NodexDialog>
+      </NodexPopoverContent>
+    </NodexPopover>
   );
 }
 
@@ -204,9 +266,10 @@ const SNOOZE_STRIP_BUTTON_CLASS =
 
 /**
  * The snooze choices laid out on one line, for a surface that offers them without a menu, read at
- * `now`. The icon leads and opens the custom dialog; each option follows by its brief name and
- * says, on hover, when it brings the item back. While a snooze is set, the line says when the item returns and
- * offers Wake instead. Without `onChoose` the line only says when a set snooze returns.
+ * `now`. The icon leads and opens the custom time; each option follows by its brief name and says,
+ * on hover, when it brings the item back; `∞` ends the line and keeps the item away until its
+ * person wakes it. While a snooze is set, the line says when the item returns and offers Wake
+ * instead. Without `onChoose` the line only says when a set snooze returns.
  *
  * It lines up with facts listed beside 16px icons: the icon centers on their icon column and the
  * text starts where theirs does, once the caller bleeds the line by `-mx-1` for hover padding.
@@ -224,8 +287,8 @@ export function SnoozeStrip({
   readonly now: Date;
   /** When the set snooze ends; undefined while none is set. */
   readonly current?: SnoozeEnd;
-  readonly onChoose?: (until: string, event: ReactMouseEvent) => void;
-  /** Custom was chosen; the caller opens the picker, usually with `useOpenCustomSnooze`. */
+  readonly onChoose?: (until: SnoozeEnd, event: ReactMouseEvent) => void;
+  /** Custom was chosen; the caller shows `InlineCustomSnooze` in this line's place. */
   readonly onCustom?: () => void;
   /** Ends a snooze early; offered while one is set. */
   readonly onWake?: () => void;
@@ -234,6 +297,7 @@ export function SnoozeStrip({
   const intl = useIntl();
   const choices = snoozeChoices(useSnoozeOptions(), now, intl.locale);
   const crowded = choices.length > 5;
+  const untilWokenLabel = intl.formatMessage(SNOOZE_UNTIL_WOKEN);
   if (current === undefined && !onChoose) return null;
   const customLabel = intl.formatMessage(SNOOZE_CUSTOM);
   const icon =
@@ -308,6 +372,17 @@ export function SnoozeStrip({
             </button>
           </NodexTooltip>
         ))}
+        <NodexTooltip side="bottom" tooltipContent={untilWokenLabel}>
+          <button
+            type="button"
+            aria-label={untilWokenLabel}
+            className={cn(SNOOZE_STRIP_BUTTON_CLASS, "w-6 text-token-text-secondary")}
+            data-snooze-strip-until-woken=""
+            onClick={(event) => onChoose?.(null, event)}
+          >
+            <NoReturnIcon className="icon-xs" />
+          </button>
+        </NodexTooltip>
       </div>
     </div>
   );
@@ -340,6 +415,7 @@ export function SnoozeMenu({
   readonly onUntilWoken?: () => void;
   /** Ends a snooze early; offered while one is set. */
   readonly onWake?: () => void;
+  /** The menu opened, or it closed along with the custom picker it can hand over to. */
   readonly onOpenChange?: (open: boolean) => void;
   readonly shortcutLabel?: string;
 }) {
@@ -349,7 +425,10 @@ export function SnoozeMenu({
     intl.formatMessage({ id: "shared.snoozeMenu.snooze", defaultMessage: "Snooze" });
   // The options are read when the menu opens, so "in 1 hour" counts from then.
   const [openedAt, setOpenedAt] = useState(() => new Date());
-  const customSnooze = useCustomSnoozeHandoff(onChoose);
+  const customSnooze = useCustomSnoozeHandoff({
+    onChoose,
+    onClosed: () => onOpenChange?.(false),
+  });
   return (
     <NodexDropdownMenu
       align={align}
@@ -364,7 +443,8 @@ export function SnoozeMenu({
           setOpenedAt(new Date());
           void preloadCustomSnoozeForm();
         }
-        onOpenChange?.(open);
+        // The custom picker goes on from the menu, so the item stays in use until it closes.
+        if (open || !customSnooze.isRequested()) onOpenChange?.(open);
       }}
       triggerButton={
         trigger ?? (

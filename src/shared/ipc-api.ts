@@ -502,7 +502,11 @@ import type {
   LibraryDatabaseViewWindowSnapshot,
 } from "./database-views";
 import type { CoreLocalCommitResult, CoreResult } from "./core-result";
-import type { NativeContextMenuItem, NativeContextMenuOptions } from "./native-context-menu";
+import type {
+  NativeContextMenuChoice,
+  NativeContextMenuItem,
+  NativeContextMenuOptions,
+} from "./native-context-menu";
 import type {
   CodexPendingWorktreeCreateInput,
   CodexPendingWorktreeCreateResult,
@@ -1731,7 +1735,7 @@ export interface IpcApi
   };
   "native-context-menu:show": {
     args: [items: NativeContextMenuItem[], options?: NativeContextMenuOptions];
-    result: string | null;
+    result: NativeContextMenuChoice | null;
   };
   "shell:file-link-openers:list-available": { args: []; result: FileLinkOpenerId[] };
   "shell:default-browser:get": {

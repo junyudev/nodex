@@ -31,7 +31,7 @@ export interface SnoozeChoice {
   readonly name: string;
   /** Names the choice and, for a time of day, the time: "Tomorrow, 9:00 AM". */
   readonly label: string;
-  /** The shortest name, for a row of choices that names each time on hover: "1 hour". */
+  /** The shortest name, for a row of choices that names each time on hover: "1h". */
   readonly brief: string;
   /** When the item comes back, as that menu shows it: "9:00 AM". */
   readonly when: string;
@@ -47,6 +47,15 @@ export const SNOOZE_UNTIL_WOKEN: MessageDescriptor = {
 export const SNOOZE_CUSTOM: MessageDescriptor = {
   id: "shared.snoozeMenu.snoozeUntilEllipsis",
   defaultMessage: "Snooze until…",
+};
+/** Names what picks any other time, and what edits the person's own options. */
+export const SNOOZE_CUSTOM_TITLE: MessageDescriptor = {
+  id: "shared.snoozeMenu.customTitle",
+  defaultMessage: "Snooze until",
+};
+export const SNOOZE_OPTIONS_TITLE: MessageDescriptor = {
+  id: "shared.snoozeOptions.title",
+  defaultMessage: "Snooze options",
 };
 
 const MINUTE_MS = 60_000;
@@ -67,6 +76,10 @@ function isNextLocalDay(day: Date, now: Date): boolean {
 
 export function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function startOfNextLocalDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
 }
 
 /** Calendar days from `now`'s day to `date`'s, in local time: 0 today, 1 tomorrow, -1 yesterday. */
@@ -113,6 +126,12 @@ export function formatSnoozeAmount(count: number, unit: SnoozeUnit): string {
       );
   }
 }
+
+const COMPACT_UNITS: Readonly<Record<SnoozeUnit, string>> = { minutes: "m", hours: "h", days: "d" };
+
+/** The same length in the least space, read alike in every language: "3h". */
+const formatCompactAmount = (count: number, unit: SnoozeUnit): string =>
+  `${count}${COMPACT_UNITS[unit]}`;
 
 const inAmount = (amount: string): string =>
   getIntl().formatMessage(
@@ -169,8 +188,10 @@ export function nameSnoozeOption(
 ): { readonly name: string; readonly brief: string } {
   if (option.kind === "after") {
     const { count, unit } = splitSnoozeMinutes(option.minutes);
-    const brief = formatSnoozeAmount(count, unit);
-    return { name: inAmount(brief), brief };
+    return {
+      name: inAmount(formatSnoozeAmount(count, unit)),
+      brief: formatCompactAmount(count, unit),
+    };
   }
   // In the small hours, tomorrow's morning is the one about to come.
   if (option.day === "today" || (option.day === "tomorrow" && isSameLocalDay(at, now)))
@@ -280,6 +301,22 @@ export function formatSnoozeDay(day: Date, now: Date, locale = getIntl().locale)
       );
 }
 
+/** A return this close names its time even past midnight, as a late three-hour length does. */
+const CLOCK_WINDOW_MS = 6 * 60 * MINUTE_MS;
+
+/** The moment a length ends at, by the nearest thing that tells it apart: a time, then a day. */
+function formatNearestReturn(at: Date, now: Date, locale: string): string {
+  const days = localDayDistance(at, now);
+  if (days <= 0 || at.getTime() - now.getTime() <= CLOCK_WINDOW_MS) return formatTime(at, locale);
+  if (days === 1)
+    return getIntl().formatMessage({
+      id: "lib.chatSnooze.tomorrowName",
+      defaultMessage: "Tomorrow",
+    });
+  if (days < 7) return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at);
+  return formatDay(at, now, locale);
+}
+
 /**
  * What an option's own words leave out: the moment a length ends at, the part of today a time falls
  * in, or the date behind "Tomorrow" and a weekday.
@@ -290,18 +327,22 @@ export function noteSnoozeOption(
   locale = getIntl().locale,
 ): string | null {
   const { option, at } = offered;
-  if (option.kind === "after") return formatSnoozeWakeLabel(at.toISOString(), now, locale);
+  if (option.kind === "after") return formatNearestReturn(at, now, locale);
   return option.day === "today"
     ? nameSnoozeOption(offered, now, locale).brief
     : // Always within the week, so the year goes without saying.
       new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at);
 }
 
+/** Whether a return reads in days. The day clocks go back lasts 25 hours, and its last is still today. */
+const isDaysAway = (at: Date, now: Date, minutes: number): boolean =>
+  minutes >= 24 * 60 && localDayDistance(at, now) > 0;
+
 /** How far off a return is, to the minute within a day and in calendar days after it. */
 function formatSnoozeDistance(at: Date, now: Date): string {
   const minutes = Math.round((at.getTime() - now.getTime()) / MINUTE_MS);
   if (minutes < 60) return formatSnoozeAmount(minutes, "minutes");
-  if (minutes >= 24 * 60) return formatSnoozeAmount(localDayDistance(at, now), "days");
+  if (isDaysAway(at, now, minutes)) return formatSnoozeAmount(localDayDistance(at, now), "days");
   const hours = Math.floor(minutes / 60);
   return minutes % 60 === 0
     ? formatSnoozeAmount(hours, "hours")
@@ -337,12 +378,36 @@ export const describeSnoozeReturn = (until: SnoozeEnd, now: Date, locale?: strin
         { time: formatChatSnoozeTime(until, now, locale) },
       );
 
-/** How long a snooze still lasts, rounded to one unit; the exact time is a hover away. */
+/**
+ * How long a snooze still lasts, in the one unit that says enough: minutes within the hour, hours
+ * within the day, then calendar days, so "2 days" is always the day after tomorrow. A part of an
+ * hour counts as a whole one, so three hours read as three until one has passed; the seconds a
+ * return is rounded up by do not count, or three hours would begin as four.
+ */
+function measureSnoozeRemaining(
+  at: number,
+  now: Date,
+): { readonly count: number; readonly unit: SnoozeUnit } {
+  const minutes = Math.max(1, Math.ceil((at - now.getTime()) / MINUTE_MS));
+  if (minutes < 60) return { count: minutes, unit: "minutes" };
+  if (isDaysAway(new Date(at), now, minutes))
+    return { count: localDayDistance(new Date(at), now), unit: "days" };
+  return { count: Math.ceil((minutes - 1) / 60), unit: "hours" };
+}
+
+/** When what is left of a snooze next reads differently. */
+function snoozeRemainingChangesAt(at: number, now: Date): number {
+  const { count, unit } = measureSnoozeRemaining(at, now);
+  const whenLeft = (minutes: number): number => at - minutes * MINUTE_MS;
+  if (unit === "minutes") return whenLeft(count - 1);
+  if (unit === "hours") return whenLeft(count === 1 ? 59 : (count - 1) * 60 + 1);
+  return Math.min(startOfNextLocalDay(now), whenLeft(24 * 60 - 1));
+}
+
+/** How long a snooze still lasts, for a sentence; the exact time is a hover away. */
 export function formatSnoozeRemaining(until: string, now: Date): string {
-  const minutes = (Date.parse(until) - now.getTime()) / MINUTE_MS;
-  if (minutes < 60) return formatSnoozeAmount(Math.max(1, Math.ceil(minutes)), "minutes");
-  if (minutes < 48 * 60) return formatSnoozeAmount(Math.round(minutes / 60), "hours");
-  return formatSnoozeAmount(Math.round(minutes / (24 * 60)), "days");
+  const { count, unit } = measureSnoozeRemaining(Date.parse(until), now);
+  return formatSnoozeAmount(count, unit);
 }
 
 /** How long ago something happened, floored to one unit; null within the last minute. */
@@ -445,33 +510,19 @@ export function resolveSnoozeHorizon(until: SnoozeEnd, now: Date): SnoozeHorizon
   return Number.isFinite(at.getTime()) && localDayDistance(at, now) > 1 ? "later" : "soon";
 }
 
-/** A return this close names its time even past midnight, as a late three-hour snooze does. */
-const WAKE_CLOCK_WINDOW_MS = 6 * 60 * 60 * 1000;
+/** What a list shows for a chat that waits for its person: no time brings it back. */
+export const NO_RETURN_LABEL = "∞";
 
 /**
- * When a snoozed chat returns, short enough for a row's trailing edge: its time within the day or
- * the next few hours, then "Tomorrow", a weekday within the week, and a date beyond it. A chat that
- * waits for its person says so.
+ * How long until a snoozed chat returns, short enough for a row's trailing edge: "42m", "3h", "6d".
+ * The exact time is in the row's description and its hover card.
  */
-export function formatSnoozeWakeLabel(until: SnoozeEnd, now: Date, locale?: string): string | null {
-  if (until === null)
-    return getIntl().formatMessage({
-      id: "lib.chatSnooze.untilWokenLabel",
-      defaultMessage: "Until woken",
-    });
-  const at = new Date(until);
-  if (!Number.isFinite(at.getTime())) return null;
-  const days = localDayDistance(at, now);
-  if (days <= 0 || at.getTime() - now.getTime() <= WAKE_CLOCK_WINDOW_MS)
-    return formatTime(at, locale);
-  if (days === 1)
-    return getIntl().formatMessage({
-      id: "lib.chatSnooze.tomorrowName",
-      defaultMessage: "Tomorrow",
-    });
-  const resolvedLocale = locale ?? getIntl().locale;
-  if (days < 7) return new Intl.DateTimeFormat(resolvedLocale, { weekday: "short" }).format(at);
-  return formatDay(at, now, resolvedLocale);
+export function formatSnoozeWakeLabel(until: SnoozeEnd, now: Date): string | null {
+  if (until === null) return NO_RETURN_LABEL;
+  const at = Date.parse(until);
+  if (!Number.isFinite(at)) return null;
+  const { count, unit } = measureSnoozeRemaining(at, now);
+  return formatCompactAmount(count, unit);
 }
 
 /** What the Snoozed lane says about its chats at one moment. */
@@ -488,10 +539,10 @@ export interface SnoozedLanePresentation {
     readonly from: number;
     /** The chats it hides; the chat on screen always shows. */
     readonly count: number;
-    /** When the hidden chats that have a return time come back: "Mon – Dec 8". */
+    /** How long until the hidden chats return, from the first to the last: "6d – ∞". */
     readonly range: string | null;
   } | null;
-  /** The next moment any row reads differently: the day turns, or a return comes within hours. */
+  /** The next moment any row reads differently, or null while none will. */
   readonly nextChangeAt: number | null;
 }
 
@@ -499,32 +550,32 @@ export interface SnoozedLanePresentation {
 export function presentSnoozedLane(
   chats: readonly { readonly id: string; readonly snooze: ChatSnoozeRequest | null }[],
   now: Date,
-  locale?: string,
   shownId: string | null = null,
 ): SnoozedLanePresentation {
   const wakeLabels = new Map<string, string>();
   const later = new Set<string>();
+  const changes: number[] = [];
   let lastSoon = -1;
-  const tomorrow = startOfLocalDay(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  let nextChangeAt = chats.length > 0 ? tomorrow.getTime() : null;
   chats.forEach((chat, index) => {
     if (!chat.snooze || resolveSnoozeHorizon(chat.snooze.until, now) === "soon") lastSoon = index;
     else later.add(chat.id);
     if (!chat.snooze) return;
-    const label = formatSnoozeWakeLabel(chat.snooze.until, now, locale);
+    const label = formatSnoozeWakeLabel(chat.snooze.until, now);
     if (label) wakeLabels.set(chat.id, label);
-    const clockFrom = snoozeEndsAt(chat.snooze) - WAKE_CLOCK_WINDOW_MS;
-    if (nextChangeAt !== null && clockFrom > now.getTime() && clockFrom < nextChangeAt)
-      nextChangeAt = clockFrom;
+    const endsAt = snoozeEndsAt(chat.snooze);
+    if (!Number.isFinite(endsAt)) return;
+    changes.push(snoozeRemainingChangesAt(endsAt, now));
+    // A chat comes near as a day turns, which its label may not show: some days last 23 hours.
+    if (later.has(chat.id)) changes.push(startOfNextLocalDay(now));
   });
+  const upcoming = changes.filter((at) => at > now.getTime());
   const from = lastSoon + 1;
   const hidden = chats.slice(from).filter((chat) => chat.id !== shownId && chat.snooze);
-  const timed = hidden
-    .filter((chat) => chat.snooze?.until)
-    .toSorted((left, right) => compareSnoozeEnds(left.snooze, right.snooze));
-  const first = timed[0] && wakeLabels.get(timed[0].id);
-  const last = timed.at(-1) && wakeLabels.get(timed.at(-1)!.id);
+  const returns = hidden
+    .toSorted((left, right) => compareSnoozeEnds(left.snooze, right.snooze))
+    .flatMap((chat) => wakeLabels.get(chat.id) ?? []);
+  const [first] = returns;
+  const last = returns.at(-1);
   const range =
     first === undefined || last === undefined
       ? null
@@ -538,6 +589,6 @@ export function presentSnoozedLane(
     wakeLabels,
     later,
     fold: hidden.length > 0 ? { from, count: hidden.length, range } : null,
-    nextChangeAt,
+    nextChangeAt: upcoming.length > 0 ? Math.min(...upcoming) : null,
   };
 }

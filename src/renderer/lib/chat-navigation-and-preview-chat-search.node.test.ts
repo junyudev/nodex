@@ -150,8 +150,8 @@ describe("chat snooze", () => {
       const read = (locale: string) =>
         snoozeChoices(defaults, now, locale).map(({ name, brief, when }) => [name, brief, when]);
       expect(read("en-US")).toEqual([
-        ["In 1 hour", "1 hour", "3:16 PM"],
-        ["In 3 hours", "3 hours", "5:16 PM"],
+        ["In 1 hour", "1h", "3:16 PM"],
+        ["In 3 hours", "3h", "5:16 PM"],
         ["This evening", "Evening", "6:00 PM"],
         ["Tomorrow", "Tomorrow", "9:00 AM"],
         ["Monday", "Mon", "9:00 AM"],
@@ -171,7 +171,7 @@ describe("chat snooze", () => {
       expect(snoozeChoices(options, now, "en-US").map(({ brief, when }) => [brief, when])).toEqual([
         ["Tomorrow 9:00 AM", "9:00 AM"],
         ["Tomorrow 2:00 PM", "2:00 PM"],
-        ["2 days", "Nov 6 2:00 PM"],
+        ["2d", "Nov 6 2:00 PM"],
       ]);
     });
 
@@ -221,15 +221,58 @@ describe("chat snooze", () => {
     const now = local(2026, 11, 6, 18);
     const at = (...parts: Parameters<typeof local>) => local(...parts).toISOString();
 
-    it("names a return by the nearest thing that tells it apart", () => {
-      expect(formatSnoozeWakeLabel(at(2026, 11, 6, 19), now, "en-US")).toBe("7:00 PM");
-      // A late three-hour snooze crosses midnight and still reads as a time.
-      const late = local(2026, 11, 6, 22);
-      expect(formatSnoozeWakeLabel(at(2026, 11, 7, 1), late, "en-US")).toBe("1:00 AM");
-      expect(formatSnoozeWakeLabel(at(2026, 11, 7, 9), now, "en-US")).toBe("Tomorrow");
-      expect(formatSnoozeWakeLabel(at(2026, 11, 9, 9), now, "en-US")).toBe("Mon");
-      expect(formatSnoozeWakeLabel(at(2026, 11, 13, 9), now, "en-US")).toBe("Nov 13");
-      expect(formatSnoozeWakeLabel(at(2027, 1, 4, 9), now, "en-US")).toBe("Jan 4, 2027");
+    it("counts down to a return in minutes, then hours, then calendar days", () => {
+      const left = (...parts: Parameters<typeof local>) => formatSnoozeWakeLabel(at(...parts), now);
+      expect(left(2026, 11, 6, 18, 0, 20)).toBe("1m");
+      expect(left(2026, 11, 6, 18, 42)).toBe("42m");
+      expect(left(2026, 11, 6, 19)).toBe("1h");
+      expect(left(2026, 11, 6, 20, 40)).toBe("3h");
+      // Three hours from now, on the next whole minute.
+      expect(left(2026, 11, 6, 21, 0, 59)).toBe("3h");
+      expect(left(2026, 11, 7, 9)).toBe("15h");
+      // Sunday morning is less than two days off, and still two days from Friday.
+      expect(left(2026, 11, 7, 20)).toBe("1d");
+      expect(left(2026, 11, 8, 9)).toBe("2d");
+      expect(left(2027, 1, 4, 9)).toBe("59d");
+      expect(formatSnoozeWakeLabel(null, now)).toBe("∞");
+    });
+
+    it("reads again exactly when a label changes", () => {
+      // A year of days, the hours of a day and the minutes of an hour, each at its own turn.
+      let read = local(2026, 11, 6, 18, 0, 12);
+      const until = local(2026, 11, 9, 9);
+      const chats = [{ id: "chat", snooze: { until: until.toISOString() } }];
+      const seen: string[] = [];
+      while (read < until) {
+        const { wakeLabels, nextChangeAt } = presentSnoozedLane(chats, read);
+        const label = wakeLabels.get("chat")!;
+        expect(label).not.toBe(seen.at(-1));
+        seen.push(label);
+        if (nextChangeAt === null) break;
+        expect(formatSnoozeWakeLabel(until.toISOString(), new Date(nextChangeAt - 1))).toBe(label);
+        read = new Date(nextChangeAt);
+      }
+      expect(seen.slice(0, 5)).toEqual(["3d", "2d", "1d", "24h", "23h"]);
+      expect(seen.slice(-61, -58)).toEqual(["2h", "1h", "59m"]);
+      expect(seen.at(-1)).toBe("1m");
+    });
+
+    it("counts right through the days that clocks change", () => {
+      vi.stubEnv("TZ", "America/New_York");
+      try {
+        // The day clocks go back lasts 25 hours: its last evening is a day off, and still today.
+        const longDay = local(2026, 11, 1, 0);
+        expect(longDay.getTimezoneOffset()).not.toBe(local(2026, 11, 2, 0).getTimezoneOffset());
+        expect(formatSnoozeWakeLabel(at(2026, 11, 1, 23, 30), longDay)).toBe("25h");
+        // The day they go forward lasts 23, so a chat comes near while its label stands still.
+        const chat = { id: "chat", snooze: { until: at(2026, 3, 9, 0, 30) } };
+        const before = presentSnoozedLane([chat], local(2026, 3, 7, 23, 50));
+        expect([...before.later]).toEqual(["chat"]);
+        expect(before.nextChangeAt).toBe(local(2026, 3, 8, 0).getTime());
+        expect(presentSnoozedLane([chat], local(2026, 3, 8, 0)).later.size).toBe(0);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it("keeps tomorrow near and steps back from everything after it", () => {
@@ -248,13 +291,10 @@ describe("chat snooze", () => {
           { id: "month", snooze: { until: at(2026, 12, 8, 9) } },
         ],
         now,
-        "en-US",
       );
-      expect(lane.fold).toEqual({ from: 2, count: 2, range: "Mon – Dec 8" });
+      expect(lane.fold).toEqual({ from: 2, count: 2, range: "3d – 32d" });
       expect([...lane.later]).toEqual(["monday", "month"]);
-      expect([...lane.wakeLabels.values()]).toEqual(["7:00 PM", "Tomorrow", "Mon", "Dec 8"]);
-      // Nothing comes within hours before midnight, so the turning day is the next change.
-      expect(lane.nextChangeAt).toBe(local(2026, 11, 7, 0).getTime());
+      expect([...lane.wakeLabels.values()]).toEqual(["1h", "15h", "3d", "32d"]);
     });
 
     it("never folds a sooner chat that a held lane lists below a later one", () => {
@@ -265,9 +305,8 @@ describe("chat snooze", () => {
           { id: "monday", snooze: { until: at(2026, 11, 9, 9) } },
         ],
         now,
-        "en-US",
       );
-      expect(lane.fold).toEqual({ from: 2, count: 1, range: "Mon" });
+      expect(lane.fold).toEqual({ from: 2, count: 1, range: "3d" });
       expect([...lane.later]).toEqual(["december", "monday"]);
     });
 
@@ -277,36 +316,29 @@ describe("chat snooze", () => {
         { id: "eighth", snooze: { until: at(2026, 12, 8, 9) } },
         { id: "ninth", snooze: { until: at(2026, 12, 9, 9) } },
       ];
-      expect(presentSnoozedLane(chats, now, "en-US", "monday").fold).toEqual({
+      expect(presentSnoozedLane(chats, now, "monday").fold).toEqual({
         from: 0,
         count: 2,
-        range: "Dec 8 – Dec 9",
+        range: "32d – 33d",
       });
-      expect(presentSnoozedLane(chats, now, "en-US", "ninth").fold?.range).toBe("Mon – Dec 8");
+      expect(presentSnoozedLane(chats, now, "ninth").fold?.range).toBe("3d – 32d");
     });
 
-    it("reads again when a return comes within hours, before the day turns", () => {
-      const lane = presentSnoozedLane(
-        [{ id: "late", snooze: { until: at(2026, 11, 7, 1) } }],
-        now,
-        "en-US",
-      );
-      expect(lane.wakeLabels.get("late")).toBe("Tomorrow");
-      expect(lane.nextChangeAt).toBe(local(2026, 11, 6, 19).getTime());
-      expect(lane.fold).toBeNull();
-    });
-
-    it("folds a chat that waits for its reader without giving the fold a time", () => {
+    it("ends the fold's range with a chat that waits for its reader", () => {
       const lane = presentSnoozedLane(
         [
           { id: "morning", snooze: { until: at(2026, 11, 7, 9) } },
+          { id: "monday", snooze: { until: at(2026, 11, 9, 9) } },
           { id: "waiting", snooze: { until: null } },
         ],
         now,
-        "en-US",
       );
-      expect(lane.fold).toEqual({ from: 1, count: 1, range: null });
-      expect(lane.wakeLabels.get("waiting")).toBe("Until woken");
+      expect(lane.fold).toEqual({ from: 1, count: 2, range: "3d – ∞" });
+      // On its own it has nothing to count down to.
+      expect(presentSnoozedLane([{ id: "waiting", snooze: { until: null } }], now)).toMatchObject({
+        fold: { from: 0, count: 1, range: "∞" },
+        nextChangeAt: null,
+      });
     });
 
     it("rounds what is left to one unit and never says nothing is left", () => {
@@ -316,7 +348,7 @@ describe("chat snooze", () => {
         "1 minute",
         "59 minutes",
         "19 hours",
-        "47 hours",
+        "2 days",
         "3 days",
       ]);
     });

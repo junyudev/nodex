@@ -1,16 +1,22 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { MAX_SNOOZE_DAYS, latestSnoozeInstant } from "@nodex/mobile-protocol/snooze-options";
 import { ChevronDownIcon, ClockIcon } from "@/components/shared/icons";
+import { NodexButton } from "@/components/ui/button";
 import { NodexDateCalendar } from "@/components/ui/date-calendar";
-import {
-  NodexDialogAction,
-  NodexDialogBody,
-  NodexDialogForm,
-  NodexDialogTitle,
-} from "@/components/ui/dialog";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import { NodexSegmentedControl } from "@/components/ui/segmented-control";
-import { describeReturnDistance, describeSnoozeReturn, formatSnoozeDay } from "@/lib/chat-snooze";
+import {
+  SNOOZE_CUSTOM_TITLE,
+  describeReturnDistance,
+  describeSnoozeReturn,
+  formatSnoozeDay,
+} from "@/lib/chat-snooze";
 import {
   customSnoozeInstant,
   customSnoozeProblem,
@@ -32,30 +38,55 @@ import { cn } from "@/lib/utils";
 import { SNOOZE_FIELD_CLASS_NAME, SnoozeUnitPicker } from "./snooze-fields";
 import { SnoozeOptionsEditor } from "./snooze-options-editor";
 
+interface CustomSnoozeFormProps {
+  /** Snooze was pressed; the click lets a hover card pass on to the next chat. */
+  readonly onChoose: (until: string, event: ReactMouseEvent) => void;
+  /** Escape, for a surface that shows something else in the form's place without it. */
+  readonly onCancel?: () => void;
+}
+
 /**
- * Picks any later time to snooze until, as a return date or as a length. One set of values shows
- * at a time, so what Snooze does is never in doubt, and the line above the buttons says the same
- * moment the other way round. The options editor opens in place and keeps the unfinished choice.
+ * Picks any later time to snooze until, as a return date or as a length. It opens in the place
+ * that offered it, a menu or a hover card, so it brings no title or close button of its own. One
+ * set of values shows at a time, so what Snooze does is never in doubt, and the line beside it says
+ * the same moment the other way round. The options editor opens in place and keeps the unfinished
+ * choice.
  */
-export function CustomSnoozeForm({ onChoose }: { readonly onChoose: (until: string) => void }) {
-  // Every rule reads the moment the dialog opened, so the choices hold still while it is open.
+export function CustomSnoozeForm({ onChoose, onCancel }: CustomSnoozeFormProps) {
+  // Every rule reads the moment the form opened, so the choices hold still while it is open.
   const [openedAt] = useState(() => new Date());
   const [mode, rememberMode] = useSnoozeMode();
   const [custom, setCustom] = useState(() => initialCustomSnooze(mode, openedAt));
   const [view, setView] = useState<"time" | "options" | "returned">("time");
-  if (view === "options") return <SnoozeOptionsEditor onBack={() => setView("returned")} />;
+  const backToTime = () => setView("returned");
+  const onEscape = view === "options" ? backToTime : onCancel;
   return (
-    <SnoozeTimeForm
-      now={openedAt}
-      custom={custom}
-      returned={view === "returned"}
-      onChange={(next) => {
-        setCustom(next);
-        if (next.mode !== custom.mode) rememberMode(next.mode);
+    <div
+      onKeyDown={(event) => {
+        // A calendar or menu opened from here is on top of it, and Escape is theirs.
+        if (event.key !== "Escape" || !(event.target instanceof Node)) return;
+        if (!onEscape || !event.currentTarget.contains(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onEscape();
       }}
-      onEditOptions={() => setView("options")}
-      onChoose={onChoose}
-    />
+    >
+      {view === "options" ? (
+        <SnoozeOptionsEditor onBack={backToTime} />
+      ) : (
+        <SnoozeTimeForm
+          now={openedAt}
+          custom={custom}
+          returned={view === "returned"}
+          onChange={(next) => {
+            setCustom(next);
+            if (next.mode !== custom.mode) rememberMode(next.mode);
+          }}
+          onEditOptions={() => setView("options")}
+          onChoose={onChoose}
+        />
+      )}
+    </div>
   );
 }
 
@@ -73,7 +104,7 @@ function SnoozeTimeForm({
   readonly returned: boolean;
   readonly onChange: (custom: CustomSnooze) => void;
   readonly onEditOptions: () => void;
-  readonly onChoose: (until: string) => void;
+  readonly onChoose: CustomSnoozeFormProps["onChoose"];
 }) {
   const intl = useIntl();
   const [unreadable, setUnreadable] = useState(false);
@@ -103,20 +134,14 @@ function SnoozeTimeForm({
     return texts[problem ?? "missing"];
   };
   return (
-    <NodexDialogForm
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (ready) onChoose(instant.toISOString());
-      }}
+    <form
+      aria-label={intl.formatMessage(SNOOZE_CUSTOM_TITLE)}
+      data-snooze-custom=""
+      className="flex w-72 max-w-full flex-col gap-2"
+      // Enter in a field presses Snooze, which does the work.
+      onSubmit={(event) => event.preventDefault()}
     >
-      {/* The close button sits in the corner this row leaves free. */}
-      <div className="-mt-1 flex h-6 items-center gap-2 pr-7">
-        <NodexDialogTitle className="flex-1">
-          {intl.formatMessage({
-            id: "shared.snoozeMenu.customTitle",
-            defaultMessage: "Snooze until",
-          })}
-        </NodexDialogTitle>
+      <div className="flex h-6 items-center justify-between gap-2">
         <NodexSegmentedControl
           size="sm"
           ariaLabel={intl.formatMessage({
@@ -142,30 +167,43 @@ function SnoozeTimeForm({
             },
           ]}
         />
+        <NodexButton
+          autoFocus={returned}
+          size="xs"
+          variant="ghostSecondary"
+          className="-mr-1 text-sm"
+          data-app-action-edit-snooze-options=""
+          onClick={onEditOptions}
+        >
+          {intl.formatMessage({
+            id: "shared.snoozeMenu.editOptions",
+            defaultMessage: "Edit options",
+          })}
+        </NodexButton>
       </div>
-      <NodexDialogBody>
-        {custom.mode === "date" ? (
-          <DateFields
-            now={now}
-            draft={custom.draft}
-            autoFocus={!returned}
-            unreadable={unreadable}
-            onUnreadableChange={setUnreadable}
-            onChange={(draft) => onChange({ ...custom, draft, edited: "date" })}
-          />
-        ) : (
-          <LengthFields
-            length={custom.length}
-            autoFocus={!returned}
-            invalid={problem !== null}
-            onChange={(length) => onChange({ ...custom, length, edited: "length" })}
-          />
-        )}
+      {custom.mode === "date" ? (
+        <DateFields
+          now={now}
+          draft={custom.draft}
+          autoFocus={!returned}
+          unreadable={unreadable}
+          onUnreadableChange={setUnreadable}
+          onChange={(draft) => onChange({ ...custom, draft, edited: "date" })}
+        />
+      ) : (
+        <LengthFields
+          length={custom.length}
+          autoFocus={!returned}
+          invalid={problem !== null}
+          onChange={(length) => onChange({ ...custom, length, edited: "length" })}
+        />
+      )}
+      <div className="flex items-center justify-between gap-3">
         <p
           aria-live="polite"
           data-snooze-reading={ready ? "return" : "problem"}
           className={cn(
-            "pt-2.5 text-sm",
+            "min-w-0 flex-1 truncate pl-0.5 text-sm",
             ready ? "text-token-description-foreground" : "text-(--yellow-text)",
           )}
         >
@@ -175,26 +213,20 @@ function SnoozeTimeForm({
               ? describeReturnDistance(instant, now)
               : describeSnoozeReturn(instant.toISOString(), now, intl.locale)}
         </p>
-      </NodexDialogBody>
-      <NodexDialogBody>
-        <div className="flex items-center justify-between gap-3">
-          <NodexDialogAction
-            autoFocus={returned}
-            className="-ml-2.5 px-2.5"
-            data-app-action-edit-snooze-options=""
-            onClick={onEditOptions}
-          >
-            {intl.formatMessage({
-              id: "shared.snoozeMenu.editOptions",
-              defaultMessage: "Edit options",
-            })}
-          </NodexDialogAction>
-          <NodexDialogAction type="submit" tone="primary" disabled={!ready}>
-            {intl.formatMessage({ id: "shared.snoozeMenu.snooze", defaultMessage: "Snooze" })}
-          </NodexDialogAction>
-        </div>
-      </NodexDialogBody>
-    </NodexDialogForm>
+        <NodexButton
+          type="submit"
+          size="toolbar"
+          variant="primary"
+          className="px-3"
+          disabled={!ready}
+          onClick={(event) => {
+            if (ready) onChoose(instant.toISOString(), event);
+          }}
+        >
+          {intl.formatMessage({ id: "shared.snoozeMenu.snooze", defaultMessage: "Snooze" })}
+        </NodexButton>
+      </div>
+    </form>
   );
 }
 
@@ -301,6 +333,13 @@ function TimeField({
     onChange(minutes);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape" && open) {
+      // The list closes first; what the field sits in stays.
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     setOpen(true);

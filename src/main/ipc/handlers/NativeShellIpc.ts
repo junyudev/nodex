@@ -11,13 +11,17 @@ import {
   app,
   nativeImage,
   screen,
+  type BrowserWindow,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
   type WebContents,
 } from "electron";
 import { homedir } from "node:os";
 import { isAbsolute, sep } from "node:path";
-import type { NativeContextMenuItem } from "../../../shared/native-context-menu";
+import type {
+  NativeContextMenuChoice,
+  NativeContextMenuItem,
+} from "../../../shared/native-context-menu";
 import { readSystemDefaultBrowser } from "../../platform/electron/SystemDefaultBrowser";
 import { getNativeContextMenuIconSvg } from "../../../shared/session-context-menu-icons";
 import { MainConfig } from "../../app/MainConfig";
@@ -96,6 +100,17 @@ const menuTemplate = (
       },
     };
   });
+
+/** Where the pointer is over the page, in its own CSS pixels. */
+function pointerInWindow(
+  sender: WebContents,
+  owner: BrowserWindow | null | undefined,
+): { readonly x: number; readonly y: number } {
+  const pointer = screen.getCursorScreenPoint();
+  const content = owner?.getContentBounds() ?? { x: 0, y: 0 };
+  const zoom = sender.getZoomFactor();
+  return { x: (pointer.x - content.x) / zoom, y: (pointer.y - content.y) / zoom };
+}
 
 function createRasterizedMenuIcon(dataUrl: string, scaleFactor: number) {
   if (scaleFactor <= 1) return nativeImage.createFromDataURL(dataUrl);
@@ -244,13 +259,13 @@ export const live: Layer.Layer<
             { concurrency: "unbounded" },
           ).pipe(
             Effect.andThen(({ rasterizedIcons, keymap }) =>
-              Effect.callback<string | null>((resume) => {
-                let selectedId: string | null = null;
+              Effect.callback<NativeContextMenuChoice | null>((resume) => {
+                let choice: NativeContextMenuChoice | null = null;
                 const menu = desktop.menu.buildFromTemplate(
                   menuTemplate(
                     items,
                     (id) => {
-                      selectedId = id;
+                      choice = { id, ...pointerInWindow(event.sender, owner) };
                     },
                     rasterizedIcons,
                     scaleFactor,
@@ -263,7 +278,7 @@ export const live: Layer.Layer<
                   x: typeof options?.x === "number" ? Math.round(options.x) : undefined,
                   y: typeof options?.y === "number" ? Math.round(options.y) : undefined,
                   positioningItem: options?.positioningItem,
-                  callback: () => resume(Effect.succeed(selectedId)),
+                  callback: () => resume(Effect.succeed(choice)),
                 });
                 return Effect.sync(() => menu.closePopup(owner ?? undefined));
               }),

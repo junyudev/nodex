@@ -64,10 +64,11 @@ import {
   resolveSessionProjectMoveContainers,
   SESSION_CONTEXT_MENU_ACTION_IDS,
 } from "./session-context-menu-model";
-import { showNativeContextMenu } from "@/lib/native-context-menu";
+import type { NativeContextMenuChoice } from "../../../shared/native-context-menu";
+import { chooseFromNativeContextMenu } from "@/lib/native-context-menu";
 import { acceptReviewWithUndo } from "@/lib/page-accept-undo";
 import { toast } from "@/components/ui/toast";
-import { openCustomSnooze } from "@/components/shared/snooze-menu";
+import { openCustomSnooze, snoozePlaceAround } from "@/components/shared/snooze-menu";
 import { formatChatSnoozeConfirmation } from "@/lib/chat-snooze";
 import { useSnoozeOptions } from "@/lib/snooze-options";
 import type { ChatSnoozeRequest } from "../../../shared/chat-snooze";
@@ -1249,7 +1250,7 @@ export function useWorkbenchSidebarController({
 
   const handleSessionContextMenuAction = async (
     session: ProjectSessionDomain,
-    actionId: string,
+    { id: actionId, ...pointer }: NativeContextMenuChoice,
   ) => {
     const nextHomeScope = applyHomeScopeMenuAction(
       homeScope,
@@ -1375,7 +1376,9 @@ export function useWorkbenchSidebarController({
       return;
     }
     if (actionId === SESSION_CONTEXT_MENU_ACTION_IDS.customSnooze) {
-      openCustomSnooze(appHandle, {
+      // The chat stays marked as the one in question until the picker closes.
+      await openCustomSnooze(appHandle, {
+        place: snoozePlaceAround(pointer),
         onChoose: (until) => void setSessionSnooze(session, { until }),
       });
       return;
@@ -1487,9 +1490,9 @@ export function useWorkbenchSidebarController({
 
     await runWithCleanup(
       async () => {
-        const selectedId = await showNativeContextMenu(items);
-        if (!selectedId) return;
-        await handleSessionContextMenuAction(session, selectedId);
+        const choice = await chooseFromNativeContextMenu(items);
+        if (!choice) return;
+        await handleSessionContextMenuAction(session, choice);
       },
       {
         cleanup: () => {

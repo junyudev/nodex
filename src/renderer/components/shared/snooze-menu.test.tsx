@@ -14,10 +14,12 @@ const NOW = new Date(2026, 10, 25, 14, 15);
 function SnoozeRow({
   showRow,
   onChoose,
+  onOpenChange,
   onRowPointerDown,
 }: {
   readonly showRow: boolean;
   readonly onChoose: (until: string) => void;
+  readonly onOpenChange: (open: boolean) => void;
   readonly onRowPointerDown: () => void;
 }) {
   return (
@@ -25,7 +27,7 @@ function SnoozeRow({
       <NodexTooltipProvider>
         {showRow ? (
           <div data-testid="row" onPointerDown={onRowPointerDown}>
-            <SnoozeMenu onChoose={onChoose} />
+            <SnoozeMenu onChoose={onChoose} onOpenChange={onOpenChange} />
           </div>
         ) : null}
         <NodexModalHost />
@@ -42,12 +44,12 @@ describe("Custom snooze", () => {
     vi.useRealTimers();
   });
 
-  test("opens beside the menu's row, outlives it, and snoozes until a typed time", async () => {
+  test("goes on from the menu, outlives its row, and snoozes until a typed time", async () => {
     const onChoose = vi.fn();
+    const onOpenChange = vi.fn();
     const onRowPointerDown = vi.fn();
-    const view = renderWithMaitai(
-      <SnoozeRow showRow onChoose={onChoose} onRowPointerDown={onRowPointerDown} />,
-    );
+    const row = { onChoose, onOpenChange, onRowPointerDown };
+    const view = renderWithMaitai(<SnoozeRow showRow {...row} />);
 
     await act(async () => {
       fireEvent.mouseDown(screen.getByRole("button", { name: "Snooze" }), { button: 0 });
@@ -61,10 +63,10 @@ describe("Custom snooze", () => {
     expect(field).toHaveProperty("value", "9:00 AM");
     expect(within(dialog).getByText("Returns in 18 hours 45 min")).toBeTruthy();
     expect(onRowPointerDown).not.toHaveBeenCalled();
+    // The row stays in use while its time is being picked.
+    expect(onOpenChange.mock.calls).toEqual([[true]]);
 
-    view.rerender(
-      <SnoozeRow showRow={false} onChoose={onChoose} onRowPointerDown={onRowPointerDown} />,
-    );
+    view.rerender(<SnoozeRow showRow={false} {...row} />);
     expect(screen.getByRole("dialog", { name: "Snooze until" })).toBe(dialog);
 
     const snooze = within(dialog).getByRole("button", { name: "Snooze" });
@@ -85,5 +87,6 @@ describe("Custom snooze", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Snooze" }));
     expect(onChoose).toHaveBeenCalledWith(new Date(2026, 10, 26, 15, 20).toISOString());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 });

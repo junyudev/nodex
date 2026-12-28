@@ -8,7 +8,7 @@ import {
 import { useIntl } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-/** One field of a snooze dialog: a plain fill, ringed while it is in use. */
+/** One field of the custom time or of the options editor: a plain fill, ringed while it is in use. */
 export const SNOOZE_FIELD_CLASS_NAME =
   "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg bg-token-foreground/5 px-2.5 text-left text-sm text-token-foreground outline-hidden focus-within:ring-1 focus-within:ring-token-focus-border focus-visible:ring-1 focus-visible:ring-token-focus-border";
 
@@ -17,7 +17,7 @@ export interface SnoozeSelectOption<Value extends string> {
   readonly label: string;
 }
 
-/** Picks one value in a field of a snooze dialog. */
+/** Picks one value in such a field. */
 export function SnoozeSelect<Value extends string>({
   label,
   value,

@@ -251,6 +251,28 @@ describe("codex sidebar thread hover card", () => {
     expect(snoozed).toEqual([["local:test-thread", new Date(2026, 10, 30, 9).toISOString()]]);
     // The chat leaves for its lane, so its card steps aside with it.
     expect(openChanges).toEqual([false]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Until I wake it" }));
+      await Promise.resolve();
+    });
+    expect(snoozed.at(-1)).toEqual(["local:test-thread", null]);
+
+    // Any other time is picked in the line's place, and Escape brings the line back.
+    fireEvent.click(screen.getByRole("button", { name: "Snooze until…" }));
+    const form = await screen.findByRole("form", { name: "Snooze until" });
+    expect(footer()!.contains(form)).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(within(form).getByRole("combobox", { name: "Time" }), { key: "Escape" });
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(footer()!.querySelector("[data-snooze-strip-option]")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Snooze until…" }));
+    const again = await screen.findByRole("form", { name: "Snooze until" });
+    fireEvent.click(within(again).getByRole("button", { name: "Snooze" }));
+    expect(snoozed.at(-1)).toEqual(["local:test-thread", new Date(2026, 10, 26, 9).toISOString()]);
     view.unmount();
 
     // A pinned chat stays put, so its card offers no snooze, as its row offers none.
@@ -274,7 +296,7 @@ describe("codex sidebar thread hover card", () => {
       await Promise.resolve();
     });
     expect(woken).toEqual(["local:test-thread"]);
-    expect(snoozed).toHaveLength(1);
+    expect(snoozed).toHaveLength(3);
   });
 
   test("marks an unread chat beside its age", async () => {
