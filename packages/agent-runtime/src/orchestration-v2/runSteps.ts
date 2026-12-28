@@ -14,6 +14,14 @@ export type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind:
 export type TodoListItem = Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>;
 type StepList = Pick<TodoListPlan, "goal" | "steps">;
 
+/** The list a Run keeps with `update_steps`; one its provider keeps names a native item. */
+export const listKeptWithNodex = (
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): TodoListItem | undefined =>
+  turnItems.find(
+    (item): item is TodoListItem => item.type === "todo_list" && item.nativeItemRef === null,
+  );
+
 /** Unchanged text keeps its step, so revising a list never forgets finished work. */
 function reviseSteps(
   previous: ReadonlyArray<OrchestrationV2PlanStep>,

@@ -74,6 +74,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { subagentResultForRun } from "@nodex/provider-core/server/subagentProjection";
+import { listKeptWithNodex } from "../orchestration-v2/runSteps.ts";
 import { turnItemText } from "../orchestration-v2/turnItemContent.ts";
 export { turnItemText } from "../orchestration-v2/turnItemContent.ts";
 import { readHistory } from "../nodex/HistoryRead.ts";
@@ -2110,10 +2111,7 @@ export const make = Effect.gen(function* () {
           turnItemTypes: ["todo_list"],
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      // A list the provider keeps itself always names its native item.
-      const steps = turnItems.flatMap((item) =>
-        item.type === "todo_list" && item.nativeItemRef === null ? item.steps : [],
-      );
+      const steps = listKeptWithNodex(turnItems)?.steps ?? [];
       const current = steps.findIndex(
         ({ status, task }) => status === "running" && task === undefined,
       );

@@ -1,5 +1,5 @@
 import type { StepList } from "@nodex/provider-core/server/ExecutionHost";
-import type { OrchestrationV2AppThread } from "@nodex/runtime-contracts";
+import type { OrchestrationV2AppThread, OrchestrationV2PlanStep } from "@nodex/runtime-contracts";
 import {
   directsWork,
   type AgentInstruction,
@@ -44,6 +44,40 @@ const STEP_LIST_INSTRUCTIONS: Record<StepList, string> = {
     "Give each task you delegate a step of its own and link the two, and that task moves the step. When you stop to wait for delegated tasks, leave your own step in progress: Nodex checks that off too.",
   ),
 };
+
+const STEP_STATES: Record<OrchestrationV2PlanStep["status"], string> = {
+  pending: "to do",
+  running: "in progress",
+  completed: "done",
+  failed: "failed",
+};
+
+/**
+ * Gives an Agent whose conversation was compacted its unfinished list back: a summary keeps few of
+ * the steps, and `update_steps` addresses them by number.
+ */
+export function stepsReminder({
+  goal,
+  steps,
+}: {
+  readonly goal?: string | undefined;
+  readonly steps: ReadonlyArray<OrchestrationV2PlanStep>;
+}): string {
+  const own = steps.findIndex((step) => step.status === "running" && step.task === undefined) + 1;
+  const list = steps.map(
+    ({ status, task, text }, index) =>
+      `${index + 1}. [${STEP_STATES[status]}${task === undefined ? "" : `, task ${task.taskId}`}] ${text}`,
+  );
+  const next =
+    own === 0
+      ? 'No step of your own is under way. When you start one, send `update_steps` {"current": n} in the same message as its first tool call.'
+      : `When you start the next step, send \`update_steps\` {"done": [${own}]} in the same message as that step's first tool call; if your work is already past the step shown in progress, {"done": [...], "current": n}.`;
+  return `Also still to do in this turn, on top of what the summary above lists: keep the list of steps on the user's screen current. It stands like this:
+
+${[...(goal === undefined ? [] : [`Goal: ${goal}`]), ...list].join("\n")}
+
+${next} If what is left has changed, send the whole new list. A request you have not started on yet, and every new request from the user, gets its own list. Do not mention this note to the user.`;
+}
 
 /**
  * Guidance for the tools attached on the `nodex_app` MCP server. `stepList` is the list the Agent

@@ -2248,16 +2248,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
         // Codex drops client developer messages during compaction but only
-        // resends additionalContext when it changes. Restore the current entries.
-        const restoreAdditionalContext = (threadId: string) =>
+        // resends additionalContext when it changes. Restore the current entries,
+        // and remind the Agent of the steps its Turn keeps.
+        const restoreContext = (threadId: string, turnId: string) =>
           Effect.gen(function* () {
-            const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            if (!context) return;
-            yield* client.request("thread/inject_items", {
-              threadId,
-              // Restored as Codex sent them: application context as developer
-              // input, untrusted context as quoted user-side input.
-              items: Object.entries(context).map(([key, entry]) =>
+            const context = (yield* Ref.get(additionalContextByThread)).get(threadId) ?? {};
+            const turn = (yield* Ref.get(activeTurns)).get(turnId);
+            const reminder =
+              turn?.subagent === null && turn.input.stepsReminder !== undefined
+                ? yield* turn.input.stepsReminder
+                : undefined;
+            const developerMessage = (text: string) => ({
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text }],
+            });
+            // Restored as Codex sent them: application context as developer
+            // input, untrusted context as quoted user-side input.
+            const items = [
+              ...Object.entries(context).map(([key, entry]) =>
                 entry.kind === "untrusted"
                   ? {
                       type: "message",
@@ -2269,17 +2278,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         },
                       ],
                     }
-                  : {
-                      type: "message",
-                      role: "developer",
-                      content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
-                    },
+                  : developerMessage(`<${key}>${entry.value}</${key}>`),
               ),
-            });
+              ...(reminder === undefined ? [] : [developerMessage(reminder)]),
+            ];
+            if (items.length > 0) yield* client.request("thread/inject_items", { threadId, items });
           }).pipe(
             Effect.timeout("10 seconds"),
             Effect.catch((cause) =>
-              Effect.logWarning("Failed to restore Codex additional context after compaction.", {
+              Effect.logWarning("Failed to restore Codex context after compaction.", {
                 cause,
               }),
             ),
@@ -6793,7 +6800,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             )
               // The notification callback runs on the input reader. Let it read
               // the injection response while the session-scoped request waits.
-              yield* restoreAdditionalContext(payload.threadId).pipe(
+              yield* restoreContext(payload.threadId, payload.turnId).pipe(
                 Effect.forkIn(scope, { startImmediately: true }),
               );
             // What such an item says of a subagent is long outdated when it is read back.

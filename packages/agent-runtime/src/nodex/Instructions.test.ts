@@ -8,6 +8,7 @@ import {
 import {
   deliverInstruction,
   renderPersonalInstructions,
+  stepsReminder,
   type InstructionRecipient,
 } from "./Instructions.ts";
 
@@ -115,4 +116,25 @@ it("names model options only with a chosen model, since delegation picks the def
   expect(fallback.status === "sent" && fallback.body).toContain(
     '`target: {"providerInstanceId":"deepseek"}`',
   );
+});
+
+it("hands a compacted Agent its list back under the numbers its next call needs", () => {
+  const look = { id: "step-1", text: "Look", status: "completed" } as const;
+  const build = { id: "step-2", text: "Build", status: "running" } as const;
+  const check = { id: "step-3", text: "Check", status: "pending" } as const;
+  const own = stepsReminder({ goal: "Tabs are remembered", steps: [look, build, check] });
+  expect(own).toContain(
+    "Goal: Tabs are remembered\n1. [done] Look\n2. [in progress] Build\n3. [to do] Check",
+  );
+  expect(own).toContain('{"done": [2]}');
+  // A delegated task moves its own step, so the Agent must not be told to finish it.
+  const waiting = stepsReminder({
+    steps: [
+      look,
+      { ...build, task: { taskId: "task-1" as never, threadId: "child" as never } },
+      check,
+    ],
+  });
+  expect(waiting).toContain("2. [in progress, task task-1] Build");
+  expect(waiting).not.toContain('"done"');
 });

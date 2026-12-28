@@ -11001,6 +11001,56 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("reminds only the chat's own Agent of its steps once its conversation compacts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      let reminder: string | undefined = "Steps left: Build";
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: DateTime.makeUnsafe("2026-10-14T00:00:00Z"),
+          attemptId: RunAttemptId.make("steps-after-compaction"),
+          providerTurnOrdinal: 1,
+          text: "Build it",
+          attachments: [],
+        }),
+        stepsReminder: Effect.sync(() => reminder),
+      });
+      const registered = harness.getOpenedOptions()?.hooks?.SessionStart?.[0];
+      assert.equal(registered?.matcher, "compact");
+      const compact = (subagent?: { readonly agent_id: string }) =>
+        Effect.promise(() =>
+          registered!.hooks[0]!(
+            {
+              hook_event_name: "SessionStart",
+              source: "compact",
+              session_id: WAKE_NATIVE_SESSION,
+              transcript_path: "/tmp/transcript",
+              cwd: "/workspace",
+              ...subagent,
+            },
+            undefined,
+            { signal: new AbortController().signal },
+          ),
+        );
+      assert.deepEqual(yield* compact(), {
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: "Steps left: Build",
+        },
+      });
+      assert.deepEqual(yield* compact({ agent_id: "native-subagent" }), {});
+      reminder = undefined;
+      assert.deepEqual(yield* compact(), {});
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
   const makeSubagentNotificationFrame = (input: {
     readonly taskId: string;
     readonly toolUseId: string;

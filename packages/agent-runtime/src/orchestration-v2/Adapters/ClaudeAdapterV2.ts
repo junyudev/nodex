@@ -10788,6 +10788,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }),
           );
 
+        const remindOfSteps: HookCallback = (input) =>
+          runPromise(
+            Effect.gen(function* () {
+              if (input.hook_event_name !== "SessionStart" || input.agent_id !== undefined)
+                return {};
+              const reminder = yield* (
+                (yield* Ref.get(activeTurn))?.input.stepsReminder ?? Effect.succeed(undefined)
+              );
+              return reminder === undefined
+                ? {}
+                : {
+                    hookSpecificOutput: {
+                      hookEventName: "SessionStart",
+                      additionalContext: reminder,
+                    },
+                  };
+            }),
+          );
+
         // The environment the workspace's setup prepared reaches every command the session runs.
         const prepareThread = (turnInput: Pick<ClaudeQueryInput, "threadId" | "runtimePolicy">) =>
           executionHost.prepareThread === undefined
@@ -11107,6 +11126,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : { allowDangerouslySkipPermissions: queryPolicy.allowDangerouslySkipPermissions }),
               canUseTool,
               hooks: {
+                SessionStart: [{ matcher: "compact", hooks: [remindOfSteps] }],
                 PreToolUse: [
                   { matcher: CLAUDE_NODEX_APP_TOOL_MATCHER, hooks: [nativeMcpCallHook] },
                 ],

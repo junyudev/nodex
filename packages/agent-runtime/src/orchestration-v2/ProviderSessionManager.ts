@@ -4,7 +4,7 @@ import { DesktopTools } from "../desktopTools/DesktopTools.ts";
 import type { McpProviderSessionConfig } from "@nodex/provider-core/server/mcpSession";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "../nodex/SideChat.ts";
-import { subagentInstructions, threadDirectsWork } from "../nodex/Instructions.ts";
+import { stepsReminder, subagentInstructions, threadDirectsWork } from "../nodex/Instructions.ts";
 import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { AgentScope } from "@nodex/runtime-shared/AgentScope";
@@ -64,6 +64,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { listKeptWithNodex, stepsFinished } from "./runSteps.ts";
 
 const DEFAULT_IDLE_CEILING_MS = 8 * 60 * 60 * 1000;
 const DEFAULT_MAX_IDLE_SESSIONS = 6;
@@ -487,6 +488,29 @@ export const layerWithOptions = (
               ),
               Effect.orElseSucceed((): ExecutionHost.StepList => "provider"),
             );
+      const stepsReminderFor = ({
+        threadId,
+        runId,
+      }: Pick<ProviderTurnInput, "threadId" | "runId">) =>
+        projectionStore
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunId: runId,
+            turnItemTypes: ["todo_list"],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) => {
+              const list = listKeptWithNodex(turnItems);
+              return list === undefined || stepsFinished(list.steps)
+                ? undefined
+                : stepsReminder(list);
+            }),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read the steps of a compacted conversation.", {
+                threadId,
+                cause,
+              }).pipe(Effect.as(undefined)),
+            ),
+          );
       const launchContextFor = Effect.fnUntraced(function* (
         thread: ProviderTurnInput["appThread"],
         providerInstanceId: ProviderInstanceId,
@@ -2708,6 +2732,7 @@ export const layerWithOptions = (
                                 ...(host.identity === undefined
                                   ? {}
                                   : { hostExecutionIdentity: host.identity }),
+                                stepsReminder: stepsReminderFor(input),
                                 ...launchContext,
                               }),
                             ),

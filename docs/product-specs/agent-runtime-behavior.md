@@ -1762,6 +1762,9 @@ from its scripts instead, so the Agent's rules also say how to call this one.
   sending `steps` continues the latest unfinished list, and sending `steps` starts a new one.
 - A call that names a missing step, moves a list that does not exist, or links a second task to a step
   whose task is at work is refused with what to send instead.
+- When a conversation compacts during a Run whose list is unfinished, Claude Code and Codex get that
+  list again, with its goal and the number, state and text of every step. A summary keeps few of the
+  steps, and an Agent that recalls their numbers from it can finish the wrong one.
 
 A delegated task lists no steps, and neither does a provider's native subagent. The person follows it
 on the step of the Agent that delegated it, so a list of its own would restate the brief and take the

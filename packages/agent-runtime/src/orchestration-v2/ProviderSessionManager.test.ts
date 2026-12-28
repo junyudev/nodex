@@ -52,6 +52,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { stepListEvents } from "./runSteps.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -6069,6 +6070,42 @@ it.effect.each(["lead", "side", "promoted", "subagent", "withheld"] as const)(
           mcpConfig!.authorizationHeader.replace(/^Bearer\s+/, ""),
         );
         assert.equal(caller?.capabilities.has("steps"), !subagent);
+        // Read when the conversation compacts, so the reminder tells how the list stands by then.
+        assert.isUndefined(yield* turn!.stepsReminder!);
+        const keepSteps = (build: "running" | "completed") =>
+          Effect.forEach(
+            stepListEvents(
+              {
+                id: ids.derive.runSignalTurnItem({ runId, signal: "steps" }),
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "todo_list",
+                planId: ids.derive.runSteps({ runId }),
+                steps: [
+                  { id: "step-1", text: "Look", status: "completed" },
+                  { id: "step-2", text: "Build", status: build },
+                ],
+              },
+              modelSelection.instanceId,
+              now,
+            ),
+            (event) => Effect.map(ids.allocate.event({ threadId }), (id) => ({ ...event, id })),
+          ).pipe(Effect.flatMap((events) => sink.write({ events })));
+        yield* keepSteps("running");
+        assert.include(yield* turn!.stepsReminder!, "2. [in progress] Build");
+        yield* keepSteps("completed");
+        assert.isUndefined(yield* turn!.stepsReminder!);
         const combined = [turn!.hostInstructions, turn!.hostOrchestrationInstructions].join("\n");
         assert.equal(combined.split(SIDE_CHAT_DEVELOPER_INSTRUCTIONS).length - 1, side ? 1 : 0);
       }).pipe(

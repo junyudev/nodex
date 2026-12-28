@@ -643,6 +643,11 @@ export interface ProviderAdapterV2TurnInput {
   /** Record the mode confirmed by the native adapter before it runs the prompt. */
   readonly prepareDesktopToolPolicy?: (runtimeMode: RuntimeMode) => Effect.Effect<void>;
   readonly hostOrchestrationInstructions?: string;
+  /**
+   * The unfinished steps this Turn keeps with `update_steps`, for its Agent to read once its
+   * conversation was compacted; undefined when none are left.
+   */
+  readonly stepsReminder?: Effect.Effect<string | undefined>;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
   readonly modelPolicyOrigin?: "person" | "nodex-agent" | "agent" | "automatic" | undefined;

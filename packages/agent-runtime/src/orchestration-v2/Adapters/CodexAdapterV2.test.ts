@@ -6291,10 +6291,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 method: "thread/inject_items",
                 params: {
                   threadId: nativeThreadId,
-                  items: Object.entries(params.additionalContext ?? {}).map(([key, entry]) => ({
+                  items: [
+                    ...Object.entries(params.additionalContext ?? {}).map(
+                      ([key, entry]) => `<${key}>${entry.value}</${key}>`,
+                    ),
+                    "Steps left: Build",
+                  ].map((text) => ({
                     type: "message",
                     role: "developer",
-                    content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
+                    content: [{ type: "input_text", text }],
                   })),
                 },
               },
@@ -6323,15 +6328,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
         });
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
             threadId: harness.threadId,
             providerThread: harness.providerThread,
             now: yield* DateTime.now,
             attemptId: RunAttemptId.make("context-attempt"),
             text: "work",
           }),
-        );
+          stepsReminder: Effect.succeed("Steps left: Build"),
+        });
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
       }).pipe(
