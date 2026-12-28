@@ -391,6 +391,12 @@
   background: transparent;
 }
 
+/* These windows float over other apps. A backdrop blur cannot reach behind its own window, so a
+   translucent menu here would show the app beneath it sharp. */
+[data-codex-window-type="electron"].compact-window {
+  --menu-background-color: var(--color-token-dropdown-background);
+}
+
 [data-codex-window-type="electron"] .blend {
   mix-blend-mode: normal;
 }

@@ -553,6 +553,34 @@ describe("shared floating ui", () => {
           expect(contrastRatio(ink, fill), text).toBeGreaterThanOrEqual(4.5);
         }
       });
+
+      test("paints menus opaque in a window over other apps, which a backdrop blur cannot reach", async () => {
+        document.documentElement.classList.add("compact-window");
+        try {
+          render(
+            <>
+              <NodexDropdownMenu open triggerButton={<button type="button">Project</button>}>
+                <NodexDropdownItem>Nodex</NodexDropdownItem>
+              </NodexDropdownMenu>
+              <NodexPopover open>
+                <NodexPopoverAnchor>
+                  <button type="button">Model</button>
+                </NodexPopoverAnchor>
+                <NodexPopoverContent>Models</NodexPopoverContent>
+              </NodexPopover>
+            </>,
+          );
+
+          await act(settleFloatingSurface);
+          for (const slot of ["dropdown-content", "popover-content"]) {
+            const surface = document.querySelector<HTMLElement>(`[data-slot="${slot}"]`)!;
+            const fill = parseComputedColor(getComputedStyle(surface).backgroundColor);
+            expect(fill.alpha, slot).toBe(1);
+          }
+        } finally {
+          document.documentElement.classList.remove("compact-window");
+        }
+      });
     });
 
     test("keeps dropdown trigger tooltips padded around compact shortcut chips", async () => {

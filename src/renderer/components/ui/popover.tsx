@@ -195,7 +195,7 @@ export const NodexPopoverContent = forwardRef<HTMLDivElement, NodexPopoverConten
           ref={ref}
           data-slot="popover-content"
           className={cn(
-            "no-drag bg-token-dropdown-background/90 text-token-foreground ring-token-border flex w-72 origin-(--transform-origin) flex-col overflow-y-auto rounded-xl px-1 py-1 shadow-lg ring-[0.5px] backdrop-blur-sm outline-hidden",
+            "no-drag bg-(--menu-background-color) text-token-foreground ring-token-border flex w-72 origin-(--transform-origin) flex-col overflow-y-auto rounded-xl px-1 py-1 shadow-lg ring-[0.5px] backdrop-blur-sm outline-hidden",
             className,
           )}
           style={{ ...NODEX_POPOVER_BOUNDARY_STYLE, zIndex: layerIndex, ...style }}

@@ -362,6 +362,8 @@ Dropdowns are **frosted glass** with a subtle shadow — they float above conten
 }
 ```
 
+In a window that floats over other apps, such as Mini, dropdowns are opaque: the blur cannot reach what is behind the window, which would show through sharp. The shared surfaces already do this.
+
 Use one shared dropdown chrome system across selector-style surfaces. App-owned Select, Dropdown, and selector Popover adapters should share the same surface, row, divider, and motion treatment by default. Triggers can stay context-specific: toolbar pills, dialog fields, and inline chip controls do not need identical trigger chrome as long as their poppers resolve to the same floating menu language.
 
 Single-value selectors use the shared `NodexOptionPicker` seam rather than mapping menu items at feature call sites. Closed, bounded enums such as direction or access level use `search="none"`; data-driven or growing catalogs such as models, Properties, options, Databases, projects, and timezones use `search="filter"`. A filtered selector uses combobox/listbox semantics rather than placing an ad hoc input inside an action menu. Database Property editors that require domain behavior such as multi-selection, option creation, registry loading, or pagination keep those capabilities in `PropertyOptionPicker`.

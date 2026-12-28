@@ -40,8 +40,8 @@ you, a Turn that is your move, and what each action does read exactly as they do
   one surface that grows and folds, cards unfold from their stack and fold back behind the front
   one, and cards and notices fade as they come and go. With reduced motion, each state shows at
   once.
-- Mini follows the app's appearance, light or dark. Its surfaces are opaque, with a hairline and
-  a shadow, so they read over any app.
+- Mini follows the app's appearance, light or dark. Its surfaces, menus included, are opaque, with
+  a hairline and a shadow, so they read over any app.
 
 ## Cards
 

@@ -635,8 +635,12 @@ The semantic `--color-accent` is the active accent hue. The shared editor's
 `bg-accent` utility uses its neutral interaction fill. Switch thumbs consume
 `--switch-thumb-color` and `--switch-thumb-color-checked`. The Electron Page
 frame uses `--app-shell-page-window-fill` for its backdrop, with a separate
-docked sidebar overlay. Shared Dropdown and Context Menu surfaces consume the
-translucent `--menu-background-color` role.
+docked sidebar overlay. Shared Dropdown, Context Menu and Popover surfaces
+consume the translucent `--menu-background-color` role. A window that floats
+over other apps, such as Mini, makes that role opaque: a backdrop blur cannot
+reach behind its own window, so a translucent popup there would show the app
+beneath it sharp. A popup that can open in such a window paints this role, not
+a translucent fill of its own.
 
 Shared activity primitives require an explicit semantic lifecycle status. The
 primitive owns the status color for its icon and summary; feature call sites
