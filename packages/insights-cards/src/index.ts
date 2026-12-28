@@ -24,5 +24,5 @@ export {
 } from "./cards";
 export { compactNumber, shortDay, wholeDollars, wholeNumber } from "./format";
 export { renderCardPng, svgImageSource } from "./image-export";
-export { modelDisplayName } from "./model-name";
+export { identifyModel, type IdentifiedModel, type ModelVendor } from "./model-name";
 export type { ShareCardDay, ShareCardModel, ShareCardPeriod, ShareCardView } from "./view";

@@ -34,7 +34,7 @@ describe("ccusage share cards", () => {
       costUsd: expect.closeTo(0.1480475, 7),
     });
     expect(card.models).toContainEqual(
-      expect.objectContaining({ label: "Claude Sonnet 4", tokens: 3_850 }),
+      expect.objectContaining({ label: "Sonnet 4", tokens: 3_850 }),
     );
     expect(card.models.every((model) => model.tokens > 0)).toBe(true);
     expect(card.models.reduce((total, model) => total + model.share, 0)).toBeCloseTo(1);

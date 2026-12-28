@@ -86,6 +86,7 @@ test("shares ordered model choices, availability and the off-model credit rules"
       key: agentModelKey(CODEX, "gpt"),
       binding: CODEX,
       label: "gpt display name",
+      endpoint: null,
       detail: null,
       tooltip: "gpt",
       searchText: "gpt display name gpt Codex codex",

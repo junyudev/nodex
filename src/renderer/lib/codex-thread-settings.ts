@@ -20,7 +20,7 @@ import {
 import { parseJsonStringWithSchema } from "../../shared/schemas/storage";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../shared/agent-backend";
 import { projectModelPolicyCatalog, type ModelPolicy } from "../../shared/model-policy";
-import { modelDisplayName } from "@nodex/insights-cards/model-name";
+import { identifyModel } from "@nodex/insights-cards/model-name";
 import {
   codexSpeedTiers,
   normalizeCodexServiceTier,
@@ -315,7 +315,7 @@ export function formatCodexModelLabel<Model extends Pick<AgentModelOption, "id" 
   const selectedModel = models.find((model) => model.id === modelId);
   const displayName = selectedModel?.displayName.trim();
   return formatAgentModelName(
-    displayName && displayName !== modelId ? displayName : modelDisplayName(modelId),
+    displayName && displayName !== modelId ? displayName : identifyModel(modelId).name,
   );
 }
 

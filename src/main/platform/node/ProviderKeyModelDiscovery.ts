@@ -212,14 +212,8 @@ export const providerKeyModelDiscovery =
             ];
           }),
         );
-        const models = providerKeyModels(target.preset, listed).flatMap(({ name, ...model }) =>
-          name
-            ? [
-                codex
-                  ? { ...model, name: name.slice(0, 128) }
-                  : { id: model.id, name: name.slice(0, 128) },
-              ]
-            : [],
+        const models = providerKeyModels(target.preset, listed).map((model) =>
+          codex ? model : { id: model.id, ...(model.name ? { name: model.name } : {}) },
         );
         if (models.length) return { ok: true, models } as const;
         const alternative = target.preset === "custom" ? manualModels : preset.models;

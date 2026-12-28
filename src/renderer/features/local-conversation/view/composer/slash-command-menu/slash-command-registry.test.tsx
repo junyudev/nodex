@@ -565,6 +565,7 @@ describe("buildComposerSlashCommands", () => {
       key: "sonnet",
       binding: { driver: "codex", instanceId: "codex" },
       label: "Sonnet",
+      endpoint: null,
       detail: "Balanced",
       tooltip: null,
       searchText: "coding model",

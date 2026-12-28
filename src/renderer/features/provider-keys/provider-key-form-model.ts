@@ -3,7 +3,6 @@ import {
   PROVIDER_KEY_BASE_URL_PROBLEM_MESSAGES,
   PROVIDER_KEY_MODEL_LIMIT,
   providerKeyBaseUrlProblem,
-  providerKeyModelName,
   providerKeyPreset,
   DEFAULT_PROVIDER_KEY_AGENT,
   type ProviderKeyAgent,
@@ -56,10 +55,7 @@ export function providerKeyEndpoint(
   );
 }
 
-export function parseTypedModels(
-  preset: ProviderKeyPresetId,
-  text: string,
-): readonly ProviderKeyModel[] {
+export function parseTypedModels(text: string): readonly ProviderKeyModel[] {
   const ids = [
     ...new Set(
       text
@@ -68,9 +64,7 @@ export function parseTypedModels(
         .filter(Boolean),
     ),
   ];
-  return ids
-    .slice(0, PROVIDER_KEY_MODEL_LIMIT)
-    .map((id) => ({ id, name: providerKeyModelName(preset, id) }));
+  return ids.slice(0, PROVIDER_KEY_MODEL_LIMIT).map((id) => ({ id }));
 }
 
 const draftMessages = defineMessages({
@@ -110,7 +104,7 @@ export function providerKeyConnectInput(
 ): ProviderKeyConnectInput {
   const apiKey = draft.apiKey.trim();
   if (draft.preset === "custom") {
-    const models = parseTypedModels("custom", draft.modelsText);
+    const models = parseTypedModels(draft.modelsText);
     return {
       target: { preset: "custom", baseUrl: draft.baseUrl.trim(), agent: draft.agent },
       apiKey,

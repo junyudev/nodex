@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
   isProviderKeyReasoningEffort,
+  providerKeyModelName,
   providerKeyPreset,
   providerKeyQuickModel,
   providerKeyRecommendedModel,
@@ -43,7 +44,7 @@ export function providerKeyCodexCatalog(
       const contextWindow = model.contextWindow ?? fallbackContextWindow;
       return {
         slug: model.id,
-        display_name: model.name,
+        display_name: providerKeyModelName(presetId, model),
         default_reasoning_level: defaultEffort,
         supported_reasoning_levels: efforts.map((effort) => ({ effort, description: "" })),
         shell_type: harness.shell ?? "unified_exec",

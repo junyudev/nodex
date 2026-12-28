@@ -19,6 +19,7 @@ import {
   withFreeModelsOn,
 } from "./model-policy";
 import {
+  PROVIDER_KEY_LIMIT,
   ProviderKeyConnectInputSchema,
   isProviderKeyRuntimeInstanceId,
   providerKeyBaseUrl,
@@ -235,18 +236,14 @@ describe("provider keys", () => {
         { id: "deepseek-v4-pro", name: "" },
         { id: "deepseek-v5-preview" },
         { id: "deepseek-flash" },
-      ]).map(({ id, name }) => ({ id, name })),
-    ).toEqual([
-      { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro" },
-      { id: "deepseek-flash", name: "DeepSeek V4.1 Flash" },
-      { id: "deepseek-v5-preview", name: "DeepSeek V5 Preview" },
-    ]);
+      ]).map(({ id }) => id),
+    ).toEqual(["deepseek-v4-pro", "deepseek-flash", "deepseek-v5-preview"]);
     expect(providerKeyModels("moonshot", [{ id: "moonshot-v1-8k" }, { id: "kimi-k3" }])).toEqual([
-      { id: "kimi-k3", name: "Kimi K3" },
+      { id: "kimi-k3" },
     ]);
     expect(
       providerKeyModels("zhipu", [{ id: "glm-5.3" }, { id: "glm-5v-turbo" }, { id: "cogview-4" }]),
-    ).toEqual([{ id: "glm-5.3", name: "GLM-5.3" }]);
+    ).toEqual([{ id: "glm-5.3" }]);
     expect(
       providerKeyModels("custom", [
         { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
@@ -264,23 +261,30 @@ describe("provider keys", () => {
     ).toEqual([
       {
         id: "deepseek-flash",
-        name: "DeepSeek V4.1 Flash",
         contextWindow: 524_288,
         reasoningEfforts: ["low", "high", "max"],
         defaultReasoningEffort: "high",
         images: false,
       },
-      { id: "deepseek-v5-preview", name: "DeepSeek V5 Preview", reasoningEfforts: ["low", "high"] },
+      { id: "deepseek-v5-preview", reasoningEfforts: ["low", "high"] },
     ]);
   });
 
-  it("names unlisted models readably", () => {
-    expect(providerKeyModelName("minimax", "minimax-m4-pro")).toBe("MiniMax M4 Pro");
-    expect(providerKeyModelName("custom", "qwen3-coder-plus")).toBe("Qwen3 Coder Plus");
-    expect(providerKeyModelName("custom", "claude-opus-5-5")).toBe("Claude Opus 5.5");
-    expect(providerKeyModelName("custom", "gpt-6.1-sol")).toBe("GPT 6.1 Sol");
-    expect(providerKeyModels("custom", [{ id: "gpt-6-luna", name: "gpt-6-luna" }])).toEqual([
-      { id: "gpt-6-luna", name: "GPT 6 Luna" },
+  it("saves only names the provider gives, and reads the rest from the ID when they show", () => {
+    const listed = providerKeyModels("custom", [
+      { id: "gpt-6-luna", name: "gpt-6-luna" },
+      { id: "claude-opus-5-6", name: "Opus for everyone" },
+      { id: "auto" },
+    ]);
+    expect(listed).toEqual([
+      { id: "gpt-6-luna" },
+      { id: "claude-opus-5-6", name: "Opus for everyone" },
+      { id: "auto" },
+    ]);
+    expect(listed.map((model) => providerKeyModelName("custom", model))).toEqual([
+      "GPT-6 Luna",
+      "Opus for everyone",
+      "auto",
     ]);
   });
 

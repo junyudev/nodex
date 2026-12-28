@@ -108,6 +108,44 @@ test("expands OpenCode models and chooses the exact paid instance, model and adv
   await waitFor(() => expect(choose).toHaveBeenCalledWith(work));
 });
 
+test("lists a custom endpoint's models by maker and connection, with IDs where names repeat", async () => {
+  const binding = { driver: "codex", instanceId: "key_custom_gateway" } as const;
+  const entry = (id: string, name: string) => ({
+    binding,
+    label: "Gateway",
+    model: catalogModel(id, name),
+    selection: { binding, model: id },
+  });
+  const view = renderPicker(
+    presentation({
+      entries: [
+        entry("azure/gpt-6.1-sol", "GPT-6.1 Sol"),
+        entry("openai/gpt-6.1-sol", "GPT-6.1 Sol"),
+        entry("us.anthropic.claude-opus-5-6-v1:0", "Opus 5.6"),
+        entry("router-auto", "router-auto"),
+      ],
+    }),
+  );
+  const names = () =>
+    within(view.getByRole("listbox"))
+      .getAllByRole("option")
+      .map(({ textContent }) => textContent);
+  await view.findByRole("option", { name: /Opus 5\.6/ });
+  expect(names()).toEqual([
+    "GPT-6.1 Solazure/gpt-6.1-solGateway",
+    "GPT-6.1 Solopenai/gpt-6.1-solGateway",
+    "Opus 5.6Gateway",
+    "router-autoGateway",
+  ]);
+  // The ID the gateway receives still finds a model whose name leaves it out.
+  const search = await view.findByRole("combobox", { name: "Search models" });
+  await act(async () => {
+    fireEvent.change(search, { target: { value: "us.anthropic" } });
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(names()).toEqual(["Opus 5.6Gateway"]));
+});
+
 test("dismisses option menus before asynchronous writes and keeps them closed after settlement", async () => {
   const verbosityWrite = pendingWrite();
   const modeWrite = pendingWrite();

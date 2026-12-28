@@ -283,3 +283,17 @@ it.effect.skipIf(windowsHost)(
       }),
     ),
 );
+
+it.effect("an isolated instance keeps its endpoint's names for models the catalog also lists", () =>
+  Effect.gen(function* () {
+    const known = BUNDLED_CLAUDE_MODEL_CATALOG.models[0]!.model;
+    const settings = Schema.decodeSync(ClaudeSettings)({
+      isolated: true,
+      customModels: [{ slug: known.slug, name: "Endpoint name" }],
+    });
+    const { models } = yield* checkClaudeProviderStatus(settings);
+    const model = models.find(({ slug }) => slug === known.slug);
+    assert.strictEqual(model?.name, "Endpoint name");
+    assert.deepStrictEqual(model?.capabilities, known.capabilities);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

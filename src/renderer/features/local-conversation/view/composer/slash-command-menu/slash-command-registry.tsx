@@ -25,8 +25,12 @@ import {
   UltracodeIcon,
   UltrafastModeIcon,
 } from "@/components/shared/icons";
-import { AgentInstanceIcon, AgentProviderIcon } from "@/components/shared/icons/provider-icons";
+import { AgentProviderIcon } from "@/components/shared/icons/provider-icons";
 import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
+import {
+  AgentModelChoiceConnection,
+  AgentModelChoiceIcon,
+} from "@/components/shared/agent-runtime/agent-model-choice-parts";
 import type { AgentIntelligenceMenu } from "@/components/shared/agent-runtime/use-agent-intelligence-menu";
 import { toast } from "@/components/ui/toast";
 import { ProjectMarker } from "@/components/workbench/project-marker";
@@ -614,10 +618,11 @@ function buildModelSubmenu(
     ({
       id: choice.key,
       title: choice.label,
-      description: choice.detail,
+      description: [choice.endpoint?.modelId, choice.detail].filter(Boolean).join(" · ") || null,
       tooltip: choice.tooltip,
       searchAliases: [choice.searchText],
-      icon: <AgentInstanceIcon binding={choice.binding} className="icon-xs shrink-0" />,
+      icon: <AgentModelChoiceIcon choice={choice} className="icon-xs shrink-0" />,
+      trailing: choice.endpoint ? <AgentModelChoiceConnection choice={choice} /> : null,
       current: choice.current,
       disabled: choice.disabled,
       run: () =>

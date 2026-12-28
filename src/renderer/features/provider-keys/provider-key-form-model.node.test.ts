@@ -59,12 +59,9 @@ describe("API key form", () => {
     ).toEqual({
       target: { preset: "custom", baseUrl: "https://gw.example.com/anthropic", agent: "codex" },
       apiKey: "k2",
-      models: [
-        { id: "qwen3-coder-plus", name: "Qwen3 Coder Plus" },
-        { id: "glm-5.3", name: "GLM 5.3" },
-      ],
+      models: [{ id: "qwen3-coder-plus" }, { id: "glm-5.3" }],
     });
-    expect(parseTypedModels("custom", " \n")).toEqual([]);
+    expect(parseTypedModels(" \n")).toEqual([]);
   });
 
   it("points a failure at the field that fixes it", () => {

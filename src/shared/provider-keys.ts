@@ -1,3 +1,4 @@
+import { identifyModel } from "@nodex/insights-cards/model-name";
 import { z } from "zod";
 import { defineMessages } from "./i18n/messages";
 import { codexAgent } from "./agents/codex";
@@ -51,7 +52,8 @@ export interface ProviderKeyEndpoint {
 
 export interface ProviderKeyModel {
   readonly id: string;
-  readonly name: string;
+  /** What the provider calls the model, only when that says more than its ID does. */
+  readonly name?: string;
   /** Tokens the model reads at once, as the provider lists it. */
   readonly contextWindow?: number;
   /** The provider's own reasoning effort names, lightest first. */
@@ -110,13 +112,13 @@ export const PROVIDER_KEY_PRESETS: readonly ProviderKeyPreset[] = [
     models: [
       {
         id: "deepseek-v4-pro",
-        name: "DeepSeek V4 Pro",
         contextWindow: 1_048_576,
         reasoningEfforts: ["low", "high", "max"],
         defaultReasoningEffort: "high",
       },
       {
         id: "deepseek-flash",
+        // The ID follows the newest Flash and does not say which that is.
         name: "DeepSeek V4.1 Flash",
         contextWindow: 1_048_576,
         reasoningEfforts: ["low", "high", "max"],
@@ -147,11 +149,7 @@ export const PROVIDER_KEY_PRESETS: readonly ProviderKeyPreset[] = [
         keyUrl: "https://platform.moonshot.ai/console/api-keys",
       },
     ],
-    models: [
-      { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
-      { id: "kimi-k3", name: "Kimi K3" },
-      { id: "kimi-k2.7-code", name: "Kimi K2.7 Code" },
-    ],
+    models: [{ id: "kimi-k3.1-pro" }, { id: "kimi-k3" }, { id: "kimi-k2.7-code" }],
     includes: /^kimi-(?!.*(?:vision|thinking-preview))/iu,
     keyPlaceholder: "sk-…",
   },
@@ -174,10 +172,7 @@ export const PROVIDER_KEY_PRESETS: readonly ProviderKeyPreset[] = [
         keyUrl: "https://z.ai/manage-apikey/apikey-list",
       },
     ],
-    models: [
-      { id: "glm-5.3", name: "GLM-5.3" },
-      { id: "glm-5.3-flash", name: "GLM-5.3-Flash" },
-    ],
+    models: [{ id: "glm-5.3" }, { id: "glm-5.3-flash" }],
     includes: /^glm-(?!.*(?:\dv|-v-|vision|realtime|voice|image|video))/iu,
   },
   {
@@ -197,10 +192,7 @@ export const PROVIDER_KEY_PRESETS: readonly ProviderKeyPreset[] = [
         keyUrl: "https://platform.minimax.io/user-center/basic-information/interface-key",
       },
     ],
-    models: [
-      { id: "MiniMax-M3", name: "MiniMax M3" },
-      { id: "MiniMax-M3.1-Flash", name: "MiniMax M3.1 Flash" },
-    ],
+    models: [{ id: "MiniMax-M3" }, { id: "MiniMax-M3.1-Flash" }],
     includes: /^minimax-m/iu,
   },
   {
@@ -298,7 +290,7 @@ const effort = z.string().refine(isProviderKeyReasoningEffort);
 export const ProviderKeyModelSchema = z
   .object({
     id: text(256),
-    name: text(128),
+    name: text(128).optional(),
     contextWindow: z.number().int().min(1024).max(100_000_000).optional(),
     reasoningEfforts: z.array(effort).max(12).readonly().optional(),
     requestEfforts: z.array(effort).max(12).readonly().optional(),
@@ -445,43 +437,18 @@ export function providerKeyDefaultName(target: ProviderKeyTarget): string {
   }
 }
 
-const BRAND_WORDS: Readonly<Record<string, string>> = {
-  deepseek: "DeepSeek",
-  glm: "GLM",
-  kimi: "Kimi",
-  minimax: "MiniMax",
-  qwen: "Qwen",
-  gpt: "GPT",
-  claude: "Claude",
-  gemini: "Gemini",
-  llama: "Llama",
-};
-
 /**
- * A readable name for a model id the provider listed without one: `deepseek-v4-pro` →
- * `DeepSeek V4 Pro`, `claude-opus-5-5` → `Claude Opus 5.5`.
+ * A model's readable name. What the provider calls it wins, then what Nodex knows an ID leaves out;
+ * otherwise the ID itself is read, each time it shows, so a connection never keeps a name an older
+ * rule made.
  */
-export function providerKeyModelName(presetId: ProviderKeyPresetId, id: string): string {
-  const known = providerKeyPreset(presetId).models.find((model) => model.id === id);
-  if (known) return known.name;
-  const words: string[] = [];
-  for (const word of id.split(/[-_/]+/u).filter(Boolean)) {
-    const lower = word.toLowerCase();
-    const previous = words.at(-1);
-    // A version written with dashes, such as `5-5`, reads as `5.5`.
-    if (/^\d+$/u.test(word) && previous !== undefined && /\d$/u.test(previous)) {
-      words[words.length - 1] = `${previous}.${word}`;
-      continue;
-    }
-    words.push(
-      BRAND_WORDS[lower] ??
-        (/^v\d/u.test(lower) || /^[a-z]\d/u.test(lower)
-          ? word.toUpperCase()
-          : word.charAt(0).toUpperCase() + word.slice(1)),
-    );
-  }
-  return words.join(" ");
-}
+export const providerKeyModelName = (
+  presetId: ProviderKeyPresetId,
+  { id, name }: Pick<ProviderKeyModel, "id" | "name">,
+): string =>
+  name ??
+  providerKeyPreset(presetId).models.find((model) => model.id === id)?.name ??
+  identifyModel(id).name;
 
 /** What a provider's model list said about one model. */
 export type ProviderKeyListedModel = Omit<ProviderKeyModel, "name"> & {
@@ -508,17 +475,18 @@ export function providerKeyModels(
     // A listed name that only repeats the id says no more than the id does.
     .map(({ id, name, ...listedTraits }): ProviderKeyModel => {
       const {
-        name: _known,
+        name: _name,
         id: _id,
         ...knownTraits
-      } = preset.models.find((model) => model.id === id) ?? ({ id, name: "" } as ProviderKeyModel);
+      } = preset.models.find((model) => model.id === id) ?? { id };
+      const given = name?.trim();
       return {
         ...knownTraits,
         ...Object.fromEntries(
           Object.entries(listedTraits).filter(([, value]) => value !== undefined),
         ),
         id,
-        name: name?.trim() && name.trim() !== id ? name.trim() : providerKeyModelName(presetId, id),
+        ...(given && given !== id ? { name: given } : {}),
       };
     });
   const rank = (id: string) => {

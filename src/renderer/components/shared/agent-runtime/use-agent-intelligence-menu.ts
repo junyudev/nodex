@@ -1,3 +1,4 @@
+import { identifyModel, type ModelVendor } from "@nodex/insights-cards/model-name";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../../shared/agent-backend";
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { isHostedChat } from "@/lib/hosted-chat";
@@ -29,7 +30,10 @@ import type { AgentBackendBinding } from "../../../../shared/agent-backend";
 import { isClaudeEffortLevel } from "../../../../shared/claude-models";
 import { codexSpeed, type CodexSpeed } from "../../../../shared/codex-service-tier";
 import { isModelOn } from "../../../../shared/model-policy";
-import { isProviderKeyRuntimeInstanceId } from "../../../../shared/provider-keys";
+import {
+  isProviderKeyRuntimeInstanceId,
+  providerKeyPresetOfInstanceId,
+} from "../../../../shared/provider-keys";
 import type {
   AgentIntelligenceDropdownProps,
   AgentNativeIntelligencePatch,
@@ -48,6 +52,15 @@ export interface AgentIntelligenceModelChoice {
   readonly key: string;
   readonly binding: AgentBackendBinding;
   readonly label: string;
+  /** Set when the model comes through the person's own endpoint, which can serve any maker's. */
+  readonly endpoint: {
+    /** Who made the model; null when its ID doesn't say. */
+    readonly vendor: ModelVendor | null;
+    /** What the person calls the connection. */
+    readonly connection: string;
+    /** The model's ID, only when another of the connection's models has the same name. */
+    readonly modelId: string | null;
+  } | null;
   readonly detail: string | null;
   readonly tooltip: string | null;
   readonly searchText: string;
@@ -254,14 +267,38 @@ function useNativeIntelligenceWrites(native: AgentNativeIntelligencePresentation
   return { overlay, changeNative };
 }
 
+const isCustomEndpoint = ({ instanceId }: AgentBackendBinding) =>
+  providerKeyPresetOfInstanceId(instanceId) === "custom";
+
+/** Names that more than one model of the same custom endpoint reads as. */
+function sharedEndpointNames(entries: readonly AgentModelPickerEntry[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { binding, model } of entries) {
+    if (!isCustomEndpoint(binding)) continue;
+    const key = agentModelKey(binding, model.displayName);
+    if (seen.has(key)) shared.add(key);
+    seen.add(key);
+  }
+  return shared;
+}
+
 function modelChoice(
   entry: AgentModelPickerEntry,
   selectedKey: string,
+  sharedNames: ReadonlySet<string>,
   intl: IntlShape,
   off: boolean,
 ): AgentIntelligenceModelChoice {
   const { binding, label, model, unavailableReason } = entry;
   const key = agentModelKey(binding, model.id);
+  const endpoint = isCustomEndpoint(binding)
+    ? {
+        vendor: identifyModel(model.id).vendor,
+        connection: label,
+        modelId: sharedNames.has(agentModelKey(binding, model.displayName)) ? model.id : null,
+      }
+    : null;
   const opensSettings = off && entry.spendsCredit === true;
   const freeLabel =
     model.creditMultiplier === 0
@@ -296,12 +333,16 @@ function modelChoice(
           id: "components.agentModelPicker.enableAndUse",
           defaultMessage: "Turn on and use",
         })
-    : (unavailableReason ?? (model.description || model.id));
+    : (unavailableReason ?? ((!endpoint && model.description) || model.id));
   return {
     key: off ? `off:${key}` : key,
     binding,
     label: model.displayName,
-    detail: [agentRuntimeQualifier(binding, label), stateLabel].filter(Boolean).join(" · ") || null,
+    endpoint,
+    detail:
+      [endpoint ? null : agentRuntimeQualifier(binding, label), stateLabel]
+        .filter(Boolean)
+        .join(" · ") || null,
     tooltip: rate ? `${hint} · ${rate}` : hint,
     searchText: [model.displayName, model.id, label, binding.driver, freeLabel]
       .filter(Boolean)
@@ -318,13 +359,14 @@ function modelChoices(
   currentKey: string,
   intl: IntlShape,
 ): AgentIntelligenceMenu["models"] {
+  const sharedNames = sharedEndpointNames([...catalog.entries, ...(catalog.off?.entries ?? [])]);
   const listed = catalog.entries.map((entry) => ({
-    choice: modelChoice(entry, currentKey, intl, false),
+    choice: modelChoice(entry, currentKey, sharedNames, intl, false),
     entry,
   }));
   const off =
     catalog.off?.entries.map((entry) => ({
-      choice: modelChoice(entry, currentKey, intl, true),
+      choice: modelChoice(entry, currentKey, sharedNames, intl, true),
       entry,
     })) ?? [];
   const rows = [...listed, ...off];

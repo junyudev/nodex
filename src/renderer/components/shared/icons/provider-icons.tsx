@@ -6,22 +6,33 @@ import {
   providerKeyPresetOfInstanceId,
   type ProviderKeyPresetId,
 } from "../../../../shared/provider-keys";
+import type { ModelVendor } from "@nodex/insights-cards/model-name";
 import { cn } from "@/lib/utils";
 import { NodexLogoMarkIcon, GenericAgentIcon } from "./app-icons";
 import {
   AntigravityIcon,
   ApiKeyIcon,
   DeepSeekIcon,
+  DoubaoIcon,
+  ErnieIcon,
+  GeminiIcon,
   GlmIcon,
+  GrokIcon,
+  HunyuanIcon,
   KimiIcon,
+  MetaIcon,
   MiniMaxIcon,
+  MistralIcon,
+  QwenIcon,
+  StepFunIcon,
   WorkBuddyIcon,
+  XiaomiIcon,
 } from "./brand-marks";
 
 export * from "./brand-marks";
 
 interface ProviderIconProps {
-  readonly className?: string;
+  readonly className?: string | undefined;
 }
 
 export function OpenAIIcon({ className }: ProviderIconProps) {
@@ -111,6 +122,37 @@ export function ProviderKeyIcon({
   className,
 }: ProviderIconProps & { readonly preset: ProviderKeyPresetId }) {
   const Mark = PROVIDER_KEY_MARKS[preset];
+  return <Mark className={className} />;
+}
+
+const VENDOR_MARKS: Readonly<Record<ModelVendor, ComponentType<ProviderIconProps>>> = {
+  claude: ClaudeIcon,
+  openai: OpenAIIcon,
+  gemini: GeminiIcon,
+  grok: GrokIcon,
+  deepseek: DeepSeekIcon,
+  qwen: QwenIcon,
+  glm: GlmIcon,
+  kimi: KimiIcon,
+  minimax: MiniMaxIcon,
+  doubao: DoubaoIcon,
+  hunyuan: HunyuanIcon,
+  step: StepFunIcon,
+  mimo: XiaomiIcon,
+  ernie: ErnieIcon,
+  mistral: MistralIcon,
+  llama: MetaIcon,
+};
+
+/**
+ * Who made a model, for choosing among the models one connection offers. Everywhere else a chat's
+ * mark says what runs it, never who made its model.
+ */
+export function ModelVendorIcon({
+  vendor,
+  className,
+}: ProviderIconProps & { readonly vendor: ModelVendor }) {
+  const Mark = VENDOR_MARKS[vendor];
   return <Mark className={className} />;
 }
 

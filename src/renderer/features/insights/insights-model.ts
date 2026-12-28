@@ -2,7 +2,7 @@ import { defineMessage, getIntl, type MessageDescriptor, type IntlShape } from "
 import type { InsightsContentSnapshot, InsightsUsageSnapshot } from "../../../shared/insights";
 import {
   compactNumber,
-  modelDisplayName,
+  identifyModel,
   shareCardCalendar,
   shortDay,
   type ShareCardView,
@@ -299,7 +299,7 @@ export function projectInsights(
     if (model === undefined) {
       model = {
         model: row.model,
-        label: modelDisplayName(row.model),
+        label: identifyModel(row.model).name,
         family,
         tokens: 0,
         share: 0,

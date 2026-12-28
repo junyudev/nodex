@@ -24,6 +24,7 @@ import {
   PROVIDER_KEY_LIMIT,
   providerKeyApi,
   providerKeyBaseUrl,
+  providerKeyModelName,
   providerKeyTarget,
   type ProviderKeyConnection,
   type ProviderKeyResult,
@@ -159,6 +160,14 @@ function KeyRow({
   );
 }
 
+/** The connection's models by name, or by ID where two of them read the same. */
+function modelLabels({ preset, models }: ProviderKeyConnection): readonly string[] {
+  const names = models.map((model) => providerKeyModelName(preset, model));
+  return names.map((name, index) =>
+    names.indexOf(name) === names.lastIndexOf(name) ? name : models[index]!.id,
+  );
+}
+
 function ModelsRow({
   connection,
   keys,
@@ -175,7 +184,7 @@ function ModelsRow({
     setBusy(false);
     return ok;
   };
-  const typed = editing === null ? [] : parseTypedModels(connection.preset, editing);
+  const typed = editing === null ? [] : parseTypedModels(editing);
   return (
     <>
       <NodexSettingsRow
@@ -186,10 +195,7 @@ function ModelsRow({
         })}
         description={
           connection.models.length
-            ? intl.formatList(
-                connection.models.map(({ name }) => name),
-                { type: "conjunction", style: "narrow" },
-              )
+            ? intl.formatList(modelLabels(connection), { type: "conjunction", style: "narrow" })
             : intl.formatMessage({
                 id: "providerKeys.providerKeysSettingsSection.noModels",
                 defaultMessage: "None",

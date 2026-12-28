@@ -1,4 +1,4 @@
-import { modelDisplayName, shareCardCalendar, type ShareCardView } from "@nodex/insights-cards";
+import { identifyModel, shareCardCalendar, type ShareCardView } from "@nodex/insights-cards";
 import type { CcusageReport, CcusageTokens } from "./run";
 
 // Display names from ccusage's supported-sources guide.
@@ -78,7 +78,7 @@ export function ccusageCardView(
       tokensBySource.set(agent.agent, (tokensBySource.get(agent.agent) ?? 0) + agentTokens);
     }
     for (const model of row.modelBreakdowns) {
-      const label = modelDisplayName(model.modelName.replace(/^\[[^\]]+\]\s+/, ""));
+      const label = identifyModel(model.modelName.replace(/^\[[^\]]+\]\s+/, "")).name;
       const usage = modelsByLabel.get(label) ?? { tokens: 0, costUsd: 0 };
       usage.tokens += processedTokens(model);
       usage.costUsd += model.cost ?? 0;

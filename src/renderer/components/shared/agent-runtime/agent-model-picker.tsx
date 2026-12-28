@@ -44,6 +44,11 @@ import {
 import type { AgentIntelligenceDropdownProps } from "./agent-intelligence-dropdown";
 import type { AgentModelCatalogPresentation } from "./agent-model-catalog-presentation";
 import {
+  AgentModelChoiceConnection,
+  AgentModelChoiceIcon,
+  AgentModelChoiceId,
+} from "./agent-model-choice-parts";
+import {
   useAgentIntelligenceMenu,
   type AgentIntelligenceMenu,
   type AgentIntelligenceModelChoice,
@@ -145,20 +150,37 @@ function OptionRow({
 const INHERIT_OPTION_VALUE = "inherit";
 
 function pickerOption(choice: AgentIntelligenceModelChoice): NodexOptionPickerOption {
-  const { key, binding, label, detail, tooltip, searchText, disabled, off } = choice;
+  const { key, label, endpoint, detail, tooltip, searchText, disabled, off } = choice;
+  const modelId = endpoint?.modelId;
   return {
     value: key,
     leftSlot: (
-      <AgentInstanceIcon binding={binding} className={cn("size-3.5", off && "opacity-60")} />
+      <AgentModelChoiceIcon choice={choice} className={cn("size-4", off && "opacity-60")} />
     ),
-    label: detail ? (
-      <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className={cn("truncate", off && "text-token-description-foreground")}>{label}</span>
-        <span className="min-w-0 truncate text-xs text-token-description-foreground">{detail}</span>
-      </span>
-    ) : (
-      label
-    ),
+    label:
+      detail || modelId ? (
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span
+            className={cn(
+              "truncate",
+              // The ID is what tells these two apart, so it gives way last.
+              modelId && "shrink-0",
+              off && "text-token-description-foreground",
+            )}
+          >
+            {label}
+          </span>
+          {modelId ? <AgentModelChoiceId id={modelId} /> : null}
+          {detail ? (
+            <span className="min-w-0 truncate text-xs text-token-description-foreground">
+              {detail}
+            </span>
+          ) : null}
+        </span>
+      ) : (
+        label
+      ),
+    ...(endpoint ? { detail: <AgentModelChoiceConnection choice={choice} narrow /> } : {}),
     searchText,
     tooltipText: tooltip,
     disabled,

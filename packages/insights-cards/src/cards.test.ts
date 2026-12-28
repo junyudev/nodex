@@ -6,7 +6,7 @@ import zhCN from "./catalogs/zh-CN.json";
 import {
   agentArchetype,
   compactNumber,
-  modelDisplayName,
+  identifyModel,
   renderShareCard,
   shareCardCalendar,
   shareFileName,
@@ -382,15 +382,99 @@ describe("insights formatting", () => {
   ])("compacts %d to %s", (value, label) => {
     expect(compactNumber(value, intl)).toBe(label);
   });
+});
+
+describe("models named by their IDs", () => {
+  it.each([
+    [
+      "claude",
+      {
+        "claude-opus-5-6": "Opus 5.6",
+        "claude-opus-5-20260801": "Opus 5",
+        "claude-opus-5-6[1m]": "Opus 5.6",
+        "[pro]claude-opus-5-6": "Opus 5.6",
+        "anthropic/claude-sonnet-5.6": "Sonnet 5.6",
+        "us.anthropic.claude-sonnet-5-6-v1:0": "Sonnet 5.6",
+        "claude-3-5-sonnet@20240620": "Claude 3.5 Sonnet",
+        "claude-opus-5-6-thinking": "Opus 5.6 Thinking",
+        "aws-claude-opus-5-6": "Aws Claude Opus 5.6",
+        opus: "Opus",
+        "sonnet[1m]": "Sonnet",
+      },
+    ],
+    [
+      "openai",
+      {
+        "gpt-6.1-sol": "GPT-6.1 Sol",
+        "openai/gpt-6-luna": "GPT-6 Luna",
+        "gpt-5.3-codex": "GPT-5.3 Codex",
+        "chatgpt-4o-latest": "ChatGPT-4o",
+        "gpt-4o-2024-08-06": "GPT-4o",
+        "gpt-4-1106-preview": "GPT-4 1106 Preview",
+        "gpt-oss-120b": "GPT OSS 120B",
+        "o4-mini": "o4 Mini",
+      },
+    ],
+    [
+      "gemini",
+      {
+        "google/gemini-2.5-flash:free": "Gemini 2.5 Flash Free",
+        "gemini-2.5-pro-preview-06-05": "Gemini 2.5 Pro Preview",
+      },
+    ],
+    ["grok", { "x-ai/grok-4": "Grok 4", "grok-4-0709": "Grok 4 0709" }],
+    [
+      "deepseek",
+      {
+        "DeepSeek-V3.2-Exp": "DeepSeek V3.2 Exp",
+        "accounts/fireworks/models/deepseek-v3p1": "DeepSeek V3.1",
+        "opencode/deepseek-v4.1-flash-free": "DeepSeek V4.1 Flash Free",
+        "deepseek-r1-distill-qwen-32b": "DeepSeek R1 Distill Qwen 32B",
+      },
+    ],
+    [
+      "qwen",
+      {
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct": "Qwen3 Coder 480B A35B Instruct",
+        "qwen3:8b": "Qwen3 8B",
+        "qwen-plus-2025-07-28": "Qwen Plus",
+        "qwen2.5-vl-72b-instruct": "Qwen2.5 VL 72B Instruct",
+        "qwq-32b": "QwQ 32B",
+      },
+    ],
+    [
+      "glm",
+      {
+        "openai/glm-5.3": "GLM-5.3",
+        "zai-org/GLM-5.3-Flash": "GLM-5.3 Flash",
+        "glm-4-9b-chat": "GLM-4 9B Chat",
+      },
+    ],
+    ["kimi", { "kimi-k2-0905": "Kimi K2 0905", "moonshot-v1-128k": "Moonshot V1 128K" }],
+    ["minimax", { "minimax/minimax-m2:free": "MiniMax M2 Free" }],
+    ["doubao", { "doubao-seed-1-6-250615": "Doubao Seed 1.6" }],
+    ["hunyuan", { "hunyuan-t1": "Hunyuan T1" }],
+    ["step", { "stepfun-ai/step3": "Step3" }],
+    ["mimo", { "XiaomiMiMo/MiMo-7B": "MiMo 7B" }],
+    ["ernie", { "ernie-5.0": "ERNIE 5.0" }],
+    ["mistral", { "mixtral-8x7b": "Mixtral 8x7B", "mistral-large-latest": "Mistral Large" }],
+    ["llama", { "meta-llama/Llama-3.3-70B-Instruct": "Llama 3.3 70B Instruct" }],
+  ])("reads %s models however a gateway writes them", (vendor, models) => {
+    for (const [id, name] of Object.entries(models))
+      expect({ id, ...identifyModel(id) }).toEqual({ id, vendor, name });
+  });
 
   it.each([
-    ["claude-opus-5-5", "Claude Opus 5.5"],
-    ["claude-opus-5-5-20261001", "Claude Opus 5.5"],
-    ["claude-opus-5-5[1m]", "Claude Opus 5.5"],
-    ["gpt-6.1-sol", "GPT-6.1 Sol"],
-    ["gpt-5.3-codex", "GPT-5.3 Codex"],
-    ["opencode/deepseek-v4.1-flash-free", "Deepseek V4.1 Flash Free"],
-  ])("names %s as %s", (model, name) => {
-    expect(modelDisplayName(model)).toBe(name);
+    "auto",
+    "openai/router",
+    "team-chat-v2",
+    "stepwise-1",
+    "opus-mt-en-de",
+    "phi-4",
+    "ep-20250612103045-abcde",
+    "vendor/",
+    "",
+  ])("leaves %j as it is", (id) => {
+    expect(identifyModel(id)).toEqual({ vendor: null, name: id });
   });
 });

@@ -14,7 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
-import { createModelCapabilities } from "@nodex/runtime-shared/model";
+import { createModelCapabilities, readCustomModelEntries } from "@nodex/runtime-shared/model";
 import { resolveSpawnCommand } from "@nodex/runtime-shared/shell";
 import type {
   Options as ClaudeQueryOptions,
@@ -99,6 +99,22 @@ export function markClaudeUltracodeUnavailable(
 const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
+
+/** The catalog with the instance's own models. */
+function claudeModelsFromSettings(
+  models: ClaudeModelCatalog["models"],
+  { customModels, isolated }: ClaudeSettings,
+) {
+  const listed = providerModelsFromSettings(
+    models.map((entry) => entry.model),
+    customModels,
+    DEFAULT_CLAUDE_MODEL_CAPABILITIES,
+  );
+  if (!isolated) return listed;
+  // An isolated instance's endpoint names its models, including the ones the catalog knows.
+  const names = new Map(readCustomModelEntries(customModels).map(({ slug, name }) => [slug, name]));
+  return listed.map((model) => ({ ...model, name: names.get(model.slug) ?? model.name }));
+}
 
 const CLAUDE_PRESENTATION = {
   displayName: "Claude",
@@ -659,11 +675,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 > {
   const resolvedEnvironment = environment ?? process.env;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const allModels = providerModelsFromSettings(
-    (yield* modelCatalog).models.map((entry) => entry.model),
-    claudeSettings.customModels,
-    DEFAULT_CLAUDE_MODEL_CAPABILITIES,
-  );
+  const allModels = claudeModelsFromSettings((yield* modelCatalog).models, claudeSettings);
 
   if (claudeSettings.isolated)
     return buildServerProvider({
@@ -858,11 +870,7 @@ export const makePendingClaudeProvider = (
 ): Effect.Effect<ServerProviderDraft> =>
   Effect.gen(function* () {
     const checkedAt = yield* nowIso;
-    const models = providerModelsFromSettings(
-      (yield* modelCatalog).models.map((entry) => entry.model),
-      claudeSettings.customModels,
-      DEFAULT_CLAUDE_MODEL_CAPABILITIES,
-    );
+    const models = claudeModelsFromSettings((yield* modelCatalog).models, claudeSettings);
 
     if (!claudeSettings.enabled) {
       return buildServerProvider({

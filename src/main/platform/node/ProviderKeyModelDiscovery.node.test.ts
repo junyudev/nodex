@@ -43,10 +43,7 @@ describe("ProviderKeyModelDiscovery", () => {
           );
         expect(yield* providerKeyModelDiscovery(request)(custom, key)).toEqual({
           ok: true,
-          models: [
-            { id: "claude-v1", name: "Claude V1" },
-            { id: "claude-v2", name: "Claude V2" },
-          ],
+          models: [{ id: "claude-v1", name: "Claude V1" }, { id: "claude-v2" }],
         });
         expect(request.mock.calls[1]?.[0].toString()).toBe(
           "https://gateway.example/anthropic/v1/models?after_id=claude-v1",
@@ -179,7 +176,6 @@ describe("ProviderKeyModelDiscovery", () => {
         models: [
           {
             id: "deepseek-v4-pro",
-            name: "DeepSeek V4 Pro",
             contextWindow: 1_048_576,
             reasoningEfforts: ["low", "high", "max"],
             defaultReasoningEffort: "high",
@@ -244,7 +240,7 @@ describe("ProviderKeyModelDiscovery", () => {
       const result = yield* discover({ ...custom, agent: "codex" }, key);
       expect(result).toEqual({
         ok: true,
-        models: [{ id: "custom-model", name: "Custom Model", reasoningEfforts: ["low"] }],
+        models: [{ id: "custom-model", reasoningEfforts: ["low"] }],
       });
     }),
   );

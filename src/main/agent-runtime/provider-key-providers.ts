@@ -5,6 +5,7 @@ import { claudeAgent } from "../../shared/agents/claude";
 import {
   providerKeyBaseUrl,
   providerKeyClaudeModelEnvironment,
+  providerKeyModelName,
   providerKeyRecommendedModel,
   providerKeyRuntimeInstanceId,
   providerKeyTarget,
@@ -46,7 +47,10 @@ export function providerKeyProviders(
     const instanceId = providerKeyRuntimeInstanceId(connection);
     const homePath = providerKeyHome(input.home, connection);
     const baseUrl = providerKeyBaseUrl(providerKeyTarget(connection));
-    const customModels = models.map(({ id, name }) => ({ slug: id, name }));
+    const named = models.map((model) => ({
+      slug: model.id,
+      name: providerKeyModelName(connection.preset, model),
+    }));
     const defaultModel = providerKeyRecommendedModel(
       connection.preset,
       models.map((model) => model.id),
@@ -64,8 +68,8 @@ export function providerKeyProviders(
           homePath,
           displayName,
           defaultModel,
-          models: models.map((model) => {
-            const entry = { slug: model.id, name: model.name };
+          models: models.map((model, index) => {
+            const entry = named[index]!;
             if (
               connection.preset !== "custom" ||
               model.reasoningEfforts !== undefined ||
@@ -121,7 +125,7 @@ export function providerKeyProviders(
         homePath,
         displayName,
         defaultModel,
-        models: customModels,
+        models: named,
         key,
         baseUrl,
         settings: providerKeyClaudeModelEnvironment(models, connection.preset),

@@ -232,8 +232,21 @@ A person can connect a model provider with their own API key: DeepSeek, Kimi, GL
 any other endpoint, such as a team gateway. Providers with a China and an international service
 offer both; the form starts on the one matching the app's language. Each connection is a
 Profile-local Agent instance that Nodex declares itself, with its own configuration, account and
-history. Its models are listed under the connection's name, with the provider's mark, and default
-on like any provider's.
+history. Its models are listed under the connection's name and default on like any provider's.
+
+Nodex shows the name a provider gives a model. For a model listed by ID alone it reads the ID: the
+maker, when the ID names one Nodex knows, and a name without the gateway's route, prefixes and
+snapshot dates, so `us.anthropic.claude-opus-5-6-v1:0` reads `Opus 5.6`. An ID that names no known
+maker stays exactly as it is. The provider always receives the original ID. Names are read when
+they are shown, and usage statistics and share cards name models the same way.
+
+One custom endpoint can serve models from many makers, so in the model menu and the slash menu its
+rows begin with the maker's logo and end with the connection's icon and name. A model whose maker
+is unknown begins with the connection's icon and ends with its name alone. When two of a
+connection's models read the same, each also shows its ID, and the narrow model menu keeps only the
+connection's icon there to make room for it. The ID is always in the row's tooltip, and searching
+by it finds the model. The maker's logo appears only in these two menus; everywhere else the
+connection's icon says what runs the chat.
 
 A connection runs on Nodex's built-in Codex or Claude Code, chosen under **Runs on** when it is
 connected; Codex is the default. The choice fixes the API the provider is spoken to in: Codex uses
