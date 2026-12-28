@@ -1774,11 +1774,14 @@ each with a step in the chat. A provider's own list still shows when a subagent 
 
 Every chat's own Agent is told that the person follows this list, and gets the same rules for it,
 whether it keeps the list with its provider's own tool or with `update_steps`. A provider's tool
-says how to call it, not when. A list is due whenever a request changes files or content or takes
-more than one command: a rule the Agent can apply before it knows the work. The list goes out with
-the first tool call and moves with the call that begins each next step, so it costs no call of its
-own. Only `update_steps` can link a step to a delegated task. In a provider's own list, the Agent
-moves on to the step that waits for the tasks before it stops, and the chat shows [whom it waits
+says how to call it, not when. A list is due whenever a request edits files or content or runs more
+than one command: a rule the Agent can apply before it knows the work. The list goes out with the
+first tool call and moves with the call that begins each next step, so it costs no call of its own.
+It is the Agent's best guess, never a commitment: the Agent follows what it finds and sends the
+whole new list when a finding or the person changes what is left. `update_steps` takes the place of
+any task list the Agent's own harness offers, so the person never follows two. Only `update_steps`
+can link a step to a delegated task. In a provider's own list, the Agent moves on to the step that
+waits for the tasks before it stops, and the chat shows [whom it waits
 for](codex-thread-transcript-behavior.md#steps) there.
 
 ### Warm local Agents

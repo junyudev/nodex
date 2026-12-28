@@ -2074,7 +2074,7 @@ export const make = Effect.gen(function* () {
         return yield* failure(
           "capability_denied",
           parent.thread.lineage.relationshipToParent === "subagent"
-            ? "The person follows the steps of the Agent that delegated this task. Carry on with your work and return your result to it."
+            ? "The user follows the steps of the Agent that delegated this task. Do not call update_steps again; carry on with your task and return your result to it."
             : "Nodex already shows the steps from your own plan or to-do tool. Use that instead.",
         );
       const run = yield* sourceRun(scope);

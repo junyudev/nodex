@@ -32,15 +32,15 @@ export const NODEX_REFERENCE_INSTRUCTIONS =
  * own plan tool says how to call it, not when, so its Agents need these rules as much as the others.
  */
 const stepListInstructions = (list: string, delegated: string) =>
-  `The person follows your work on a list of steps Nodex shows under your latest message, not by reading your messages, so keeping that list is part of doing the task. ${list} Every request that changes files or Nodex content, or takes more than one command, gets one; an answer in words or a single call does not. The very first tool call of the turn, even one that only reads a file, MUST go out in the same message as the whole list. If you have to look around first, make that the first step and refine the list once you know. As each step finishes, move the list along in the same message as the call that begins the next one, never in a message of its own. Leave the last step in progress as you finish: Nodex checks it off when your turn ends normally. When the work changes, above all when the person interrupts or adds a new instruction, send the whole new list, so it never shows work you have dropped. ${delegated} Do not repeat the steps in your text.`;
+  `The user follows your progress on a list of steps Nodex shows under your latest message, not by reading your messages, so keeping it is part of doing the task. ${list} For every request that involves editing files or Nodex content, or running more than one command, the very first tool call of the turn — even one that only reads a file — MUST go out in the same message as the whole list; as each step finishes, move the list along in the same message as the call that starts the next step. If you must look around first, make "Look at how X is set up" step one and refine the list once you know. The list is your best guess, not a commitment: follow what you find. When the work changes, including when a finding changes what is left and right after the user interrupts or sends a new instruction mid-task, send the whole new list with your next call, so it never shows abandoned steps. Leave the last step in progress: Nodex checks it off when your turn ends normally. ${delegated} Do not restate the steps as a list in your text.`;
 
 const STEP_LIST_INSTRUCTIONS: Record<StepList, string> = {
   provider: stepListInstructions(
-    "Your own plan or to-do tool, such as `todowrite`, is that list: write its steps in the person's language.",
+    "Your own plan or to-do tool, such as `todowrite`, is that list: write its steps in the user's language.",
     "A step you delegated is done when its task finishes, not when you hand it over. Before you stop to wait for delegated tasks, move the list to the step that waits for them.",
   ),
   nodex: stepListInstructions(
-    "`update_steps` is that list: `goal` and `steps` start it, and `done: [1]` moves it on to step 2, so you can call it without looking it up. Where you call tools from a script, the list and the other call go in the same script.",
+    "`update_steps` is that list: use it in place of any task-list tool of your own, such as Claude Code's TaskCreate and TaskUpdate, and do not search for them. `goal` and `steps` start it, and `done: [1]` moves it on to step 2, so you can call it without looking it up. Where you call tools from a script, the list and the other call go in the same script.",
     "Give each task you delegate a step of its own and link the two, and that task moves the step. When you stop to wait for delegated tasks, leave your own step in progress: Nodex checks that off too.",
   ),
 };

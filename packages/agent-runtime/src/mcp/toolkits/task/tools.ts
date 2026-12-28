@@ -389,7 +389,8 @@ const StepPosition = PositiveInt.annotate({ description: "1-based position in th
 
 const UpdateStepsInput = Schema.Struct({
   goal: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1_000))).annotate({
-    description: "One sentence: what the person gets when the steps are done.",
+    description:
+      "Send it with a new list: one short sentence telling the user what they get when the steps are done. Nodex shows it above the list.",
   }),
   steps: Schema.optional(
     Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(1_000))).check(
@@ -397,7 +398,7 @@ const UpdateStepsInput = Schema.Struct({
     ),
   ).annotate({
     description:
-      "The whole list, at most about 12 short phrases in the person's language, without numbers. Send it to start or revise the list; while the list is unfinished, a step with unchanged text keeps its state.",
+      "The whole list, in order (1–12 steps); replaces the previous list. While the list is unfinished, a step with unchanged text keeps its state.",
   }),
   done: Schema.optional(Schema.Array(StepPosition)).annotate({
     description:
@@ -426,7 +427,7 @@ export type StepsView = typeof StepsView.Type;
 
 const UpdateStepsTool = Tool.make("update_steps", {
   description:
-    "Keep the list of steps the person sees under your latest message while you work. Every request that changes files or Nodex content, or takes more than one command, gets one; an answer in words or a single call does not. Send it in the same message as another tool call whenever you can, so it costs no extra round trip.\n- First: with the very first tool call of the turn, even one that only reads: goal and steps, the whole list in order. The first step starts by itself. If you have to look around first, make that step one and refine the list once you know.\n- Next step: done with the call that begins it.\n- Last step, or your own step when you stop to wait for delegated tasks: leave it in progress. It is checked off when your turn ends normally.\n- The work changed, or the person interrupted or added an instruction: steps again, the whole new list. Once a list is finished, a new request gets a list of only its own work.\n- A step you delegated: tasks, with a step of its own for each task. That task then moves the step, also when it fails or you send it more work.\nYou are on one step of your own at a time. A later turn can continue an unfinished list with done or current.",
+    'Keep the list of steps Nodex shows under your latest message while you work. Every request that edits files or Nodex content, or runs more than one command, gets one (implement-and-test, investigate-then-fix, anything the user listed); only a single-call answer or pure conversation does not. Send it in the same message as another tool call (in parallel) whenever you can, so it costs no extra round trip.\n- First call: with the VERY FIRST tool call of the turn, even one that only reads or lists files: goal and steps, the whole list in order, short imperative phrases in the user\'s language (no numbering). The first step starts by itself. If you must look around first, make "Look at how X is set up" step one and refine the list once you know.\n- Next step: done alongside the call that begins it (completes your step, starts the next one); leave the last step in progress: Nodex checks it off when your turn ends normally.\n- Out of order: done with current (1-based).\n- The work changed, including when a finding changes what is left and right after the user interrupts or sends a new instruction mid-task: steps again, the whole new list, so it never shows abandoned steps. A step with unchanged text keeps its state.\n- A step you delegated: tasks, with a step of its own for each task. That task then moves the step, also when it fails or you send it more work. When you stop to wait for delegated tasks, leave your own step in progress.\nKeep to one step of your own at a time. A later turn can continue an unfinished list with done or current; once a list is finished, a new request gets a list of only its own work. Do not also write the steps as a list in your message.',
   parameters: UpdateStepsInput,
   success: StepsView,
   failure: OrchestratorMcpFailure,
