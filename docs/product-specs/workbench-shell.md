@@ -22,7 +22,8 @@ with. A first message never moves the window once its chat starts; see
 ### Where the keyboard lands
 
 Opening a chat from the sidebar, chat shortcuts, Search, a notification, a
-Readback, or the Agent Dock puts the cursor in that chat's composer. If the chat
+Readback, or the Agent Dock puts the cursor in that chat's composer, and so does
+a fork that opens, whether it came from `/fork`, a menu or a reply. If the chat
 is waiting for an answer in place of its composer, focus goes to the request's
 primary control. Selecting a chat highlights it immediately. When the composer
 is ready, the cursor lands in that chat without changing its draft or displacing

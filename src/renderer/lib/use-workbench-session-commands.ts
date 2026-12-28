@@ -100,6 +100,7 @@ import { buildPagePromptContext, loadPagePromptContext } from "./page-prompt-con
 import { usePageChatSender } from "./use-page-chat-sender";
 import { toastFailure } from "./failure-toast";
 import { libraryContentRoute } from "../../shared/content-routing-context";
+import type { ProjectSessionForkResult } from "../../shared/types";
 import {
   type OpenPageInChatInput,
   type OpenPageInNewChatInput,
@@ -243,6 +244,7 @@ interface WorkbenchSessionCommandsInput {
     session: ProjectSessionDomain | ProjectSession,
     placement?: WorkbenchSessionPlacement,
   ) => void;
+  readonly openFork: (fork: ProjectSessionForkResult) => void;
   readonly archiveSession: (session: ProjectSession) => Promise<boolean>;
   readonly toggleSessionPin: (session: ProjectSession) => Promise<void>;
   readonly toggleSessionUnread: (session: ProjectSession) => Promise<void>;
@@ -443,6 +445,7 @@ export function useWorkbenchSessionCommands({
   processManagerConversationsById,
   threadScopeIdentityRegistry,
   selectSession,
+  openFork,
   archiveSession,
   toggleSessionPin,
   toggleSessionUnread,
@@ -1888,20 +1891,14 @@ export function useWorkbenchSessionCommands({
         message: input.message,
         collaborationMode: input.collaborationMode,
       });
-      if ("pendingWorktreeId" in result) {
-        if (!isSourceCurrent()) return;
-        requestComposerFocus({ kind: "pending-worktree", clientThreadId: result.clientThreadId });
-        setPendingWorktreeClientThreadId(result.clientThreadId);
-        return;
-      }
-      const shouldOpen = isSourceCurrent();
-      if (shouldOpen) selectSession(result.session);
-      const chat = { kind: "session", sessionId: result.session.id } as const;
-      if (result.composerIntent?.prompt || (shouldOpen && result.composerIntent)) {
-        composerDraftIntents.set(chat, result.composerIntent);
-      } else if (shouldOpen) {
-        requestComposerFocus(chat);
-      }
+      if (isSourceCurrent()) openFork(result);
+      if ("pendingWorktreeId" in result) return;
+      // A message written for the fork waits in its composer even when the fork does not open.
+      if (result.composerIntent?.prompt)
+        composerDraftIntents.set(
+          { kind: "session", sessionId: result.session.id },
+          result.composerIntent,
+        );
       // The selected task owns resume/hydration; it must not extend the source task's fork action.
       if (!result.session.executionRef)
         void workbenchCodexControl
@@ -1910,11 +1907,10 @@ export function useWorkbenchSessionCommands({
     },
     [
       holdPlace,
+      openFork,
       projectlessSessions,
-      selectSession,
       sessionCatalog,
       sessionsByProject,
-      setPendingWorktreeClientThreadId,
       workbenchCodexControl,
     ],
   );
@@ -1956,24 +1952,16 @@ export function useWorkbenchSessionCommands({
         turnId: input.targetTurnId,
         localEnvironmentConfigPath,
       });
-      if (!isSourceCurrent()) return;
-      if ("pendingWorktreeId" in result) {
-        requestComposerFocus({ kind: "pending-worktree", clientThreadId: result.clientThreadId });
-        setPendingWorktreeClientThreadId(result.clientThreadId);
-        return;
-      }
-      selectSession(result.session);
-      requestComposerFocus({ kind: "session", sessionId: result.session.id });
+      if (isSourceCurrent()) openFork(result);
     },
     [
       holdPlace,
+      openFork,
       projectlessSessions,
       projects,
       resolveForkLocalEnvironmentConfigPath,
       sessionCatalog,
       sessionsByProject,
-      setPendingWorktreeClientThreadId,
-      selectSession,
     ],
   );
 

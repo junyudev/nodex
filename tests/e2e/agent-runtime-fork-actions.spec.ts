@@ -222,6 +222,8 @@ for (const kind of ["claude", "opencode"] as const) {
       const forkProgress = page.locator('[data-slot="toast-item"]', { hasText: "Forking chat…" });
       await fork.click();
       const firstForkId = await waitForForkSession(page, sourceId);
+      // Every way of forking leaves the keyboard in the fork's composer.
+      await expect(composer()).toBeFocused();
       // The fork's progress notice leaves once the fork is made.
       await expect(forkProgress).toHaveCount(0);
       await expect(filesTab).toBeVisible();
@@ -249,8 +251,9 @@ for (const kind of ["claude", "opencode"] as const) {
       await expect(slash).toBeVisible();
       await screenshot(page, testInfo, `${kind}-slash-fork.png`);
       // With only one place to fork into, choosing Fork forks at once.
-      await slash.click();
+      await composer().press("Enter");
       const secondForkId = await waitForForkSession(page, firstForkId);
+      await expect(composer()).toBeFocused();
       expect(secondForkId).not.toBe(sourceId);
       // As after the header fork, the fork is ready once it shows the history it carried over.
       await expect(
@@ -325,6 +328,7 @@ for (const kind of ["claude", "opencode"] as const) {
         );
       }
       const sidebarForkId = await waitForForkSession(page, secondForkId);
+      await expect(composer()).toBeFocused();
       expect(sidebarForkId).not.toBe(sourceId);
       await send("sidebar fork");
       expect(prompts().at(-1)?.priorPromptTexts).toContain(sourcePrompt);

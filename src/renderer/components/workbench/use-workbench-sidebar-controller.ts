@@ -66,6 +66,7 @@ import {
 } from "./session-context-menu-model";
 import type { NativeContextMenuChoice } from "../../../shared/native-context-menu";
 import { chooseFromNativeContextMenu } from "@/lib/native-context-menu";
+import { requestComposerFocus } from "@/lib/composer-draft-intents";
 import { acceptReviewWithUndo } from "@/lib/page-accept-undo";
 import { toast } from "@/components/ui/toast";
 import { openCustomSnooze, snoozePlaceAround } from "@/components/shared/snooze-menu";
@@ -94,7 +95,7 @@ import type {
   Project,
   ProjectSession as ProjectSessionDomain,
 } from "@/lib/types";
-import type { ProjectSessionForkTarget } from "../../../shared/types";
+import type { ProjectSessionForkResult, ProjectSessionForkTarget } from "../../../shared/types";
 import {
   isCodexSidebarThreadContainerId,
   readCodexSidebarThreadContainerLocation,
@@ -1197,6 +1198,21 @@ export function useWorkbenchSidebarController({
     [],
   );
 
+  /** Opens a fork for someone still where they asked for it, ready for its next message. */
+  const openFork = useCallback(
+    (fork: ProjectSessionForkResult) => {
+      if ("pendingWorktreeId" in fork) {
+        setPendingWorktreeClientThreadId(fork.clientThreadId);
+        requestComposerFocus({ kind: "pending-worktree", clientThreadId: fork.clientThreadId });
+        return;
+      }
+      closePendingWorktreeRoute();
+      selectSession(fork.session);
+      requestComposerFocus({ kind: "session", sessionId: fork.session.id });
+    },
+    [closePendingWorktreeRoute, selectSession, setPendingWorktreeClientThreadId],
+  );
+
   const forkSession = useCallback(
     async (
       session: ProjectSessionDomain,
@@ -1229,23 +1245,9 @@ export function useWorkbenchSidebarController({
         sourceThreadId,
         ...(input.target === "newWorktree" ? { localEnvironmentConfigPath } : {}),
       });
-      if (!isSourceCurrent()) return;
-      if ("pendingWorktreeId" in result) {
-        setPendingWorktreeClientThreadId(result.clientThreadId);
-        return;
-      }
-      closePendingWorktreeRoute();
-      selectSession(result.session);
+      if (isSourceCurrent()) openFork(result);
     },
-    [
-      catalog,
-      closePendingWorktreeRoute,
-      holdPlace,
-      readSessionLocation,
-      resolveForkLocalEnvironmentConfigPath,
-      selectSession,
-      setPendingWorktreeClientThreadId,
-    ],
+    [catalog, holdPlace, openFork, readSessionLocation, resolveForkLocalEnvironmentConfigPath],
   );
 
   const handleSessionContextMenuAction = async (
@@ -1519,6 +1521,7 @@ export function useWorkbenchSidebarController({
     handleSessionTitleDoubleClick,
     markSidebarThreadItemRead,
     moveSidebarThreadForSidebar,
+    openFork,
     openRenameSessionDialog,
     openSessionContextMenu,
     prefetchSidebarSession,
