@@ -110,7 +110,7 @@ export interface AppShellTabItem {
   location?: readonly string[];
   icon?: ComponentType<{ className?: string }>;
   iconElement?: ReactNode;
-  actions?: ReactNode;
+  status?: AppShellTabStatus;
   closable?: boolean;
   preview?: boolean;
   pinBehavior?: "automatic" | "disabled";
@@ -128,6 +128,18 @@ export interface AppShellTabItem {
   renderPanel: (closeTab: () => void, context: AppShellTabPanelRenderContext) => ReactNode;
 }
 
+/**
+ * What a tab's content is doing, which matters whether or not it is shown. Its mark keeps its place
+ * beside the close button through hover and selection.
+ */
+export interface AppShellTabStatus {
+  /** Names the mark, and follows the tab's title for assistive technology. */
+  readonly label: string;
+  readonly icon: ReactNode;
+  /** What a press on the mark does instead of selecting the tab; it then names the mark. */
+  readonly action?: { readonly label: string; readonly onSelect: () => void };
+}
+
 export interface AppShellTabTitleSource {
   readonly getSnapshot: () => string;
   readonly subscribe: (listener: () => void) => () => void;
@@ -141,6 +153,7 @@ export type AppShellTabPresentation = Pick<
   | "location"
   | "icon"
   | "iconElement"
+  | "status"
   | "disabled"
   | "titleLabel"
   | "preview"
@@ -195,6 +208,19 @@ export function makeAppShellTabAccessibleLabel(
         { title, location: locationDetail },
       )
     : title;
+}
+
+/** A tab's accessible name followed by what its content is doing. */
+export function labelWithStatus(
+  label: string,
+  status: string | undefined,
+  intl: IntlShape,
+): string {
+  if (!status) return label;
+  return intl.formatMessage(
+    { id: "workbench.appShellTabs.titleAndStatus", defaultMessage: "{title}, {status}" },
+    { title: label, status },
+  );
 }
 
 /** A tab's title above where its content lives. */
@@ -1011,29 +1037,52 @@ function AppShellTabChrome({
       {resolvedTitle}
     </span>
   );
-  const label = (
-    <span className="relative flex min-w-0 flex-1 items-baseline overflow-hidden">
-      <NodexTooltip
-        tooltipContent={tooltipContent}
-        disabled={isDragging}
-        delayOpen
-        side="bottom"
-        align="start"
-        style={{
-          maxWidth: "min(32rem, var(--nodex-floating-surface-available-width), calc(100vw - 16px))",
-        }}
+  // The tooltip belongs to the whole face, because a narrow tab may have no room left for its title.
+  const face = (
+    <NodexTooltip
+      tooltipContent={tooltipContent}
+      disabled={isDragging}
+      delayOpen
+      side="bottom"
+      align="start"
+      style={{
+        maxWidth: "min(32rem, var(--nodex-floating-surface-available-width), calc(100vw - 16px))",
+      }}
+    >
+      <span
+        className={cn(
+          "flex h-full min-w-0 flex-1 items-center gap-2 py-1 ps-2.5 pe-1.75",
+          tab.status
+            ? "pe-12"
+            : onClose && (isActive ? "pe-8" : "group-focus-within/tab:pe-8 group-hover/tab:pe-8"),
+        )}
       >
-        {title}
-      </NodexTooltip>
-      {locationDetail ? (
+        {iconElement ? (
+          <span
+            aria-hidden="true"
+            className="icon-xs relative flex shrink-0 items-center justify-center overflow-visible"
+          >
+            {iconElement}
+          </span>
+        ) : null}
         <span
-          data-app-shell-tab-location={tab.id}
-          className="ms-1 max-w-1/2 shrink-0 truncate text-xs opacity-60"
+          className={cn(
+            "relative flex min-w-0 flex-1 items-baseline overflow-hidden",
+            tab.status && "@max-[100px]/tab:hidden",
+          )}
         >
-          {locationDetail}
+          {title}
+          {locationDetail ? (
+            <span
+              data-app-shell-tab-location={tab.id}
+              className="ms-1 max-w-1/2 shrink-0 truncate text-xs opacity-60"
+            >
+              {locationDetail}
+            </span>
+          ) : null}
         </span>
-      ) : null}
-    </span>
+      </span>
+    </NodexTooltip>
   );
 
   const menu = useAppShellTabMenu({
@@ -1143,7 +1192,7 @@ function AppShellTabChrome({
       <div
         data-tab-id={dataTabId}
         data-app-shell-tab-surface="true"
-        className="group group/tab relative flex h-8 w-full max-w-60 shrink-0 items-center overflow-hidden rounded-lg"
+        className="group group/tab @container/tab relative flex h-8 w-full max-w-60 shrink-0 items-center overflow-hidden rounded-lg"
         onMouseDown={(event) => {
           if (event.button !== 1 || !onClose) return;
           event.preventDefault();
@@ -1158,12 +1207,10 @@ function AppShellTabChrome({
           role="tab"
           aria-selected={isActive}
           aria-controls={isActive ? panelId : undefined}
-          aria-label={accessibleLabel}
+          aria-label={labelWithStatus(accessibleLabel, tab.status?.label, intl)}
           disabled={tab.disabled}
           className={cn(
-            "no-drag relative z-10 flex h-full min-w-0 flex-1 items-center gap-2 py-1 ps-2.5 pe-1.75 text-sm",
-            onClose && (isActive ? "pe-8" : "group-focus-within/tab:pe-8 group-hover/tab:pe-8"),
-            tab.actions && "pe-14",
+            "no-drag relative z-10 flex h-full min-w-0 flex-1 items-center text-sm",
             isActive ? "text-(--color-text)" : "text-tertiary",
           )}
           onMouseDown={(event) => {
@@ -1185,28 +1232,14 @@ function AppShellTabChrome({
             onPin(tab.id);
           }}
         >
-          {iconElement ? (
-            <span
-              aria-hidden="true"
-              className="icon-xs relative flex shrink-0 items-center justify-center overflow-visible"
-            >
-              {iconElement}
-            </span>
-          ) : null}
-          {label}
+          {face}
         </button>
-        {tab.actions ? (
-          <div
-            data-app-shell-tab-no-drag="true"
-            className="no-drag absolute end-7 top-1/2 z-30 -translate-y-1/2"
-            onMouseDown={(event) => {
-              event.stopPropagation();
-              onSelect(tab.id);
-            }}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {tab.actions}
-          </div>
+        {tab.status ? (
+          <AppShellTabStatusMark
+            status={tab.status}
+            isActive={isActive}
+            onSelectTab={() => onSelect(tab.id)}
+          />
         ) : null}
         {onClose ? (
           <button
@@ -1218,7 +1251,9 @@ function AppShellTabChrome({
               { title: accessibleLabel },
             )}
             className={cn(
-              "no-drag absolute end-1.75 top-1/2 z-30 flex size-5 -translate-y-1/2 cursor-interaction items-center justify-center rounded-md p-0.5 text-tertiary hover:bg-(--color-background-primary-ghost-hover) hover:text-(--color-text) focus-visible:bg-(--color-background-primary-ghost-hover) focus-visible:text-(--color-text)",
+              APP_SHELL_TAB_CONTROL_CLASS,
+              APP_SHELL_TAB_BUTTON_CLASS,
+              "end-1.75",
               !isActive &&
                 "pointer-events-none opacity-0 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
             )}
@@ -1257,6 +1292,61 @@ function AppShellTabChrome({
       </AppShellTabContextMenu>
       {menu.confirmation}
     </>
+  );
+}
+
+const APP_SHELL_TAB_CONTROL_CLASS =
+  "no-drag absolute top-1/2 z-30 flex size-5 -translate-y-1/2 items-center justify-center rounded-md p-0.5 text-tertiary";
+const APP_SHELL_TAB_BUTTON_CLASS =
+  "cursor-interaction hover:bg-(--color-background-primary-ghost-hover) hover:text-(--color-text) focus-visible:bg-(--color-background-primary-ghost-hover) focus-visible:text-(--color-text)";
+
+function AppShellTabStatusMark({
+  status: { action, icon, label },
+  isActive,
+  onSelectTab,
+}: {
+  readonly status: AppShellTabStatus;
+  readonly isActive: boolean;
+  readonly onSelectTab: () => void;
+}) {
+  return (
+    <NodexTooltip tooltipContent={action?.label ?? label} delayOpen side="bottom">
+      {action ? (
+        <button
+          type="button"
+          data-app-shell-tab-status="action"
+          data-app-shell-tab-no-drag="true"
+          aria-label={action.label}
+          className={cn(
+            APP_SHELL_TAB_CONTROL_CLASS,
+            APP_SHELL_TAB_BUTTON_CLASS,
+            "end-7",
+            // It fills the middle of a tab this narrow, where a press is meant to select the tab.
+            // Important, because the titlebar turns pointer events back on for its buttons.
+            !isActive && "@max-[100px]/tab:pointer-events-none!",
+          )}
+          onMouseDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={action.onSelect}
+        >
+          {icon}
+        </button>
+      ) : (
+        <span
+          aria-hidden="true"
+          data-app-shell-tab-status="mark"
+          className={cn(APP_SHELL_TAB_CONTROL_CLASS, "end-7")}
+          onMouseDown={(event) => {
+            if (event.button === 0) onSelectTab();
+          }}
+        >
+          {icon}
+        </span>
+      )}
+    </NodexTooltip>
   );
 }
 
@@ -1403,17 +1493,7 @@ function AppShellLeadingTabChrome({
           role="tab"
           aria-selected={tab.selected}
           aria-controls={tab.selected ? tab.panelId : undefined}
-          aria-label={
-            tab.statusLabel
-              ? intl.formatMessage(
-                  {
-                    id: "workbench.appShellTabs.titleAndStatus",
-                    defaultMessage: "{title}, {status}",
-                  },
-                  { title: tab.title, status: tab.statusLabel },
-                )
-              : tab.title
-          }
+          aria-label={labelWithStatus(tab.title, tab.statusLabel, intl)}
           className={cn(
             "no-drag relative z-10 flex h-full min-w-0 flex-1 items-center gap-2 py-1 ps-2.5 pe-1 text-sm",
             tab.selected ? "text-(--color-text)" : "text-tertiary",

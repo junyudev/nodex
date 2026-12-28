@@ -30,6 +30,7 @@ import { live as projectionDeliveryLive } from "../core-runtime/ProjectionDelive
 import { live as coreEventHubLive } from "../core-runtime/CoreEventHub";
 import { live as sessionSnoozeLive } from "../host-runtime/SessionSnoozeRuntime";
 import { live as reminderSchedulerLive } from "../host-runtime/ReminderSchedulerRuntime";
+import { live as archivedChatPagesLive } from "../host-runtime/ArchivedChatPages";
 import { live as unreadBadgeLive } from "../host-runtime/UnreadBadgeRuntime";
 import { MainConfig } from "./MainConfig";
 import { live as agentBackendApplicationLive } from "../agent-backend/AgentBackendApplication";
@@ -81,6 +82,7 @@ const reminders = Layer.mergeAll(
   reminderSchedulerLive({}),
   sessionSnoozeLive,
   unreadBadgeLive,
+  archivedChatPagesLive,
 ).pipe(Layer.provideMerge(coreEvents));
 const agentBackends = agentBackendApplicationLive.pipe(
   Layer.provideMerge(Layer.merge(agentBackendRegistryLive, nativeMetadata)),

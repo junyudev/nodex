@@ -14,6 +14,7 @@ import {
   type BrowserPermissionStore,
 } from "./browser-permission-store";
 import { makeBrowserSiteInfoRuntime } from "./browser-site-info-provider";
+import { selectBrowserTabsToSuspend, type BrowserTabBudgetEntry } from "./browser-tab-budget";
 import type {
   BrowserPermissionAction,
   BrowserPermissionPrompt,
@@ -80,6 +81,7 @@ describe("browser-session-permissions", () => {
           openSystemSettings: async (permission) => {
             opened.push(permission);
           },
+          admitDevice: (_id, _origin, allow) => allow(),
         },
         store,
       );
@@ -1232,5 +1234,61 @@ describe("browser-page-emulation", () => {
         }),
       ),
     );
+  });
+});
+
+describe("browser-tab-budget", () => {
+  const page = (
+    browserTabId: string,
+    overrides: Partial<BrowserTabBudgetEntry> = {},
+  ): BrowserTabBudgetEntry => ({
+    browserConversationId: "chat",
+    browserViewScopeId: "window",
+    browserTabId,
+    activeDownload: false,
+    browserUseActive: false,
+    captureActive: false,
+    isLoading: false,
+    lastSelectedAt: 1,
+    lifecycleState: "live-detached",
+    mediaActive: false,
+    onAir: false,
+    presented: false,
+    retired: false,
+    updatedAt: 1,
+    ...overrides,
+  });
+  const suspended = (entries: readonly BrowserTabBudgetEntry[], maxLiveDetachedPages: number) =>
+    selectBrowserTabsToSuspend(entries, {
+      maxLiveDetachedPages,
+      now: 10,
+      recentProtectionMs: 1,
+    }).map((entry) => entry.browserTabId);
+
+  test("spares a page that can be heard or is using a device when others must go", () => {
+    expect(
+      suspended(
+        [
+          page("on-air", { onAir: true, lastSelectedAt: 0 }),
+          page("quiet"),
+          page("newer", { lastSelectedAt: 2 }),
+        ],
+        2,
+      ),
+    ).toEqual(["quiet"]);
+  });
+
+  test("puts an archived chat's pages away even while they sound, once nobody uses them", () => {
+    expect(
+      suspended(
+        [
+          page("sounding", { retired: true, onAir: true, mediaActive: true }),
+          page("shown", { retired: true, presented: true }),
+          page("downloading", { retired: true, activeDownload: true }),
+          page("kept"),
+        ],
+        32,
+      ),
+    ).toEqual(["sounding"]);
   });
 });

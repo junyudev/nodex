@@ -4,6 +4,7 @@ import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { isBrowserPageOnAir } from "../../shared/browser-sidebar";
 import {
   AgentRuntimeSessionActivity,
   agentsAtWork,
@@ -40,7 +41,7 @@ export const makeRestartBlockers = Effect.gen(function* () {
       worktrees: worktrees.list().some((entry) => entry.phase !== "failed"),
       voice: voice.readSession() !== null,
       downloads: pages.some((page) => page.activeDownload === true),
-      sound: pages.some((page) => page.audible === true),
+      onAir: pages.some(isBrowserPageOnAir),
     };
     return Object.entries(blocking).flatMap(([name, blocks]) => (blocks ? [name] : []));
   });

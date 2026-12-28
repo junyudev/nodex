@@ -319,6 +319,7 @@ export const BrowserSidebarCommandSchema = z.union([
     url: z.undefined().optional(),
   }),
   TargetedCommandSchema({ type: z.literal("close-tab") }),
+  TargetedCommandSchema({ type: z.literal("set-audio-muted"), muted: z.boolean() }),
   TargetedCommandSchema({
     type: z.literal("set-title"),
     title: BrowserTitleSchema,

@@ -34,6 +34,7 @@ const BrowserSerializedPageSchema = z
     browserStorageId: z.string().min(1).max(512),
     identity: BrowserSidebarTabIdentitySchema,
     faviconUrl: z.string().optional(),
+    audioMuted: z.boolean().optional(),
     title: z.string().max(MAX_TITLE_LENGTH),
     url: z.string(),
     updatedAt: z.number().finite().nonnegative(),
@@ -73,6 +74,8 @@ export interface BrowserSerializedPage {
   browserStorageId: string;
   identity: BrowserSidebarTabIdentity;
   faviconUrl?: string;
+  /** Its person silenced the tab, which outlives the page and the run it was silenced in. */
+  audioMuted?: boolean;
   title: string;
   url: string;
   updatedAt: number;
@@ -90,6 +93,11 @@ export class BrowserPageRuntimeError extends Schema.TaggedError<BrowserPageRunti
 export interface BrowserPageRuntime {
   readonly get: (browserStorageId: string) => Effect.Effect<BrowserSerializedPage | null>;
   readonly set: (page: BrowserSerializedPage) => Effect.Effect<void, BrowserPageRuntimeError>;
+  /** Changes a saved page's mute alone; a tab whose page is not saved yet has nothing to change. */
+  readonly setAudioMuted: (
+    browserStorageId: string,
+    audioMuted: boolean,
+  ) => Effect.Effect<void, BrowserPageRuntimeError>;
   readonly delete: (browserStorageId: string) => Effect.Effect<void, BrowserPageRuntimeError>;
   readonly clear: Effect.Effect<void, BrowserPageRuntimeError>;
   readonly reassociate: (
@@ -180,6 +188,19 @@ export const makeBrowserPageRuntime = (
             });
             const current = yield* Ref.get(state);
             const next = limitPages(HashMap.set(current, normalized.browserStorageId, normalized));
+            yield* persist(next);
+            yield* Ref.set(state, next);
+          }),
+        ),
+      setAudioMuted: (browserStorageId, audioMuted) =>
+        writes.withPermits(1)(
+          Effect.gen(function* () {
+            const current = yield* Ref.get(state);
+            const page = Option.getOrUndefined(HashMap.get(current, browserStorageId));
+            if (!page) return;
+            const next = limitPages(
+              HashMap.set(current, browserStorageId, { ...page, audioMuted }),
+            );
             yield* persist(next);
             yield* Ref.set(state, next);
           }),

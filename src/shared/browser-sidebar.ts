@@ -1,6 +1,7 @@
 import type { BrowserSavedAnnotation, BrowserAnnotationSave } from "./browser-annotation";
 import type {
   BrowserGeolocationAccuracy,
+  BrowserPageDevice,
   BrowserPermissionAction,
   BrowserPermissionPrompt,
   BrowserSitePermissionName,
@@ -93,6 +94,20 @@ export function makeBrowserSidebarConversationScopeKey(
 
 export function makeBrowserSidebarTabKey(identity: BrowserSidebarTabIdentity): string {
   return `${makeBrowserSidebarConversationScopeKey(identity)}\0${identity.browserTabId}`;
+}
+
+/** The page is seeing or hearing its person. */
+export function isBrowserPageUsingDevice(
+  tab: Pick<BrowserSidebarTabSnapshot, "devicesInUse">,
+): boolean {
+  return (tab.devicesInUse?.length ?? 0) > 0;
+}
+
+/** On air: the page can be heard, or is seeing or hearing its person, whether or not it is shown. */
+export function isBrowserPageOnAir(
+  tab: Pick<BrowserSidebarTabSnapshot, "audible" | "devicesInUse">,
+): boolean {
+  return tab.audible === true || isBrowserPageUsingDevice(tab);
 }
 
 export interface BrowserSidebarPhysicalHostIdentity extends BrowserSidebarTabIdentity {
@@ -307,7 +322,12 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
   presented?: boolean;
   visible?: boolean;
   lastSelectedAt?: number;
+  /** Someone at this computer can hear the page now: it plays sound and nothing silences it. */
   audible?: boolean;
+  /** Its person silenced this tab, whatever page it shows, until they turn it back on. */
+  audioMuted?: boolean;
+  /** What the page is seeing or hearing its person with now. */
+  devicesInUse?: readonly BrowserPageDevice[];
   mediaActive?: boolean;
   activeDownload?: boolean;
   lifecycleState?: BrowserPageLifecycleState;
@@ -565,6 +585,7 @@ export type BrowserSidebarCommand =
       fromErrorPage?: boolean;
     }>
   | BrowserSidebarTargetedCommand<{ type: "close-tab" }>
+  | BrowserSidebarTargetedCommand<{ type: "set-audio-muted"; muted: boolean }>
   | BrowserSidebarTargetedCommand<{
       type: "respond-permission";
       promptId: string;

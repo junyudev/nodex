@@ -1,4 +1,5 @@
 import type { CustomizeHomePage } from "../../../shared/customize-routes";
+import { browserTabChrome } from "./workbench-browser-tab";
 import { gitHubThreadTabChrome } from "./workbench-github-thread-tab";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { AgentsTabIcon } from "@/features/agents/agents-surface";
@@ -6,10 +7,6 @@ import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
 import type { ReactNode, Ref } from "react";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { SPACE_ACTION_REASON_MESSAGES } from "../../../shared/space-connection";
-import {
-  BrowserTabFavicon,
-  browserPageAwaitsAnswer,
-} from "@/features/browser-sidebar/browser-tab-favicon";
 import { requestTerminalFocus } from "@/lib/terminal-focus";
 import { isPanelActionTargetAllowed, type PanelNewTabAction } from "@/lib/workbench-panel-actions";
 import { resolveWorkbenchSceneTabPresentation } from "@/lib/workbench-scene-tab-presentation";
@@ -164,6 +161,13 @@ function makePanelItems(
               intl,
             )
           : undefined;
+      const browserChrome =
+        surface.kind === "browser"
+          ? browserTabChrome(
+              { page: browserTabSnapshot, faviconUrl: surface.config.faviconUrl },
+              intl,
+            )
+          : undefined;
       return {
         id: surface.id,
         title,
@@ -180,21 +184,17 @@ function makePanelItems(
               openWebLink,
             )
           : {}),
+        ...(browserChrome
+          ? { status: browserChrome.status, contextMenuItems: [browserChrome.muteItem] }
+          : {}),
         icon: presentation.icon,
         iconElement:
-          surface.kind === "browser" ? (
-            <BrowserTabFavicon
-              className="icon-xs"
-              faviconUrl={browserTabSnapshot?.faviconUrl ?? surface.config.faviconUrl}
-              awaitsAnswer={browserPageAwaitsAnswer(browserTabSnapshot)}
-              isLoading={browserTabSnapshot?.isLoading ?? false}
-              isWaitingForResponse={browserTabSnapshot?.isWaitingForResponse ?? false}
-            />
-          ) : surface.kind === "agents" ? (
+          browserChrome?.iconElement ??
+          (surface.kind === "agents" ? (
             <AgentsTabIcon scope={surface.config} className="icon-xs" />
           ) : surface.kind === "plugin_app" ? (
             <PluginAppLogo presentation={surface.config.presentation} className="icon-xs" />
-          ) : undefined,
+          ) : undefined),
         closable: surface.id !== scene.primary?.id,
         preview,
         placement:

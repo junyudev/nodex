@@ -261,7 +261,11 @@ describe("ProjectLifecycleCommands", () => {
           changed: true,
         });
         assert.strictEqual(archived.result.apply.receipt.operation_id, "operation:archived");
-        assert.strictEqual(runtime.closeBrowserConversation.mock.calls.length, 2);
+        assert.sameMembers(runtime.closeBrowserConversation.mock.calls.flat(), [
+          "project:project-1",
+          "session-1",
+          "session-2",
+        ]);
         assert.strictEqual(runtime.closeBrowserProject.mock.calls.length, 1);
         assert.strictEqual(runtime.discardExitedSessionsForOwners.mock.calls.length, 1);
         assert.deepStrictEqual(runtime.closeAgentSession.mock.calls, [["project-1"]]);

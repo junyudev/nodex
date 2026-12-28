@@ -18,6 +18,7 @@ const permissions = () =>
     publish: () => undefined,
     systemStatus: () => "unknown",
     openSystemSettings: async () => undefined,
+    admitDevice: (_id, _origin, allow) => allow(),
   });
 
 const fakeSession = () => {

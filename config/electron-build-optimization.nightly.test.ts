@@ -15,6 +15,13 @@ export function failRuntime() {
 export function runtimeNames() {
   return [RuntimeFailure.name, failRuntime.name];
 }
+function answerInPage(property) {
+  const answer = () => "from the page";
+  globalThis[property] = function read() {
+    return answer();
+  };
+}
+export const pageScript = "(" + answerInPage.toString() + ")('read'); read()";
 `;
 const targets = ["main", "preload", "renderer"] as const;
 let fixtureDirectory: string;
@@ -69,7 +76,9 @@ describe("Electron build optimization", () => {
       expect(production.chunk.code.length).toBeLessThan(development.chunk.code.length);
       expect(production.chunk.code).not.toMatch(/sourceMappingURL=/);
 
-      const fixtureModule = { exports: {} as { runtimeNames(): string[]; failRuntime(): never } };
+      const fixtureModule = {
+        exports: {} as { runtimeNames(): string[]; failRuntime(): never; pageScript: string },
+      };
       runInNewContext(
         production.chunk.code,
         { module: fixtureModule, exports: fixtureModule.exports },
@@ -78,6 +87,8 @@ describe("Electron build optimization", () => {
         },
       );
       expect(fixtureModule.exports.runtimeNames()).toEqual(["RuntimeFailure", "failRuntime"]);
+      // A function sent into a page leaves the bundle's own helpers behind.
+      expect(runInNewContext(fixtureModule.exports.pageScript)).toBe("from the page");
 
       const mapAsset = production.output.find(
         (file): file is Rollup.OutputAsset =>

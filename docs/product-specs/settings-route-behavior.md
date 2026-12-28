@@ -326,7 +326,7 @@ and a restart would interrupt nothing:
 - no Agent replies, waits for an answer or has work running in the background
 - no Terminal has a running shell
 - no worktree is being created and no voice conversation is open
-- no Browser page downloads a file or plays sound
+- no Browser page downloads a file, plays sound, or uses the camera or microphone
 
 Queued messages, Automations and library imports continue after the restart, so they do not hold it
 back. An attempt that did not lead to a newer version is repeated only after someone has used the

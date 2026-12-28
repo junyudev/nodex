@@ -8,9 +8,12 @@ import {
   webContents,
   type MenuItemConstructorOptions,
   type WebContents,
+  type WebFrameMain,
 } from "electron";
 import { getMainIntl } from "../../i18n/main-intl";
 import type { BrowserPageEmulationTarget } from "../../browser/browser-page-emulation";
+
+export type BrowserPageFrame = Pick<WebFrameMain, "executeJavaScript" | "origin">;
 
 export type BrowserWebContentsLike = Pick<
   WebContents,
@@ -44,8 +47,10 @@ export type BrowserWebContentsLike = Pick<
     text: string,
     options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean },
   ) => number;
+  readonly mainFrame?: { readonly framesInSubtree: readonly BrowserPageFrame[] };
   setIgnoreMenuShortcuts?: WebContents["setIgnoreMenuShortcuts"];
   isCurrentlyAudible?: () => boolean;
+  setAudioMuted?: (muted: boolean) => void;
   isCrashed?: () => boolean;
   navigationHistory?: {
     clear?(): void;

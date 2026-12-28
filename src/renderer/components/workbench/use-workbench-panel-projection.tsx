@@ -1,6 +1,7 @@
 import { forgetStoredSession } from "../../features/local-conversation/conversation-snapshot-store";
 import { WORKBENCH_CUSTOMIZE_TAB_ICONS } from "@/lib/workbench-scene-tab-presentation";
 import { isWorkbenchCustomizeItemKind } from "../../../shared/workbench-scene";
+import { browserTabChrome } from "./workbench-browser-tab";
 import { gitHubThreadTabChrome, WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { presentWorkbenchPanelTabTitle } from "@/lib/workbench-panel-tab-title";
@@ -25,10 +26,6 @@ import {
   PluginsIcon,
   ImageEditorTabIcon,
 } from "@/components/shared/icons";
-import {
-  BrowserTabFavicon,
-  browserPageAwaitsAnswer,
-} from "@/features/browser-sidebar/browser-tab-favicon";
 import { restoreNormalizedImageEditorOptions } from "@/lib/content-image";
 import { UserAttachmentImageEditorSurface } from "@/features/user-attachment-image-editor";
 import {
@@ -507,6 +504,10 @@ export function useWorkbenchPanelProjection({
         !transientPanelTab && tab.kind === "github_thread"
           ? gitHubThreadTabChrome({ config: tab.config, titleSnapshot: title }, intl, openWebLink)
           : undefined;
+      const browserChrome =
+        !transientPanelTab && tab.kind === "browser"
+          ? browserTabChrome({ page: browserTabSnapshot, faviconUrl: tab.config.faviconUrl }, intl)
+          : undefined;
       const filesIcon =
         !transientPanelTab && tab.kind === "files"
           ? resolveFileResourceIcon("path" in tab.config ? tab.config.path : undefined)
@@ -558,15 +559,10 @@ export function useWorkbenchPanelProjection({
           <SideChatTabIcon sessionId={tab.config.sessionId} />
         ) : !transientPanelTab && tab.kind === "plugin_app" ? (
           <PluginAppLogo presentation={tab.config.presentation} className="icon-xs" />
-        ) : !transientPanelTab && tab.kind === "browser" ? (
-          <BrowserTabFavicon
-            className="icon-xs"
-            faviconUrl={browserTabSnapshot?.faviconUrl ?? tab.config.faviconUrl}
-            awaitsAnswer={browserPageAwaitsAnswer(browserTabSnapshot)}
-            isLoading={browserTabSnapshot?.isLoading ?? false}
-            isWaitingForResponse={browserTabSnapshot?.isWaitingForResponse ?? false}
-          />
-        ) : undefined,
+        ) : (
+          browserChrome?.iconElement
+        ),
+        status: browserChrome?.status,
         closable: isPanelTabClosable(tab),
         preview: isImageEditorPanelTab(tab)
           ? tab.preview
@@ -577,7 +573,7 @@ export function useWorkbenchPanelProjection({
         placement: getPanelTabPlacement(tab),
         contextMenuItems:
           githubChrome?.contextMenuItems ??
-          (!transientPanelTab && tab.kind === "browser"
+          (browserChrome && !transientPanelTab && tab.kind === "browser"
             ? [
                 {
                   id: "browser-new-tab-right",
@@ -606,6 +602,7 @@ export function useWorkbenchPanelProjection({
                   iconKey: "duplicate",
                   onSelect: () => void createBrowserTabToRight(tab, true),
                 },
+                browserChrome.muteItem,
               ]
             : !transientPanelTab && tab.kind === "terminal" && "terminalSessionId" in tab.config
               ? [

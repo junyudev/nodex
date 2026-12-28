@@ -28,6 +28,8 @@ export type NativeContextMenuIconKey =
   | "newTab"
   | "reload"
   | "duplicate"
+  | "mute"
+  | "unmute"
   | "trash"
   | "splitLeft"
   | "splitRight"

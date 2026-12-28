@@ -138,6 +138,8 @@ export interface BrowserPermissionHost {
     permission: BrowserSitePermissionName,
   ) => "granted" | "denied" | "restricted" | "unknown" | "not-determined";
   readonly openSystemSettings: (permission: BrowserSitePermissionName) => Promise<void>;
+  /** Hands a page the camera or microphone it was allowed, once its use of it can be seen. */
+  readonly admitDevice: (webContentsId: number, origin: string, allow: () => void) => void;
 }
 
 /** Electron callback adapter. BrowserState owns its lifetime and identity evidence. */
@@ -176,15 +178,20 @@ export class BrowserSessionPermissions {
   private decide(
     webContentsId: number,
     permission: ElectronPermission,
-    callback: (allowed: boolean) => void,
+    answer: (allowed: boolean) => void,
     details: RequestDetails,
   ): void {
     const page = this.host.findPage(webContentsId);
     const policy = policyFor(permission);
-    if (!page || policy === "deny") return callback(false);
-    if (policy === "allow") return callback(true);
+    if (!page || policy === "deny") return answer(false);
+    if (policy === "allow") return answer(true);
     const origin = requestOrigin(details);
-    if (!origin) return callback(false);
+    if (!origin) return answer(false);
+    const callback = (allowed: boolean) => {
+      if (allowed && permission === "media")
+        this.host.admitDevice(webContentsId, origin, () => answer(true));
+      else answer(allowed);
+    };
     const permissions = descriptors(permission, details);
     if (permissions.length === 0) return callback(false);
     const states = permissions.map(({ name }) => this.state(page.webContentsId, origin, name));

@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import { build } from "esbuild";
 import type { ElectronApplication } from "playwright";
 import { launchTestElectron } from "../../scripts/testing/launch-electron";
 
@@ -63,12 +64,23 @@ describe("Browser Platform Electron substrate", () => {
     const origin = `http://127.0.0.1:${port}`;
     const userData = mkdtempSync(path.join(tmpdir(), "nodex-browser-platform-integration-"));
     temporaryDirectories.push(userData);
+    const bundledMain = path.join(userData, "main.cjs");
     let application: ElectronApplication | null = null;
     try {
+      await build({
+        bundle: true,
+        define: { __dirname: JSON.stringify(path.dirname(fixtureMain)) },
+        entryPoints: [fixtureMain],
+        external: ["electron"],
+        format: "cjs",
+        outfile: bundledMain,
+        platform: "node",
+        target: "node24",
+      });
       const childEnvironment = { ...process.env };
       delete childEnvironment.ELECTRON_RUN_AS_NODE;
       application = await launchTestElectron({
-        args: [fixtureMain],
+        args: [bundledMain],
         env: {
           ...childEnvironment,
           NODEX_BROWSER_INTEGRATION_USER_DATA: userData,
@@ -312,6 +324,35 @@ describe("Browser Platform Electron substrate", () => {
         { guestId: firstGuestId },
       );
       expect(emulatedViewport).toEqual({ width: 412, height: 915 });
+
+      const inSecondGuest = (expression: string) =>
+        page.evaluate(
+          (code) =>
+            (
+              window as unknown as { browserPlatformFixture: BrowserPlatformFixture }
+            ).browserPlatformFixture.execute("second", code),
+          expression,
+        );
+      const devicesInUse = () =>
+        application?.evaluate(
+          () =>
+            (globalThis as unknown as { browserPlatformPageDevices: { inUse: string[] } })
+              .browserPlatformPageDevices.inUse,
+        );
+      // Nothing in Electron tells when a page lets go of a device, so the page itself is asked.
+      await expect(
+        inSecondGuest(`navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+          .then((stream) => {
+            window.kept = stream.clone();
+            stream.getTracks().forEach((track) => track.stop());
+            return window.kept.getTracks().length;
+          })`),
+      ).resolves.toBe(2);
+      await expect.poll(devicesInUse).toEqual(["camera", "microphone"]);
+      await inSecondGuest("window.kept.getVideoTracks()[0].stop()");
+      await expect.poll(devicesInUse).toEqual(["microphone"]);
+      await inSecondGuest("window.kept.getAudioTracks()[0].stop()");
+      await expect.poll(devicesInUse).toEqual([]);
 
       await page.evaluate(
         async ({ url }) => {

@@ -806,9 +806,13 @@ describe("browser-page-store", () => {
         Effect.gen(function* () {
           const pages = yield* makeBrowserPageRuntime(filePath);
           yield* pages.set(page("browser:one"));
+          yield* pages.setAudioMuted("browser:one", true);
 
           const reloaded = yield* makeBrowserPageRuntime(filePath);
-          assert.deepEqual(yield* reloaded.get("browser:one"), page("browser:one"));
+          assert.deepEqual(
+            yield* reloaded.get("browser:one"),
+            page("browser:one", { audioMuted: true }),
+          );
           assert.deepInclude(JSON.parse(fs.readFileSync(filePath, "utf8")), {
             schemaVersion: 1,
           });

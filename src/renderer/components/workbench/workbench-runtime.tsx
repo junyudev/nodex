@@ -20,6 +20,7 @@ import { NodexApplicationMenubar } from "@/components/ui/application-menubar";
 import { WORKBENCH_APPLICATION_MENU_HEIGHT_PX } from "../../../shared/workbench-window-chrome";
 import { createLinkRouter, desktopLinkOpeningAdapter } from "@/lib/link-opening";
 import { LinkOpeningProvider } from "@/lib/web-link-navigation";
+import { closeWorkbenchBrowserPage, showWorkbenchBrowserPage } from "./workbench-browser-pages";
 import { createWorkbenchLinkPresenter, linkBrowserOwner } from "./workbench-link-opening";
 import { resolveRendererTransport } from "@/lib/renderer-transport";
 import { composerDraftIntents, type ComposerChatKey } from "@/lib/composer-draft-intents";
@@ -7302,6 +7303,16 @@ export function WorkbenchRuntime({
                             }
                             footer={
                               <WorkbenchRailFoot
+                                onShowBrowserPage={(page) =>
+                                  void showWorkbenchBrowserPage(sceneNavigator, page)
+                                }
+                                onCloseBrowserPage={(page) =>
+                                  void closeWorkbenchBrowserPage(
+                                    workbenchWindow.owner,
+                                    executeSceneCommand,
+                                    page,
+                                  )
+                                }
                                 onOpenSettings={openSettings}
                                 onOpenAccountSettings={() => openSettingsAt("account")}
                                 onOpenAddOns={() =>

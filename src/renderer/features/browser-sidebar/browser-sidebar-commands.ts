@@ -70,6 +70,7 @@ const browserSidebarCommandDefinitions = {
   "reset-zoom": defineBrowserSidebarCommand("reset-zoom"),
   "respond-page-dialog": defineBrowserSidebarCommand("respond-page-dialog"),
   "respond-permission": defineBrowserSidebarCommand("respond-permission"),
+  "set-audio-muted": defineBrowserSidebarCommand("set-audio-muted"),
   "set-device-toolbar-visible": defineBrowserSidebarCommand("set-device-toolbar-visible"),
   "set-favicon": defineBrowserSidebarCommand("set-favicon"),
   "set-find-query": defineBrowserSidebarCommand("set-find-query"),

@@ -38,6 +38,7 @@ import {
   BROWSER_SIDEBAR_PARTITION,
   BROWSER_SIDEBAR_ZOOM_OPTIONS,
   DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
+  isBrowserPageOnAir,
   makeBrowserSidebarConversationScopeKey,
   makeBrowserSidebarTabKey,
   type BrowserBrowsingDataClearResult,
@@ -78,6 +79,8 @@ import { type BrowserPageRuntime, type BrowserSerializedPage } from "../browser/
 import { type BrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
 import type { BrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
 import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
+import { BrowserPageDevices } from "../browser/browser-page-devices";
+import { BrowserPageSounds } from "../browser/browser-page-sounds";
 import { type BrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
 import type { BrowserHistoryRuntime } from "../browser/browser-history-store";
 import { getLogger, type BackendLogger } from "../logging/logger";
@@ -212,6 +215,16 @@ function browserChromeSurface(value: string): "downloads" | "history" | null {
 }
 
 const BROWSER_USE_PRESENTATION_TIMEOUT_MS = 15_000;
+
+/** Outlasts the Undo a person is offered when they archive a chat. */
+const ARCHIVE_UNDO_WINDOW = "10 seconds";
+
+/** What a page does once nothing of it runs. */
+const PAGE_AT_REST = {
+  audible: false,
+  devicesInUse: [],
+  mediaActive: false,
+} satisfies Partial<BrowserSidebarTabSnapshot>;
 
 const DEFAULT_VIEWPORT: BrowserSidebarViewport = {
   width: 390,
@@ -387,6 +400,12 @@ export class BrowserState {
   >();
   private readonly browserUseCursors = new Map<string, BrowserUseCursorState>();
   private readonly invalidatedPageStorageIds = new Set<string>();
+  /** Tabs whose live page has been on screen. */
+  private readonly seenTabs = new Set<string>();
+  /** Archived chats with tabs here. One is retired once its archive can no longer be undone. */
+  private readonly archivedConversations = new Map<string, { retired: boolean }>();
+  private readonly sounds: BrowserPageSounds;
+  private readonly devices: BrowserPageDevices;
   private readonly pageEmulation: BrowserPageEmulationRuntime;
   private readonly runtimeRegistry: BrowserRuntimeRegistry;
   private readonly webContentsListeners: BrowserWebContentsListenerRuntime;
@@ -412,6 +431,11 @@ export class BrowserState {
     this.webContentsListeners = deps.webContentsListeners;
     this.saveBrowserImage = deps.saveBrowserImage;
     this.siteStatus = deps.siteStatus;
+    this.sounds = new BrowserPageSounds(deps.fork, (key) => void this.syncSound(key));
+    this.devices = new BrowserPageDevices(deps.fork, (webContentsId, devicesInUse) => {
+      const key = this.webContentsTabIds.get(webContentsId);
+      if (key && this.tabs.has(key)) this.updateTab(key, { devicesInUse });
+    });
     this.permissions = new BrowserSessionPermissions(
       {
         findPage: (id) => this.getPermissionPage(id),
@@ -433,6 +457,11 @@ export class BrowserState {
           await this.electron.openExternal(
             `x-apple.systempreferences:com.apple.preference.security?Privacy_${pane}`,
           );
+        },
+        admitDevice: (id, origin, allow) => {
+          const contents = this.electron.webContentsFromId(id);
+          if (contents) this.devices.admit(contents, origin, allow);
+          else allow();
         },
       },
       deps.permissionStore,
@@ -616,6 +645,7 @@ export class BrowserState {
       lastSelectedAt: Date.now(),
       lifecycleState: current.presented ? "live-attached" : "live-detached",
     });
+    this.syncSound(key);
     this.sendGuestShortcuts(contents);
     contents.send("browser-annotation-saved", attached.annotations ?? []);
     this.logger.info("Browser webview attached", {
@@ -1083,6 +1113,66 @@ export class BrowserState {
     contents.setBackgroundThrottling?.(!(capturing || localActive));
   }
 
+  /**
+   * A page is heard only where someone would expect it: not from a tab they muted, not before it
+   * has been on screen since it loaded, and not off screen once its chat is archived.
+   */
+  private isSilenced(key: string, tab: BrowserSidebarTabSnapshot): boolean {
+    if (tab.audioMuted) return true;
+    if (tab.presented) return false;
+    return !this.seenTabs.has(key) || this.archivedConversations.has(tab.browserConversationId);
+  }
+
+  /** Applies what may be heard now to the tab's guest and to its `audible`. */
+  private syncSound(key: string): BrowserSidebarTabSnapshot {
+    const tab = this.tabs.get(key);
+    if (!tab) throw new Error("Browser tab is not registered");
+    if (tab.presented) this.seenTabs.add(key);
+    const silenced = this.isSilenced(key, tab);
+    const contents = this.getAttachedWebContents(tab);
+    if (contents && !contents.isDestroyed()) contents.setAudioMuted?.(silenced);
+    return this.updateTab(key, { audible: !silenced && this.sounds.has(key) });
+  }
+
+  /**
+   * Follows a chat in and out of the archive. Its pages fall silent at once, and are put away once
+   * the archive can no longer be undone, so Undo finds them as they were left. Unarchiving gives a
+   * page that is still here its sound back; one that was put away loads again with its chat.
+   */
+  setConversationArchived(browserConversationId: string, archived: boolean): void {
+    if (this.archivedConversations.has(browserConversationId) === archived) return;
+    if (this.tabsOfConversation(browserConversationId).length === 0) return;
+    if (archived) {
+      const archive = { retired: false };
+      this.archivedConversations.set(browserConversationId, archive);
+      this.fork(
+        Effect.sleep(ARCHIVE_UNDO_WINDOW).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              if (this.archivedConversations.get(browserConversationId) !== archive) return;
+              archive.retired = true;
+              for (const [, tab] of this.tabsOfConversation(browserConversationId))
+                this.putAwayRetiredPages(tab);
+            }),
+          ),
+        ),
+      );
+    } else {
+      this.archivedConversations.delete(browserConversationId);
+    }
+    for (const [key] of this.tabsOfConversation(browserConversationId)) this.syncSound(key);
+  }
+
+  private tabsOfConversation(browserConversationId: string) {
+    return [...this.tabs].filter(([, tab]) => tab.browserConversationId === browserConversationId);
+  }
+
+  /** Puts a retired chat's pages away, sparing one still on screen or at work until that ends. */
+  private putAwayRetiredPages(tab: BrowserSidebarTabSnapshot): void {
+    if (this.archivedConversations.get(tab.browserConversationId)?.retired)
+      this.enforceBrowserTabBudget(tab.browserViewScopeId);
+  }
+
   /** Only admitted downloads can finish a guest's initial load. */
   handleDownloadFinished(webContentsId: number, status: BrowserDownloadDoneStatus): void {
     if (!this.initialLoads.delete(webContentsId) || status !== "completed") return;
@@ -1100,7 +1190,7 @@ export class BrowserState {
     const key = browserTabKey(identity);
     if (this.tabs.get(key)?.activeDownload === activeDownload) return;
     if (!this.tabs.has(key)) return;
-    this.updateTab(key, { activeDownload });
+    this.putAwayRetiredPages(this.updateTab(key, { activeDownload }));
   }
 
   closeBrowserTab(
@@ -1503,7 +1593,7 @@ export class BrowserState {
             };
           }
           const hasLiveGuest = current.webContentsId !== null;
-          const snapshot = this.updateTab(key, {
+          this.updateTab(key, {
             presented: command.presented,
             visible: command.visible,
             // Stamped when the page is shown or put away, so a host that reports the
@@ -1517,10 +1607,12 @@ export class BrowserState {
                   : "live-detached"
                 : current.lifecycleState,
           });
+          const snapshot = this.syncSound(key);
           this.setThemeVariantForViewScope(command.browserViewScopeId, command.themeVariant);
           if (command.presented && command.visible) {
             this.pendingBrowserUsePresentations.delete(key);
           }
+          if (current.presented && !command.presented) this.putAwayRetiredPages(snapshot);
           return { ok: true, snapshot };
         }
 
@@ -1605,8 +1697,8 @@ export class BrowserState {
             presented: false,
             visible: false,
             lastSelectedAt: 0,
-            audible: false,
-            mediaActive: false,
+            ...PAGE_AT_REST,
+            audioMuted: savedPage?.audioMuted === true,
             activeDownload: false,
             lifecycleState: "cold",
             errorMessage: undefined,
@@ -1825,6 +1917,17 @@ export class BrowserState {
               ),
             );
           return { ok: true };
+        }
+
+        if (command.type === "set-audio-muted") {
+          this.updateTab(key, { audioMuted: command.muted });
+          const snapshot = this.syncSound(key);
+          // Kept with the saved page, so the tab is still muted after a restart.
+          if (this.pageStore && tab.browserStorageId)
+            yield* this.pageStore
+              .setAudioMuted(tab.browserStorageId, command.muted)
+              .pipe(Effect.catch((error) => Effect.sync(() => this.reportUnsavedPage(tab, error))));
+          return { ok: true, snapshot };
         }
 
         if (command.type === "set-title") {
@@ -2448,7 +2551,12 @@ export class BrowserState {
       this.runtimeRegistry.releaseHost(tab);
     }
     this.annotations.delete(tabId);
+    this.sounds.forget(tabId);
+    this.seenTabs.delete(tabId);
     this.tabs.delete(tabId);
+    // A chat without tabs is no longer followed, so nothing would tell that it left the archive.
+    if (tab && this.tabsOfConversation(tab.browserConversationId).length === 0)
+      this.archivedConversations.delete(tab.browserConversationId);
     this.browserUseNavigationRestrictions.delete(tabId);
     this.deviceToolbarStates.delete(tabId);
     this.emitState();
@@ -2479,6 +2587,7 @@ export class BrowserState {
   private releaseGuestResources(webContentsId: number): void {
     this.clearBrowserImageDragForGuest(webContentsId);
     this.permissions.release(webContentsId);
+    this.devices.forget(webContentsId);
     this.permissionNavigationVersions.delete(webContentsId);
     this.permissionInputTimes.delete(webContentsId);
     const contents = this.electron.webContentsFromId(webContentsId);
@@ -2494,7 +2603,12 @@ export class BrowserState {
     const current = this.tabs.get(tabId);
     if (!current) return;
     this.releaseGuestResources(webContentsId);
+    // A teardown is told twice, by the guest as it goes and by the renderer that ended it.
+    if (current.webContentsId !== webContentsId) return;
+    this.sounds.forget(tabId);
+    this.seenTabs.delete(tabId);
     this.updateTab(tabId, {
+      ...PAGE_AT_REST,
       webContentsId: null,
       isLoading: false,
       isWaitingForResponse: false,
@@ -2734,7 +2848,10 @@ export class BrowserState {
         if (!tabKey || !tab) return;
         this.navigations.delete(contents);
         const reason = readRenderProcessGoneReason(args);
+        this.sounds.forget(tabKey);
+        this.devices.forget(webContentsId);
         this.updateTab(tabKey, {
+          ...PAGE_AT_REST,
           lifecycleState: "crashed",
           isLoading: false,
           isWaitingForResponse: false,
@@ -2759,18 +2876,17 @@ export class BrowserState {
           errorMessage: "The Browser page is not responding",
         });
       });
-      const updateMediaState = (mediaActive: boolean) => {
-        this.updateTabForWebContents(webContentsId, contents, {
-          mediaActive,
-          audible: contents.isCurrentlyAudible?.() === true,
-        });
-      };
-      add("media-started-playing", () => updateMediaState(true));
-      add("media-paused", () => updateMediaState(false));
+      add("media-started-playing", () =>
+        this.updateTabForWebContents(webContentsId, contents, { mediaActive: true }),
+      );
+      add("media-paused", () =>
+        this.updateTabForWebContents(webContentsId, contents, { mediaActive: false }),
+      );
       add("audio-state-changed", () => {
-        this.updateTabForWebContents(webContentsId, contents, {
-          audible: contents.isCurrentlyAudible?.() === true,
-        });
+        const key = this.webContentsTabIds.get(webContentsId);
+        if (!key || !this.isCurrentBrowserGuest(webContentsId, contents)) return;
+        this.sounds.observe(key, contents.isCurrentlyAudible?.() === true);
+        this.syncSound(key);
       });
 
       return () => {
@@ -2997,6 +3113,7 @@ export class BrowserState {
           browserStorageId,
           ...(savedPage
             ? {
+                audioMuted: savedPage.audioMuted === true,
                 faviconUrl: savedPage.faviconUrl,
                 hasBrowserPage: !isBlankBrowserUrl(savedPage.url),
                 pageActionsDisabled: isBlankBrowserUrl(savedPage.url),
@@ -3201,22 +3318,21 @@ export class BrowserState {
         title: tab.title,
         url: active.url,
         ...(tab.faviconUrl === undefined ? {} : { faviconUrl: tab.faviconUrl }),
+        ...(tab.audioMuted ? { audioMuted: true } : {}),
         updatedAt: Date.now(),
         navigation: {
           currentIndex,
           entries,
         },
       })
-      .pipe(
-        Effect.catch((error) =>
-          Effect.sync(() =>
-            this.logger.warn("Failed to persist Browser page snapshot", {
-              ...browserIdentity(tab),
-              error: readBoundedErrorMessage(error),
-            }),
-          ),
-        ),
-      );
+      .pipe(Effect.catch((error) => Effect.sync(() => this.reportUnsavedPage(tab, error))));
+  }
+
+  private reportUnsavedPage(tab: BrowserSidebarTabSnapshot, error: unknown): void {
+    this.logger.warn("Failed to persist Browser page snapshot", {
+      ...browserIdentity(tab),
+      error: readBoundedErrorMessage(error),
+    });
   }
 
   private enforceBrowserTabBudget(browserViewScopeId: string): void {
@@ -3228,7 +3344,6 @@ export class BrowserState {
         return {
           ...browserIdentity(tab),
           activeDownload: tab.activeDownload === true,
-          audible: tab.audible === true,
           browserUseActive,
           captureActive:
             browserUseTab?.captureActive === true ||
@@ -3238,7 +3353,9 @@ export class BrowserState {
           lifecycleState:
             tab.lifecycleState ?? (tab.webContentsId === null ? "cold" : "live-detached"),
           mediaActive: tab.mediaActive === true,
+          onAir: isBrowserPageOnAir(tab),
           presented: tab.presented === true,
+          retired: this.archivedConversations.get(tab.browserConversationId)?.retired === true,
           updatedAt: tab.updatedAt,
         };
       });
@@ -3341,7 +3458,9 @@ export class BrowserState {
       const snapshot = this.tabs.get(key);
       if (snapshot) {
         this.syncBackgroundThrottling(snapshot);
-        this.updateTab(key, { annotationAgentControlled: !command.tab.released });
+        this.putAwayRetiredPages(
+          this.updateTab(key, { annotationAgentControlled: !command.tab.released }),
+        );
       }
       this.emitBrowserUseState();
       return;
@@ -3364,7 +3483,9 @@ export class BrowserState {
       this.browserUseTabs.delete(key);
       this.browserUseNavigationRestrictions.delete(key);
       this.browserUseCaptureSurfaces.delete(key);
-      if (this.tabs.has(key)) this.updateTab(key, { annotationAgentControlled: false });
+      if (this.tabs.has(key)) {
+        this.putAwayRetiredPages(this.updateTab(key, { annotationAgentControlled: false }));
+      }
       this.browserUseCursors.delete(key);
       this.browserUseViewportSizes.delete(key);
       this.deviceToolbarStates.delete(key);

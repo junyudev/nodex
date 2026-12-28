@@ -179,6 +179,8 @@ export class BrowserApplication extends Context.Service<
       kind: Exclude<BrowserBrowsingDataKind, "downloads">,
     ) => Effect.Effect<BrowserBrowsingDataClearResult, BrowserApplicationError>;
     readonly closeConversation: (browserConversationId: string) => Effect.Effect<void>;
+    /** Silences and puts away an archived chat's pages, which return when the chat does. */
+    readonly setConversationArchived: (browserConversationId: string, archived: boolean) => void;
     readonly downloadFinished: BrowserState["handleDownloadFinished"];
     readonly events: BrowserSidebarEventHubService;
     readonly guest: BrowserGuestHost;
@@ -343,6 +345,8 @@ export const live = (
         clearBrowsingData: (kind) => state.clearBrowsingData(kind),
         closeConversation: (browserConversationId) =>
           state.closeBrowserConversation(browserConversationId),
+        setConversationArchived: (browserConversationId, archived) =>
+          state.setConversationArchived(browserConversationId, archived),
         downloadFinished: (webContentsId, status) =>
           state.handleDownloadFinished(webContentsId, status),
         events,

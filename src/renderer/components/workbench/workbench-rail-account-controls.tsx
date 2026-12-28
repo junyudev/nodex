@@ -48,6 +48,10 @@ import type {
   CodexRateLimitResetResult,
 } from "@/lib/types";
 import type { IpcApi } from "../../../shared/ipc-api";
+import {
+  WorkbenchRailBrowserActivity,
+  type WorkbenchRailBrowserActivityProps,
+} from "./workbench-rail-browser-activity";
 import { WorkbenchRailUpdateButton } from "./workbench-rail-update-button";
 import { readableIpcError } from "@/lib/ipc-error-message";
 
@@ -671,18 +675,24 @@ export function WorkbenchRailAccountControls({
 }
 
 /**
- * The rail foot with Main's subscription usage. Kept as its own leaf so a new reading re-renders only
- * these controls.
+ * The rail's foot, from the top: pages on air out of sight, a pending app update, then the account
+ * and usage controls. What comes and goes stands above what stays, so nothing in use ever moves.
  */
-/** The rail's foot: a pending app update above the account and usage controls. */
-export function WorkbenchRailFoot(
-  props: Omit<WorkbenchRailAccountControlsProps, "subscriptionUsage">,
-) {
+export function WorkbenchRailFoot({
+  onShowBrowserPage,
+  onCloseBrowserPage,
+  ...accountControls
+}: Omit<WorkbenchRailAccountControlsProps, "subscriptionUsage"> &
+  WorkbenchRailBrowserActivityProps) {
   return (
     <div data-workbench-rail-foot="" className="mt-auto flex flex-col items-center gap-2">
+      <WorkbenchRailBrowserActivity
+        onShowBrowserPage={onShowBrowserPage}
+        onCloseBrowserPage={onCloseBrowserPage}
+      />
       <WorkbenchRailUpdateButton />
       <WorkbenchRailAccountControls
-        {...props}
+        {...accountControls}
         subscriptionUsage={useSubscriptionUsage() ?? undefined}
       />
     </div>

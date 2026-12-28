@@ -9,6 +9,7 @@ import type {
   ProjectSessionSummary,
   ProjectSessionSummaryWindow,
 } from "../../shared/types";
+import { makeWorkbenchBrowserConversationId } from "../../shared/workbench-scene";
 import type {
   ProjectLifecycleCommandInput,
   ProjectLifecycleCommandRejected,
@@ -140,9 +141,15 @@ export const live: Layer.Layer<
               },
             ]
           : []),
-        ...ownership.sessions.map((session) => ({
-          label: `browser-conversation:${session.id}`,
-          effect: browser.closeConversation(session.id),
+        ...[
+          makeWorkbenchBrowserConversationId({
+            kind: "project",
+            projectId: ownership.project.id,
+          }),
+          ...projectSessionIds,
+        ].map((browserConversationId) => ({
+          label: `browser-conversation:${browserConversationId}`,
+          effect: browser.closeConversation(browserConversationId),
         })),
         {
           label: `browser-project:${ownership.project.id}`,

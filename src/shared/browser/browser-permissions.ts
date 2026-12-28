@@ -24,6 +24,14 @@ export const BROWSER_SITE_PERMISSION_NAMES = [
 ] as const;
 
 export type BrowserSitePermissionName = (typeof BROWSER_SITE_PERMISSION_NAMES)[number];
+
+/** The devices a page can see and hear its person with. */
+export const BROWSER_PAGE_DEVICES = [
+  "camera",
+  "microphone",
+] as const satisfies readonly BrowserSitePermissionName[];
+
+export type BrowserPageDevice = (typeof BROWSER_PAGE_DEVICES)[number];
 export type BrowserSitePermissionState = "allow" | "block" | "ask";
 export type BrowserPermissionAction = "allow" | "allow-this-time" | "deny" | "dismiss";
 export type BrowserGeolocationAccuracy = "approximate" | "precise";

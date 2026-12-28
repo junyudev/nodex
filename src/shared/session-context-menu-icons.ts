@@ -28,6 +28,8 @@ import {
   NEW_TAB_PATHS,
   PANE_FRAME_PATH,
   RELOAD_PATHS,
+  SPEAKER_MUTED_PATHS,
+  SPEAKER_PATHS,
   TRASH_PATHS,
   WORKTREE_PATH,
 } from "./icon-geometry";
@@ -125,6 +127,8 @@ export const SESSION_CONTEXT_MENU_ICON_SVG_BY_KEY: Record<NativeContextMenuIconK
   newTab: glyphSvg(NEW_TAB_PATHS),
   reload: glyphSvg(RELOAD_PATHS),
   duplicate: glyphSvg(DUPLICATE_PATHS),
+  mute: glyphSvg(SPEAKER_MUTED_PATHS),
+  unmute: glyphSvg(SPEAKER_PATHS),
   trash: glyphSvg(TRASH_PATHS),
   download: glyphSvg(MENU_DOWNLOAD_PATHS),
   link: glyphSvg(MENU_LINK_PATHS),

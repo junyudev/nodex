@@ -11,6 +11,18 @@ export function findWorkbenchBrowserTabByRuntimeId(
   return tabs.find((tab) => tab.kind === "browser" && tab.browserTabId === browserTabId) ?? null;
 }
 
+/** What a Browser tab stores of its live page, so it can open that page again. */
+export function browserTabConfigFromPage(page: BrowserSidebarTabSnapshot) {
+  return {
+    ...(page.browserStorageId ? { browserStorageId: page.browserStorageId } : {}),
+    ...(page.url ? { url: page.url } : {}),
+    ...(page.title ? { title: page.title } : {}),
+    ...(page.faviconUrl ? { faviconUrl: page.faviconUrl } : {}),
+    deviceToolbarVisible: page.deviceToolbarVisible,
+    deviceToolbarState: page.deviceToolbarState,
+  };
+}
+
 export function buildBrowserUseWorkbenchTabCreateInput({
   request,
   sessionId,
@@ -37,16 +49,8 @@ export function buildBrowserUseWorkbenchTabCreateInput({
       browserUseSource: {
         codexSessionId: request.codexSessionId,
       },
-      browserStorageId: snapshot?.browserStorageId ?? `browser:use:${request.browserTabId}`,
-      ...(snapshot?.url ? { url: snapshot.url } : {}),
-      ...(snapshot?.title ? { title: snapshot.title } : {}),
-      ...(snapshot?.faviconUrl ? { faviconUrl: snapshot.faviconUrl } : {}),
-      ...(snapshot
-        ? {
-            deviceToolbarVisible: snapshot.deviceToolbarVisible,
-            deviceToolbarState: snapshot.deviceToolbarState,
-          }
-        : {}),
+      browserStorageId: `browser:use:${request.browserTabId}`,
+      ...(snapshot ? browserTabConfigFromPage(snapshot) : {}),
     },
   };
 }

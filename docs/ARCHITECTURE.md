@@ -612,6 +612,11 @@ shown. Native main-frame commits own page state. Asynchronous failures
 must still belong to the attached guest and its current navigation before they can trigger
 a fallback or surface an error. Only committed history replaces the durable page.
 
+Main alone decides whether a page is heard, and derives it from three facts: whether its person
+muted the tab, whether the page has been on screen since it loaded, and whether its chat is archived
+while the page is off screen. A Space's own Session changes tell Main when a chat enters or leaves
+the archive, so its pages follow it wherever it was archived from.
+
 Browser page emulation is a Sidebar-scoped keyed resource family. One `LayerMap` entry owns the
 debugger session for each exact guest generation, and one semaphore serializes device metrics,
 touch, and color-scheme commands for that guest. Guest release closes admission before invalidating

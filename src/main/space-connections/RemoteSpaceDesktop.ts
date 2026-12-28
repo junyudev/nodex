@@ -15,6 +15,7 @@ import { CoreModules, live as coreModulesLive } from "../core-runtime/CoreModule
 import { live as projectionDeliveryLive } from "../core-runtime/ProjectionDeliveryRuntime";
 import { CoreEventHub, live as coreEventHubLive } from "../core-runtime/CoreEventHub";
 import { UnreadBadge } from "../host-runtime/UnreadBadgeRuntime";
+import { live as archivedChatPagesLive } from "../host-runtime/ArchivedChatPages";
 import { DatabaseNotifierRuntime } from "../host-runtime/DatabaseNotifierRuntime";
 import { live as documentLive } from "../core-runtime/DocumentLiveRuntime";
 import { desktopDocumentSessionRuntimeLive } from "../core-client/desktop-document-sync-bridge";
@@ -283,6 +284,7 @@ export const live = (spaceId: string) =>
         RemoteInboxIpc.live,
         RemotePresenceReporter.live,
         unreadBadge(spaceId),
+        archivedChatPagesLive,
         ChatMemberActionsIpc.live,
       ).pipe(
         Layer.provide(events),

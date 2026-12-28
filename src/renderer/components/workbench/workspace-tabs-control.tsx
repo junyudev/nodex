@@ -16,6 +16,7 @@ import {
   TOOLBAR_BUTTON_SECONDARY_CLASS,
 } from "@/lib/workbench-toolbar-control-styles";
 import {
+  labelWithStatus,
   makeAppShellTabAccessibleLabel,
   makeAppShellTabIcon,
   useAppShellTabTitle,
@@ -346,7 +347,7 @@ function WorkspaceTabMenuRowBody({
         type="button"
         role="menuitem"
         tabIndex={-1}
-        aria-label={label}
+        aria-label={labelWithStatus(label, tab.status?.label, intl)}
         aria-description={tab.renderPresentation ? tab.location?.join(" / ") : undefined}
         aria-current={active ? "true" : undefined}
         disabled={tab.disabled}
@@ -354,7 +355,12 @@ function WorkspaceTabMenuRowBody({
         onClick={() => onSelect(tab.id, "split")}
       >
         {makeAppShellTabIcon(tab)}
-        <span className={cn("truncate", tab.preview && "italic")}>{title}</span>
+        <span className={cn("min-w-0 flex-1 truncate", tab.preview && "italic")}>{title}</span>
+        {tab.status ? (
+          <span aria-hidden="true" className="flex shrink-0 text-token-text-tertiary">
+            {tab.status.icon}
+          </span>
+        ) : null}
       </button>
       <button
         type="button"

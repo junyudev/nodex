@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 import {
   BROWSER_SIDEBAR_PARTITION,
@@ -16,7 +17,10 @@ import type { BrowserSidebarEvent } from "../browser/BrowserSidebarEventHub";
 import { makeBrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
 import { makeBrowserPageEmulationRuntimeUnsafe } from "../browser/browser-page-emulation";
 import { makeBrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
-import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
+import type {
+  BrowserPageFrame,
+  BrowserWebContentsLike,
+} from "../platform/electron/BrowserElectronPlatform";
 import { BrowserState } from "./BrowserState";
 import { BROWSER_PAGE_DIALOG_MESSAGE_LIMIT } from "../browser/BrowserPageDialogs";
 import { makeWebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
@@ -40,6 +44,10 @@ class FakeWebContents extends EventEmitter {
     sendCommand: async () => undefined,
   });
   readonly loadUrls: string[] = [];
+  readonly loadedMuted: boolean[] = [];
+  readonly mainFrame = { framesInSubtree: [] as BrowserPageFrame[] };
+  audible = false;
+  audioMuted = false;
   destroyed = false;
   loading = false;
   title = "New tab";
@@ -102,8 +110,20 @@ class FakeWebContents extends EventEmitter {
   isLoading() {
     return this.loading;
   }
+  isCurrentlyAudible() {
+    return this.audible;
+  }
+  setAudioMuted(muted: boolean) {
+    this.audioMuted = muted;
+  }
+  /** As Chromium reports it: also for a page whose output is muted, and for every short gap. */
+  sound(audible: boolean) {
+    this.audible = audible;
+    this.emit("audio-state-changed");
+  }
   loadURL(url: string) {
     this.loadUrls.push(url);
+    this.loadedMuted.push(this.audioMuted);
     this.url = url;
     return this.loadPromise ?? Promise.resolve();
   }
@@ -145,6 +165,11 @@ function makeMemoryPages(initial: readonly BrowserSerializedPage[] = []): {
           pages.set(targetStorageId, { ...page, browserStorageId: targetStorageId });
         }),
       set: (page) => Effect.sync(() => void pages.set(page.browserStorageId, page)),
+      setAudioMuted: (browserStorageId, audioMuted) =>
+        Effect.sync(() => {
+          const page = pages.get(browserStorageId);
+          if (page) pages.set(browserStorageId, { ...page, audioMuted });
+        }),
     },
   };
 }
@@ -259,7 +284,7 @@ const hostRoute = {
 type HostRoute = {
   -readonly [Key in keyof typeof hostRoute]: (typeof hostRoute)[Key] extends number
     ? number
-    : (typeof hostRoute)[Key];
+    : string;
 };
 
 const claimHost = (
@@ -1376,6 +1401,200 @@ const permissionFixture = Effect.gen(function* () {
     );
   return { ...fixture, results, request };
 });
+
+const RADIO = "https://radio.example/";
+
+/** The page is alive behind the one on screen, as an Agent's or a Command-clicked link's is. */
+const pageBehindFixture = (options?: Parameters<typeof makeFixture>[0]) =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture(options);
+    const { contents, events, state } = fixture;
+    yield* registerTab(state, "browser:durable", RADIO);
+    yield* claimHost(state);
+    assert.isTrue(state.attachGuest(admitGuest(state), 7, contents.id));
+    yield* Effect.yieldNow;
+    contents.historyEntries = [{ title: "Radio", url: RADIO }];
+    return {
+      ...fixture,
+      putAway: () => events.some((event) => event.kind === "destroyWebview"),
+      show: (presented: boolean) => syncHost(state, hostRoute, presented),
+      setMuted: (muted: boolean) =>
+        state.handleCommand({ type: "set-audio-muted", ...identity, muted }),
+    };
+  });
+
+describe("Browser page sound", () => {
+  it.effect("keeps a page silent until it has been on screen, each time it loads", () =>
+    Effect.gen(function* () {
+      const { contents, show, state } = yield* pageBehindFixture();
+      assert.deepEqual(contents.loadedMuted, [true]);
+      contents.sound(true);
+      assert.isFalse(readTab(state).audible);
+
+      yield* show(true);
+      assert.isFalse(contents.audioMuted);
+      assert.isTrue(readTab(state).audible);
+      // Someone who has seen the page may go on listening to it from elsewhere.
+      yield* show(false);
+      assert.isFalse(contents.audioMuted);
+      assert.isTrue(readTab(state).audible);
+
+      // A page that was put away loads again behind the tab its chat opens with.
+      contents.emit("destroyed");
+      assert.isTrue(state.attachGuest(admitGuest(state), 7, contents.id));
+      yield* Effect.yieldNow;
+      assert.deepEqual(contents.loadedMuted, [true, true]);
+      contents.sound(true);
+      assert.isFalse(readTab(state).audible);
+      yield* show(true);
+      assert.isTrue(readTab(state).audible);
+    }),
+  );
+
+  it.effect("hears one sound across short gaps and ends it once the quiet lasts", () =>
+    Effect.gen(function* () {
+      const { contents, show, state } = yield* pageBehindFixture();
+      yield* show(true);
+      contents.sound(true);
+      contents.sound(false);
+      yield* TestClock.adjust("1 second");
+      contents.sound(true);
+      yield* TestClock.adjust("1500 millis");
+      contents.sound(false);
+      yield* TestClock.adjust("1500 millis");
+      assert.isTrue(readTab(state).audible);
+      yield* TestClock.adjust("500 millis");
+      assert.isFalse(readTab(state).audible);
+
+      contents.sound(true);
+      contents.emit("render-process-gone", {}, { reason: "crashed" });
+      assert.isFalse(readTab(state).audible);
+    }),
+  );
+
+  it.effect("keeps a tab muted for its next page and the next run", () =>
+    Effect.gen(function* () {
+      const { contents, pages, setMuted, show, state } = yield* pageBehindFixture();
+      yield* show(true);
+      contents.sound(true);
+      yield* setMuted(true);
+      assert.isTrue(contents.audioMuted);
+      assert.deepInclude(readTab(state), { audible: false, audioMuted: true });
+      contents.emit("did-navigate", {}, RADIO);
+      assert.isTrue(contents.audioMuted);
+      const saved = pages.get("browser:durable");
+      assert.isTrue(saved?.audioMuted);
+
+      const next = yield* pageBehindFixture({ page: saved });
+      yield* next.show(true);
+      assert.isTrue(readTab(next.state).audioMuted);
+      assert.isTrue(next.contents.audioMuted);
+      next.contents.sound(true);
+      yield* next.setMuted(false);
+      assert.isFalse(next.contents.audioMuted);
+      assert.isTrue(readTab(next.state).audible);
+      assert.isFalse(next.pages.get("browser:durable")?.audioMuted);
+    }),
+  );
+
+  it.effect("silences an archived chat's pages at once and puts them away past its Undo", () =>
+    Effect.gen(function* () {
+      const { contents, events, putAway, show, state } = yield* pageBehindFixture();
+      const archive = (archived: boolean) =>
+        state.setConversationArchived(identity.browserConversationId, archived);
+      yield* show(true);
+      yield* show(false);
+      contents.sound(true);
+      archive(true);
+      assert.isTrue(contents.audioMuted);
+      assert.isFalse(readTab(state).audible);
+      yield* TestClock.adjust("9 seconds");
+      archive(false);
+      assert.isFalse(contents.audioMuted);
+      assert.isTrue(readTab(state).audible);
+      yield* TestClock.adjust("1 minute");
+      assert.isFalse(putAway());
+
+      // A page still at work for someone is put away when that ends.
+      state.setDownloadActive(identity, true);
+      archive(true);
+      yield* TestClock.adjust("10 seconds");
+      assert.isFalse(putAway());
+      yield* show(true);
+      state.setDownloadActive(identity, false);
+      assert.isFalse(contents.audioMuted);
+      assert.isFalse(putAway());
+      yield* show(false);
+      yield* Effect.yieldNow;
+      assert.isTrue(contents.audioMuted);
+      assert.isTrue(putAway());
+
+      // Its guest goes before the renderer answers for it. The page counts as put away after both.
+      const teardown = events.findLast((event) => event.kind === "destroyWebview");
+      if (teardown?.kind !== "destroyWebview") throw new Error("Missing teardown request");
+      contents.emit("destroyed");
+      yield* state.handleWebviewDestroyed({ ...teardown.value, disposition: "destroyed" });
+      assert.strictEqual(readTab(state).lifecycleState, "suspended");
+
+      // Nothing follows a chat without tabs, so one opened in it later is not taken for archived.
+      yield* state.closeBrowserTab(identity);
+      const route = { ...hostRoute, browserStorageId: "browser:later" };
+      yield* registerTab(state, route.browserStorageId, RADIO);
+      yield* attachGuest(state, contents.id, route);
+      yield* syncHost(state, route, false);
+      assert.isFalse(contents.audioMuted);
+    }),
+  );
+});
+
+it.effect("shows the devices a page uses from the moment it is handed one", () =>
+  Effect.gen(function* () {
+    const contents = new FakeWebContents();
+    let inUse: readonly string[] | undefined;
+    contents.mainFrame.framesInSubtree.push({
+      origin: "https://call.example",
+      executeJavaScript: async (script) => {
+        if (script.startsWith("window.")) return inUse;
+        inUse ??= [];
+        return undefined;
+      },
+    });
+    const { state } = yield* pageBehindFixture({
+      contents,
+      permissionStore: { get: () => "allow" } as unknown as BrowserPermissionStore,
+    });
+    const answers: unknown[] = [];
+    state.permissions.request(
+      contents as never,
+      "media",
+      (allowed) => answers.push({ allowed, inUse }),
+      { isMainFrame: true, mediaTypes: ["audio"], requestingUrl: "https://call.example/" },
+    );
+    yield* TestClock.adjust("1 second");
+    // The page is watched before it gets the device, so no use of it can be missed.
+    assert.deepEqual(answers, [{ allowed: true, inUse: [] }]);
+    const devicesAfter = (duration: "1 second" | "5 seconds") =>
+      TestClock.adjust(duration).pipe(Effect.map(() => readTab(state).devicesInUse));
+
+    inUse = ["microphone"];
+    assert.deepEqual(yield* devicesAfter("1 second"), ["microphone"]);
+    inUse = ["microphone", "camera"];
+    assert.deepEqual(yield* devicesAfter("1 second"), ["camera", "microphone"]);
+    // Even a page that listens for an instant is noticed.
+    inUse = [];
+    assert.deepEqual(yield* devicesAfter("1 second"), ["camera", "microphone"]);
+    assert.deepEqual(yield* devicesAfter("5 seconds"), []);
+
+    inUse = ["camera"];
+    assert.deepEqual(yield* devicesAfter("1 second"), ["camera"]);
+    // Another document took the page over, and the device went with the one that had it.
+    inUse = undefined;
+    assert.deepEqual(yield* devicesAfter("5 seconds"), []);
+
+    contents.emit("render-process-gone", {}, { reason: "crashed" });
+    assert.deepEqual(readTab(state).devicesInUse, []);
+  }),
+);
 
 describe("Browser image drag lifetime", () => {
   const imageUrl = "https://example.com/image.png";

@@ -1,5 +1,7 @@
 const { app, BrowserWindow, session, dialog } = require("electron");
 const path = require("node:path");
+const { runFork } = require("effect/Effect");
+const { BrowserPageDevices } = require("../../../src/main/browser/browser-page-devices.ts");
 const {
   installBrowserPageDialogAdapter,
 } = require("../../../src/main/platform/electron/BrowserPageDialogAdapter.ts");
@@ -17,6 +19,16 @@ dialog.showMessageBox = async () => {
   return { response: 1, checkboxChecked: false };
 };
 
+const pageDevices = { inUse: [] };
+globalThis.browserPlatformPageDevices = pageDevices;
+const devices = new BrowserPageDevices(
+  (effect) => void runFork(effect),
+  (_webContentsId, inUse) => {
+    pageDevices.inUse = inUse;
+  },
+);
+app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+
 const browserPartition = "persist:nodex-browser-integration";
 
 if (process.env.NODEX_BROWSER_INTEGRATION_USER_DATA) {
@@ -30,10 +42,15 @@ void app.whenReady().then(async () => {
     && permission === "clipboard-sanitized-write";
   browserSession.setPermissionCheckHandler(
     (_webContents, permission, _origin, details) =>
-      shouldGrantPermission(permission, details),
+      permission === "media" || shouldGrantPermission(permission, details),
   );
   browserSession.setPermissionRequestHandler(
-    (_webContents, permission, callback, details) => {
+    (webContents, permission, callback, details) => {
+      if (permission === "media") {
+        const { origin } = new URL(details.requestingUrl);
+        devices.admit(webContents, origin, () => callback(true));
+        return;
+      }
       callback(shouldGrantPermission(permission, details));
     },
   );

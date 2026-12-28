@@ -976,6 +976,12 @@ provides attribution, and removing it drops Agent authorship.
   and display capture remain blocked without a chooser. macOS camera/microphone
   denial offers the corresponding privacy settings pane; stock Electron exposes
   neither location OS status nor geolocation accuracy selection.
+- Main hands a page an allowed camera or microphone only once it can follow what the
+  page does with it, and then shows the device on the page's tab, and in the
+  navigation rail while the page is out of sight, until the page lets it go. Electron
+  does not report this, so the page's own frame is asked. The mark informs a person
+  about a page they use; it is not a guard against a page that sets out to hide what
+  it records, which only the operating system's own marks are.
 - Main owns each page dialog. A page's `alert()` or `confirm()` is shown inside
   its own tab, names the origin of the frame that asked and the embedding page when
   they differ, and carries a bounded message; no native box is created for it. Only
