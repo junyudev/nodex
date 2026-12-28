@@ -1,5 +1,5 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArchiveIcon,
   AutomationMoreIcon,
@@ -402,7 +402,6 @@ function AutomationRow({
   onOpenInbox,
   onEditTask,
   onRequestDelete,
-  onMenuOpenChange,
 }: {
   row: AutomationRowModel;
   tasks: Automations;
@@ -415,7 +414,6 @@ function AutomationRow({
   onOpenInbox: () => void;
   onEditTask: (task: Automation) => void;
   onRequestDelete: (task: Automation) => void;
-  onMenuOpenChange: (open: boolean) => void;
 }) {
   const intl = useIntl();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -512,10 +510,7 @@ function AutomationRow({
             tasks={tasks}
             onEditTask={onEditTask}
             onRequestDelete={onRequestDelete}
-            onOpenChange={(open) => {
-              setMenuOpen(open);
-              onMenuOpenChange(open);
-            }}
+            onOpenChange={setMenuOpen}
           />
         </span>
       </div>
@@ -536,11 +531,9 @@ function AutomationRow({
 function StatusFilterMenu({
   filter,
   onChange,
-  onOpenChange,
 }: {
   filter: AutomationStatusFilter;
   onChange: (filter: AutomationStatusFilter) => void;
-  onOpenChange: (open: boolean) => void;
 }) {
   const intl = useIntl();
   const choices = [
@@ -564,7 +557,6 @@ function StatusFilterMenu({
       align="start"
       contentWidth="menu"
       triggerTooltipContent="Filter automations"
-      onOpenChange={onOpenChange}
       triggerButton={
         <button
           type="button"
@@ -622,33 +614,19 @@ function AutomationsSidebarSkeleton() {
  */
 export function AutomationsSidebar({
   navigation,
-  onHoverSurfaceOpenChange,
   ...frame
 }: Omit<WorkbenchSidebarFrameProps, "children"> & {
   navigation: AutomationsSidebarNavigation;
-  onHoverSurfaceOpenChange?: (open: boolean) => void;
 }) {
   const intl = useIntl();
   const tasks = navigation.tasks;
-  // A floating sidebar stays open while one of its menus or dialogs is.
-  const openSurfacesRef = useRef(new Set<string>());
-  const setSurfaceOpen = (key: string, open: boolean) => {
-    if (open) openSurfacesRef.current.add(key);
-    else openSurfacesRef.current.delete(key);
-    onHoverSurfaceOpenChange?.(openSurfacesRef.current.size > 0);
-  };
-  useEffect(() => () => onHoverSurfaceOpenChange?.(false), [onHoverSurfaceOpenChange]);
   const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, syncScrollChrome } =
     useSidebarScrollChrome();
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const [filter, setFilter] = useState<AutomationStatusFilter>(ALL_AUTOMATION_STATUSES);
   const [sectionCollapsed, setSectionCollapsed] = useState(false);
   const [collapsedSelection, setCollapsedSelection] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTargetState] = useState<Automation | null>(null);
-  const setDeleteTarget = (task: Automation | null) => {
-    setDeleteTargetState(task);
-    setSurfaceOpen("delete", task !== null);
-  };
+  const [deleteTarget, setDeleteTarget] = useState<Automation | null>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputId = useId();
   const [now] = useState(() => new Date());
@@ -739,7 +717,6 @@ export function AutomationsSidebar({
             }
             onEditTask={navigation.onEditTask}
             onRequestDelete={setDeleteTarget}
-            onMenuOpenChange={(open) => setSurfaceOpen(`task:${row.automation.id}`, open)}
           />
         ))}
       </div>
@@ -839,13 +816,7 @@ export function AutomationsSidebar({
             })}
             collapsed={sectionCollapsed}
             onToggle={() => setSectionCollapsed((current) => !current)}
-            actions={
-              <StatusFilterMenu
-                filter={filter}
-                onChange={setFilter}
-                onOpenChange={(open) => setSurfaceOpen("filter", open)}
-              />
-            }
+            actions={<StatusFilterMenu filter={filter} onChange={setFilter} />}
           >
             {list}
           </CodexSidebarSection>

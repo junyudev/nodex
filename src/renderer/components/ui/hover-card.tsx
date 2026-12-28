@@ -36,6 +36,7 @@ import {
   type Ref,
 } from "react";
 import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
+import { NodexFloatingLayerHost } from "./floating-layer";
 import {
   NODEX_FLOATING_SURFACE_AVAILABLE_HEIGHT,
   NODEX_FLOATING_SURFACE_AVAILABLE_WIDTH,
@@ -65,8 +66,16 @@ const HOVER_CARD_TAKEOVER_STRAY_PX = 24;
 export interface NodexHoverCardTakeover {
   readonly left: number;
   readonly top: number;
-  readonly pointer: { readonly x: number; readonly y: number };
+  readonly pointer: PointerPlace;
 }
+
+interface PointerPlace {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** A pointer the open card waits for, and where the card glides in from when it takes over. */
+type AwaitedPointer = Pick<NodexHoverCardTakeover, "pointer"> & Partial<NodexHoverCardTakeover>;
 
 /**
  * The takeover a click inside a card starts, or null for a key press: the pointer may be anywhere
@@ -79,7 +88,7 @@ export function hoverCardTakeoverFrom(event: ReactMouseEvent): NodexHoverCardTak
   return { left, top, pointer: { x: event.clientX, y: event.clientY } };
 }
 
-function distanceToRect(point: { readonly x: number; readonly y: number }, rect: DOMRect): number {
+function distanceToRect(point: PointerPlace, rect: DOMRect): number {
   return Math.hypot(
     Math.max(rect.left - point.x, 0, point.x - rect.right),
     Math.max(rect.top - point.y, 0, point.y - rect.bottom),
@@ -119,8 +128,6 @@ export interface NodexHoverCardProps {
   hoverCardContent: ReactNode;
   ariaLabel: string;
   disabled?: boolean;
-  /** Keeps an already-open hover card from dismissing while an interactive nested popup owns focus/pointer. */
-  keepOpen?: boolean;
   dismissOnReferencePress?: boolean;
   open?: boolean;
   /**
@@ -139,12 +146,16 @@ export interface NodexHoverCardProps {
   contentStyle?: CSSProperties;
 }
 
+/**
+ * Shows more about its reference while the pointer rests on either of them. Anything opened from
+ * the card holds it open: the pointer may leave, and Escape belongs to what is on top. A press
+ * outside still closes them together.
+ */
 export function NodexHoverCard({
   children,
   hoverCardContent,
   ariaLabel,
   disabled = false,
-  keepOpen = false,
   dismissOnReferencePress = false,
   open,
   takeover = null,
@@ -173,11 +184,23 @@ export function NodexHoverCard({
     requestedOpenRef.current = !disabled && requestedOpen;
   }, [disabled, requestedOpen]);
   const resolvedOpen = !disabled && requestedOpen;
+  const [held, setHeld] = useState(false);
+  const heldRef = useRef(false);
+  const handleHeldChange = (nextHeld: boolean) => {
+    heldRef.current = nextHeld;
+    setHeld(nextHeld);
+  };
+  const cardRef = useRef<HTMLDivElement>(null);
 
   const handleOpenChange = useCallback(
-    (nextOpen: boolean, _event?: Event, reason?: OpenChangeReason): void => {
+    (nextOpen: boolean, event?: Event, reason?: OpenChangeReason): void => {
       if (disabled && nextOpen) return;
       if (requestedOpenRef.current === nextOpen) return;
+      if (!nextOpen && heldRef.current) {
+        if (reason === "focus-out") return;
+        const insideCard = event?.target instanceof Node && cardRef.current?.contains(event.target);
+        if (reason === "escape-key" && !insideCard) return;
+      }
       requestedOpenRef.current = nextOpen;
 
       if (!controlled) {
@@ -220,7 +243,7 @@ export function NodexHoverCard({
     floatingStyles,
     isPositioned,
     placement: resolvedPlacement,
-    refs: { floating: floatingRef, setReference, setFloating },
+    refs: { setReference, setFloating },
   } = useFloating<HTMLElement>({
     open: resolvedOpen,
     onOpenChange: handleOpenChange,
@@ -246,13 +269,17 @@ export function NodexHoverCard({
     whileElementsMounted: autoUpdate,
   });
   const { delay: groupDelay } = useDelayGroup(context);
-  const interactionsEnabled = !disabled && !keepOpen;
-  const [reachedTakeover, setReachedTakeover] = useState<NodexHoverCardTakeover | null>(null);
-  const awaitedTakeover = resolvedOpen && takeover !== reachedTakeover ? takeover : null;
+  const interactionsEnabled = !disabled && !held;
+  // What held the card can close with the pointer elsewhere; the card then waits for it as well.
+  const [released, setReleased] = useState<AwaitedPointer | null>(null);
+  const [reached, setReached] = useState<AwaitedPointer | null>(null);
+  if (!resolvedOpen && released) setReleased(null);
+  const newest: AwaitedPointer | null = released ?? takeover;
+  const awaited = resolvedOpen && !held && newest !== reached ? newest : null;
   const hover = useHover(context, {
     delay: localDelay ?? groupDelay,
     // The card moves away from a pointer that stands still; that is not the pointer leaving it.
-    enabled: interactionsEnabled && awaitedTakeover === null,
+    enabled: interactionsEnabled && awaited === null,
     // Activation cancels pending hover; require a fresh entry before showing it again.
     move: !dismissOnReferencePress,
     handleClose: safePolygon({
@@ -261,7 +288,7 @@ export function NodexHoverCard({
   });
   const focus = useFocus(context, { enabled: interactionsEnabled });
   const dismiss = useDismiss(context, {
-    enabled: interactionsEnabled,
+    enabled: !disabled,
     referencePress: dismissOnReferencePress,
   });
   const role = useRole(context, {
@@ -300,7 +327,8 @@ export function NodexHoverCard({
   }, [handleOpenChange, resolvedOpen]);
 
   const reducedMotion = useResolvedReducedMotion();
-  const glideFrom = useEffectEvent((card: HTMLElement, { left, top }: NodexHoverCardTakeover) => {
+  const glideFrom = useEffectEvent((card: HTMLElement, { left, top }: AwaitedPointer) => {
+    if (left === undefined || top === undefined) return;
     referenceElementRef.current?.scrollIntoView?.({ block: "nearest" });
     if (reducedMotion) return;
     const place = card.getBoundingClientRect();
@@ -310,14 +338,27 @@ export function NodexHoverCard({
       { duration: HOVER_CARD_GLIDE_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" },
     );
   });
+  useEffect(() => {
+    if (!held) return undefined;
+    let pointer: PointerPlace | null = null;
+    const trackPointer = (event: PointerEvent) => {
+      pointer = { x: event.clientX, y: event.clientY };
+    };
+    document.addEventListener("pointermove", trackPointer);
+    return () => {
+      document.removeEventListener("pointermove", trackPointer);
+      if (pointer && requestedOpenRef.current) setReleased({ pointer });
+    };
+  }, [held]);
   useLayoutEffect(() => {
-    const card = floatingRef.current;
-    if (awaitedTakeover === null || !isPositioned || card === null) return undefined;
-    glideFrom(card, awaitedTakeover);
-    let arriving = true;
-    let { pointer } = awaitedTakeover;
+    const card = cardRef.current;
+    if (awaited === null || !isPositioned || card === null) return undefined;
+    glideFrom(card, awaited);
+    // Only a card that moved here can take a click meant for what stood here before.
+    let arriving = awaited.left !== undefined;
+    let { pointer } = awaited;
     let nearest = Number.POSITIVE_INFINITY;
-    const distanceFrom = (point: NodexHoverCardTakeover["pointer"]) =>
+    const distanceFrom = (point: PointerPlace) =>
       Math.min(
         ...[card, referenceElementRef.current].flatMap((element) =>
           element ? [distanceToRect(point, element.getBoundingClientRect())] : [],
@@ -326,15 +367,18 @@ export function NodexHoverCard({
     // Until the pointer reaches the card or its reference, only straying farther closes the card.
     const followPointer = () => {
       const distance = distanceFrom(pointer);
-      if (distance === 0) setReachedTakeover(awaitedTakeover);
+      if (distance === 0) setReached(awaited);
       else if (distance > nearest + HOVER_CARD_TAKEOVER_STRAY_PX) handleOpenChange(false);
       else nearest = Math.min(nearest, distance);
     };
-    const arrival = window.setTimeout(() => {
-      arriving = false;
-      nearest = distanceFrom(awaitedTakeover.pointer);
-      followPointer();
-    }, HOVER_CARD_ARRIVAL_MS);
+    const arrival = window.setTimeout(
+      () => {
+        arriving = false;
+        nearest = distanceFrom(awaited.pointer);
+        followPointer();
+      },
+      arriving ? HOVER_CARD_ARRIVAL_MS : 0,
+    );
     const onPointerMove = (event: PointerEvent) => {
       pointer = { x: event.clientX, y: event.clientY };
       if (!arriving) followPointer();
@@ -351,10 +395,11 @@ export function NodexHoverCard({
       card.removeEventListener("click", onClick, true);
       document.removeEventListener("pointermove", onPointerMove);
     };
-  }, [awaitedTakeover, floatingRef, handleOpenChange, isPositioned]);
+  }, [awaited, handleOpenChange, isPositioned]);
 
   const referenceChild = children as ReactElement<HoverCardReferenceProps>;
   const { ref: childRef, ...childProps } = referenceChild.props;
+  const mergedCardRef = useMergeRefs([setFloating, cardRef]);
   const mergedReferenceRef = useMergeRefs([setReference, referenceElementRef, childRef]);
   const referenceProps = getReferenceProps(childProps) as HoverCardReferenceProps;
   const referenceCloneProps = {
@@ -376,7 +421,7 @@ export function NodexHoverCard({
             returnFocus={false}
           >
             <NodexFloatingSurface
-              ref={setFloating}
+              ref={mergedCardRef}
               data-side={resolvedPlacement.split("-")[0]}
               data-slot="hover-card-content"
               data-state="open"
@@ -390,7 +435,9 @@ export function NodexHoverCard({
               })}
             >
               <NodexFloatingSurfaceBody className={contentBodyClassName}>
-                {hoverCardContent}
+                <NodexFloatingLayerHost onHeldChange={handleHeldChange}>
+                  {hoverCardContent}
+                </NodexFloatingLayerHost>
               </NodexFloatingSurfaceBody>
             </NodexFloatingSurface>
           </FloatingFocusManager>

@@ -217,7 +217,7 @@ export function NodexTooltip({
             role="tooltip"
             {...props}
           >
-            <NodexFloatingLayerProvider zIndex={layerIndex}>
+            <NodexFloatingLayerProvider holdsHost={false} zIndex={layerIndex}>
               {richSurface ? (
                 <NodexFloatingSurfaceBody className={tooltipBodyClassName} shortcut={shortcut}>
                   {tooltipContent}

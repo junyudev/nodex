@@ -3,6 +3,7 @@ import {
   ProjectSessionSidebar,
   type ProjectSessionSidebarProps,
 } from "./workbench-session-sidebar";
+import { NodexFloatingLayerHost } from "@/components/ui/floating-layer";
 import { cn } from "@/lib/utils";
 import { WorkbenchSpaceSidebar } from "./workbench-space-sidebar";
 import {
@@ -25,7 +26,6 @@ type WorkbenchSidebarPlacementProp =
   | "contentOpacity"
   | "floating"
   | "header"
-  | "onHoverSurfaceOpenChange"
   | "onResizeActiveChange"
   | "resizeDisabled";
 
@@ -54,7 +54,8 @@ interface WorkbenchFloatingSidebarPlacement {
   readonly resizing: boolean;
   readonly reducedMotion: boolean;
   readonly onResizeActiveChange: (active: boolean) => void;
-  readonly onHoverSurfaceOpenChange: (open: boolean) => void;
+  /** Something opened from the floating sidebar keeps it in place. */
+  readonly onHeldChange: (held: boolean) => void;
 }
 
 interface WorkbenchSidebarProps {
@@ -144,14 +145,12 @@ export function WorkbenchSidebar({
                 : CODEX_SIDEBAR_FLOATING_PANEL_EXIT_TRANSITION,
             }}
           >
-            {renderSidebar(
-              {
-                floating: true,
-                onResizeActiveChange: floating.onResizeActiveChange,
-                onHoverSurfaceOpenChange: floating.onHoverSurfaceOpenChange,
-              },
-              floating.destination,
-            )}
+            <NodexFloatingLayerHost onHeldChange={floating.onHeldChange}>
+              {renderSidebar(
+                { floating: true, onResizeActiveChange: floating.onResizeActiveChange },
+                floating.destination,
+              )}
+            </NodexFloatingLayerHost>
           </motion.div>
         ) : null}
       </AnimatePresence>

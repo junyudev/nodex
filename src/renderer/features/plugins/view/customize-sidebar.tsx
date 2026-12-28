@@ -1,5 +1,5 @@
 import { defineMessage, useIntl } from "@/lib/i18n";
-import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useId, useRef, useState, type ReactNode } from "react";
 import { InstructionsIcon, PluginsIcon, SettingsSearchIcon } from "@/components/shared/icons";
 import { SkillsGlyphIcon } from "@/components/shared/icons/customize-icons";
 import { NodexButton } from "@/components/ui/button";
@@ -85,13 +85,11 @@ function InstalledPluginRow({
   active,
   context,
   onOpen,
-  onMenuOpenChange,
 }: {
   readonly row: PluginRow;
   readonly active: boolean;
   readonly context: CustomizeNavigation;
   readonly onOpen: () => void;
-  readonly onMenuOpenChange: (open: boolean) => void;
 }) {
   const label = row.summary.interface?.displayName ?? row.summary.name;
   return (
@@ -128,7 +126,6 @@ function InstalledPluginRow({
           context={{ hostId: "local", projectId: context.projectId }}
           navigation={context}
           variant="sidebar"
-          onOpenChange={onMenuOpenChange}
         />
       </span>
     </div>
@@ -139,12 +136,10 @@ function InstalledPluginsList({
   navigation,
   searchQuery,
   activeItem,
-  onMenuOpenChange,
 }: {
   readonly navigation: CustomizeNavigation;
   readonly searchQuery: string;
   readonly activeItem: CustomizeItem | null;
-  readonly onMenuOpenChange: (key: string, open: boolean) => void;
 }) {
   const intl = useIntl();
   const installed = useInstalledPlugins(
@@ -205,7 +200,6 @@ function InstalledPluginsList({
           active={isPluginRowSelected(row, activeItem)}
           context={navigation}
           onOpen={() => openPluginDetail(row)}
-          onMenuOpenChange={(open) => onMenuOpenChange(`plugin:${row.stableIdentity}`, open)}
         />
       ))}
     </div>
@@ -236,22 +230,12 @@ function CustomizeSidebarSkeleton() {
 /** Customize's sidebar: Instructions, Skills, Plugins, your instructions and every installed plugin. */
 export function CustomizeSidebar({
   navigation,
-  onHoverSurfaceOpenChange,
   ...frame
 }: Omit<WorkbenchSidebarFrameProps, "children"> & {
   navigation: CustomizeNavigation;
-  onHoverSurfaceOpenChange?: (open: boolean) => void;
 }) {
   const intl = useIntl();
   const searchLabel = intl.formatMessage(SEARCH_MESSAGE);
-  // A floating sidebar stays open while one of its menus is.
-  const openSurfacesRef = useRef(new Set<string>());
-  const setSurfaceOpen = (key: string, open: boolean) => {
-    if (open) openSurfacesRef.current.add(key);
-    else openSurfacesRef.current.delete(key);
-    onHoverSurfaceOpenChange?.(openSurfacesRef.current.size > 0);
-  };
-  useEffect(() => () => onHoverSurfaceOpenChange?.(false), [onHoverSurfaceOpenChange]);
   const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, syncScrollChrome } =
     useSidebarScrollChrome();
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
@@ -376,7 +360,6 @@ export function CustomizeSidebar({
               navigation={navigation}
               searchQuery={searchQuery ?? ""}
               activeItem={navigation.activeItem}
-              onMenuOpenChange={setSurfaceOpen}
             />
           </div>
         </div>

@@ -202,7 +202,9 @@ export const NodexPopoverContent = forwardRef<HTMLDivElement, NodexPopoverConten
           {...props}
           data-nodex-keyboard-scope="local"
         >
-          <NodexFloatingLayerProvider zIndex={layerIndex}>{children}</NodexFloatingLayerProvider>
+          <NodexFloatingLayerProvider holdsHost={!keepMounted} zIndex={layerIndex}>
+            {children}
+          </NodexFloatingLayerProvider>
         </PopoverPrimitive.Popup>
       </PopoverPrimitive.Positioner>
     );
