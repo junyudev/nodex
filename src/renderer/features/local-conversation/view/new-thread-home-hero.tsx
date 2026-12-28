@@ -22,9 +22,14 @@ export function NewThreadHomeHero({
       projectSelector.selectedProjectId,
     );
   return (
-    <div className="flex min-h-29 w-full flex-col items-center justify-end gap-6 select-none">
-      <NodexHomeMark />
-      <div className="heading-xl flex max-w-full min-w-0 items-end justify-center text-center font-sans leading-9 font-normal tracking-normal whitespace-pre-wrap text-token-foreground">
+    // The home screen sizes this region to the room above the Composer. The mark leaves first, then
+    // the heading, whose Project choice the Composer's own chip still offers. Each leaves while a
+    // heading that a narrow pane wraps onto two lines would still fit.
+    <div className="flex h-full w-full flex-col items-center gap-6 pt-4 select-none [@container_new-chat-hero_(max-height:10.75rem)]:justify-center [@container_new-chat-hero_(max-height:10.75rem)]:pt-0">
+      <div className="[@container_new-chat-hero_(max-height:10.75rem)]:hidden">
+        <NodexHomeMark />
+      </div>
+      <div className="heading-xl flex max-w-full min-w-0 items-end justify-center text-center font-sans leading-9 font-normal tracking-normal whitespace-pre-wrap text-token-foreground [@container_new-chat-hero_(max-height:4.75rem)]:hidden">
         <span className="inline-block max-w-full">
           {inNoProject ? (
             <FormattedMessage

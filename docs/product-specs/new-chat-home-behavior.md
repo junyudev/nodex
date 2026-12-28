@@ -2,6 +2,14 @@
 
 The New Chat home is one focused composition: a decorative Nodex mark, a Project-aware heading, and the ordinary Composer. It does not add starter suggestion cards or a second prompt-entry path.
 
+## Fitting the pane
+
+The Composer is always whole and in reach at the bottom of the pane, whatever the height of the
+window, a split or the panel below it. The mark and heading sit a little above the middle and stay
+there while a draft grows. When room runs out, the space above them goes first, then the mark, then
+the heading, whose Project choice the Composer's project chip still offers. The pane scrolls only
+when the Composer alone is taller than it.
+
 ## Hero mark
 
 - The mark is a 56px decorative hit target above the heading. Its idle rendering is a low-contrast SVG mask with no white app-icon border.

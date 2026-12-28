@@ -1868,7 +1868,6 @@ function ConnectedThreadStageContent({
               projectSelector={input.newThreadProjectSelector}
             />
           }
-          body={null}
           footer={
             <ConnectedThreadStageFooter
               activeThreadId={activeThreadId}

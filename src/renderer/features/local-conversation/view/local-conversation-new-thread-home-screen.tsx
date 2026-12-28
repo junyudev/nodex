@@ -10,15 +10,18 @@ import { EnsureLocalConversationThreadScrollController } from "./local-conversat
 interface LocalConversationNewThreadHomeScreenProps {
   hero: ReactNode;
   footer: ReactNode;
-  body?: ReactNode;
   floatingContent?: ReactNode;
   contentShiftX?: MotionValue<number>;
 }
 
+/**
+ * The Composer keeps its full height at the bottom of the pane. As the pane gets shorter or the
+ * draft taller, the space above the hero gives way first, then the hero, which drops the parts
+ * that no longer fit; the pane scrolls only once the Composer alone is taller than it.
+ */
 export function LocalConversationNewThreadHomeScreen({
   hero,
   footer,
-  body = null,
   floatingContent,
   contentShiftX,
 }: LocalConversationNewThreadHomeScreenProps) {
@@ -27,9 +30,9 @@ export function LocalConversationNewThreadHomeScreen({
       {floatingContent}
       <EnsureLocalConversationThreadScrollController>
         <motion.div className="flex min-h-0 flex-1 flex-col" style={{ x: contentShiftX }}>
-          <div className="@container/left-panel relative flex h-full flex-col">
+          <div className="@container/left-panel relative flex h-full min-h-0 flex-col">
             <div
-              className="[container-type:size] relative min-h-[43.75rem] w-full flex-1 overflow-y-auto outline-none [container-name:home-main-content]"
+              className="@container-size relative flex min-h-0 w-full flex-1 flex-col overflow-y-auto outline-none"
               role="main"
               tabIndex={-1}
               data-new-thread-home-main="true"
@@ -37,24 +40,20 @@ export function LocalConversationNewThreadHomeScreen({
                 [REMOTE_HOSTED_PIP_ANCHOR_HOST_ATTRIBUTE]: REMOTE_HOSTED_PIP_MAIN_THREAD_HOST_ID,
               }}
             >
+              <div aria-hidden className="min-h-0 shrink-[999] basis-[calc(50cqh-9rem)]" />
               <div
-                className="absolute top-[calc(50%-8rem)] left-1/2 flex w-[min(calc(100%-2.5rem),48rem)] min-w-0 -translate-x-1/2 flex-col items-center"
+                className="@container-size/new-chat-hero mx-auto min-h-0 w-[min(calc(100%-2.5rem),48rem)] shrink grow basis-44"
                 data-new-thread-home-hero="true"
               >
                 {hero}
               </div>
               <div
-                className="absolute bottom-4 left-1/2 z-10 flex w-[min(calc(100%-2.5rem),46rem)] min-w-0 -translate-x-1/2 flex-col gap-2 electron:bg-token-main-surface-primary"
+                className="relative z-10 mx-auto mb-4 flex w-[min(calc(100%-2.5rem),46rem)] shrink-0 flex-col gap-2 electron:bg-token-main-surface-primary"
                 data-new-thread-home-composer="true"
                 {...{ [REMOTE_HOSTED_PIP_OBSTACLE_ATTRIBUTE]: "new-thread-home-composer" }}
               >
                 {footer}
               </div>
-              {body ? (
-                <div className="absolute right-0 bottom-40 left-0 mx-auto max-h-[36%] w-[min(calc(100%-2.5rem),46rem)] min-w-0 overflow-y-auto pt-2">
-                  {body}
-                </div>
-              ) : null}
             </div>
           </div>
         </motion.div>
