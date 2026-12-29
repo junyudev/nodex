@@ -992,6 +992,8 @@ export interface WorkspaceFileBinaryReadResult {
 
 export interface WorkspaceFileMetadata {
   isFile: boolean;
+  /** A message carries this file, so it stays as it was sent. */
+  readOnly?: true;
   createdAtMs: number | null;
   mtimeMs: number | null;
   sizeBytes: number | null;

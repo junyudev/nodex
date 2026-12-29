@@ -7,7 +7,7 @@ import osfilelocalimport from "node:os";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import pathfilelocalimport from "node:path";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -26,9 +26,10 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Result from "effect/Result";
 import * as fsfilelocalimport from "node:fs/promises";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import type { FileWatchHost } from "../../file-watch-host";
 import { live as liveWorkspaceFileIpc } from "./WorkspaceFileIpc";
+import { CodexPlatform } from "../../../host/ProviderPlatform";
 import { WorkspaceFileQueries } from "../../host-runtime/WorkspaceFileQueries";
 import { WorkspaceFileUserError } from "../../workspace-files-service";
 import { collectLocalFileCandidates, readLocalFile } from "./file-local-import";
@@ -248,7 +249,7 @@ describe("FilesIpc", () => {
 describe("WorkspaceFileIpc", () => {
   type Handler = (event: IpcMainInvokeEvent, ...args: readonly unknown[]) => Effect.Effect<unknown>;
 
-  it.effect("releases active file watches and renderer listeners with the Main Scope", () =>
+  it.effect("keeps message attachments as sent and releases watches with the Main Scope", () =>
     Effect.gen(function* () {
       const handlers = new Map<string, Handler>();
       const ipc = makeTestElectronIpc({
@@ -305,6 +306,11 @@ describe("WorkspaceFileIpc", () => {
         },
       };
       const scope = yield* Scope.make();
+      const nodexHome = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-file-ipc-")));
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.promise(() => rm(nodexHome, { recursive: true, force: true })),
+      );
       yield* Layer.buildWithScope(
         liveWorkspaceFileIpc({
           authorizeSender: () => authorized,
@@ -329,7 +335,8 @@ describe("WorkspaceFileIpc", () => {
                     existenceReads += 1;
                     return { states: [] };
                   }),
-                metadata: () => Effect.die("unused"),
+                metadata: () =>
+                  Effect.succeed({ isFile: true, createdAtMs: null, mtimeMs: 1, sizeBytes: 4 }),
                 text: (input) =>
                   Effect.sync(() => {
                     readPath = input.path;
@@ -344,7 +351,10 @@ describe("WorkspaceFileIpc", () => {
                   }),
                 githubUrl: () => Effect.succeed(null),
               }),
-              mainConfigLayer(),
+              mainConfigLayer({ nodexHome }),
+              Layer.succeed(CodexPlatform, {
+                codexHome: join(nodexHome, "agent"),
+              } as unknown as CodexPlatform["Service"]),
               Layer.succeed(WindowRuntime, {
                 has: () => true,
                 hasAppRenderer: () => true,
@@ -431,6 +441,39 @@ describe("WorkspaceFileIpc", () => {
         assert.instanceOf(invalidInput.failure, WorkspaceFileUserError);
         assert.strictEqual((invalidInput.failure as WorkspaceFileUserError).code, "invalid_path");
       }
+
+      const write = handlers.get("write-file");
+      assert.isDefined(write);
+      const attachments = [
+        join(nodexHome, "agent", "attachments", "one", "pasted-text.txt"),
+        join(nodexHome, "agent-runtime", "userdata", "attachments", "two.txt"),
+      ];
+      for (const attachment of attachments) {
+        yield* Effect.promise(() => mkdir(dirname(attachment), { recursive: true }));
+        yield* Effect.promise(() => writeFile(attachment, "sent"));
+        assert.deepInclude(
+          yield* metadata({ sender } as unknown as IpcMainInvokeEvent, { path: attachment }),
+          { readOnly: true },
+        );
+        const refused = yield* Effect.result(
+          write({ sender } as unknown as IpcMainInvokeEvent, {
+            path: attachment,
+            content: "changed",
+            expectedMtimeMs: (yield* Effect.promise(() => stat(attachment))).mtimeMs,
+          }),
+        );
+        assert.isTrue(Result.isFailure(refused));
+        if (Result.isFailure(refused))
+          assert.strictEqual((refused.failure as WorkspaceFileUserError).code, "read_only");
+        assert.strictEqual(yield* Effect.promise(() => readFile(attachment, "utf8")), "sent");
+      }
+      assert.notProperty(
+        yield* metadata({ sender } as unknown as IpcMainInvokeEvent, {
+          path: join(nodexHome, "agent", "attachments-guide.md"),
+        }),
+        "readOnly",
+      );
+
       authorized = false;
       const exists = handlers.get("workspace-path-states");
       assert.isDefined(exists);

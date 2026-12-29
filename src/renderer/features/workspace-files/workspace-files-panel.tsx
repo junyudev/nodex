@@ -1048,7 +1048,9 @@ export function WorkspaceFilesPanel({
       if (cancelled) return;
       // Any sampled text is a document; its language only chooses highlighting.
       const editable =
-        metadata.sizeBytes !== null && metadata.sizeBytes < WORKSPACE_TEXT_EDITABLE_MAX_BYTES;
+        !metadata.readOnly &&
+        metadata.sizeBytes !== null &&
+        metadata.sizeBytes < WORKSPACE_TEXT_EDITABLE_MAX_BYTES;
       if (localFile && editable) {
         loadedController = new WorkspaceTextDocumentController(
           {

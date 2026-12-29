@@ -46,6 +46,7 @@ export type WorkspaceFileUserErrorCode =
   | "invalid_path"
   | "not_found"
   | "outside_workspace"
+  | "read_only"
   | "too_large"
   | "unauthorized_sender"
   | "unsupported_host";
@@ -114,7 +115,7 @@ export function normalizeWorkspaceDirectoryPath(value: string | undefined): stri
     .replace(/\/+$/, "");
 }
 
-function isPathInsideRoot(workspaceRoot: string, targetPath: string): boolean {
+export function isPathInsideRoot(workspaceRoot: string, targetPath: string): boolean {
   const pathFromRoot = relative(workspaceRoot, targetPath);
   return pathFromRoot !== ".." && !pathFromRoot.startsWith(`..${sep}`) && !isAbsolute(pathFromRoot);
 }

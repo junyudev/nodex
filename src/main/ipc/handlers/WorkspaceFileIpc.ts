@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import { randomUUID } from "node:crypto";
-import { basename, dirname, resolve, win32 } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import type { IpcEvents } from "../../../shared/ipc-api";
 import type { WorkspaceFileRequest } from "../../../shared/types";
 import {
@@ -29,6 +29,7 @@ import {
   WorkspacePathStatesInputSchema,
 } from "../../../shared/schemas/workspace-files";
 import { WorkspaceFileSaveDataInputSchema } from "../../../shared/native-file-save";
+import { CodexPlatform } from "../../../host/ProviderPlatform";
 import { WorkspaceFileQueries } from "../../host-runtime/WorkspaceFileQueries";
 import { MainConfig } from "../../app/MainConfig";
 import { type FileWatchError, type FileWatchHost, localFileWatchHost } from "../../file-watch-host";
@@ -38,7 +39,9 @@ import { ElectronDesktop } from "../../platform/electron/ElectronDesktop";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../../runtime-limits";
+import { getThreadGoalAttachmentsRoot } from "../../thread-goal-attachments";
 import {
+  isPathInsideRoot,
   saveWorkspaceFileCopy,
   saveWorkspaceFileDataCopy,
   toWorkspaceFileIpcError,
@@ -94,7 +97,7 @@ export const live = (
 ): Layer.Layer<
   never,
   never,
-  ElectronIpc | ElectronDesktop | MainConfig | WindowRuntime | WorkspaceFileQueries
+  CodexPlatform | ElectronIpc | ElectronDesktop | MainConfig | WindowRuntime | WorkspaceFileQueries
 > =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -104,6 +107,15 @@ export const live = (
       const desktop = yield* ElectronDesktop;
       const windows = yield* WindowRuntime;
       const fileQueries = yield* WorkspaceFileQueries;
+      const codex = yield* CodexPlatform;
+      const attachmentRoots = [
+        getThreadGoalAttachmentsRoot(codex.codexHome),
+        join(config.nodexHome, "agent-runtime", "userdata", "attachments"),
+      ];
+      /** What a message carries is a record of what was said, however the file is reached. */
+      const isMessageAttachment = (request: WorkspaceFileRequest) =>
+        (request.hostId ?? "local") === "local" &&
+        attachmentRoots.some((root) => isPathInsideRoot(root, request.path));
       const watchHost = options.fileWatchHost ?? localFileWatchHost;
       const makeSubscriptionId = options.makeSubscriptionId ?? randomUUID;
       const subscriptions = yield* FiberMap.make<string>();
@@ -218,9 +230,13 @@ export const live = (
         runEffect(
           "read-file-metadata",
           event,
-          decode(WorkspaceFileMetadataInputSchema, input).pipe(
-            Effect.flatMap(fileQueries.metadata),
-          ),
+          Effect.gen(function* () {
+            const request = yield* decode(WorkspaceFileMetadataInputSchema, input);
+            const metadata = yield* fileQueries.metadata(request);
+            return isMessageAttachment(request)
+              ? { ...metadata, readOnly: true as const }
+              : metadata;
+          }),
         ),
       );
       yield* ipc.handleQuery("read-file-binary", (event, input: unknown) =>
@@ -242,9 +258,15 @@ export const live = (
         ),
       );
       yield* ipc.handlePlainCommand("write-file", (event, input: unknown) =>
-        run("write-file", event, () =>
-          writeWorkspaceFile(WorkspaceFileWriteInputSchema.parse(input)),
-        ),
+        run("write-file", event, async () => {
+          const request = WorkspaceFileWriteInputSchema.parse(input);
+          if (isMessageAttachment(request))
+            throw new WorkspaceFileUserError(
+              "read_only",
+              "A message's attachment cannot be edited",
+            );
+          return await writeWorkspaceFile(request);
+        }),
       );
       const selectSaveDestination = async (defaultPath: string) => {
         const result = await desktop.dialog.showSaveDialog({ defaultPath });

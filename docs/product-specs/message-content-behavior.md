@@ -74,7 +74,8 @@ filling the Composer. A card in the attachment row stands for it, titled with th
 text's first line with words and showing how long it is. The sent message and its
 editor show the same card, and a queued message without words of its own is listed
 by that line. The card opens the text beside the chat, or in a dialog in a window
-that cannot open the file.
+that cannot open the file. A message's attachments open read-only wherever they are
+reached from, so what was sent stays what the message shows.
 
 In a draft, a card for up to 25,000 characters also offers `Show in text field`,
 which puts the text back at the cursor. Attaching, removing and putting back are each
