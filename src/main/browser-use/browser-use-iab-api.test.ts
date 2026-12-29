@@ -11,9 +11,12 @@ import type {
   BrowserUseTabState,
 } from "../../shared/browser-sidebar";
 import type { BrowserNavigationBlockedEvent } from "../browser-application/BrowserState";
+import type { BrowserPagePictureRequest } from "../browser/browser-page-pictures";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
+import type { NativeImage } from "../platform/electron/ElectronPictures";
 import {
   makeBrowserUseIabApi,
+  type BrowserUseCdpEvent,
   type BrowserUseClientNotification,
   type BrowserUseIabApi,
   type BrowserUseIabAsyncRuntime,
@@ -34,9 +37,6 @@ const testAsyncRuntime: BrowserUseIabAsyncRuntime = {
         .finally(() => clearTimeout(timer));
     }),
   now: async () => Date.now(),
-  sleep: async (delayMs) => {
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-  },
   waitFor: <A>(
     register: (succeed: (value: A) => void) => () => void,
     timeoutMs: number,
@@ -60,6 +60,8 @@ const testAsyncRuntime: BrowserUseIabAsyncRuntime = {
 
 class FakeDebugger extends EventEmitter {
   attached = false;
+  /** How much larger than laid out the page shows. */
+  magnification = 1;
   readonly delays = new Map<string, number>();
   readonly commands: Array<{
     method: string;
@@ -103,14 +105,18 @@ class FakeDebugger extends EventEmitter {
         ],
       };
     }
-    if (method === "Page.captureScreenshot") return { data: "frame" };
     if (method === "Page.getLayoutMetrics") {
       return {
+        cssContentSize: { height: 6_000, width: 900 },
+        cssLayoutViewport: { clientWidth: 900 },
         cssVisualViewport: {
           clientHeight: 1_200,
           clientWidth: 900,
+          pageX: 0,
           pageY: 200,
+          scale: this.magnification,
         },
+        visualViewport: { clientWidth: 1_800 },
       };
     }
     if (method === "Page.getNavigationHistory") {
@@ -175,10 +181,27 @@ class FakeWebContents extends EventEmitter {
   stop() {}
 }
 
+/** Encodes to what it shows, padded to as many bytes as it is said to take. */
+const makePicture = (
+  size: { readonly width: number; readonly height: number },
+  bytes: (quality: number) => number,
+): NativeImage => {
+  const encode = (quality: number) =>
+    Buffer.from(JSON.stringify({ ...size, quality }).padEnd(bytes(quality)));
+  return {
+    getSize: () => size,
+    crop: ({ width, height }: typeof size) => makePicture({ width, height }, bytes),
+    toJPEG: encode,
+    toPNG: () => encode(100),
+  } as unknown as NativeImage;
+};
+
 class FakeBrowserService extends EventEmitter {
   automaticallyReady = true;
   readonly activeTabs: Array<string | null> = [];
-  readonly captures: Array<{ surfaceSize: { height: number; width: number } | null }> = [];
+  readonly pictures: BrowserPagePictureRequest[] = [];
+  /** How large a picture gets in a quality. */
+  pictureBytes: (quality: number) => number = () => 0;
   readonly closed: BrowserSidebarTabIdentity[] = [];
   readonly commands: BrowserSidebarCommand[] = [];
   readonly cursors: unknown[] = [];
@@ -312,8 +335,12 @@ class FakeBrowserService extends EventEmitter {
     return this.visible;
   }
 
-  setCaptureSurface(event: { surfaceSize: { height: number; width: number } | null }): void {
-    this.captures.push(event);
+  /** The page shows 900 × 1200 CSS pixels beside a scrollbar of 15, at two of the screen each. */
+  async takePicture(request: BrowserPagePictureRequest): Promise<NativeImage> {
+    this.pictures.push(request);
+    const { width, height } = request.area ?? { width: 915, height: 1_200 };
+    const pixels = (length: number) => Math.round(length * 2 * request.scale);
+    return makePicture({ width: pixels(width), height: pixels(height) }, this.pictureBytes);
   }
 
   setCursor(cursor: unknown): boolean {
@@ -323,6 +350,9 @@ class FakeBrowserService extends EventEmitter {
 
   applyCommand(command: BrowserSidebarCommand): void {
     this.commands.push(command);
+    if (command.type !== "browser-use-set-viewport") return;
+    const tab = this.tabs.get(this.key(command));
+    if (tab) this.tabs.set(this.key(tab), { ...tab, viewportSize: command.viewportSize });
   }
 
   releaseTab(identity: BrowserSidebarTabIdentity): void {
@@ -369,6 +399,7 @@ const makeApi = (
       service.on("webviewAttached", listener);
       return () => service.off("webviewAttached", listener);
     },
+    takePicture: (_identity, request) => service.takePicture(request),
   }).pipe(Effect.map((api) => ({ api, grantDownload, service })));
 };
 
@@ -876,88 +907,139 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
-  it.effect("restores a shelved viewport before using Browser Use's viewport screenshot clip", () =>
-    withApi(async ({ api, service }) => {
-      const { id } = await openPage(api);
-      await api.dispatch("executeUnhandledCommand", {
+  describe("pictures of a page", () => {
+    /** The view of the fake page, 900 × 1200 CSS pixels at two pixels of the screen each. */
+    const view = { x: 0, y: 200, width: 900, height: 1_200 };
+    const ask = async (api: BrowserUseIabApi, method: string, commandParams = {}) => {
+      const [tab] = await listTabs(api);
+      return (await api.dispatch("executeCdp", {
         session_id: "thread-1",
-        type: "browser_visibility_set",
-        visible: true,
-      });
+        target: { tabId: tab!.id },
+        method,
+        commandParams,
+      })) as { data: string };
+    };
+    const read = ({ data }: { data: unknown }) =>
+      JSON.parse(Buffer.from(String(data), "base64").toString().trim()) as unknown;
 
-      const debuggerPort = service.contents.debugger;
-      const sendCommand = debuggerPort.sendCommand.bind(debuggerPort);
-      const clip = { x: 0, y: 200, width: 900, height: 1200, scale: 0.5 };
-      let viewportRead = 0;
-      vi.spyOn(debuggerPort, "sendCommand").mockImplementation((method, params, sessionId) => {
-        if (method === "Page.getLayoutMetrics" && viewportRead++ === 0) {
-          return Promise.resolve({ cssVisualViewport: { clientWidth: 1, clientHeight: 1 } });
-        }
-        if (method !== "Page.captureScreenshot") return sendCommand(method, params, sessionId);
-        expect(service.captures.at(-1)?.surfaceSize).toEqual({ width: 1280, height: 720 });
-        expect(params?.clip).toEqual(clip);
-        return Promise.resolve({ data: "painted-frame" });
-      });
-
-      await expect(
-        api.dispatch("executeCdp", {
-          session_id: "thread-1",
-          target: { tabId: id },
-          method: "Page.captureScreenshot",
-          commandParams: { format: "jpeg", clip: { ...clip, width: 1, height: 1 } },
-        }),
-      ).resolves.toEqual({ data: "painted-frame" });
-      expect(service.captures.at(-1)?.surfaceSize).toBeNull();
-    }),
-  );
-
-  it.effect("releases the viewport with a retryable screenshot error when Chromium stalls", () =>
-    withApi(async ({ api, service }) => {
-      const { id } = await openPage(api);
-      const debuggerPort = service.contents.debugger;
-      const sendCommand = debuggerPort.sendCommand.bind(debuggerPort);
-      let markDispatched!: () => void;
-      const dispatched = new Promise<void>((resolve) => {
-        markDispatched = resolve;
-      });
-      let deliverLateFrame!: () => void;
-      const frame = new Promise<{ data: string }>((resolve) => {
-        deliverLateFrame = () => resolve({ data: "late-frame" });
-      });
-      let requestedFrame = false;
-      vi.spyOn(debuggerPort, "sendCommand").mockImplementation((method, params, sessionId) => {
-        if (method !== "Page.captureScreenshot") return sendCommand(method, params, sessionId);
-        if (requestedFrame) return Promise.resolve({ data: "next-frame" });
-        requestedFrame = true;
-        markDispatched();
-        return frame;
-      });
-      const capture = () =>
-        api.dispatch("executeCdp", {
-          session_id: "thread-1",
-          target: { tabId: id },
-          method: "Page.captureScreenshot",
-          timeoutMs: 500,
+    it.effect("answers the client's screenshots without asking Chromium for them", () =>
+      withApi(async ({ api, service }) => {
+        await openPage(api);
+        const jpeg = { format: "jpeg", quality: 80 };
+        const screenshot = async (commandParams: Record<string, unknown>) =>
+          read(await ask(api, "Page.captureScreenshot", { ...jpeg, ...commandParams }));
+        // The page may have scrolled since the client read where it is. Its scrollbar stays out.
+        expect(await screenshot({ clip: { ...view, y: 0, scale: 0.5 } })).toEqual({
+          width: 900,
+          height: 1_200,
+          quality: 80,
         });
-      vi.useFakeTimers();
-      try {
-        const error = expect(capture()).rejects.toThrow(
-          /did not produce a screenshot frame.*Retry/u,
+        const area = { x: 30, y: 4_000, width: 400, height: 300 };
+        await screenshot({ captureBeyondViewport: true, clip: { ...area, scale: 0.5 } });
+        await screenshot({ clip: { ...area, scale: 0.5 } });
+        await screenshot({ optimizeForSpeed: true });
+        await screenshot({ captureBeyondViewport: true });
+        expect(service.pictures).toMatchObject([
+          { area: null, scale: 0.5 },
+          { area, scale: 0.5 },
+          { area, scale: 0.5 },
+          { area: null, scale: 1, asDrawn: true },
+          { area: { x: 0, y: 0, width: 900, height: 6_000 }, scale: 1 },
+        ]);
+        expect(service.contents.debugger.commands.map(({ method }) => method)).not.toContain(
+          "Page.captureScreenshot",
         );
-        await dispatched;
-        await expect(capture()).rejects.toThrow("already in progress");
-        await vi.advanceTimersByTimeAsync(500);
-        await error;
-        expect(service.captures.at(-1)?.surfaceSize).toBeNull();
-        await expect(capture()).resolves.toEqual({ data: "next-frame" });
-      } finally {
-        deliverLateFrame();
-        vi.useRealTimers();
-      }
-    }),
-  );
+      }),
+    );
 
-  it.effect("maps top-level and frame CDP targets and restores capture surface", () =>
+    it.effect("takes a page that its phone shows smaller in the page's own size", () =>
+      withApi(async ({ api, service }) => {
+        await openPage(api);
+        service.contents.debugger.magnification = 0.5;
+        const jpeg = { format: "jpeg" };
+        await ask(api, "Page.captureScreenshot", jpeg);
+        await ask(api, "Page.captureScreenshot", { ...jpeg, clip: { ...view, scale: 0.5 } });
+        await ask(api, "Page.startScreencast", { ...jpeg, maxWidth: 900, maxHeight: 1_200 });
+        expect(service.pictures).toMatchObject([
+          { area: view, scale: 1 },
+          { area: view, scale: 0.5 },
+          { area: view, scale: 0.5 },
+        ]);
+      }),
+    );
+
+    it.effect("opens the client's screencasts, and has Chromium go on when it wants more", () =>
+      withApi(async ({ api, service }) => {
+        const tab = await openPage(api);
+        const heard = listenToPages(api);
+        const params = { everyNthFrame: 1, format: "jpeg", quality: 80 };
+        const start = () =>
+          ask(api, "Page.startScreencast", { ...params, maxWidth: 900, maxHeight: 1_200 });
+        const { commands } = service.contents.debugger;
+        const screencasts = () => commands.filter(({ method }) => /screencast/iu.test(method));
+        // Most screencasts are over once the client has a picture, which it takes note of last.
+        await start();
+        await ask(api, "Page.stopScreencast");
+        expect(screencasts()).toEqual([]);
+        await start();
+        const frames = heard.map(({ params }) => params as BrowserUseCdpEvent);
+        // The client takes no notice of a frame from a screencast it knows.
+        expect(frames.map((frame) => frame.params?.sessionId)).toEqual([-1, -2]);
+        expect(frames[0]).toMatchObject({
+          method: "Page.screencastFrame",
+          source: { tabId: tab.id },
+          params: { metadata: { deviceWidth: 915, deviceHeight: 1_200, scrollOffsetY: 200 } },
+        });
+        expect(read({ data: frames[0]?.params?.data })).toMatchObject({
+          width: 915,
+          height: 1_200,
+        });
+        await ask(api, "Page.screencastFrameAck", { sessionId: -2 });
+        await ask(api, "Page.stopScreencast");
+        expect(screencasts()).toMatchObject([
+          {
+            method: "Page.startScreencast",
+            params: { ...params, maxWidth: 915, maxHeight: 1_200 },
+          },
+          { method: "Page.stopScreencast" },
+        ]);
+      }),
+    );
+
+    it.effect("sends a picture too large for its answer with less detail, or says so", () =>
+      withApi(async ({ api, service }) => {
+        await openPage(api);
+        const mebibytes = (count: number) => count * 1024 * 1024;
+        service.pictureBytes = (quality) => mebibytes(quality / 10);
+        const picture = await ask(api, "Page.captureScreenshot", { format: "jpeg", quality: 90 });
+        expect(read(picture)).toMatchObject({ quality: 40 });
+        service.pictureBytes = () => mebibytes(7);
+        await expect(ask(api, "Page.captureScreenshot", { format: "jpeg" })).rejects.toThrow(
+          "Take a smaller part of the page.",
+        );
+        await expect(ask(api, "Page.captureScreenshot")).rejects.toThrow('or a "jpeg"');
+      }),
+    );
+
+    it.effect("gives up on a page that does not answer", () =>
+      withApi(async ({ api, service }) => {
+        await openPage(api);
+        service.contents.debugger.delays.set("Page.getLayoutMetrics", 60_000);
+        vi.useFakeTimers();
+        try {
+          const answer = expect(
+            ask(api, "Page.captureScreenshot", { clip: { ...view, scale: 0.5 } }),
+          ).rejects.toThrow("did not draw itself in time");
+          await vi.advanceTimersByTimeAsync(5_000);
+          await answer;
+        } finally {
+          vi.useRealTimers();
+        }
+      }),
+    );
+  });
+
+  it.effect("maps top-level and frame CDP targets", () =>
     withApi(async ({ api, service }) => {
       const tab = (await api.dispatch("createTab", {
         session_id: "thread-1",
@@ -989,30 +1071,6 @@ describe("BrowserUseIabApi", () => {
       expect(targets.targetInfos.map((target) => target.targetId)).toEqual([
         `browser-use-iab-tab:${tab.id}`,
         "frame-target-1",
-      ]);
-
-      await api.dispatch("executeCdp", {
-        session_id: "thread-1",
-        target: { tabId: tab.id },
-        method: "Page.captureScreenshot",
-        commandParams: {
-          captureBeyondViewport: true,
-          clip: {
-            height: 1_199.1,
-            scale: 1,
-            width: 899.1,
-            x: 0,
-            y: 0,
-          },
-        },
-      });
-      expect(service.captures).toEqual([
-        expect.objectContaining({ surfaceSize: { height: 1_200, width: 900 } }),
-        expect.objectContaining({ surfaceSize: null }),
-      ]);
-      expect(service.contents.debugger.commands.slice(-2).map(({ method }) => method)).toEqual([
-        "Page.getLayoutMetrics",
-        "Page.captureScreenshot",
       ]);
     }),
   );
@@ -1073,33 +1131,27 @@ describe("BrowserUseIabApi", () => {
         const tab = (await api.dispatch("createTab", turn)) as BrowserUseIabTabInfo;
         return tab.providerTabId;
       };
-      const sizesSet = () =>
-        service.commands
-          .splice(0)
-          .flatMap((command) =>
-            command.type === "browser-use-set-viewport"
-              ? [[command.browserTabId, command.viewportSize]]
-              : [],
-          );
+      const sizes = () =>
+        [...service.tabs.values()].map((tab) => [tab.browserTabId, tab.viewportSize]);
 
       await ask("browser_viewport_set", { width: 100, height: 5_000 });
       const first = await openTab();
       const second = await openTab();
       const clamped = { width: 240, height: 4_096 };
-      expect(sizesSet()).toEqual([
+      expect(sizes()).toEqual([
         [first, clamped],
         [second, clamped],
       ]);
 
       const next = { width: 1_024, height: 700 };
       await ask("browser_viewport_set", next);
-      expect(sizesSet()).toEqual([
+      expect(sizes()).toEqual([
         [first, next],
         [second, next],
       ]);
 
       await ask("browser_viewport_reset");
-      expect(sizesSet()).toEqual([
+      expect(sizes()).toEqual([
         [first, null],
         [second, null],
       ]);

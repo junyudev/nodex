@@ -338,6 +338,8 @@ export const live = (
                   browser: browser.automation,
                   subscribeWebviewAttached: (listener) =>
                     browser.events.subscribeWebviewAttached(listener),
+                  takePicture: (identity, request) =>
+                    callbacks.runPromise(browser.pictures.take(identity, request)),
                   buildFlavor: options.windows
                     ? nodexDesktopToolMarketplaceName(options.windows.runtimeStateHome, "win32")
                     : options.browserRuntime.status === "available"

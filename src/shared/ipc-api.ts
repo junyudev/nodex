@@ -539,12 +539,12 @@ import type {
   BrowserBrowsingDataKind,
   BrowserLocalServerPreferences,
   BrowserLocalServerPreferencesUpdate,
-  BrowserSidebarBrowserUseCaptureSurfaceEvent,
   BrowserSidebarRuntimeSnapshot,
   BrowserSidebarContextMenuActionEvent,
   BrowserSidebarImageDragStateEvent,
   BrowserSidebarDestroyWebviewRequest,
   BrowserSidebarBrowserUseStateSnapshot,
+  BrowserSidebarPagePictureEvent,
   BrowserSidebarCommand,
   BrowserSidebarCommandResult,
   BrowserSidebarLocalServersSnapshot,
@@ -3411,7 +3411,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "browser-sidebar-state": BrowserSidebarStateSnapshot;
   "browser-sidebar-local-servers": BrowserSidebarLocalServersSnapshot;
   "browser-sidebar-browser-use-state": BrowserSidebarBrowserUseStateSnapshot;
-  "browser-sidebar-browser-use-capture-surface": BrowserSidebarBrowserUseCaptureSurfaceEvent;
+  "browser-sidebar-page-picture": BrowserSidebarPagePictureEvent;
   "browser-sidebar-browser-use-cursor-state": BrowserUseCursorState;
   "browser-sidebar-browser-use-page-released": BrowserSidebarTabIdentity;
   "browser-sidebar-browser-use-page-closed": BrowserUsePageClosedEvent;

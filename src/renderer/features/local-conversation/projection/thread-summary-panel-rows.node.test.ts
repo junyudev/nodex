@@ -215,7 +215,6 @@ describe("buildThreadSummaryPanelBrowserRows", () => {
       projectId: "project-1",
       webContentsId: null,
       viewportSize: null,
-      captureActive: true,
       released: false,
       updatedAt: 1,
     };

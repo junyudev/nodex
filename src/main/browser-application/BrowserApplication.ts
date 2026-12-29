@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import { makeBrowserPermissionStore } from "../browser/browser-permission-store";
+import type { BrowserPagePictures } from "../browser/browser-page-pictures";
 import type { BrowserSessionPermissions } from "../browser/browser-session-permissions";
 import { ElectronClipboard } from "../platform/electron/ElectronClipboard";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +13,6 @@ import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import type {
   BrowserBrowsingDataClearResult,
   BrowserBrowsingDataKind,
-  BrowserSidebarBrowserUseCaptureSurfaceEvent,
   BrowserSidebarBrowserUseStateSnapshot,
   BrowserSidebarCommand,
   BrowserSidebarCommandResult,
@@ -161,7 +161,6 @@ export interface BrowserAutomationHost {
     identity: Omit<BrowserSidebarTabIdentity, "browserTabId">,
     browserTabId: string | null,
   ) => void;
-  readonly setCaptureSurface: (event: BrowserSidebarBrowserUseCaptureSurfaceEvent) => void;
   readonly setCursor: (cursor: BrowserUseCursorState) => boolean;
   readonly setVisible: (
     route: BrowserUseRouteIdentity,
@@ -198,6 +197,7 @@ export class BrowserApplication extends Context.Service<
     readonly localServers: BrowserLocalServerRuntime;
     readonly localServerThumbnail: BrowserLocalServerThumbnailRuntime;
     readonly permissions: BrowserSessionPermissions;
+    readonly pictures: Pick<BrowserPagePictures, "take">;
     readonly projection: BrowserProjection;
     readonly webviewDestroyed: (
       event: BrowserSidebarWebviewDestroyed,
@@ -348,7 +348,6 @@ export const live = (
         releaseTab: (identity) => state.releaseBrowserUseTab(identity),
         setActiveTab: (identity, browserTabId) =>
           state.setActiveBrowserUseTab(identity, browserTabId),
-        setCaptureSurface: (event) => state.setBrowserUseCaptureSurface(event),
         setCursor: (cursor) => state.setBrowserUseCursor(cursor),
         setVisible: (route, browserTabId, visible) =>
           state.setBrowserVisibleForBrowserUse(route, browserTabId, visible),
@@ -374,6 +373,7 @@ export const live = (
         localServers,
         localServerThumbnail,
         permissions: state.permissions,
+        pictures: state.pictures,
         projection,
         webviewDestroyed: (event) => state.handleWebviewDestroyed(event),
       });

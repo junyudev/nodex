@@ -5,6 +5,7 @@ import type {
   BrowserUseTabState,
 } from "../../../shared/browser-sidebar";
 import type { WorkbenchTabProjection } from "@/lib/types";
+import { waitFor } from "@testing-library/react";
 import { render, settleAsyncRender } from "../../test/dom";
 import { browserSidebarRendererWebviewManager } from "./browser-sidebar-webview-manager";
 
@@ -195,13 +196,28 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
     );
     expect(host?.dataset.browserSidebarWebviewPainting).toBe("false");
 
-    apiHandlers.get("browser-sidebar-browser-use-capture-surface")?.({
-      ...rendererState.browserUseState.tabs[0]!,
-      surfaceSize: { height: 720, width: 1_280 },
-    });
-
+    const { browserConversationId, browserViewScopeId, browserTabId } = browserUseTab;
+    const picture = {
+      browserConversationId,
+      browserViewScopeId,
+      browserTabId,
+      pictureId: "picture-1",
+    };
+    const tellPicture = apiHandlers.get("browser-sidebar-page-picture");
+    tellPicture?.({ ...picture, hold: { still: null } });
+    // Chromium draws a page only where its window could show it.
     expect(host?.dataset.browserSidebarWebviewPainting).toBe("true");
     expect(host?.style.opacity).toBe("0.001");
+    await waitFor(() =>
+      expect(invokeCalls.at(-1)?.[1]).toEqual({
+        type: "page-picture-ready",
+        ...picture,
+        pageSize: { width: 1_280, height: 720 },
+        drawnSize: { width: 1_280, height: 720 },
+      }),
+    );
+    tellPicture?.({ ...picture, hold: null });
+    expect(host?.dataset.browserSidebarWebviewPainting).toBe("false");
   });
 
   test("keeps the retained webview mounted while its live navigation projection changes", async () => {
@@ -363,7 +379,6 @@ function makeBrowserUseTab(overrides: Partial<BrowserUseTabState> = {}): Browser
     url: "about:blank",
     webContentsId: null,
     viewportSize: null,
-    captureActive: false,
     released: false,
     updatedAt: 1,
     ...overrides,

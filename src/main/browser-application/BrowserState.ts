@@ -42,7 +42,6 @@ import {
   makeBrowserSidebarTabKey,
   type BrowserBrowsingDataClearResult,
   type BrowserBrowsingDataKind,
-  type BrowserSidebarBrowserUseCaptureSurfaceEvent,
   type BrowserSidebarBrowserUseStateSnapshot,
   type BrowserSidebarCommand,
   type BrowserSidebarCommandResult,
@@ -66,6 +65,7 @@ import {
   DEFAULT_BROWSER_DEVICE_TOOLBAR,
   effectiveBrowserDeviceToolbar,
   resolveBrowserPageViewport,
+  type BrowserPageViewport,
 } from "../../shared/browser/browser-page-viewport";
 import {
   DEFAULT_BROWSER_PAGE_ZOOM,
@@ -88,6 +88,7 @@ import { type BrowserRuntimeRegistry } from "../browser/browser-runtime-registry
 import type { BrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
 import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
 import { BrowserPageDevices } from "../browser/browser-page-devices";
+import { BrowserPagePictures } from "../browser/browser-page-pictures";
 import { BrowserPageSounds } from "../browser/browser-page-sounds";
 import type { BrowserSiteZooms } from "../browser/browser-site-zoom-store";
 import { type BrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
@@ -115,8 +116,7 @@ type BrowserUseCommand = Extract<
       | "browser-use-release-tab"
       | "browser-use-resolve-presentation"
       | "browser-use-set-active-tab"
-      | "browser-use-set-cursor"
-      | "browser-use-set-capture-surface";
+      | "browser-use-set-cursor";
   }
 >;
 
@@ -326,10 +326,6 @@ export class BrowserState {
   private readonly browserUseTabs = new Map<string, BrowserUseTabState>();
   private readonly browserUseNavigationRestrictions = new Set<string>();
   private readonly themeVariantsByViewScope = new Map<string, BrowserSidebarThemeVariant>();
-  private readonly browserUseCaptureSurfaces = new Map<
-    string,
-    BrowserSidebarBrowserUseCaptureSurfaceEvent
-  >();
   private readonly electron: BrowserElectronPlatform;
   private readonly clipboard: BrowserStateDeps["clipboard"];
   private readonly events: BrowserSidebarEventPublisher;
@@ -346,10 +342,13 @@ export class BrowserState {
   private readonly seenTabs = new Set<string>();
   /** Tabs that have been on screen. The one that came on or went off it last is at the end. */
   private readonly shownTabs = new Set<string>();
+  /** How large each page shows that is on screen, 1 being its own size. */
+  private readonly shownScales = new Map<string, number>();
   /** Archived chats with tabs here. One is retired once its archive can no longer be undone. */
   private readonly archivedConversations = new Map<string, { retired: boolean }>();
   private readonly sounds: BrowserPageSounds;
   private readonly devices: BrowserPageDevices;
+  readonly pictures: BrowserPagePictures;
   private readonly pageEmulation: BrowserPageEmulationRuntime;
   private readonly runtimeRegistry: BrowserRuntimeRegistry;
   private readonly webContentsListeners: BrowserWebContentsListenerRuntime;
@@ -381,6 +380,30 @@ export class BrowserState {
     this.devices = new BrowserPageDevices(deps.fork, (webContentsId, devicesInUse) => {
       const key = this.webContentsTabIds.get(webContentsId);
       if (key && this.tabs.has(key)) this.updateTab(key, { devicesInUse });
+    });
+    this.pictures = new BrowserPagePictures({
+      pictures: deps.electron.pictures,
+      capture: deps.pageEmulation.capture,
+      findPage: (identity) => {
+        const key = browserTabKey(identity);
+        const tab = this.tabs.get(key);
+        const contents = tab && this.getAttachedWebContents(tab);
+        const window = contents && this.windowOf(contents);
+        if (!window) return null;
+        return {
+          contents,
+          heldSize: this.heldPageSize(tab),
+          identity: browserIdentity(tab),
+          shownScale: this.shownScales.get(key) ?? null,
+          window,
+        };
+      },
+      changed: ({ identity }) => {
+        const tab = this.tabs.get(browserTabKey(identity));
+        if (!tab) return;
+        this.syncBackgroundThrottling(tab);
+        this.putAwayRetiredPages(tab);
+      },
     });
     this.permissions = new BrowserSessionPermissions(
       {
@@ -824,13 +847,6 @@ export class BrowserState {
     return isPresented && cursor.visible;
   }
 
-  setBrowserUseCaptureSurface(event: BrowserSidebarBrowserUseCaptureSurfaceEvent): void {
-    this.handleBrowserUseCommand({
-      type: "browser-use-set-capture-surface",
-      event,
-    });
-  }
-
   releaseBrowserUseTab(identity: BrowserSidebarTabIdentity): void {
     this.handleBrowserUseCommand({
       type: "browser-use-release-tab",
@@ -1035,18 +1051,12 @@ export class BrowserState {
   }
 
   private syncBackgroundThrottling(tab: BrowserSidebarTabSnapshot): void {
-    const contents = this.getAttachedWebContents(tab) as
-      | (BrowserWebContentsLike & { setBackgroundThrottling?: (enabled: boolean) => void })
-      | null;
+    const contents = this.getAttachedWebContents(tab);
     if (!contents) return;
-    const key = browserTabKey(tab);
-    const capturing = Boolean(this.browserUseCaptureSurfaces.get(key)?.surfaceSize);
     const localActive =
       isLocalUrl(tab.pendingUrl ?? tab.url) &&
-      (tab.visible ||
-        this.browserUseNavigationRestrictions.has(key) ||
-        this.browserUseTabs.get(key)?.captureActive === true);
-    contents.setBackgroundThrottling?.(!(capturing || localActive));
+      (tab.visible || this.browserUseNavigationRestrictions.has(browserTabKey(tab)));
+    contents.setBackgroundThrottling(!(this.pictures.isTaking(contents) || localActive));
   }
 
   /**
@@ -1160,7 +1170,6 @@ export class BrowserState {
         if (this.tabs.has(key)) this.updateTab(key, { annotationAgentControlled: false });
         this.browserUseNavigationRestrictions.delete(key);
         this.browserUseCursors.delete(key);
-        this.browserUseCaptureSurfaces.delete(key);
         this.pendingBrowserUsePresentations.delete(key);
         if (
           this.browserUseActiveTabIdsByConversationScope.get(
@@ -1216,7 +1225,6 @@ export class BrowserState {
         for (const tab of this.tabs.values()) appendIdentity(tab);
         for (const tab of this.browserUseTabs.values()) appendIdentity(tab);
         for (const cursor of this.browserUseCursors.values()) appendIdentity(cursor);
-        for (const surface of this.browserUseCaptureSurfaces.values()) appendIdentity(surface);
         for (const teardown of this.pendingTeardowns.values()) appendIdentity(teardown);
         const keyPrefix = `${browserConversationId}\0`;
         for (const key of this.tabs.keys()) {
@@ -1523,30 +1531,30 @@ export class BrowserState {
             };
           }
           const hasLiveGuest = current.webContentsId !== null;
-          if (command.presented !== (current.presented === true)) {
+          const presented = command.shownScale !== null;
+          if (command.shownScale !== null) this.shownScales.set(key, command.shownScale);
+          else this.shownScales.delete(key);
+          if (presented !== (current.presented === true)) {
             this.shownTabs.delete(key);
             this.shownTabs.add(key);
           }
           this.updateTab(key, {
-            presented: command.presented,
+            presented,
             visible: command.visible,
             // Stamped when the page is shown or put away, so a host that reports the
             // presentation it already has changes nothing and broadcasts nothing.
-            lastSelectedAt:
-              command.presented === current.presented ? current.lastSelectedAt : Date.now(),
+            lastSelectedAt: presented === current.presented ? current.lastSelectedAt : Date.now(),
             lifecycleState:
               hasLiveGuest && current.lifecycleState !== "restoring"
-                ? command.presented
+                ? presented
                   ? "live-attached"
                   : "live-detached"
                 : current.lifecycleState,
           });
           const snapshot = this.syncSound(key);
           this.setThemeVariantForViewScope(command.browserViewScopeId, command.themeVariant);
-          if (command.presented && command.visible) {
-            this.pendingBrowserUsePresentations.delete(key);
-          }
-          if (current.presented && !command.presented) this.putAwayRetiredPages(snapshot);
+          if (presented && command.visible) this.pendingBrowserUsePresentations.delete(key);
+          if (current.presented && !presented) this.putAwayRetiredPages(snapshot);
           return { ok: true, snapshot };
         }
 
@@ -1686,6 +1694,11 @@ export class BrowserState {
               ownerWebContentsId: context.ownerWebContentsId ?? null,
             },
           });
+          return { ok: true };
+        }
+
+        if (command.type === "page-picture-ready") {
+          this.pictures.held(command.pictureId, command);
           return { ok: true };
         }
 
@@ -2034,17 +2047,16 @@ export class BrowserState {
         }
 
         if (command.type === "capture-screenshot") {
-          const image = yield* tryPlatformPromise("capture-screenshot", () =>
-            contents.capturePage(),
+          return yield* this.pictures.take(tab, { area: null, scale: 1 }).pipe(
+            Effect.flatMap((image) => this.clipboard.writeImage(image)),
+            Effect.as<BrowserSidebarCommandResult>({ ok: true }),
+            Effect.catchTag("BrowserPagePictureError", ({ message }) =>
+              Effect.succeed({ ok: false as const, message }),
+            ),
+            Effect.mapError(
+              (cause) => new BrowserStateOperationError({ operation: "copy-screenshot", cause }),
+            ),
           );
-          yield* this.clipboard
-            .writeImage(image)
-            .pipe(
-              Effect.mapError(
-                (cause) => new BrowserStateOperationError({ operation: "copy-screenshot", cause }),
-              ),
-            );
-          return { ok: true };
         }
 
         if (command.type === "print") {
@@ -2418,6 +2430,7 @@ export class BrowserState {
     this.sounds.forget(tabId);
     this.seenTabs.delete(tabId);
     this.shownTabs.delete(tabId);
+    this.shownScales.delete(tabId);
     this.fileTabs.delete(tabId);
     this.tabs.delete(tabId);
     // A chat without tabs is no longer followed, so nothing would tell that it left the archive.
@@ -2502,11 +2515,7 @@ export class BrowserState {
 
       const initialTab = this.tabs.get(tabId);
       if (initialTab && isLocalUrl(initialTab.pendingUrl ?? initialTab.url)) {
-        (
-          contents as BrowserWebContentsLike & {
-            setBackgroundThrottling?: (enabled: boolean) => void;
-          }
-        ).setBackgroundThrottling?.(false);
+        contents.setBackgroundThrottling(false);
       }
 
       const dialogs = new BrowserPageDialogs((pageDialog) => {
@@ -2842,18 +2851,21 @@ export class BrowserState {
 
   /** Gives a page's debugger session what its tab asks for: the color scheme and the size. */
   private syncPageEmulation(key: string, contents: BrowserWebContentsLike): Effect.Effect<void> {
-    return Effect.gen(
-      function* (this: BrowserState) {
-        const tab = this.tabs.get(key);
-        if (!tab) return;
-        yield* this.syncPageColorScheme(
-          tab,
-          contents,
-          this.themeVariantsByViewScope.get(tab.browserViewScopeId) ?? "light",
-        );
-        yield* this.syncPageViewport(key);
-      }.bind(this),
-    );
+    return Effect.suspend(() => {
+      const tab = this.tabs.get(key);
+      if (!tab) return Effect.void;
+      const themeVariant = this.themeVariantsByViewScope.get(tab.browserViewScopeId) ?? "light";
+      return Effect.all(
+        [this.syncPageColorScheme(tab, contents, themeVariant), this.syncPageViewport(key)],
+        { concurrency: "unbounded", discard: true },
+      );
+    });
+  }
+
+  /** The size a tab's page was given, by its person or an Agent. Null while it takes that of its place. */
+  private heldPageSize(tab: BrowserSidebarTabSnapshot): BrowserPageViewport | null {
+    const agentSize = this.browserUseTabs.get(browserTabKey(tab))?.viewportSize;
+    return resolveBrowserPageViewport(effectiveBrowserDeviceToolbar(tab.deviceToolbar, agentSize));
   }
 
   /** Holds a tab's page at the size it was given, or lets it take the size it is shown at. */
@@ -2862,13 +2874,7 @@ export class BrowserState {
       const tab = this.tabs.get(key);
       const contents = tab && this.getAttachedWebContents(tab);
       if (!contents) return Effect.void;
-      const viewport = resolveBrowserPageViewport(
-        effectiveBrowserDeviceToolbar(
-          tab.deviceToolbar,
-          this.browserUseTabs.get(key)?.viewportSize,
-        ),
-      );
-      return this.pageEmulation.syncViewport(contents, viewport).pipe(
+      return this.pageEmulation.syncViewport(contents, this.heldPageSize(tab)).pipe(
         Effect.tap((result) =>
           result.ok ||
           result.reason === "debugger-unavailable" ||
@@ -3231,13 +3237,12 @@ export class BrowserState {
       .map(([key, tab]) => {
         const browserUseTab = this.browserUseTabs.get(key);
         const browserUseActive = browserUseTab !== undefined && !browserUseTab.released;
+        const contents = this.getAttachedWebContents(tab);
         return {
           ...browserIdentity(tab),
           activeDownload: tab.activeDownload === true,
           browserUseActive,
-          captureActive:
-            browserUseTab?.captureActive === true ||
-            Boolean(this.browserUseCaptureSurfaces.get(key)?.surfaceSize),
+          captureActive: contents !== null && this.pictures.isTaking(contents),
           isLoading: tab.isLoading,
           lastSelectedAt: tab.lastSelectedAt ?? 0,
           lifecycleState:
@@ -3309,6 +3314,13 @@ export class BrowserState {
     this.events.publish({ kind: "destroyWebview", value: request });
   }
 
+  /** The window that has a page. */
+  private windowOf(contents: BrowserWebContentsLike): BrowserWebContentsLike | null {
+    const ownership = this.runtimeRegistry.getGuestOwnership(contents.id);
+    const window = ownership && this.electron.webContentsFromId(ownership.ownerWebContentsId);
+    return window?.isDestroyed() ? null : window;
+  }
+
   /** The page attached to a tab, while it lives. */
   private getAttachedWebContents(tab: BrowserSidebarTabSnapshot): BrowserWebContentsLike | null {
     if (tab.webContentsId === null) return null;
@@ -3377,7 +3389,6 @@ export class BrowserState {
         });
       }
       this.browserUseNavigationRestrictions.delete(key);
-      this.browserUseCaptureSurfaces.delete(key);
       if (this.tabs.has(key)) {
         this.putAwayRetiredPages(this.updateTab(key, { annotationAgentControlled: false }));
       }
@@ -3425,16 +3436,6 @@ export class BrowserState {
       this.browserUseCursors.set(browserTabKey(command.cursor), command.cursor);
       this.events.publish({ kind: "browserUseCursor", value: command.cursor });
       this.emitBrowserUseState();
-      return;
-    }
-
-    if (command.type === "browser-use-set-capture-surface") {
-      const key = browserTabKey(command.event);
-      if (command.event.surfaceSize) this.browserUseCaptureSurfaces.set(key, command.event);
-      else this.browserUseCaptureSurfaces.delete(key);
-      const snapshot = this.tabs.get(key);
-      if (snapshot) this.syncBackgroundThrottling(snapshot);
-      this.events.publish({ kind: "browserUseCaptureSurface", value: command.event });
     }
   }
 
@@ -3469,8 +3470,7 @@ function isBrowserUseCommand(command: BrowserSidebarCommand): command is Browser
     command.type === "browser-use-release-tab" ||
     command.type === "browser-use-set-active-tab" ||
     command.type === "browser-use-resolve-presentation" ||
-    command.type === "browser-use-set-cursor" ||
-    command.type === "browser-use-set-capture-surface"
+    command.type === "browser-use-set-cursor"
   );
 }
 

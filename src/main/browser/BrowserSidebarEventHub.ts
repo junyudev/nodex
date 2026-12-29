@@ -3,7 +3,6 @@ import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type {
-  BrowserSidebarBrowserUseCaptureSurfaceEvent,
   BrowserSidebarBrowserUseStateSnapshot,
   BrowserSidebarContextMenuActionEvent,
   BrowserSidebarDestroyWebviewRequest,
@@ -21,10 +20,6 @@ import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
 export type BrowserSidebarEvent =
   | { readonly kind: "state"; readonly value: BrowserSidebarStateSnapshot }
   | { readonly kind: "browserUseState"; readonly value: BrowserSidebarBrowserUseStateSnapshot }
-  | {
-      readonly kind: "browserUseCaptureSurface";
-      readonly value: BrowserSidebarBrowserUseCaptureSurfaceEvent;
-    }
   | { readonly kind: "browserUseCursor"; readonly value: BrowserUseCursorState }
   | {
       readonly kind: "browserUseCursorArrived";

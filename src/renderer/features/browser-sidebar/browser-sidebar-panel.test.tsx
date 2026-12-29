@@ -471,7 +471,7 @@ describe("BrowserSidebarPanel chrome", () => {
     expect(managerRoot?.style.visibility).toBe("hidden");
     expect(readBrowserCommandCalls("register-host")).toHaveLength(registerHostCount);
     expect(readBrowserCommandCalls("sync-host").at(-1)).toMatchObject({
-      presented: false,
+      shownScale: null,
       visible: false,
     });
   });
@@ -639,7 +639,6 @@ function makeBrowserUseTab(
     url: "https://www.google.com/",
     webContentsId: 42,
     viewportSize: null,
-    captureActive: true,
     released: false,
     updatedAt: 1,
     ...overrides,

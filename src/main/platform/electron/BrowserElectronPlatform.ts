@@ -11,6 +11,7 @@ import {
 } from "electron";
 import { getMainIntl } from "../../i18n/main-intl";
 import type { BrowserPageEmulationTarget } from "../../browser/browser-page-emulation";
+import { electronPictures, type ElectronPictures } from "./ElectronPictures";
 
 export type BrowserPageFrame = Pick<WebFrameMain, "executeJavaScript" | "origin">;
 
@@ -26,13 +27,16 @@ export type BrowserWebContentsLike = Pick<
   | "getZoomFactor"
   | "goBack"
   | "goForward"
+  | "insertCSS"
   | "isDestroyed"
   | "isLoading"
   | "inspectElement"
   | "loadURL"
   | "reload"
   | "reloadIgnoringCache"
+  | "removeInsertedCSS"
   | "send"
+  | "setImageAnimationPolicy"
   | "setWindowOpenHandler"
   | "setZoomFactor"
   | "stop"
@@ -53,6 +57,7 @@ export type BrowserWebContentsLike = Pick<
   setIgnoreMenuShortcuts?: WebContents["setIgnoreMenuShortcuts"];
   isCurrentlyAudible?: () => boolean;
   setAudioMuted?: (muted: boolean) => void;
+  setBackgroundThrottling: WebContents["setBackgroundThrottling"];
   isCrashed?: () => boolean;
   navigationHistory?: {
     clear?(): void;
@@ -87,6 +92,7 @@ export interface BrowserElectronPlatform {
   readonly confirmLeavePage: (ownerWebContentsId: number) => boolean;
   readonly sessionFromPartition: typeof session.fromPartition;
   readonly openExternal: typeof shell.openExternal;
+  readonly pictures: ElectronPictures;
   readonly presentContextMenu: (
     template: MenuItemConstructorOptions[],
     ownerWebContentsId: number,
@@ -123,6 +129,7 @@ export const browserElectronPlatform: BrowserElectronPlatform = {
   },
   sessionFromPartition: (partition) => session.fromPartition(partition),
   openExternal: (url, options) => shell.openExternal(url, options),
+  pictures: electronPictures,
   presentContextMenu: (template, ownerWebContentsId) => {
     const owner = webContents.fromId(ownerWebContentsId);
     const window = owner ? BrowserWindow.fromWebContents(owner) : null;

@@ -625,14 +625,15 @@ muted the tab, whether the page has been on screen since it loaded, and whether 
 while the page is off screen. A Space's own Session changes tell Main when a chat enters or leaves
 the archive, so its pages follow it wherever it was archived from.
 
-Browser page emulation is a Sidebar-scoped keyed resource family. One `LayerMap` entry owns the
-debugger session for each exact guest generation, and one semaphore serializes device metrics,
-touch, and color-scheme commands for that guest. Guest release closes admission before invalidating
-the entry; invalidation or Sidebar Scope close interrupts pending commands and deterministically
-detaches the debugger. CDP Promises exist only at the Electron adapter projection, while deadlines
-and serialization remain inside the scoped runtime. A guest has a single debugger session, so an
-Agent works in this one. However its control ends, the session starts again and takes the emulation
-from the tab's state, so nothing an Agent set in a page outlives its control of it.
+Browser page emulation is a Sidebar-scoped keyed resource family. One entry for each exact guest
+generation owns that guest's debugger session, the only one a guest can have, and what the app
+does in it: device metrics, touch, color scheme and captures. Commands go out in the order they
+are given, and nobody waits longer than a second for a page that is stuck. Captures of a page run
+one after another. One that is cut short, because the page moves on, gets another size or loses its
+session, is followed by the state the page should have, since Chromium then puts nothing back. Guest release closes admission before invalidating the entry; the debugger detaches
+once the commands under way are settled. An Agent works in the same session. However its control
+ends, the session starts again and takes the emulation from the tab's state, so nothing an Agent
+set in a page outlives its control of it.
 
 Browser site-status policy is a profile-independent Main-scoped Effect runtime, not an HTTP client
 or a Sidebar-owned cache. It borrows authenticated requests from `ChatGptDesktop`, keeps only valid

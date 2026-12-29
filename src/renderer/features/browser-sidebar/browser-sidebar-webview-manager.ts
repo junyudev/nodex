@@ -1,8 +1,9 @@
 import {
   makeBrowserSidebarRoutePartition,
   makeBrowserSidebarTabKey,
-  type BrowserSidebarBrowserUseCaptureSurfaceEvent,
+  type BrowserPageDrawing,
   type BrowserSidebarDestroyWebviewRequest,
+  type BrowserSidebarPagePictureEvent,
   type BrowserSidebarTabIdentity,
   type BrowserSidebarThemeVariant,
   type BrowserSidebarWebviewDestroyed,
@@ -39,10 +40,6 @@ export interface BrowserSidebarWebviewBounds {
 }
 
 type WebviewHostKey = BrowserSidebarTabIdentity;
-type CaptureSurface = Pick<
-  BrowserSidebarBrowserUseCaptureSurfaceEvent,
-  "surfaceSize" | "preferExistingBounds"
->;
 
 interface SyncWebviewInput extends WebviewHostKey {
   hostKind: BrowserSidebarWebviewHostKind;
@@ -109,10 +106,23 @@ type BrowserSidebarHostReconciliationOutcome = "applied" | "retry" | "stale";
 
 const HOST_RECONCILIATION_INITIAL_RETRY_MS = 50;
 const HOST_RECONCILIATION_MAX_RETRY_MS = 2_000;
+/** Chromium draws as much of an embedded page as fits its window, and some more on each side. */
+const DRAWN_WINDOW_SIZES = 1.3;
+/** A window that draws nothing now does not keep anyone waiting for its next frames. */
+const FRAMES_TIMEOUT_MS = 100;
 
 interface ResolvedSyncWebviewInput extends SyncWebviewInput {
   rendererInstanceId: string;
   hostGeneration: number;
+}
+
+/** A page while a picture is taken of it. */
+interface PagePicture {
+  readonly id: string;
+  /** What someone with the page in front of them sees meanwhile. */
+  still: HTMLImageElement | null;
+  /** The page is drawn in its own size. */
+  drawsWhole: boolean;
 }
 
 interface ManagedBrowserWebviewHost {
@@ -125,6 +135,11 @@ interface ManagedBrowserWebviewHost {
   mountGeneration: number;
   webview: BrowserSidebarWebviewElement;
   dispose(): void;
+  drawForPicture(
+    id: string,
+    still: Uint8Array<ArrayBuffer> | null,
+  ): Promise<BrowserPageDrawing | null>;
+  endPicture(id: string): Promise<void>;
   /** Gives the page the keyboard. False while it is not on screen and running yet. */
   focus(): boolean;
   present(
@@ -134,7 +149,6 @@ interface ManagedBrowserWebviewHost {
   resync(): void;
   shouldDestroyForHostRequest(request: BrowserSidebarDestroyWebviewRequest): boolean;
   send(channel: string, ...args: unknown[]): void;
-  setCaptureSurface(surface: CaptureSurface | null): void;
   sync(input: ResolvedSyncWebviewInput): void;
 }
 
@@ -157,10 +171,11 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   private presentation: BrowserSidebarHostPresentation = HIDDEN_PRESENTATION;
   /** The size the page last filled its place at. It keeps that one while it is behind another. */
   private filledSize: BrowserPageSize | null = null;
-  private captureSurface: CaptureSurface | null = null;
+  private picture: PagePicture | null = null;
   private readonly disposers: Array<() => void> = [];
   private readonly pendingMessages = new Map<string, unknown[]>();
   private domReady = false;
+  private paints = false;
   private presented = false;
 
   constructor(
@@ -243,32 +258,72 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     }
   }
 
-  setCaptureSurface(surface: CaptureSurface | null): void {
-    if (this.disposed) return;
-    this.captureSurface = surface;
+  /**
+   * Draws the page in its own size, for a picture of it, until `endPicture`. The still covers a page
+   * on screen first, so nobody sees it grow or its parts pass by. Null once the picture is over.
+   */
+  async drawForPicture(
+    id: string,
+    still: Uint8Array<ArrayBuffer> | null,
+  ): Promise<BrowserPageDrawing | null> {
+    const picture: PagePicture = { id, still: null, drawsWhole: false };
+    this.picture = picture;
+    const isOver = () => this.disposed || this.picture !== picture;
+    if (still) {
+      const image = await loadStill(still);
+      if (isOver()) return null;
+      this.webview.after(image);
+      picture.still = image;
+    }
+    const isDrawn = this.paints && !picture.still;
+    picture.drawsWhole = true;
     this.syncContainerStyle();
+    if (!isDrawn) await nextFramesDrawn();
+    if (isOver()) return null;
+    const pageSize = this.pageSize();
+    const windowZoom = readWindowZoomFactor();
+    const drawn = (page: number, window: number) =>
+      Math.min(page, window * windowZoom * DRAWN_WINDOW_SIZES);
+    return {
+      pageSize,
+      drawnSize: {
+        width: drawn(pageSize.width, window.innerWidth),
+        height: drawn(pageSize.height, window.innerHeight),
+      },
+    };
+  }
+
+  async endPicture(id: string): Promise<void> {
+    const picture = this.picture;
+    if (picture?.id !== id) return;
+    this.picture = null;
+    if (this.disposed) return;
+    this.syncContainerStyle();
+    if (!picture.still) return;
+    await nextFramesDrawn();
+    picture.still.remove();
+  }
+
+  /**
+   * The size the page is laid out at, in its own pixels. One nobody shows keeps the size it has, so
+   * it is laid out only once and comes back as it was left.
+   */
+  private pageSize(): BrowserPageSize {
+    return this.presentation.size ?? this.filledSize ?? DEFAULT_BROWSER_PAGE_SIZE;
   }
 
   private syncContainerStyle(): void {
     const { bounds, clip, isVisible, opacity = 1, shouldPaint, size } = this.presentation;
     const windowZoom = readWindowZoomFactor();
-    const captureSize = this.captureSurface?.surfaceSize ?? null;
-    const capturesElsewhere =
-      captureSize !== null &&
-      (this.captureSurface?.preferExistingBounds !== true || !hasArea(bounds));
-    const frame = shouldPaint && isVisible && hasArea(bounds) && !capturesElsewhere ? bounds : null;
+    const drawsWhole = this.picture?.drawsWhole === true;
+    const frame = shouldPaint && isVisible && hasArea(bounds) ? bounds : null;
     if (frame && !size) {
       this.filledSize = { width: frame.width * windowZoom, height: frame.height * windowZoom };
     }
-    // A page nobody shows keeps the size it has, so it is laid out only once and comes back as it
-    // was left. One an Agent works in goes on painting, where nobody sees it.
-    const paints =
-      frame !== null || captureSize !== null || (shouldPaint && this.hostKind === "retained");
-    const hiddenSize =
-      (capturesElsewhere && !this.captureSurface?.preferExistingBounds ? captureSize : null) ??
-      size ??
-      this.filledSize ??
-      DEFAULT_BROWSER_PAGE_SIZE;
+    // A page an Agent works in goes on painting where nobody sees it.
+    const paints = frame !== null || drawsWhole || (shouldPaint && this.hostKind === "retained");
+    this.paints = paints;
+    const hiddenSize = this.pageSize();
     const box = frame ?? {
       x: paints ? 0 : -10_000,
       y: 0,
@@ -298,7 +353,8 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     Object.assign(this.webview.style, {
       width: heldSize ? `${heldSize.width / windowZoom}px` : "100%",
       height: heldSize ? `${heldSize.height / windowZoom}px` : "100%",
-      transform: frame && heldSize ? `scale(${(frame.width * windowZoom) / heldSize.width})` : "",
+      transform:
+        heldSize && !drawsWhole ? `scale(${readShownScale(this.presentation, windowZoom)})` : "",
     });
     this.pageOverlayHost.className = frame
       ? "pointer-events-none absolute inset-0"
@@ -344,7 +400,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
 }
 
 export class BrowserSidebarRendererWebviewManager {
-  private readonly browserUseCaptureSurfaces = new Map<string, CaptureSurface>();
   private readonly hosts = new Map<string, ManagedBrowserWebviewHost>();
   // The renderer identity namespaces generations. A monotonic counter keeps a
   // new lease newer even after every entry for that tab has been released.
@@ -464,7 +519,6 @@ export class BrowserSidebarRendererWebviewManager {
     };
     const host = this.getWebview(resolvedInput);
     this.reservedHostGenerations.delete(key);
-    host.setCaptureSurface(this.browserUseCaptureSurfaces.get(key) ?? null);
     host.sync(resolvedInput);
     const annotationMode = this.annotationModes.get(key);
     if (annotationMode) {
@@ -662,13 +716,8 @@ export class BrowserSidebarRendererWebviewManager {
       mountGeneration,
     });
     const presentation = input.presentation;
-    const presented = Boolean(
-      input.hostKind === "panel" &&
-      presentation.isVisible &&
-      presentation.bounds &&
-      presentation.bounds.width > 0 &&
-      presentation.bounds.height > 0,
-    );
+    const presented =
+      input.hostKind === "panel" && presentation.isVisible && hasArea(presentation.bounds);
     const syncResult = await invokeBrowserSidebarCommand({
       type: "sync-host",
       browserConversationId: input.browserConversationId,
@@ -678,7 +727,7 @@ export class BrowserSidebarRendererWebviewManager {
       hostGeneration,
       mountGeneration,
       hostKind: input.hostKind,
-      presented,
+      shownScale: presented ? readShownScale(presentation, readWindowZoomFactor()) : null,
       themeVariant: input.themeVariant,
       visible: presentation.isVisible,
     });
@@ -715,7 +764,7 @@ export class BrowserSidebarRendererWebviewManager {
       hostGeneration,
       mountGeneration,
       hostKind: input.hostKind,
-      presented: false,
+      shownScale: null,
       themeVariant: input.themeVariant,
       visible: false,
     });
@@ -728,14 +777,25 @@ export class BrowserSidebarRendererWebviewManager {
     return "applied";
   }
 
-  setBrowserUseCaptureSurface(event: BrowserSidebarBrowserUseCaptureSurfaceEvent): void {
-    const key = makeHostKey(event);
-    if (event.surfaceSize) {
-      this.browserUseCaptureSurfaces.set(key, event);
-    } else {
-      this.browserUseCaptureSurfaces.delete(key);
+  /** Draws a page as a picture of it needs it and tells Main, or puts the page back once it is done. */
+  async drawForPicture({
+    pictureId,
+    hold,
+    ...page
+  }: BrowserSidebarPagePictureEvent): Promise<void> {
+    const host = this.hosts.get(makeHostKey(page));
+    if (!hold) {
+      await host?.endPicture(pictureId);
+      return;
     }
-    this.hosts.get(key)?.setCaptureSurface(event.surfaceSize ? event : null);
+    const drawing = await host?.drawForPicture(pictureId, hold.still);
+    if (!drawing) return;
+    await invokeBrowserSidebarCommand({
+      type: "page-picture-ready",
+      ...page,
+      pictureId,
+      ...drawing,
+    });
   }
 
   destroyWebviewAtHostRequest(
@@ -777,7 +837,6 @@ export class BrowserSidebarRendererWebviewManager {
       this.reservedHostGenerations.delete(key);
       this.annotationModes.delete(key);
       this.annotationDesignPreviews.delete(key);
-      this.browserUseCaptureSurfaces.delete(key);
     }
   }
 
@@ -862,7 +921,6 @@ export class BrowserSidebarRendererWebviewManager {
     this.reservedHostGenerations.clear();
     this.annotationModes.clear();
     this.annotationDesignPreviews.clear();
-    this.browserUseCaptureSurfaces.clear();
     this.hostClaims.clear();
     for (const state of this.hostReconciliations.values()) {
       if (state.retryTimeout !== null) clearTimeout(state.retryTimeout);
@@ -897,6 +955,43 @@ function hasArea(
   bounds: BrowserSidebarWebviewBounds | null,
 ): bounds is BrowserSidebarWebviewBounds {
   return bounds !== null && bounds.width > 0 && bounds.height > 0;
+}
+
+/** How large a page shows in its place, 1 being its own size. */
+function readShownScale(
+  { bounds, size }: Pick<BrowserSidebarHostPresentation, "bounds" | "size">,
+  windowZoom: number,
+): number {
+  return size && hasArea(bounds) ? (bounds.width * windowZoom) / size.width : 1;
+}
+
+async function loadStill(jpeg: Uint8Array<ArrayBuffer>): Promise<HTMLImageElement> {
+  const image = document.createElement("img");
+  image.alt = "";
+  image.decoding = "sync";
+  image.className = "absolute inset-0 size-full";
+  // The page under it keeps the keyboard, whatever someone presses here.
+  image.addEventListener("mousedown", (event) => event.preventDefault());
+  image.src = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
+  try {
+    await image.decode();
+  } finally {
+    URL.revokeObjectURL(image.src);
+  }
+  return image;
+}
+
+/** Resolves once what changed in the window has been drawn. */
+function nextFramesDrawn(): Promise<void> {
+  return new Promise((resolve) => {
+    const timeout = setTimeout(resolve, FRAMES_TIMEOUT_MS);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        clearTimeout(timeout);
+        resolve();
+      }),
+    );
+  });
 }
 
 /** Empty when nothing is cut off, so a settled page carries no clip for the compositor to apply. */

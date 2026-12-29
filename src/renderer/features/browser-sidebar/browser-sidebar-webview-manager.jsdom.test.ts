@@ -6,10 +6,7 @@ import {
 } from "./browser-sidebar-webview-manager";
 import type { BrowserSidebarWebviewDestroyed } from "../../../shared/browser-sidebar";
 import { parseBrowserSidebarHostRoutePartition } from "../../../shared/browser-sidebar";
-import {
-  APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX,
-  APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX,
-} from "../../lib/app-shell-layers";
+import { APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX } from "../../lib/app-shell-layers";
 
 let activeManagers: BrowserSidebarRendererWebviewManager[] = [];
 
@@ -412,63 +409,75 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     expect(page()).toEqual(["100%", "100%", ""]);
   });
 
-  test("keeps the visible guest in place for viewport screenshots and resizes it for larger captures", () => {
-    const manager = createManager();
+  describe("while a picture is taken of a page", () => {
     const identity = {
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
       browserTabId: "tab-browser",
     } as const;
-    const mountGeneration = manager.claimMountGeneration();
-    manager.syncWebview({
-      ...identity,
-      projectId: null,
-      hostKind: "panel",
-      presentation: shown,
-      mountGeneration,
+    const picture = { ...identity, pictureId: "picture-1" };
+    const hold = { still: new Uint8Array([1]) };
+
+    /** A page shown at a quarter of its size, and a still that is ready once `decode` is called. */
+    const showPage = () => {
+      const answers: Record<string, unknown>[] = [];
+      installBrowserCommandHandler((command) => {
+        answers.push(command);
+        return { ok: true };
+      });
+      let decode = () => {};
+      const decoded = new Promise<void>((resolve) => {
+        decode = resolve;
+      });
+      URL.createObjectURL = () => "blob:still";
+      URL.revokeObjectURL = () => undefined;
+      HTMLImageElement.prototype.decode = () => decoded;
+      const manager = createManager();
+      manager.syncWebview({
+        ...identity,
+        hostKind: "panel",
+        presentation: { ...shown, size: { width: 1_280, height: 960 } },
+        mountGeneration: manager.claimMountGeneration(),
+      });
+      const root = getManagerRoot()!;
+      const page = root.querySelector<HTMLElement>("webview")!;
+      return {
+        answers,
+        decode,
+        manager,
+        look: () => [[...root.children].map((child) => child.localName), page.style.transform],
+      };
+    };
+    const asShown = [["webview", "div"], "scale(0.25)"];
+
+    test("draws it in its own size behind a still, and puts it back", async () => {
+      const { answers, decode, look, manager } = showPage();
+      const drawn = manager.drawForPicture({ ...picture, hold });
+      expect(look()).toEqual(asShown);
+      decode();
+      await drawn;
+      expect(look()).toEqual([["webview", "img", "div"], ""]);
+      expect(answers).toEqual([
+        {
+          type: "page-picture-ready",
+          ...picture,
+          pageSize: { width: 1_280, height: 960 },
+          drawnSize: { width: 1_280, height: 960 },
+        },
+      ]);
+      await manager.drawForPicture({ ...picture, hold: null });
+      expect(look()).toEqual(asShown);
     });
-    const root = getManagerRoot();
-    const webview = root?.querySelector("webview");
 
-    manager.setBrowserUseCaptureSurface({
-      ...identity,
-      surfaceSize: { height: 720, width: 1280 },
-      preferExistingBounds: true,
+    test("leaves it alone when the picture is over before its still is ready", async () => {
+      const { answers, decode, look, manager } = showPage();
+      const drawn = manager.drawForPicture({ ...picture, hold });
+      await manager.drawForPicture({ ...picture, hold: null });
+      decode();
+      await drawn;
+      expect(look()).toEqual(asShown);
+      expect(answers).toEqual([]);
     });
-    expect(root?.getAttribute("data-browser-sidebar-webview-visible")).toBe("true");
-    expect(root?.style.width).toBe(`${visibleBounds.width}px`);
-    expect(root?.style.height).toBe(`${visibleBounds.height}px`);
-
-    manager.setBrowserUseCaptureSurface({
-      ...identity,
-      surfaceSize: { height: 1_200, width: 900 },
-    });
-
-    expect(getManagerRoot()).toBe(root);
-    expect(root?.querySelector("webview")).toBe(webview);
-    expect(root?.style.left).toBe("0px");
-    expect(root?.style.top).toBe("0px");
-    expect(root?.style.width).toBe("900px");
-    expect(root?.style.height).toBe("1200px");
-    expect(root?.style.visibility).toBe("visible");
-    expect(root?.style.opacity).toBe("0.001");
-    expect(root?.style.pointerEvents).toBe("none");
-    expect(root?.style.zIndex).toBe(String(APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX));
-    expect(root?.getAttribute("data-browser-sidebar-webview-painting")).toBe("true");
-    expect(root?.getAttribute("data-browser-sidebar-webview-visible")).toBe("false");
-
-    manager.setBrowserUseCaptureSurface({
-      ...identity,
-      surfaceSize: null,
-    });
-
-    expect(root?.style.left).toBe("10px");
-    expect(root?.style.top).toBe("20px");
-    expect(root?.style.width).toBe("320px");
-    expect(root?.style.height).toBe("240px");
-    expect(root?.style.opacity).toBe("1");
-    expect(root?.style.pointerEvents).toBe("auto");
-    expect(root?.getAttribute("data-browser-sidebar-webview-visible")).toBe("true");
   });
 
   test("does not destroy the current visible host for a stale non-close generation request", () => {

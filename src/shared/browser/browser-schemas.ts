@@ -150,7 +150,6 @@ const BrowserUseTabStateSchema = BrowserSidebarTabIdentitySchema.extend({
   url: BrowserUrlSchema,
   webContentsId: z.number().int().positive().nullable(),
   viewportSize: BrowserPageSizeSchema.nullable(),
-  captureActive: z.boolean(),
   released: z.boolean(),
   updatedAt: z.number().finite().nonnegative(),
 }).strict();
@@ -164,9 +163,10 @@ const BrowserUseCursorStateSchema = BrowserSidebarTabIdentitySchema.extend({
   updatedAt: z.number().finite().nonnegative(),
 }).strict();
 
-const BrowserUseCaptureSurfaceEventSchema = BrowserSidebarTabIdentitySchema.extend({
-  surfaceSize: z.object({ width: z.number().positive(), height: z.number().positive() }).nullable(),
-}).strict();
+/** A size as a window lays it out, which its zoom can leave between two pixels. */
+const LaidOutSizeSchema = z
+  .object({ width: z.number().finite().positive(), height: z.number().finite().positive() })
+  .strict() satisfies z.ZodType<BrowserPageSize>;
 
 const BrowserUsePresentationResultSchema = BrowserSidebarTabIdentitySchema.extend({
   requestId: BrowserIdSchema,
@@ -264,7 +264,7 @@ export const BrowserSidebarCommandSchema = z.union([
     hostGeneration: z.number().int().positive(),
     mountGeneration: z.number().int().positive(),
     hostKind: z.enum(["panel", "background", "retained"]),
-    presented: z.boolean(),
+    shownScale: z.number().finite().positive().nullable(),
     themeVariant: BrowserThemeVariantSchema,
     visible: z.boolean(),
   }),
@@ -342,6 +342,12 @@ export const BrowserSidebarCommandSchema = z.union([
   TargetedCommandSchema({ type: z.literal("find-next") }),
   TargetedCommandSchema({ type: z.literal("find-previous") }),
   TargetedCommandSchema({ type: z.literal("capture-screenshot") }),
+  TargetedCommandSchema({
+    type: z.literal("page-picture-ready"),
+    pictureId: BrowserIdSchema,
+    pageSize: LaidOutSizeSchema,
+    drawnSize: LaidOutSizeSchema,
+  }),
   TargetedCommandSchema({ type: z.literal("print") }),
   TargetedCommandSchema({
     type: z.literal("attach-dragged-image"),
@@ -410,12 +416,6 @@ export const BrowserSidebarCommandSchema = z.union([
     type: z.literal("browser-use-set-viewport"),
     viewportSize: BrowserPageSizeSchema.nullable(),
   }),
-  z
-    .object({
-      type: z.literal("browser-use-set-capture-surface"),
-      event: BrowserUseCaptureSurfaceEventSchema,
-    })
-    .strict(),
 ]) satisfies z.ZodType<BrowserSidebarCommand>;
 
 /**

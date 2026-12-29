@@ -10,20 +10,26 @@ import {
 } from "../../shared/browser-sidebar";
 import {
   clampBrowserPageSize,
-  DEFAULT_BROWSER_PAGE_SIZE,
   type BrowserPageSize,
 } from "../../shared/browser/browser-page-viewport";
 import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
 import { isBrowserUseNavigationUrl } from "../../shared/browser-url-policy";
 import type { BrowserAutomationHost } from "../browser-application/BrowserApplication";
 import { readCommittedPageUrl } from "../browser/browser-committed-page";
+import {
+  BROWSER_PAGE_NOT_DRAWN,
+  readBrowserPageView,
+  type BrowserPagePictureRequest,
+} from "../browser/browser-page-pictures";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
+import type { NativeImage } from "../platform/electron/ElectronPictures";
 import {
   buildBrowserUseInputTranslationScript,
   isSupportedBrowserUseInputMethod,
   type BrowserUseInputTranslationResult,
 } from "./browser-use-input-translation";
 import { readBrowserPage, type BrowserPageReading } from "./browser-use-page-reading";
+import { captureScreenshot, takeFirstFrame, type PicturedPage } from "./browser-use-pictures";
 import type { BrowserUsePolicyReader } from "./browser-use-policy-store";
 
 import {
@@ -34,9 +40,11 @@ import {
 const DEFAULT_CDP_COMMAND_TIMEOUT_MS = 20_000;
 const DEFAULT_PAGE_READY_TIMEOUT_MS = 15_000;
 const DEFAULT_CURSOR_ARRIVAL_TIMEOUT_MS = 1_500;
-const DEFAULT_SCREENSHOT_TIMEOUT_MS = 5_000;
-const CAPTURE_SURFACE_READY_TIMEOUT_MS = 1_000;
-const CAPTURE_SURFACE_POLL_INTERVAL_MS = 16;
+/** How long the browser client waits for a picture, by the command it asks for one with. */
+const PICTURE_TIMEOUTS_MS = new Map([
+  ["Page.captureScreenshot", 5_000],
+  ["Page.startScreencast", 2_000],
+]);
 /**
  * The answer to a command for an open page the Agent is not attached to. The browser client knows it
  * by its first words: it attaches to the page, sets up its session there and repeats the command.
@@ -101,6 +109,10 @@ export interface BrowserUseIabApiOptions {
   readBrowserConnections?: () => Promise<BrowserConnectionFacts>;
   policyStore?: BrowserUsePolicyReader;
   subscribeWebviewAttached: (listener: (event: BrowserSidebarTabIdentity) => void) => () => void;
+  takePicture: (
+    identity: BrowserSidebarTabIdentity,
+    request: BrowserPagePictureRequest,
+  ) => Promise<NativeImage>;
 }
 
 export interface BrowserUseIabAsyncRuntime {
@@ -110,7 +122,6 @@ export interface BrowserUseIabAsyncRuntime {
     timeoutMessage: string,
   ) => Promise<A>;
   readonly now: () => Promise<number>;
-  readonly sleep: (delayMs: number) => Promise<void>;
   readonly waitFor: <A>(
     register: (succeed: (value: A) => void) => () => void,
     timeoutMs: number,
@@ -138,6 +149,18 @@ interface ControlledBrowserUseTab {
   } | null;
   /** Whose page it is: the Agent's own closes with the Turn, its person's stays. */
   origin: "agent" | "user";
+}
+
+interface CdpCommand {
+  readonly method: string;
+  readonly commandParams?: Record<string, unknown> | undefined;
+}
+
+interface DebuggedPage {
+  readonly contents: BrowserWebContentsLike;
+  readonly stopListening: () => void;
+  /** A screencast that the client has the first frame of, and Chromium has not started. */
+  opening: { readonly id: number; readonly start: CdpCommand } | null;
 }
 
 export interface BrowserUseCdpEvent {
@@ -191,45 +214,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readCaptureSurfaceSize(
-  commandParams: Record<string, unknown> | undefined,
-): { height: number; width: number } | null {
-  if (commandParams?.captureBeyondViewport !== true || !isRecord(commandParams.clip)) return null;
-  const { height, width } = commandParams.clip;
-  if (
-    typeof height !== "number" ||
-    typeof width !== "number" ||
-    !Number.isFinite(height) ||
-    !Number.isFinite(width) ||
-    height <= 0 ||
-    width <= 0
-  ) {
-    return null;
-  }
-  return { height: Math.ceil(height), width: Math.ceil(width) };
-}
-
-function readCaptureViewport(metrics: unknown) {
-  if (!isRecord(metrics)) return null;
-  const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
-  if (!isRecord(viewport)) return null;
-  const width = viewport.clientWidth ?? viewport.width;
-  const height = viewport.clientHeight ?? viewport.height;
-  const { pageX: x, pageY: y } = viewport;
-  // The renderer shelves guests without paint bounds at one pixel.
-  if (
-    typeof width !== "number" ||
-    !Number.isFinite(width) ||
-    width <= 1 ||
-    typeof height !== "number" ||
-    !Number.isFinite(height) ||
-    height <= 1
-  ) {
-    return null;
-  }
-  return { width, height, x: typeof x === "number" ? x : 0, y: typeof y === "number" ? y : 0 };
-}
-
 function assertAllowedBrowserUseNavigationUrl(value: unknown): string {
   if (typeof value !== "string" || !isBrowserUseNavigationUrl(value)) {
     throw new Error("Browser Use navigation URL is not allowed");
@@ -256,13 +240,9 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private readonly buildFlavor: string;
   private readonly cdpCommandTimeoutMs: number;
   private readonly controlledTabs = new Map<number, ControlledBrowserUseTab>();
-  private readonly capturingTabs = new Set<number>();
   private readonly cursorArrivalTimeoutMs: number;
   /** The pages whose debugger session the Agent works in, by tab. */
-  private readonly debuggedPages = new Map<
-    number,
-    { readonly contents: BrowserWebContentsLike; readonly stopListening: () => void }
-  >();
+  private readonly debuggedPages = new Map<number, DebuggedPage>();
   private readonly debuggerTargetIdsBySessionId = new Map<string, string>();
   private readonly debuggerTargetSessionsByTabId = new Map<number, Map<string, string>>();
   private readonly expressionCache = new Map<string, string>();
@@ -273,9 +253,12 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private readonly policyStore: BrowserUsePolicyReader | null;
   private readonly route: BrowserUseRoute;
   private readonly subscribeWebviewAttached: BrowserUseIabApiOptions["subscribeWebviewAttached"];
+  private readonly takePicture: BrowserUseIabApiOptions["takePicture"];
   /** The Agent's own pages it kept for a later Turn: one that works in them finishes them. */
   private readonly handedOffTabs = new Set<string>();
   private nextCursorMoveSequence = 1;
+  /** Chromium numbers its screencasts upwards from 1, and the client knows each by its number. */
+  private nextScreencastId = -1;
   private pendingVisibility = false;
   /** The size the Agent asked its browser for. Every page it works in is held at it. */
   private viewportSize: BrowserPageSize | null = null;
@@ -303,6 +286,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.policyStore = options.policyStore ?? null;
     this.route = options.route;
     this.subscribeWebviewAttached = options.subscribeWebviewAttached;
+    this.takePicture = options.takePicture;
     this.unsubscribeNavigationBlocked = this.browser.subscribeNavigationBlocked((event) => {
       if (
         event.browserConversationId !== this.route.browserConversationId ||
@@ -589,7 +573,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       url: snapshot.url,
       webContentsId: snapshot.webContentsId,
       viewportSize: null,
-      captureActive: false,
       released: false,
       updatedAt: Date.now(),
     });
@@ -747,28 +730,18 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     ) {
       throw new Error(`Unsupported Browser Use target command: ${params.method}`);
     }
-    const screenshot = params.method === "Page.captureScreenshot";
-    const requestedTimeout = params.timeoutMs;
-    const screenshotTimeout = Math.min(
-      this.cdpCommandTimeoutMs,
-      typeof requestedTimeout === "number" &&
-        Number.isFinite(requestedTimeout) &&
-        requestedTimeout > 0
-        ? requestedTimeout
-        : DEFAULT_SCREENSHOT_TIMEOUT_MS,
-    );
-    const screenshotDeadline = screenshot
-      ? (await this.asyncRuntime.now()) + screenshotTimeout
-      : null;
+    const pictureTimeoutMs = this.pictureTimeoutMs(params.method, params.timeoutMs);
+    const pictureDeadline =
+      pictureTimeoutMs === null ? null : (await this.asyncRuntime.now()) + pictureTimeoutMs;
     const contents = await this.waitForLiveTab(
       tab,
-      screenshot
-        ? {
-            timeoutMs: Math.min(screenshotTimeout, this.pageReadyTimeoutMs),
+      pictureTimeoutMs === null
+        ? undefined
+        : {
+            timeoutMs: Math.min(pictureTimeoutMs, this.pageReadyTimeoutMs),
             error:
               "The Browser tab is still attaching. Retry the screenshot when the tab is ready.",
-          }
-        : undefined,
+          },
     );
     const debuggerPort = this.requireDebugger(tab, contents);
     if (params.method === "Page.reload") {
@@ -856,85 +829,96 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
         );
       }
     }
-    if (screenshotDeadline !== null) {
-      return await this.captureScreenshot(
-        tab,
-        contents,
-        debuggerPort,
-        params.commandParams,
-        targetSessionId,
-        screenshotDeadline,
-      );
+    if (pictureDeadline !== null && !targetSessionId) {
+      const page = this.picturedPage(tab, debuggerPort, pictureDeadline);
+      if (params.method === "Page.captureScreenshot") {
+        return await captureScreenshot(page, params.commandParams);
+      }
+      await this.openScreencast(tab, page, params);
+      return {};
     }
+    const command = targetSessionId ? params : this.continueScreencast(tab, params);
+    if (!command) return {};
     return await this.asyncRuntime.deadline(
-      () => debuggerPort.sendCommand(params.method, params.commandParams, targetSessionId),
+      () => debuggerPort.sendCommand(command.method, command.commandParams, targetSessionId),
       this.cdpCommandTimeoutMs,
-      `Timed out executing Browser Use CDP command ${params.method}`,
+      `Timed out executing Browser Use CDP command ${command.method}`,
     );
   }
 
-  private async captureScreenshot(
+  /**
+   * Answers the client's Page.startScreencast with a frame. The client takes most of its pictures
+   * this way and ends the screencast with the first one, so Chromium starts when it asks for more.
+   */
+  private async openScreencast(
     tab: ControlledBrowserUseTab,
-    contents: BrowserWebContentsLike,
-    debuggerPort: NonNullable<BrowserWebContentsLike["debugger"]>,
-    commandParams: Record<string, unknown> | undefined,
-    targetSessionId: string | undefined,
-    deadline: number,
-  ): Promise<{ data: string }> {
-    if (this.capturingTabs.has(tab.id)) {
-      throw new Error(
-        "A screenshot is already in progress for this Browser tab. Retry when it finishes.",
-      );
+    page: PicturedPage,
+    { method, commandParams }: CdpCommand,
+  ): Promise<void> {
+    const opened = await takeFirstFrame(page, commandParams);
+    const id = this.nextScreencastId--;
+    const debugged = this.debuggedPages.get(tab.id);
+    if (debugged) {
+      debugged.opening = { id, start: { method, commandParams: opened.commandParams } };
     }
-    const identity = toIdentity(this.route, tab.browserTabId);
-    const captureSize = readCaptureSurfaceSize(commandParams);
-    this.capturingTabs.add(tab.id);
-    try {
-      this.browser.setCaptureSurface({
-        ...identity,
-        surfaceSize: captureSize ?? DEFAULT_BROWSER_PAGE_SIZE,
-        ...(captureSize === null ? { preferExistingBounds: true } : {}),
-      });
-      const viewport = await this.waitForCaptureSurface(debuggerPort, captureSize, deadline);
-      if (
-        this.disposed ||
-        contents.isDestroyed() ||
-        this.browser.getWebContents(identity) !== contents
-      ) {
-        throw new Error(
-          "The Browser tab changed before it could be captured. Retry the screenshot.",
-        );
-      }
-      if (!viewport) {
-        throw new Error(
-          "The Browser tab has no paintable viewport yet. Retry the screenshot when the tab is ready.",
-        );
-      }
+    this.notifyClient({
+      method: "onCDPEvent",
+      params: {
+        method: "Page.screencastFrame",
+        params: { ...opened.frame, sessionId: id },
+        source: { tabId: tab.id },
+      },
+    });
+  }
 
-      // The Browser service supplies a viewport clip from an earlier layout read. Explicit
-      // clips and full-page captures set captureBeyondViewport and keep their original coordinates.
-      const clip = commandParams?.clip;
-      const screenshotParams =
-        !targetSessionId && commandParams?.captureBeyondViewport === undefined && isRecord(clip)
-          ? { ...commandParams, clip: { ...clip, ...viewport } }
-          : commandParams;
-      const noFrame =
-        "The Browser tab did not produce a screenshot frame. It may still be painting or its window may be hidden. Retry the screenshot.";
-      const timeLeft = deadline - (await this.asyncRuntime.now());
-      if (timeLeft <= 0) throw new Error(noFrame);
-      const result = await this.asyncRuntime.deadline(
-        () => debuggerPort.sendCommand("Page.captureScreenshot", screenshotParams, targetSessionId),
-        timeLeft,
-        noFrame,
-      );
-      if (!isRecord(result) || typeof result.data !== "string" || !result.data) {
-        throw new Error(noFrame);
-      }
-      return { data: result.data };
-    } finally {
-      this.capturingTabs.delete(tab.id);
-      this.browser.setCaptureSurface({ ...identity, surfaceSize: null });
+  /** What Chromium has to do for a command, given that a screencast may only have its first frame. */
+  private continueScreencast(tab: ControlledBrowserUseTab, command: CdpCommand): CdpCommand | null {
+    const debugged = this.debuggedPages.get(tab.id);
+    const opening = debugged?.opening;
+    if (!opening) return command;
+    if (command.method === "Page.stopScreencast") {
+      debugged.opening = null;
+      return null;
     }
+    // The client asks for the next frame by saying that it has this one.
+    if (
+      command.method !== "Page.screencastFrameAck" ||
+      command.commandParams?.sessionId !== opening.id
+    ) {
+      return command;
+    }
+    debugged.opening = null;
+    return opening.start;
+  }
+
+  /** How long a command may take that asks for a picture. Null for any other. */
+  private pictureTimeoutMs(method: string, requested: unknown): number | null {
+    const usual = PICTURE_TIMEOUTS_MS.get(method);
+    if (usual === undefined) return null;
+    const wanted = typeof requested === "number" && requested > 0 ? requested : usual;
+    return Math.min(this.cdpCommandTimeoutMs, wanted);
+  }
+
+  /** A page as its pictures are taken, all within one deadline. */
+  private picturedPage(
+    tab: ControlledBrowserUseTab,
+    debuggerPort: NonNullable<BrowserWebContentsLike["debugger"]>,
+    deadline: number,
+  ): PicturedPage {
+    const timeLeft = async () => Math.max(1, deadline - (await this.asyncRuntime.now()));
+    return {
+      readView: async () =>
+        await this.asyncRuntime.deadline(
+          () => readBrowserPageView(debuggerPort),
+          await timeLeft(),
+          BROWSER_PAGE_NOT_DRAWN,
+        ),
+      take: async (request) =>
+        await this.takePicture(toIdentity(this.route, tab.browserTabId), {
+          ...request,
+          withinMs: await timeLeft(),
+        }),
+    };
   }
 
   private async executeCdpWithCachedExpression(
@@ -1266,6 +1250,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.debuggedPages.set(tab.id, {
       contents,
       stopListening: () => debuggerPort.removeListener?.("message", listener),
+      opening: null,
     });
   }
 
@@ -1323,10 +1308,10 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
 
   private async setViewportSize(size: BrowserPageSize | null): Promise<void> {
     this.viewportSize = size;
-    for (const tab of this.tabsInControl()) await this.applyViewportSize(tab);
+    await Promise.all(this.tabsInControl().map((tab) => this.applyViewportSize(tab)));
   }
 
-  /** Holds a page at the size the Agent asked for. It has that size once this is done. */
+  /** Holds a page at the size the Agent asked for. One that is stuck takes it once it goes on. */
   private async applyViewportSize(tab: ControlledBrowserUseTab): Promise<void> {
     const result = await this.applyCommand({
       type: "browser-use-set-viewport",
@@ -1414,43 +1399,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
           )
         : [];
     return { targetInfos: [...topLevelTargets, ...frameTargets] };
-  }
-
-  private async waitForCaptureSurface(
-    debuggerPort: NonNullable<BrowserWebContentsLike["debugger"]>,
-    target: { height: number; width: number } | null,
-    screenshotDeadline: number,
-  ): Promise<ReturnType<typeof readCaptureViewport>> {
-    const deadline = Math.min(
-      screenshotDeadline,
-      (await this.asyncRuntime.now()) + CAPTURE_SURFACE_READY_TIMEOUT_MS,
-    );
-    let viewport: ReturnType<typeof readCaptureViewport> = null;
-    for (
-      let remaining = deadline - (await this.asyncRuntime.now());
-      remaining > 0;
-      remaining = deadline - (await this.asyncRuntime.now())
-    ) {
-      try {
-        const metrics = await this.asyncRuntime.deadline(
-          () => debuggerPort.sendCommand("Page.getLayoutMetrics", {}),
-          remaining,
-          "The Browser tab did not report its viewport",
-        );
-        viewport = readCaptureViewport(metrics);
-        if (
-          viewport &&
-          (!target || (viewport.width >= target.width && viewport.height >= target.height))
-        ) {
-          return viewport;
-        }
-      } catch {
-        return viewport;
-      }
-      await this.asyncRuntime.sleep(Math.min(remaining, CAPTURE_SURFACE_POLL_INTERVAL_MS));
-    }
-    // Chromium can capture beyond the viewport without an exact-size surface.
-    return viewport;
   }
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
-  BrowserSidebarBrowserUseCaptureSurfaceEvent,
   BrowserSidebarDestroyWebviewRequest,
+  BrowserSidebarPagePictureEvent,
   BrowserSidebarThemeVariant,
   BrowserSidebarWebviewHostKind,
 } from "../../../shared/browser-sidebar";
@@ -161,14 +161,11 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
   } = useBrowserSidebarRendererState();
 
   useEffect(() => {
-    const unsubscribeBrowserUseCaptureSurface = window.api?.on(
-      "browser-sidebar-browser-use-capture-surface",
-      (payload) => {
-        browserSidebarRendererWebviewManager.setBrowserUseCaptureSurface(
-          payload as BrowserSidebarBrowserUseCaptureSurfaceEvent,
-        );
-      },
-    );
+    const unsubscribePagePicture = window.api?.on("browser-sidebar-page-picture", (payload) => {
+      void browserSidebarRendererWebviewManager.drawForPicture(
+        payload as BrowserSidebarPagePictureEvent,
+      );
+    });
     const unsubscribeDestroyWebview = window.api?.on(
       "browser-sidebar-destroy-webview",
       (payload) => {
@@ -180,7 +177,7 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
       },
     );
     return () => {
-      unsubscribeBrowserUseCaptureSurface?.();
+      unsubscribePagePicture?.();
       unsubscribeDestroyWebview?.();
     };
   }, []);
@@ -261,7 +258,7 @@ function HiddenBrowserWebviewHost({
         bounds: null,
         isVisible: false,
         // Bootstrap and paint are separate leases. Only the actively controlled Browser Use page
-        // paints while hidden; capture can temporarily supply a paint surface for any retained tab.
+        // paints while hidden; any other does while a picture is taken of it.
         shouldPaint: descriptor.shouldPaint,
         size: descriptor.pageSize,
       },
