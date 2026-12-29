@@ -11,6 +11,7 @@ import {
   SIDEBAR_SCROLL_AREA_CLASS,
   WorkbenchSidebarHeader,
 } from "./sidebar-new-chat-controls";
+import { resourceLocationTargetKey } from "../../../shared/resource-locations";
 import { useSidebarScrollChrome } from "./use-sidebar-scroll-chrome";
 import { WorkbenchSidebarFrame, type WorkbenchSidebarFrameProps } from "./workbench-sidebar-frame";
 import { WorkbenchSpaceSidebarContent } from "./workbench-space-sidebar-content";
@@ -24,7 +25,10 @@ export function WorkbenchSpaceSidebar({
 }) {
   const intl = useIntl();
   const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, onScroll } =
-    useSidebarScrollChrome("space");
+    useSidebarScrollChrome(
+      "space",
+      body.activeResourceTarget ? resourceLocationTargetKey(body.activeResourceTarget) : null,
+    );
 
   return (
     <WorkbenchSidebarFrame

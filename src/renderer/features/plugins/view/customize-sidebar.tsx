@@ -15,7 +15,11 @@ import {
   type WorkbenchSidebarFrameProps,
 } from "@/components/workbench/workbench-sidebar-frame";
 import { cn } from "@/lib/utils";
-import type { CustomizeItem, CustomizeNavigation } from "../customize-navigation";
+import {
+  customizeItemKey,
+  type CustomizeItem,
+  type CustomizeNavigation,
+} from "../customize-navigation";
 import { useInstalledPlugins, type PluginRow } from "../plugin-management";
 import {
   buildInstructionsPath,
@@ -237,7 +241,10 @@ export function CustomizeSidebar({
   const intl = useIntl();
   const searchLabel = intl.formatMessage(SEARCH_MESSAGE);
   const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, onScroll } =
-    useSidebarScrollChrome("customize");
+    useSidebarScrollChrome(
+      "customize",
+      navigation.activeItem ? customizeItemKey(navigation.activeItem) : navigation.path,
+    );
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputId = useId();

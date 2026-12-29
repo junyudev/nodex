@@ -1,17 +1,28 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { appScope, scopedAtom, scopedAtomFamily, useScopeHandle } from "@/lib/maitai";
-import { restoreScrollTop, type ScrollRestoration } from "@/lib/scroll-restoration";
+import { createScrollSettler } from "@/lib/scroll-settler";
 import type { WorkbenchPrimaryDestination } from "../../../shared/workbench-layout";
+
+interface SidebarScrollPosition {
+  readonly top: number;
+  /** The current item whose row the sidebar has already brought into view. */
+  readonly shown: string | null;
+}
 
 /**
  * Where each sidebar was last scrolled to in this window. A sidebar unmounts whenever it hides,
  * and its pinned and peeking placements are separate mounts, so the position outlives them all.
  */
-const sidebarScrollTopFamily = scopedAtomFamily({
+const sidebarScrollPositionFamily = scopedAtomFamily({
   scope: appScope,
-  debugLabel: "sidebar-scroll-top",
+  debugLabel: "sidebar-scroll-position",
   key: (destination: WorkbenchPrimaryDestination) => destination,
-  create: () => scopedAtom(appScope, 0, { debugLabel: "scroll-top" }),
+  create: () =>
+    scopedAtom<SidebarScrollPosition>(
+      appScope,
+      { top: 0, shown: null },
+      { debugLabel: "scroll-position" },
+    ),
 });
 
 interface SidebarScrollChromeState {
@@ -63,13 +74,50 @@ function observeScrollContent(scrollArea: HTMLElement, onChange: () => void): ()
 }
 
 /**
+ * Whether the reader's last press landed in the list the pointer still rests on. Moving the list
+ * then would put another row under a second click.
+ */
+function trackPressInside(scrollArea: HTMLElement): {
+  readonly isPressing: () => boolean;
+  readonly stop: () => void;
+} {
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  let pressing = false;
+  const clear = () => {
+    pressing = false;
+  };
+  scrollArea.addEventListener(
+    "pointerdown",
+    () => {
+      pressing = true;
+    },
+    { capture: true, signal },
+  );
+  scrollArea.addEventListener("pointerleave", clear, { signal });
+  window.addEventListener("keydown", clear, { capture: true, signal });
+  return { isPressing: () => pressing, stop: () => listeners.abort() };
+}
+
+/**
  * The scroll behavior every contextual sidebar shares: it returns to where this destination was
  * last scrolled, before its first paint, and fades the edges that have more content past them.
+ *
+ * `current` identifies what the sidebar marks with `aria-current`. When that changes, by the
+ * keyboard, a palette or anything else outside the list, its row comes into view once. After
+ * that the reader's own position wins. `showCurrent` does the same ahead of a render.
  */
-export function useSidebarScrollChrome(destination: WorkbenchPrimaryDestination) {
+export function useSidebarScrollChrome(
+  destination: WorkbenchPrimaryDestination,
+  current: string | null,
+) {
   const app = useScopeHandle(appScope);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const restorationRef = useRef<ScrollRestoration | null>(null);
+  const motionRef = useRef<{
+    /** Whether the list still rests short of the position it is returning to. */
+    readonly isShort: () => boolean;
+    readonly showCurrent: (current: string | null) => void;
+  } | null>(null);
   const [state, setState] = useState(INITIAL_SIDEBAR_SCROLL_CHROME_STATE);
 
   const syncScrollChrome = useCallback(() => {
@@ -90,8 +138,12 @@ export function useSidebarScrollChrome(destination: WorkbenchPrimaryDestination)
 
   const onScroll = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
-    if (scrollArea && !restorationRef.current?.isWaiting()) {
-      app.set(sidebarScrollTopFamily(destination), scrollArea.scrollTop);
+    if (scrollArea && !motionRef.current?.isShort()) {
+      const { scrollTop } = scrollArea;
+      app.set(sidebarScrollPositionFamily(destination), (position) => ({
+        ...position,
+        top: scrollTop,
+      }));
     }
     syncScrollChrome();
   }, [app, destination, syncScrollChrome]);
@@ -100,19 +152,53 @@ export function useSidebarScrollChrome(destination: WorkbenchPrimaryDestination)
     const scrollArea = scrollAreaRef.current;
     if (!scrollArea) return undefined;
 
-    const restoration = restoreScrollTop(scrollArea, app.get(sidebarScrollTopFamily(destination)));
-    restorationRef.current = restoration;
+    const position = sidebarScrollPositionFamily(destination);
+    const settler = createScrollSettler(scrollArea);
+    const press = trackPressInside(scrollArea);
+    const { top, shown } = app.get(position);
+    let requested = shown;
+    motionRef.current = {
+      isShort: settler.isShort,
+      showCurrent: (next) => {
+        if (next === requested) return;
+        requested = next;
+        if (next === null || press.isPressing()) {
+          settler.stopRevealing();
+          app.set(position, (last) => ({ ...last, shown: next }));
+          return;
+        }
+        settler.reveal(
+          // Customize marks a section and the item open in it; the item comes last.
+          () =>
+            [...scrollArea.querySelectorAll<HTMLElement>('[aria-current="page"]')].at(-1) ?? null,
+          (inView) =>
+            app.set(position, (last) => ({
+              top: inView ? scrollArea.scrollTop : last.top,
+              shown: next,
+            })),
+        );
+        syncScrollChrome();
+      },
+    };
+    settler.restore(top);
     syncScrollChrome();
     const stopObserving = observeScrollContent(scrollArea, () => {
-      restoration.advance();
+      settler.advance();
       syncScrollChrome();
     });
     return () => {
       stopObserving();
-      restoration.dispose();
-      restorationRef.current = null;
+      press.stop();
+      settler.dispose();
+      motionRef.current = null;
     };
   }, [app, destination, syncScrollChrome]);
+
+  const showCurrent = useCallback(
+    (next: string | null) => motionRef.current?.showCurrent(next),
+    [],
+  );
+  useLayoutEffect(() => showCurrent(current), [current, showCurrent]);
 
   return {
     scrollAreaRef,
@@ -120,5 +206,6 @@ export function useSidebarScrollChrome(destination: WorkbenchPrimaryDestination)
     scrolledContentUnderHeader: state.scrolledContentUnderHeader,
     hasContentBelow: state.hasContentBelow,
     onScroll,
+    showCurrent,
   };
 }

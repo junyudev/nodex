@@ -170,7 +170,7 @@ import { decisionOnTurn } from "@/lib/review-decision";
 import { sidebarSectionChatIds } from "@/lib/sidebar-section-navigation";
 import { SidebarChatsSectionMenu } from "./sidebar-chats-section-menu";
 import { SidebarAttentionViewToggle, SidebarLaneViewMenu } from "./sidebar-view-menu";
-import { useChoiceOutsideSession, useSessionSelected } from "./session-choice";
+import { useChoiceOutsideSession, useChosenSessionId, useSessionSelected } from "./session-choice";
 import { replaceEqualDeep } from "@/lib/structural-sharing";
 import {
   HomeScopeContext,
@@ -974,6 +974,19 @@ function SessionRow(props: SessionRowProps) {
     props.active,
   );
   return <SessionRowContent {...props} active={active} />;
+}
+
+/** Moves the list with a chosen chat's highlight, which leads the route that renders the sidebar. */
+function ChosenSessionInView({
+  current,
+  showCurrent,
+}: {
+  readonly current: string | null;
+  readonly showCurrent: (current: string | null) => void;
+}) {
+  const shown = useChosenSessionId() ?? current;
+  useLayoutEffect(() => showCurrent(shown), [showCurrent, shown]);
+  return null;
 }
 
 // The sidebar projects fresh summaries when the route changes. Compare their data and every
@@ -2993,7 +3006,11 @@ export function ProjectSessionSidebar({
     sessionCollectionsByProject,
   ]);
   const moveLibraryRoot = useMoveLibraryRoot();
-  const { scrollAreaRef, ...sidebarScrollChrome } = useSidebarScrollChrome("home");
+  const currentRow = activeSessionId ?? activePendingClientThreadId ?? activeProjectId;
+  const { scrollAreaRef, showCurrent, ...sidebarScrollChrome } = useSidebarScrollChrome(
+    "home",
+    currentRow,
+  );
   const handleProjectDrop = useCallback(
     (drop: SidebarProjectDropRequest) => {
       const sectionId = readSidebarSectionContainerId(drop.targetContainerId);
@@ -3210,6 +3227,7 @@ export function ProjectSessionSidebar({
               className={SIDEBAR_SCROLL_AREA_CLASS}
               onScroll={sidebarScrollChrome.onScroll}
             >
+              <ChosenSessionInView current={currentRow} showCurrent={showCurrent} />
               <SidebarReorderDndProvider
                 getThreadIdByThreadKey={getSidebarThreadIdByKey}
                 homeContainerIdByThreadId={homeContainerIdByThreadId}

@@ -73,6 +73,11 @@ const subscribe = (listener: () => void) => {
   };
 };
 
+/** The chat a person chose that has not rendered yet, for what must move with its highlight. */
+export function useChosenSessionId(): string | null {
+  return useSyncExternalStore(subscribe, readChosenSessionId, () => null);
+}
+
 /** Only the rows gaining or losing the highlight change between clicks. */
 export function useSessionSelected(sessionId: string | null, routeActive: boolean): boolean {
   return useSyncExternalStore(

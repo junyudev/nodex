@@ -621,7 +621,10 @@ export function AutomationsSidebar({
   const intl = useIntl();
   const tasks = navigation.tasks;
   const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, onScroll } =
-    useSidebarScrollChrome("automations");
+    useSidebarScrollChrome(
+      "automations",
+      navigation.activeRunSessionId ?? navigation.selectedTaskId,
+    );
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const [filter, setFilter] = useState<AutomationStatusFilter>(ALL_AUTOMATION_STATUSES);
   const [sectionCollapsed, setSectionCollapsed] = useState(false);
