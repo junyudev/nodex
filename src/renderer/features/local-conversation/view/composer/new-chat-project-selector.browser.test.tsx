@@ -63,6 +63,13 @@ function Fixture({
 
 const press = (keys: string) => act(async () => userEvent.keyboard(keys));
 
+/** The open menu's search field, once keys go to it. */
+const focusedSearch = async (view: ReturnType<typeof render>) => {
+  const search = await view.findByRole("searchbox", { name: "Search projects" });
+  await waitFor(() => expect(document.activeElement).toBe(search));
+  return search;
+};
+
 test.each(["a click", "the keyboard", "a request from elsewhere"])(
   "chooses a project by typing after %s opens the menu, then returns to the message",
   async (opener) => {
@@ -75,8 +82,7 @@ test.each(["a click", "the keyboard", "a request from elsewhere"])(
       await press("{Enter}");
     } else await act(async () => newChatProjectPicker.open(sessionId));
 
-    const search = await view.findByRole("searchbox", { name: "Search projects" });
-    await waitFor(() => expect(document.activeElement).toBe(search));
+    await focusedSearch(view);
     await press("beta");
     expect(view.getAllByRole("menuitem").map((row) => row.textContent)).toEqual([
       "Beta",
@@ -94,13 +100,13 @@ test("keeps the current project on a bare Enter, and gives Escape back to whatev
   const view = render(<Fixture sessionId="picker-cancel" />);
   const chip = view.getByRole("button", { name: "Select project" });
   await act(async () => newChatProjectPicker.open("picker-cancel"));
-  await view.findByRole("searchbox");
+  await focusedSearch(view);
   await press("{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(view.getByLabelText("Message")));
   expect(chip.textContent).toBe("Alpha");
 
   await act(async () => userEvent.click(chip));
-  await view.findByRole("searchbox");
+  await focusedSearch(view);
   await press("tools{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(chip));
   await waitFor(() => expect(view.queryByRole("searchbox")).toBeNull());
@@ -115,6 +121,5 @@ test("opens once a requested chat's composer arrives", async () => {
   const view = render(<Fixture sessionId="picker-late" composerReady={false} />);
   expect(view.queryByRole("searchbox")).toBeNull();
   view.rerender(<Fixture sessionId="picker-late" composerReady />);
-  const search = await view.findByRole("searchbox");
-  await waitFor(() => expect(document.activeElement).toBe(search));
+  await focusedSearch(view);
 });
