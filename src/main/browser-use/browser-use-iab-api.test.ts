@@ -270,7 +270,7 @@ class FakeBrowserService extends EventEmitter {
   }
 
   isControlled(identity: BrowserSidebarTabIdentity): boolean {
-    return this.tabs.get(this.key(identity))?.released === false;
+    return this.tabs.has(this.key(identity));
   }
 
   getWebContents(): BrowserWebContentsLike {

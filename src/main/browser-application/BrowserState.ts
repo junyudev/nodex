@@ -331,7 +331,6 @@ export class BrowserState {
   private readonly activeImageDragsByOwnerWebContentsId = new Map<number, ActiveBrowserImageDrag>();
   private readonly pendingTeardowns = new Map<string, PendingWebviewTeardown>();
   private readonly browserUseTabs = new Map<string, BrowserUseTabState>();
-  private readonly browserUseNavigationRestrictions = new Set<string>();
   private readonly themeVariantsByViewScope = new Map<string, BrowserSidebarThemeVariant>();
   private readonly electron: BrowserElectronPlatform;
   private readonly clipboard: BrowserStateDeps["clipboard"];
@@ -650,8 +649,6 @@ export class BrowserState {
     this.clearBrowserImageDrag(ownerWebContentsId);
     for (const { guestWebContentsId } of this.runtimeRegistry.guestsOwnedBy(ownerWebContentsId)) {
       this.permissions.release(guestWebContentsId);
-      const key = this.webContentsTabIds.get(guestWebContentsId);
-      if (key) this.browserUseNavigationRestrictions.delete(key);
     }
     this.runtimeRegistry.releaseOwner(ownerWebContentsId);
     this.webContentsListeners.release(ownerWebContentsId);
@@ -934,8 +931,7 @@ export class BrowserState {
   }
 
   isBrowserUseIdentity(identity: BrowserSidebarTabIdentity): boolean {
-    const tab = this.browserUseTabs.get(browserTabKey(identity));
-    return Boolean(tab && !tab.released);
+    return this.browserUseTabs.has(browserTabKey(identity));
   }
 
   private readonly navigationBlockedListeners = new Set<
@@ -948,13 +944,7 @@ export class BrowserState {
   }
 
   assertBrowserUseNavigationAllowed(identity: BrowserSidebarTabIdentity, url: string): void {
-    if (isBrowserUseNavigationUrl(url)) {
-      const key = browserTabKey(identity);
-      this.browserUseNavigationRestrictions.add(key);
-      const tab = this.tabs.get(key);
-      if (tab) this.syncBackgroundThrottling(tab);
-      return;
-    }
+    if (isBrowserUseNavigationUrl(url)) return;
     this.reportNavigationBlocked(identity, url, "mainFrame");
     throw new Error(browserUseNavigationError(url));
   }
@@ -966,7 +956,7 @@ export class BrowserState {
   ): boolean {
     if (webContentsId == null) return false;
     const tab = this.currentTabForGuest(webContentsId);
-    if (!tab || !this.browserUseNavigationRestrictions.has(browserTabKey(tab))) return false;
+    if (!tab || !this.isBrowserUseIdentity(tab)) return false;
     if (resourceType === "subFrame" && isBrowserUseSubframeExemption(url)) return false;
     if (isBrowserUseNavigationUrl(url)) return false;
     this.reportNavigationBlocked(tab, url, resourceType);
@@ -1063,8 +1053,7 @@ export class BrowserState {
     const contents = this.getAttachedWebContents(tab);
     if (!contents) return;
     const localActive =
-      isLocalUrl(tab.pendingUrl ?? tab.url) &&
-      (tab.visible || this.browserUseNavigationRestrictions.has(browserTabKey(tab)));
+      isLocalUrl(tab.pendingUrl ?? tab.url) && (tab.visible || this.isBrowserUseIdentity(tab));
     contents.setBackgroundThrottling(!(this.pictures.isTaking(contents) || localActive));
   }
 
@@ -1177,7 +1166,6 @@ export class BrowserState {
 
         this.browserUseTabs.delete(key);
         if (this.tabs.has(key)) this.updateTab(key, { annotationAgentControlled: false });
-        this.browserUseNavigationRestrictions.delete(key);
         this.browserUseCursors.delete(key);
         this.pendingBrowserUsePresentations.delete(key);
         if (
@@ -2276,7 +2264,7 @@ export class BrowserState {
     const url = directBrowserUrl(rawUrl);
     // Whoever goes somewhere with a tab keeps it.
     this.fileTabs.delete(key);
-    if (this.browserUseNavigationRestrictions.has(key) && !isBrowserUseNavigationUrl(url)) {
+    if (this.browserUseTabs.has(key) && !isBrowserUseNavigationUrl(url)) {
       this.reportNavigationBlocked(tab, url, "mainFrame");
       return Effect.succeed({ ok: false, message: browserUseNavigationError(url) });
     }
@@ -2445,7 +2433,6 @@ export class BrowserState {
     // A chat without tabs is no longer followed, so nothing would tell that it left the archive.
     if (tab && this.tabsOfConversation(tab.browserConversationId).length === 0)
       this.archivedConversations.delete(tab.browserConversationId);
-    this.browserUseNavigationRestrictions.delete(tabId);
     this.emitState();
   }
 
@@ -2557,7 +2544,7 @@ export class BrowserState {
         const tab = this.tabs.get(key);
         const owner = this.runtimeRegistry.getGuestOwnership(webContentsId);
         const leave =
-          this.browserUseNavigationRestrictions.has(key) ||
+          this.browserUseTabs.has(key) ||
           (tab?.presented === true &&
             tab.visible === true &&
             owner !== null &&
@@ -3244,13 +3231,11 @@ export class BrowserState {
     const entries = [...this.tabs.entries()]
       .filter(([, tab]) => tab.browserViewScopeId === browserViewScopeId)
       .map(([key, tab]) => {
-        const browserUseTab = this.browserUseTabs.get(key);
-        const browserUseActive = browserUseTab !== undefined && !browserUseTab.released;
         const contents = this.getAttachedWebContents(tab);
         return {
           ...browserIdentity(tab),
           activeDownload: tab.activeDownload === true,
-          browserUseActive,
+          browserUseActive: this.browserUseTabs.has(key),
           captureActive: contents !== null && this.pictures.isTaking(contents),
           isLoading: tab.isLoading,
           lastSelectedAt: tab.lastSelectedAt ?? 0,
@@ -3349,15 +3334,12 @@ export class BrowserState {
     if (command.type === "browser-use-upsert-tab") {
       const key = browserTabKey(command.tab);
       const conversationScopeKey = browserConversationScopeKey(command.tab);
-      if (command.tab.released) this.browserUseNavigationRestrictions.delete(key);
-      if (!command.tab.released) {
-        const current = this.tabs.get(key);
-        const contents = current ? this.getAttachedWebContents(current) : null;
-        this.assertBrowserUseNavigationAllowed(
-          command.tab,
-          contents?.getURL() || current?.url || command.tab.url,
-        );
-      }
+      const snapshot = this.tabs.get(key);
+      const contents = snapshot ? this.getAttachedWebContents(snapshot) : null;
+      this.assertBrowserUseNavigationAllowed(
+        command.tab,
+        contents?.getURL() || snapshot?.url || command.tab.url,
+      );
       this.browserUseTabs.set(key, {
         ...command.tab,
         updatedAt: Date.now(),
@@ -3368,12 +3350,9 @@ export class BrowserState {
           command.tab.browserTabId,
         );
       }
-      const snapshot = this.tabs.get(key);
       if (snapshot) {
         this.syncBackgroundThrottling(snapshot);
-        this.putAwayRetiredPages(
-          this.updateTab(key, { annotationAgentControlled: !command.tab.released }),
-        );
+        this.putAwayRetiredPages(this.updateTab(key, { annotationAgentControlled: true }));
       }
       this.emitBrowserUseState();
       return;
@@ -3397,7 +3376,6 @@ export class BrowserState {
           },
         });
       }
-      this.browserUseNavigationRestrictions.delete(key);
       if (this.tabs.has(key)) {
         this.putAwayRetiredPages(this.updateTab(key, { annotationAgentControlled: false }));
       }
@@ -3418,13 +3396,6 @@ export class BrowserState {
     if (command.type === "browser-use-set-active-tab") {
       const conversationScopeKey = browserConversationScopeKey(command);
       if (command.browserTabId === null) {
-        for (const tab of this.browserUseTabs.values()) {
-          if (browserConversationScopeKey(tab) !== conversationScopeKey) continue;
-          const key = browserTabKey(tab);
-          this.browserUseNavigationRestrictions.delete(key);
-          const snapshot = this.tabs.get(key);
-          if (snapshot) this.syncBackgroundThrottling(snapshot);
-        }
         this.browserUseActiveTabIdsByConversationScope.delete(conversationScopeKey);
       } else {
         this.browserUseActiveTabIdsByConversationScope.set(

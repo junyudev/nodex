@@ -978,7 +978,6 @@ describe("browser-event-routing", () => {
     url: "https://example.com/",
     webContentsId: null,
     viewportSize: null,
-    released: false,
     updatedAt: 1,
   });
 
