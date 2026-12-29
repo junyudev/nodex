@@ -371,8 +371,10 @@ export class BrowserState {
   private readonly webContentsTabIds = new Map<number, string>();
   // Identity fences asynchronous completions, even when the next request has the same URL.
   private readonly navigations = new WeakMap<BrowserWebContentsLike, BrowserNavigation>();
-  /** Guests still on the first page of a tab opened for an address, until it commits or fails. */
-  private readonly initialLoads = new Map<number, { started: boolean }>();
+  /** Guests that were given an address and have not shown a page yet. */
+  private readonly initialLoads = new Set<number>();
+  /** Tabs whose address turned out to be a file, with the download that fetches it. */
+  private readonly fileTabs = new Map<string, string>();
   private readonly activeImageDragsByOwnerWebContentsId = new Map<number, ActiveBrowserImageDrag>();
   private readonly pendingTeardowns = new Map<string, PendingWebviewTeardown>();
   private readonly browserUseTabs = new Map<string, BrowserUseTabState>();
@@ -624,7 +626,7 @@ export class BrowserState {
     this.webContentsTabIds.set(guestWebContentsId, key);
     this.ensureWebContentsListeners(key, guestWebContentsId, contents);
     if (!isBlankBrowserUrl(current.pendingUrl ?? current.url))
-      this.initialLoads.set(guestWebContentsId, { started: false });
+      this.initialLoads.add(guestWebContentsId);
     const attached = this.updateTab(key, {
       webContentsId: guestWebContentsId,
       mountGeneration: ownership.mountGeneration,
@@ -1161,17 +1163,28 @@ export class BrowserState {
       this.enforceBrowserTabBudget(tab.browserViewScopeId);
   }
 
-  /** Only admitted downloads can finish a guest's initial load. */
-  handleDownloadFinished(webContentsId: number, status: BrowserDownloadDoneStatus): void {
-    if (!this.initialLoads.delete(webContentsId) || status !== "completed") return;
-    this.fork(
-      Effect.suspend(() => {
-        const key = this.webContentsTabIds.get(webContentsId);
-        const tab = key ? this.tabs.get(key) : null;
-        if (!tab || tab.webContentsId !== webContentsId) return Effect.void;
-        return this.closeBrowserTab(tab);
-      }),
-    );
+  /**
+   * An address that turns out to be a file is no page. A tab that has shown none is a New tab again,
+   * so that coming back to it, after a restart too, does not fetch the file once more.
+   */
+  handleDownloadStarted(webContentsId: number, downloadId: string): void {
+    const key = this.webContentsTabIds.get(webContentsId);
+    const tab = key ? this.tabs.get(key) : null;
+    if (!key || tab?.webContentsId !== webContentsId || !this.initialLoads.has(webContentsId))
+      return;
+    this.fileTabs.set(key, downloadId);
+    this.emptyTab(tab);
+    // An Agent follows its download through the guest.
+    if (!this.isBrowserUseIdentity(tab)) this.requestDestroyWebview(key, "reset");
+  }
+
+  /** A tab opened for nothing but a file has served its purpose once the file is there. */
+  handleDownloadFinished(downloadId: string, status: BrowserDownloadDoneStatus): void {
+    const key = [...this.fileTabs].find(([, fetching]) => fetching === downloadId)?.[0];
+    const tab = key ? this.tabs.get(key) : null;
+    if (!key || !tab) return;
+    this.fileTabs.delete(key);
+    if (status === "completed") this.fork(this.closeBrowserTab(tab));
   }
 
   setDownloadActive(identity: BrowserSidebarTabIdentity, activeDownload: boolean): void {
@@ -2357,41 +2370,15 @@ export class BrowserState {
   ): Effect.Effect<BrowserSidebarCommandResult> {
     const key = browserTabKey(tab);
     const url = directBrowserUrl(rawUrl);
+    // Whoever goes somewhere with a tab keeps it.
+    this.fileTabs.delete(key);
     if (this.browserUseNavigationRestrictions.has(key) && !isBrowserUseNavigationUrl(url)) {
       this.reportNavigationBlocked(tab, url, "mainFrame");
       return Effect.succeed({ ok: false, message: browserUseNavigationError(url) });
     }
     if (this.routeBrowserSurface(tab, url)) return Effect.succeed({ ok: true });
     if (isBlankBrowserUrl(url)) {
-      const snapshot = this.updateTab(key, {
-        url: "about:blank",
-        pendingUrl: undefined,
-        title: "New tab",
-        isLoading: false,
-        isWaitingForResponse: false,
-        canGoBack: false,
-        canGoForward: false,
-        errorMessage: undefined,
-        failure: undefined,
-      });
-      const browserStorageId = tab.browserStorageId;
-      if (browserStorageId) {
-        this.invalidatedPageStorageIds.add(browserStorageId);
-        if (this.pageStore) {
-          this.fork(
-            this.pageStore.delete(browserStorageId).pipe(
-              Effect.catch((error) =>
-                Effect.sync(() =>
-                  this.logger.warn("Failed to reset Browser page snapshot", {
-                    browserStorageId,
-                    error: readBoundedErrorMessage(error),
-                  }),
-                ),
-              ),
-            ),
-          );
-        }
-      }
+      const snapshot = this.emptyTab(tab);
       this.releaseBrowserUseTab(tab);
       this.requestDestroyWebview(key, "reset");
       return Effect.succeed({ ok: true, snapshot });
@@ -2417,6 +2404,26 @@ export class BrowserState {
 
     this.loadPage(key, contents, url);
     return Effect.succeed({ ok: true, snapshot });
+  }
+
+  /** Takes the page out of a tab, which is a New tab again. */
+  private emptyTab(tab: BrowserSidebarTabSnapshot): BrowserSidebarTabSnapshot {
+    const { browserStorageId } = tab;
+    if (browserStorageId) {
+      this.invalidatedPageStorageIds.add(browserStorageId);
+      if (this.pageStore) this.fork(this.pageStore.delete(browserStorageId));
+    }
+    return this.updateTab(browserTabKey(tab), {
+      url: "about:blank",
+      pendingUrl: undefined,
+      title: "New tab",
+      isLoading: false,
+      isWaitingForResponse: false,
+      canGoBack: false,
+      canGoForward: false,
+      errorMessage: undefined,
+      failure: undefined,
+    });
   }
 
   private upsertTab(snapshot: BrowserSidebarTabSnapshot): BrowserSidebarTabSnapshot {
@@ -2531,6 +2538,7 @@ export class BrowserState {
     this.annotations.delete(tabId);
     this.sounds.forget(tabId);
     this.seenTabs.delete(tabId);
+    this.fileTabs.delete(tabId);
     this.tabs.delete(tabId);
     // A chat without tabs is no longer followed, so nothing would tell that it left the archive.
     if (tab && this.tabsOfConversation(tab.browserConversationId).length === 0)
@@ -2692,10 +2700,7 @@ export class BrowserState {
         this.invalidatePermissionNavigation(webContentsId, url);
         if (event?.isSameDocument ?? args[2]) return;
 
-        const initialLoad = this.initialLoads.get(webContentsId);
-        if (initialLoad?.started) this.initialLoads.delete(webContentsId);
-        else if (initialLoad) initialLoad.started = true;
-
+        this.fileTabs.delete(this.webContentsTabIds.get(webContentsId) ?? tabId);
         const current = this.navigations.get(contents);
         if (current?.phase === "requested" && sameDestination(current.url, url))
           current.phase = "started";
@@ -2769,6 +2774,9 @@ export class BrowserState {
         dialogs.committed();
         this.navigations.set(contents, { url, phase: "committed" });
         this.initialLoads.delete(webContentsId);
+        // A tab that was emptied has a page to keep again.
+        const { browserStorageId } = this.tabs.get(tabId) ?? {};
+        if (browserStorageId) this.invalidatedPageStorageIds.delete(browserStorageId);
         this.updateTabForWebContents(webContentsId, contents, {
           url,
           failure: undefined,
@@ -3201,7 +3209,7 @@ export class BrowserState {
         Effect.catch((error) =>
           Effect.sync(() => {
             if (!this.isPending(key, contents, request)) return;
-            if (!isCancelledNavigation(error)) return failed(error);
+            if (!endedWithoutPage(error)) return failed(error);
             request.phase = "stopped";
             this.refreshSnapshotFromWebContents(key, contents, {
               pendingUrl: undefined,
@@ -3618,14 +3626,14 @@ function readErrorDescriptionFromEventArgs(args: unknown[]): string | undefined 
   return undefined;
 }
 
-function isCancelledNavigation(error: unknown): boolean {
-  return (
-    !!error &&
-    typeof error === "object" &&
-    (("errno" in error && error.errno === -3) ||
-      ("code" in error && error.code === "ERR_ABORTED") ||
-      (error instanceof Error && error.message.startsWith("ERR_ABORTED (-3)")))
-  );
+/**
+ * Whether a load ended with nothing to show and nothing wrong: something replaced or stopped it, or
+ * its address has a file, no content or another app to open it. Electron calls all of the latter
+ * ERR_FAILED; what really goes wrong has an event of its own, which comes first.
+ */
+function endedWithoutPage(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("code" in error)) return false;
+  return error.code === "ERR_ABORTED" || error.code === "ERR_FAILED";
 }
 
 function classifyBrowserPageFailure(

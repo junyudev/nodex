@@ -43,7 +43,6 @@ import {
   type BrowserUsePolicyRuntime,
 } from "../browser-use/browser-use-policy-store";
 import { safeBroadcastToWindows } from "../ipc-safe-send";
-import { getLogger } from "../logging/logger";
 import { ElectronApp } from "../platform/electron/ElectronApp";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import { ElectronSessionHost } from "../platform/electron/ElectronSessionHost";
@@ -131,7 +130,6 @@ export const live = (
       const windows = yield* ElectronWindowHost;
       const downloadsPath = yield* app.downloadsPath;
       const browserSession = yield* sessions.fromPartition(BROWSER_SIDEBAR_PARTITION);
-      const logger = getLogger({ component: "browser-profile-runtime" });
       const policy = yield* makeBrowserUsePolicyRuntime(
         `${options.runtimeStateHome}/browser/config.toml`,
       ).pipe(
@@ -190,8 +188,8 @@ export const live = (
         downloadsDirectory: downloadsPath,
         historyFilePath: `${options.userDataPath}/browser-downloads.json`,
         isAgentControlled: (identity) => browser.projection.isBrowserUseIdentity(identity),
-        logger,
-        onDownloadDone: (webContentsId, status) => browser.downloadFinished(webContentsId, status),
+        onDownloadStarted: browser.downloadStarted,
+        onDownloadDone: browser.downloadFinished,
         onSnapshot: (snapshot) => {
           projectDownloadState(browser.projection, snapshot);
           callbacks.fork(

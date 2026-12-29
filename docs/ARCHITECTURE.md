@@ -648,12 +648,13 @@ graph.
 
 Browser downloads are another Browser Profile-scoped runtime. Electron's synchronous
 `will-download` callback performs identity validation, one-shot agent-grant consumption, and save
-path assignment before returning; accepted progress then enters a scoped FiberSet. One immutable
-state projection owns live items and history, and one serialized Effect lane atomically publishes
-the bounded JSON history. Scope release removes session ingress, interrupts callback fibers, clears
-ephemeral grants and live handles, and leaves completed files untouched. IPC calls typed download
-Effects directly; the Browser presentation coordinator invokes the same typed clear-history Effect
-for the unified browsing-data command.
+path assignment before returning; accepted progress then enters a scoped FiberSet. The bounded list
+of downloads is a durable file, while the handles that pause, resume or cancel one belong to the run
+that started it, so a download that was under way when Main ended comes back as interrupted. Scope
+release removes session ingress, interrupts callback fibers, clears ephemeral grants and live
+handles, and leaves completed files untouched. IPC calls typed download Effects directly; the Browser
+presentation coordinator invokes the same typed clear-history Effect for the unified browsing-data
+command.
 
 Browser credentials and contact information share one Browser Profile-scoped Effect runtime. Its
 immutable candidate `Ref` and single semaphore own candidate expiry, renderer-owner release, and all

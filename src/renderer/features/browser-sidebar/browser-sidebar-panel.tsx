@@ -706,6 +706,13 @@ export function BrowserSidebarPanel({
     };
   }, [annotationKeymap, browserIdentity, command, commentMode, isVisible]);
   const shouldMountWebview = !isBlank || activeBrowserUseTab !== null;
+  // A tab whose address turned out to be a file has no page, so it shows the file on its way.
+  const fetchesFile = !shouldMountWebview && snapshot.activeDownload === true;
+  const [shownAsFetching, setShownAsFetching] = useState(false);
+  if (shownAsFetching !== fetchesFile) {
+    setShownAsFetching(fetchesFile);
+    if (fetchesFile) setDownloadsOpen(true);
+  }
   const showsNewTabPage = !downloadsOpen && !snapshot.failure && !shouldMountWebview;
   const workspaceAddressCandidates = addressSuggestions.useWorkspaceSuggestions(
     showsNewTabPage ? addressValue : null,
@@ -1317,6 +1324,7 @@ export function BrowserSidebarPanel({
   const navigateTo = useCallback(
     (url: string, originalUrl = url) => {
       if (!url) return;
+      setDownloadsOpen(false);
       const hasBrowserPage = !isBlankBrowserUrl(url);
       setSnapshot((current) => ({
         ...current,
@@ -1932,7 +1940,7 @@ export function BrowserSidebarPanel({
         {downloadsOpen ? (
           <BrowserDownloadsPage
             snapshot={downloadsSnapshot}
-            onClose={() => setDownloadsOpen(false)}
+            onClose={() => (fetchesFile ? navigateTo("about:blank") : setDownloadsOpen(false))}
             onAction={async (downloadId, action) => {
               const result = await runBrowserDownloadAction({
                 downloadId,

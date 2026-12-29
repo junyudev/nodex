@@ -90,6 +90,7 @@ describe("browser-download-service", () => {
         readonly history?: string;
         readonly now?: () => number;
         readonly unknownPage?: boolean;
+        readonly onDownloadStarted?: BrowserDownloadRuntimeOptions["onDownloadStarted"];
         readonly onDownloadDone?: BrowserDownloadRuntimeOptions["onDownloadDone"];
       } = {},
     ) =>
@@ -106,8 +107,8 @@ describe("browser-download-service", () => {
           historyFilePath,
           idFactory: () => "download-1",
           isAgentControlled: () => options.agentControlled === true,
-          logger: { warn: vi.fn() },
           now: options.now ?? (() => 100),
+          onDownloadStarted: options.onDownloadStarted,
           onDownloadDone: options.onDownloadDone,
           onSnapshot: (snapshot) => snapshots.push(snapshot.downloads),
           resolveIdentity: () => (options.unknownPage ? null : identity),
@@ -117,7 +118,7 @@ describe("browser-download-service", () => {
         return { fs, historyFilePath, root, runtime, scope, session, snapshots };
       });
 
-    it.effect("tracks progress, persists sanitized origins, and reloads history", () =>
+    it.effect("tracks progress, and shows a download Nodex quit on as interrupted", () =>
       Effect.gen(function* () {
         const test = yield* fixture();
         const item = new FakeDownloadItem();
@@ -150,7 +151,6 @@ describe("browser-download-service", () => {
         const replacement = yield* makeBrowserDownloadRuntime({
           downloadsDirectory: `${test.root}/downloads`,
           historyFilePath: test.historyFilePath,
-          logger: { warn: vi.fn() },
           resolveIdentity: () => identity,
           session: new FakeSession() as never,
           shell: { openPath: vi.fn(async () => ""), showItemInFolder: vi.fn() },
@@ -158,9 +158,26 @@ describe("browser-download-service", () => {
         assert.deepInclude(replacement.snapshot().downloads[0], {
           id: "download-1",
           receivedBytes: 50,
-          status: "progressing",
+          status: "interrupted",
         });
         yield* Scope.close(replacementScope, Exit.void);
+      }),
+    );
+
+    it.effect("stops a download that is removed while it is under way", () =>
+      Effect.gen(function* () {
+        const test = yield* fixture();
+        const item = new FakeDownloadItem();
+        test.session.emit("will-download", { preventDefault: vi.fn() }, item, { id: 7 });
+        yield* test.runtime.clearHistory;
+        assert.isFalse(item.cancelled);
+        assert.lengthOf(test.runtime.snapshot().downloads, 1);
+
+        yield* test.runtime.handleAction({ action: "remove", downloadId: "download-1" });
+        assert.isTrue(item.cancelled);
+        item.emit("done", {}, "cancelled");
+        assert.isEmpty(test.runtime.snapshot().downloads);
+        yield* Scope.close(test.scope, Exit.void);
       }),
     );
 
@@ -241,26 +258,35 @@ describe("browser-download-service", () => {
     );
 
     for (const status of ["completed", "cancelled", "interrupted"] as const) {
-      it.effect(`signals ${status} only for admitted downloads from the exact guest`, () =>
-        Effect.gen(function* () {
-          const onDownloadDone = vi.fn();
-          const test = yield* fixture({ agentControlled: true, onDownloadDone });
-          const denied = new FakeDownloadItem();
-          test.session.emit("will-download", { preventDefault: vi.fn() }, denied, { id: 7 });
-          denied.emit("done", {}, status);
-          assert.isTrue(denied.cancelled);
-          assert.strictEqual(onDownloadDone.mock.calls.length, 0);
+      it.effect(
+        `reports a start and ${status} only for admitted downloads from the exact guest`,
+        () =>
+          Effect.gen(function* () {
+            const onDownloadStarted = vi.fn();
+            const onDownloadDone = vi.fn();
+            const test = yield* fixture({
+              agentControlled: true,
+              onDownloadStarted,
+              onDownloadDone,
+            });
+            const denied = new FakeDownloadItem();
+            test.session.emit("will-download", { preventDefault: vi.fn() }, denied, { id: 7 });
+            denied.emit("done", {}, status);
+            assert.isTrue(denied.cancelled);
+            assert.strictEqual(onDownloadStarted.mock.calls.length, 0);
+            assert.strictEqual(onDownloadDone.mock.calls.length, 0);
 
-          test.runtime.grantAgentDownload({ ...identity, webContentsId: 7 }, denied.url);
-          const admitted = new FakeDownloadItem();
-          test.session.emit("will-download", { preventDefault: vi.fn() }, admitted, { id: 7 });
-          assert.isFalse(admitted.cancelled);
-          assert.strictEqual(onDownloadDone.mock.calls.length, 0);
-          admitted.emit("done", {}, status);
-          yield* Effect.yieldNow;
-          assert.deepEqual(onDownloadDone.mock.calls, [[7, status]]);
-          yield* Scope.close(test.scope, Exit.void);
-        }),
+            test.runtime.grantAgentDownload({ ...identity, webContentsId: 7 }, denied.url);
+            const admitted = new FakeDownloadItem();
+            test.session.emit("will-download", { preventDefault: vi.fn() }, admitted, { id: 7 });
+            assert.isFalse(admitted.cancelled);
+            assert.deepEqual(onDownloadStarted.mock.calls, [[7, "download-1"]]);
+            assert.strictEqual(onDownloadDone.mock.calls.length, 0);
+            admitted.emit("done", {}, status);
+            yield* Effect.yieldNow;
+            assert.deepEqual(onDownloadDone.mock.calls, [["download-1", status]]);
+            yield* Scope.close(test.scope, Exit.void);
+          }),
       );
     }
 
@@ -300,9 +326,7 @@ describe("browser-download-service", () => {
         yield* fs.writeFileString(historyFilePath, "{broken");
         const test = yield* fixture({ history: historyFilePath });
         assert.deepEqual(test.runtime.snapshot(), { downloads: [] });
-        assert.isTrue(
-          (yield* fs.readDirectory(root)).includes("browser-downloads.json.corrupt-100"),
-        );
+        assert.include(yield* fs.readDirectory(root), "browser-downloads.json.corrupt");
         assert.strictEqual(test.session.listenerCount("will-download"), 1);
         yield* Scope.close(test.scope, Exit.void);
         assert.strictEqual(test.session.listenerCount("will-download"), 0);
