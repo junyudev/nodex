@@ -4,6 +4,8 @@ import path from "node:path";
 import { load } from "js-yaml";
 import { describe, expect, test } from "vite-plus/test";
 
+import { MAC_DEVICE_RIGHTS, MAC_LANGUAGES } from "./macos-device-rights";
+
 type ElectronBuilderConfig = import("electron-builder").Configuration;
 
 function readBooleanPlist(filePath: string): Readonly<Record<string, boolean>> {
@@ -32,6 +34,13 @@ function readStringPlistValue(filePath: string, key: string): string {
   );
   if (!match?.[1]) throw new Error(`Missing string plist key ${key} in ${filePath}`);
   return match[1];
+}
+
+function readStringsFile(filePath: string): Readonly<Record<string, string>> {
+  const source = fs.readFileSync(filePath, "utf8");
+  return Object.fromEntries(
+    [...source.matchAll(/^"([^"]+)" = "([^"]+)";$/gmu)].map(([, key, value]) => [key, value]),
+  );
 }
 
 describe("electron-builder runtime resources", () => {
@@ -137,7 +146,7 @@ describe("electron-builder runtime resources", () => {
     expect(config.protocols).toContainEqual({ name: "Nodex Deep Link", schemes: ["nodex"] });
   });
 
-  test("grants microphone capture only to the hardened top-level app", () => {
+  test("lets only the main app ask for a device, and says why in every language", () => {
     const configPath = path.resolve("config/electron-builder.yml");
     const config = load(fs.readFileSync(configPath, "utf8")) as ElectronBuilderConfig;
     const mainEntitlementsPath = config.mac?.entitlements;
@@ -150,19 +159,29 @@ describe("electron-builder runtime resources", () => {
     expect(mainEntitlementsPath).toBe("resources/entitlements.mac.plist");
     expect(inheritedEntitlementsPath).toBe("resources/entitlements.mac.inherit.plist");
     expect(mainEntitlementsPath).not.toBe(inheritedEntitlementsPath);
-    expect(config.mac?.extendInfo?.NSMicrophoneUsageDescription).toBe(
-      "Nodex uses your microphone for dictation.",
-    );
     if (!mainEntitlementsPath || !inheritedEntitlementsPath) {
       throw new Error("macOS entitlement paths are required");
     }
 
     const mainEntitlements = readBooleanPlist(path.resolve(mainEntitlementsPath));
     const inheritedEntitlements = readBooleanPlist(path.resolve(inheritedEntitlementsPath));
-    expect(mainEntitlements["com.apple.security.device.audio-input"]).toBe(true);
-    expect(inheritedEntitlements).not.toHaveProperty("com.apple.security.device.audio-input");
     expect(mainEntitlements).not.toHaveProperty("com.apple.security.device.microphone");
     expect(inheritedEntitlements).not.toHaveProperty("com.apple.security.device.microphone");
+
+    const rights = Object.values(MAC_DEVICE_RIGHTS);
+    for (const { entitlement, purpose } of rights) {
+      expect(mainEntitlements[entitlement]).toBe(true);
+      expect(inheritedEntitlements).not.toHaveProperty(entitlement);
+      expect(config.mac?.extendInfo?.[purpose]).toContain("Nodex");
+    }
+    for (const [locale, languages] of Object.entries(MAC_LANGUAGES)) {
+      const from = `resources/macos/${locale}.lproj`;
+      const purposes = readStringsFile(path.resolve(from, "InfoPlist.strings"));
+      for (const { purpose } of rights) expect(purposes[purpose]).toContain("Nodex");
+      for (const language of languages) {
+        expect(config.mac?.extraResources).toContainEqual({ from, to: `${language}.lproj` });
+      }
+    }
   });
 
   test("keeps the nested background service on the product macOS baseline", () => {

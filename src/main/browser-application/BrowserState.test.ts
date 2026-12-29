@@ -1632,6 +1632,60 @@ it.effect("shows the devices a page uses from the moment it is handed one", () =
   }),
 );
 
+it.effect("hands a page a device only once the system allows it as well", () =>
+  Effect.gen(function* () {
+    const pageOn = Effect.fn(function* (system: ReturnType<typeof makeTestPrivacy>) {
+      const { contents, state } = yield* pageBehindFixture({
+        permissionStore: { get: () => "allow" } as unknown as BrowserPermissionStore,
+        privacy: system.privacy,
+      });
+      return {
+        state,
+        use: (...mediaTypes: ("audio" | "video")[]) =>
+          Effect.callback<boolean>((resume) =>
+            state.permissions.request(
+              contents as never,
+              "media",
+              (allowed) => resume(Effect.succeed(allowed)),
+              { isMainFrame: true, mediaTypes, requestingUrl: "https://call.example/" },
+            ),
+          ),
+      };
+    });
+
+    const mac = makeTestPrivacy({
+      access: { camera: "not-determined", microphone: "not-determined" },
+      answers: { camera: "granted", microphone: "denied" },
+    });
+    const page = yield* pageOn(mac);
+    assert.isTrue(yield* page.use("video"));
+    assert.isTrue(yield* page.use("video"));
+    // The system remembers its person's answer, so it asks about each device once.
+    assert.deepEqual(mac.asked, ["camera"]);
+    assert.isFalse(yield* page.use("audio", "video"));
+    assert.deepEqual(mac.asked, ["camera", "microphone"]);
+    // From then on only the system's settings can change it.
+    yield* Effect.forkChild(page.use("audio"));
+    yield* Effect.yieldNow;
+    assert.deepEqual(
+      readTab(page.state).permissionPrompts?.map(({ variant }) => variant),
+      ["os-system-settings"],
+    );
+
+    const refusing = makeTestPrivacy({
+      access: { camera: "not-determined", microphone: "not-determined" },
+      answers: { camera: "denied", microphone: "granted" },
+    });
+    assert.isFalse(yield* (yield* pageOn(refusing)).use("audio", "video"));
+    assert.deepEqual(refusing.asked, ["camera"]);
+
+    // Other systems keep no such record, and the device answers for itself.
+    const elsewhere = makeTestPrivacy({ access: { camera: "denied" }, platform: "win32" });
+    assert.isTrue(yield* (yield* pageOn(elsewhere)).use("video"));
+    assert.deepEqual(elsewhere.asked, []);
+  }),
+);
+
 describe("Browser image drag lifetime", () => {
   const imageUrl = "https://example.com/image.png";
   const currentToken = "1".repeat(32);

@@ -57,6 +57,7 @@ import {
   parseOtoolMinimumMacosVersion,
 } from "./agent-runtime-macos-platform-contract";
 import { cleanupIsolatedCore } from "./isolated-core-cleanup";
+import { MAC_DEVICE_RIGHTS, MAC_LANGUAGES } from "./macos-device-rights";
 import { verifyPackagedAgentSkills } from "./verify-packaged-agent-skills";
 import { layer as mainShutdownLive } from "../src/main/app/MainShutdown";
 import { createOperationId } from "../src/main/core-runtime/operation-identity";
@@ -142,7 +143,9 @@ export interface PackagedMacCodeObjectEntitlements {
   readonly role: PackagedMacCodeObjectRole;
 }
 
-const MAC_AUDIO_INPUT_ENTITLEMENT = "com.apple.security.device.audio-input";
+const MAC_DEVICE_ENTITLEMENTS: readonly string[] = Object.values(MAC_DEVICE_RIGHTS).map(
+  ({ entitlement }) => entitlement,
+);
 const MAC_SANDBOX_MICROPHONE_ENTITLEMENT = "com.apple.security.device.microphone";
 const ELECTRON_RUNTIME_ENTITLEMENTS = [
   "com.apple.security.cs.allow-dyld-environment-variables",
@@ -191,18 +194,18 @@ export function assertPackagedMacCodeObjectEntitlements(
     }
 
     if (codeObject.role === "main-app") {
-      if (codeObject.entitlements[MAC_AUDIO_INPUT_ENTITLEMENT] !== true) {
-        throw new Error(
-          `Packaged main app lacks audio-input entitlement: ${codeObject.artifactPath}`,
-        );
+      const missing = MAC_DEVICE_ENTITLEMENTS.find((key) => codeObject.entitlements[key] !== true);
+      if (missing) {
+        throw new Error(`Packaged main app lacks ${missing}: ${codeObject.artifactPath}`);
       }
       continue;
     }
 
-    if (Object.hasOwn(codeObject.entitlements, MAC_AUDIO_INPUT_ENTITLEMENT)) {
-      throw new Error(
-        `Microphone entitlement leaked outside the main app: ${codeObject.artifactPath}`,
-      );
+    const leaked = MAC_DEVICE_ENTITLEMENTS.find((key) =>
+      Object.hasOwn(codeObject.entitlements, key),
+    );
+    if (leaked) {
+      throw new Error(`${leaked} leaked outside the main app: ${codeObject.artifactPath}`);
     }
 
     if (
@@ -1530,6 +1533,22 @@ const launchAppSmoke = async (
   }
 };
 
+/** Electron comes with purposes of its own, which name neither Nodex nor what it wants a device for. */
+const assertDevicePurposes = (files: readonly string[]): void => {
+  for (const file of files) {
+    for (const { purpose } of Object.values(MAC_DEVICE_RIGHTS)) {
+      const text = run(
+        "/usr/bin/plutil",
+        ["-extract", purpose, "raw", "-o", "-", file],
+        `Read ${purpose} in ${file}`,
+      ).stdout;
+      if (!text.includes("Nodex")) {
+        throw new Error(`${purpose} in ${file} does not say what Nodex wants: ${text.trim()}`);
+      }
+    }
+  }
+};
+
 /** Only Nodex-signed code objects belong in this signature and entitlement inventory. */
 export const resolveNodexNativeCodeObjects = (
   appPath: string,
@@ -1576,14 +1595,12 @@ export function verifyPackagedNativeRuntimeStructure(
       `Packaged app bundle version is ${bundleVersion}, expected build version ${options.expectedBuildVersion}`,
     );
   }
-  const microphonePurpose = run(
-    "/usr/bin/plutil",
-    ["-extract", "NSMicrophoneUsageDescription", "raw", "-o", "-", infoPlist],
-    "Read packaged microphone usage description",
-  ).stdout.trim();
-  if (!microphonePurpose) {
-    throw new Error("Packaged app microphone usage description is empty");
-  }
+  assertDevicePurposes([
+    infoPlist,
+    ...Object.values(MAC_LANGUAGES)
+      .flat()
+      .map((language) => join(contentsPath, `Resources/${language}.lproj/InfoPlist.strings`)),
+  ]);
   if (manifest.targetArch !== options.targetArch) {
     throw new Error(
       `Native runtime manifest is ${manifest.targetArch}, expected ${options.targetArch}`,

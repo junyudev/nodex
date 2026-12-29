@@ -9,11 +9,12 @@ import type {
   BrowserPageFrame,
   BrowserWebContentsLike,
 } from "../platform/electron/BrowserElectronPlatform";
+import { allowsDevice, type ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
 
 const LOOK_EVERY = "1 second";
 /** A page busy with its own work answers late; the next look asks it again. */
 const ANSWER_WITHIN = "2 seconds";
-/** Outlasts a camera that is slow to start, and macOS asking the person as well. */
+/** Outlasts a camera that is slow to start. */
 const DEVICE_STARTS_WITHIN_MS = 60_000;
 /** A page that listens only for an instant is noticed all the same. */
 const SHORTEST_NOTICE_MS = 5_000;
@@ -39,20 +40,42 @@ export class BrowserPageDevices {
   private readonly watches = new Map<number, Watch>();
 
   constructor(
+    private readonly privacy: Pick<ElectronPrivacy["Service"], "requestDeviceAccess">,
     private readonly fork: (effect: Effect.Effect<void>) => void,
     private readonly changed: (webContentsId: number, inUse: readonly BrowserPageDevice[]) => void,
   ) {}
 
-  /** Lets the page have what its person allowed, once its use of it can be seen. */
-  admit(contents: BrowserWebContentsLike, origin: string, allow: () => void): void {
-    const frames = contents.isDestroyed()
-      ? []
-      : (contents.mainFrame?.framesInSubtree ?? []).filter((frame) => frame.origin === origin);
+  /**
+   * Lets the page have the devices its person allowed it, once the system allows them as well and
+   * its use of them can be seen. Electron would hand them over without having the system ask.
+   */
+  admit(
+    contents: BrowserWebContentsLike,
+    origin: string,
+    devices: readonly BrowserPageDevice[],
+    answer: (allowed: boolean) => void,
+  ): void {
+    const { id } = contents;
     this.fork(
-      Effect.forEach(frames, (frame) => ask(frame, REMEMBER), {
-        concurrency: "unbounded",
-        discard: true,
-      }).pipe(Effect.ensuring(Effect.sync(allow)), Effect.andThen(this.watch(contents.id, frames))),
+      Effect.gen(
+        function* (this: BrowserPageDevices) {
+          // The page gets all of them or none, so a refusal spares the person the next question.
+          for (const device of devices) {
+            if (!allowsDevice(yield* this.privacy.requestDeviceAccess(device)))
+              return answer(false);
+          }
+          // A page can close while its person is still being asked.
+          if (contents.isDestroyed()) return answer(false);
+          const frames = (contents.mainFrame?.framesInSubtree ?? []).filter(
+            (frame) => frame.origin === origin,
+          );
+          yield* Effect.forEach(frames, (frame) => ask(frame, REMEMBER), {
+            concurrency: "unbounded",
+            discard: true,
+          }).pipe(Effect.ensuring(Effect.sync(() => answer(true))));
+          yield* this.watch(id, frames);
+        }.bind(this),
+      ),
     );
   }
 

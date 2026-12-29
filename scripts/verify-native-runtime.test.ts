@@ -32,6 +32,12 @@ import {
 
 const temporaryDirectories: string[] = [];
 
+/** What the main app must hold, written out so that the check is not measured by its own table. */
+const mainAppDevices: Readonly<Record<string, true>> = {
+  "com.apple.security.device.audio-input": true,
+  "com.apple.security.device.camera": true,
+};
+
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) {
     if (!fs.existsSync(directory)) continue;
@@ -151,12 +157,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     });
   });
 
-  test("accepts audio input only on the main app while preserving Electron helper runtime needs", () => {
+  test("accepts devices only on the main app while preserving Electron helper runtime needs", () => {
     expect(() =>
       assertPackagedMacCodeObjectEntitlements([
         {
           artifactPath: "/Applications/Nodex.app",
-          entitlements: { "com.apple.security.device.audio-input": true },
+          entitlements: mainAppDevices,
           role: "main-app",
         },
         {
@@ -178,44 +184,41 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     ).not.toThrow();
   });
 
-  test("rejects a missing main capability and microphone leakage to every child role", () => {
-    expect(() =>
-      assertPackagedMacCodeObjectEntitlements([
-        {
-          artifactPath: "/Applications/Nodex.app",
-          entitlements: {},
-          role: "main-app",
-        },
-      ]),
-    ).toThrow("lacks audio-input entitlement");
-
-    for (const role of ["electron-helper", "native-helper", "sparkle"] as const) {
+  test.each(Object.keys(mainAppDevices))(
+    "rejects a main app without %s and any child role with it",
+    (entitlement) => {
+      const { [entitlement]: _, ...others } = mainAppDevices;
       expect(() =>
         assertPackagedMacCodeObjectEntitlements([
-          {
-            artifactPath: "/Applications/Nodex.app",
-            entitlements: { "com.apple.security.device.audio-input": true },
-            role: "main-app",
-          },
-          {
-            artifactPath: `/Applications/Nodex.app/${role}`,
-            entitlements: { "com.apple.security.device.audio-input": true },
-            role,
-          },
+          { artifactPath: "/Applications/Nodex.app", entitlements: others, role: "main-app" },
         ]),
-      ).toThrow("Microphone entitlement leaked outside the main app");
-    }
-  });
+      ).toThrow(`Packaged main app lacks ${entitlement}`);
+
+      for (const role of ["electron-helper", "native-helper", "sparkle"] as const) {
+        expect(() =>
+          assertPackagedMacCodeObjectEntitlements([
+            {
+              artifactPath: "/Applications/Nodex.app",
+              entitlements: mainAppDevices,
+              role: "main-app",
+            },
+            {
+              artifactPath: `/Applications/Nodex.app/${role}`,
+              entitlements: { [entitlement]: true },
+              role,
+            },
+          ]),
+        ).toThrow(`${entitlement} leaked outside the main app`);
+      }
+    },
+  );
 
   test("rejects App Sandbox microphone and Electron runtime capabilities on native code", () => {
     expect(() =>
       assertPackagedMacCodeObjectEntitlements([
         {
           artifactPath: "/Applications/Nodex.app",
-          entitlements: {
-            "com.apple.security.device.audio-input": true,
-            "com.apple.security.device.microphone": true,
-          },
+          entitlements: { ...mainAppDevices, "com.apple.security.device.microphone": true },
           role: "main-app",
         },
       ]),
@@ -232,7 +235,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           assertPackagedMacCodeObjectEntitlements([
             {
               artifactPath: "/Applications/Nodex.app",
-              entitlements: { "com.apple.security.device.audio-input": true },
+              entitlements: mainAppDevices,
               role: "main-app",
             },
             {
