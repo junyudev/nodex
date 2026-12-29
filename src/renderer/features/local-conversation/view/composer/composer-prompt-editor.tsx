@@ -1778,7 +1778,7 @@ export const ComposerPromptEditor = forwardRef<
       data-single-line={singleLine ? "true" : "false"}
       className={[
         COMPOSER_PROMPT_TEXT_CLASS_NAME,
-        "[&_.ProseMirror]:focus-visible:outline-none h-auto [&_.ProseMirror]:h-auto [&_.ProseMirror]:resize-none [&_.ProseMirror_p]:m-0 [&_.ProseMirror]:leading-(--composer-prompt-line-height,1.25rem)",
+        "[&_.ProseMirror]:focus-visible:outline-none h-auto [&_.ProseMirror]:h-auto [&_.ProseMirror]:resize-none [&_.ProseMirror]:whitespace-pre-wrap [&_.ProseMirror_p]:m-0 [&_.ProseMirror]:leading-(--composer-prompt-line-height,1.25rem)",
         singleLine
           ? "max-h-5 overflow-hidden [&_.ProseMirror]:min-h-5"
           : `${COMPOSER_PROMPT_SCROLL_CLASS_NAME} [&_.ProseMirror]:min-h-[2rem]`,
