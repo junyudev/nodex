@@ -29,11 +29,8 @@ import {
   BrowserSessionPermissions,
   type BrowserPermissionPage,
 } from "../browser/browser-session-permissions";
-import {
-  permissionOrigin,
-  type BrowserPermissionStore,
-  type BrowserPermissionStoreError,
-} from "../browser/browser-permission-store";
+import type { DurableFileError } from "../durable-file";
+import { permissionOrigin, type BrowserPermissionStore } from "../browser/browser-permission-store";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -1195,17 +1192,7 @@ export class BrowserState {
         let deletePage = Effect.void;
         if (browserStorageId) {
           this.invalidatedPageStorageIds.add(browserStorageId);
-          deletePage =
-            this.pageStore?.delete(browserStorageId).pipe(
-              Effect.catch((error) =>
-                Effect.sync(() =>
-                  this.logger.warn("Failed to delete Browser page snapshot", {
-                    browserStorageId,
-                    error: readBoundedErrorMessage(error),
-                  }),
-                ),
-              ),
-            ) ?? Effect.void;
+          deletePage = this.pageStore?.delete(browserStorageId) ?? Effect.void;
         }
         const hadOrdinaryTab = this.tabs.has(key);
         const hadBrowserUseTab = this.browserUseTabs.has(key);
@@ -1866,7 +1853,7 @@ export class BrowserState {
         ) {
           const operation: Effect.Effect<
             BrowserSidebarCommandResult,
-            BrowserPermissionStoreError | ElectronPrivacyError
+            DurableFileError | ElectronPrivacyError
           > =
             command.type === "respond-permission"
               ? this.permissions.respond(command, context.ownerWebContentsId)
@@ -1917,9 +1904,7 @@ export class BrowserState {
           const snapshot = this.syncSound(key);
           // Kept with the saved page, so the tab is still muted after a restart.
           if (this.pageStore && tab.browserStorageId)
-            yield* this.pageStore
-              .setAudioMuted(tab.browserStorageId, command.muted)
-              .pipe(Effect.catch((error) => Effect.sync(() => this.reportUnsavedPage(tab, error))));
+            yield* this.pageStore.setAudioMuted(tab.browserStorageId, command.muted);
           return { ok: true, snapshot };
         }
 
@@ -3048,17 +3033,7 @@ export class BrowserState {
         if (hasMatchingIdentity) return Effect.succeed(page);
 
         this.invalidatedPageStorageIds.add(browserStorageId);
-        return pageStore.delete(browserStorageId).pipe(
-          Effect.catch((error) =>
-            Effect.sync(() =>
-              this.logger.warn("Failed to quarantine invalid Browser page snapshot", {
-                browserStorageId,
-                error: readBoundedErrorMessage(error),
-              }),
-            ),
-          ),
-          Effect.as(null),
-        );
+        return pageStore.delete(browserStorageId).pipe(Effect.as(null));
       }),
     );
   }
@@ -3087,17 +3062,8 @@ export class BrowserState {
         this.invalidatedPageStorageIds.delete(browserStorageId);
         let savedPage = yield* this.readSavedPage(browserStorageId, tab);
         if (!savedPage && this.pageStore) {
-          const migration = yield* Effect.exit(
-            this.pageStore.reassociate(previousBrowserStorageId, browserStorageId),
-          );
-          if (migration._tag === "Success") {
-            savedPage = yield* this.readSavedPage(browserStorageId, tab);
-          } else {
-            this.logger.warn("Failed to migrate provisional Browser page storage", {
-              ...browserIdentity(tab),
-              error: readBoundedErrorMessage(migration.cause),
-            });
-          }
+          yield* this.pageStore.reassociate(previousBrowserStorageId, browserStorageId);
+          savedPage = yield* this.readSavedPage(browserStorageId, tab);
         }
 
         this.invalidatedPageStorageIds.delete(previousBrowserStorageId);
@@ -3253,9 +3219,7 @@ export class BrowserState {
   ): void {
     if (!snapshot || this.navigations.get(contents)?.phase !== "committed") return;
     if (this.historyStore)
-      this.fork(
-        this.historyStore.record({ url: snapshot.url, title: snapshot.title }).pipe(Effect.ignore),
-      );
+      this.fork(this.historyStore.record({ url: snapshot.url, title: snapshot.title }));
     this.fork(this.persistPageSnapshotForWebContents(contents.id, contents));
   }
 
@@ -3302,29 +3266,20 @@ export class BrowserState {
 
     const active = entries[currentIndex];
     if (!active || !sameDestination(active.url, tab.url)) return Effect.void;
-    return pageStore
-      .set({
-        schemaVersion: 1,
-        runtime: "electron-webview",
-        browserStorageId,
-        identity: browserIdentity(tab),
-        title: tab.title,
-        url: active.url,
-        ...(tab.faviconUrl === undefined ? {} : { faviconUrl: tab.faviconUrl }),
-        ...(tab.audioMuted ? { audioMuted: true } : {}),
-        updatedAt: Date.now(),
-        navigation: {
-          currentIndex,
-          entries,
-        },
-      })
-      .pipe(Effect.catch((error) => Effect.sync(() => this.reportUnsavedPage(tab, error))));
-  }
-
-  private reportUnsavedPage(tab: BrowserSidebarTabSnapshot, error: unknown): void {
-    this.logger.warn("Failed to persist Browser page snapshot", {
-      ...browserIdentity(tab),
-      error: readBoundedErrorMessage(error),
+    return pageStore.set({
+      schemaVersion: 1,
+      runtime: "electron-webview",
+      browserStorageId,
+      identity: browserIdentity(tab),
+      title: tab.title,
+      url: active.url,
+      ...(tab.faviconUrl === undefined ? {} : { faviconUrl: tab.faviconUrl }),
+      ...(tab.audioMuted ? { audioMuted: true } : {}),
+      updatedAt: Date.now(),
+      navigation: {
+        currentIndex,
+        entries,
+      },
     });
   }
 

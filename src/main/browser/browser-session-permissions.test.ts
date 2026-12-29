@@ -455,10 +455,9 @@ describe("browser-session-permissions", () => {
             );
             const empty = yield* makeBrowserPermissionStore(filePath);
             assert.isUndefined(empty.get(origin, "camera"));
-            assert.isTrue(
-              fs
-                .readdirSync(path.dirname(filePath))
-                .some((name) => name.startsWith("browser-permissions.json.corrupt-")),
+            assert.include(
+              fs.readdirSync(path.dirname(filePath)),
+              "browser-permissions.json.corrupt",
             );
           }),
         ),

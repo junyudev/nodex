@@ -411,8 +411,7 @@ describe("ProductAnalytics", () => {
         yield* fs.writeFileString(statePath, "{corrupt");
         const third = yield* launch();
         assert.notStrictEqual((yield* third.analytics.activity).installationId, first);
-        const names = yield* fs.readDirectory(path.dirname(statePath));
-        assert.isTrue(names.some((name) => name.startsWith("state.json.corrupt-")));
+        assert.include(yield* fs.readDirectory(path.dirname(statePath)), "state.json.corrupt");
       }),
     ),
   );

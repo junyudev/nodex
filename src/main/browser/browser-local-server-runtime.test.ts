@@ -109,7 +109,7 @@ describe("browser-local-server-preferences", () => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-browser-local-prefs-" });
       const filePath = path.join(root, "browser-local-server-preferences.json");
-      const runtime = yield* makeBrowserLocalServerPreferencesRuntime(filePath, () => 1_234);
+      const runtime = yield* makeBrowserLocalServerPreferencesRuntime(filePath);
       return { filePath, fs, root, runtime };
     });
 
@@ -152,14 +152,14 @@ describe("browser-local-server-preferences", () => {
         const filePath = path.join(root, "browser-local-server-preferences.json");
         yield* fs.writeFileString(filePath, "{broken");
 
-        const runtime = yield* makeBrowserLocalServerPreferencesRuntime(filePath, () => 4_321);
+        const runtime = yield* makeBrowserLocalServerPreferencesRuntime(filePath);
         assert.deepEqual(yield* runtime.snapshot, {
           showMode: "online",
           sortMode: "recently-used",
           expandedProjectIds: [],
         });
         assert.deepEqual(yield* fs.readDirectory(root), [
-          "browser-local-server-preferences.json.corrupt-4321",
+          "browser-local-server-preferences.json.corrupt",
         ]);
       }),
     );

@@ -1,10 +1,12 @@
 import { describe, vi, expect, test, afterEach } from "vite-plus/test";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import { assert, it } from "@effect/vitest";
 import { makeBrowserCredentialRuntime } from "./browser-credential-service";
 import { BrowserCredentialVault } from "./browser-credential-vault";
@@ -21,8 +23,12 @@ import * as TestClock from "effect/testing/TestClock";
 import * as BrowserProfileHelperNode from "../platform/node/BrowserProfileHelperNode";
 import type { BrowserSidebarTabIdentity } from "../../shared/browser-sidebar";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { makeBrowserPageRuntime, type BrowserSerializedPage } from "./browser-page-store";
-import { makeBrowserHistoryRuntime } from "./browser-history-store";
+import {
+  makeBrowserPageRuntime,
+  type BrowserPageRuntime,
+  type BrowserSerializedPage,
+} from "./browser-page-store";
+import { makeBrowserHistoryRuntime, type BrowserHistoryRuntime } from "./browser-history-store";
 
 describe("browser-profile-importer", () => {
   describe("browser-profile-importer", () => {
@@ -764,18 +770,6 @@ describe("browser-page-store", () => {
     browserTabId: "browser-tab-1",
   } as const;
 
-  const withPages = <A, E, R>(
-    run: (input: { readonly filePath: string; readonly root: string }) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-browser-pages-"));
-        return { root, filePath: path.join(root, "browser-sidebar-page-states.json") };
-      }),
-      run,
-      ({ root }) => Effect.sync(() => fs.rmSync(root, { recursive: true, force: true })),
-    );
-
   const page = (
     browserStorageId: string,
     overrides: Partial<BrowserSerializedPage> = {},
@@ -789,256 +783,364 @@ describe("browser-page-store", () => {
     updatedAt: 1,
     navigation: {
       currentIndex: 0,
-      entries: [
-        {
-          title: "Example",
-          url: "https://example.com/",
-          pageState: "state",
-        },
-      ],
+      entries: [{ title: "Example", url: "https://example.com/", pageState: "state" }],
     },
     ...overrides,
   });
+  const at = (url: string): Partial<BrowserSerializedPage> => ({
+    url,
+    navigation: { currentIndex: 0, entries: [{ title: "Example", url }] },
+  });
+  /** Where the page of a tab is kept. */
+  const fileOf = (browserStorageId: string) =>
+    `${createHash("sha256").update(browserStorageId).digest("hex")}.json`;
+
+  const makeProfile = Effect.gen(function* () {
+    const files = yield* FileSystem.FileSystem;
+    const profile = yield* files.makeTempDirectoryScoped({ prefix: "nodex-browser-pages-" });
+    const directory = path.join(profile, "browser-pages");
+    const saves: string[] = [];
+    const recorded = FileSystem.FileSystem.of({
+      ...files,
+      rename: (from, to) =>
+        files
+          .rename(from, to)
+          .pipe(Effect.tap(() => Effect.sync(() => void saves.push(path.basename(to))))),
+    });
+    return {
+      directory,
+      profile,
+      saves,
+      /** One run of Nodex on this Profile; the pages are on the disk once it has quit. */
+      run: <A, E, R>(use: (pages: BrowserPageRuntime) => Effect.Effect<A, E, R>) =>
+        Effect.scoped(Effect.flatMap(makeBrowserPageRuntime(directory), use)).pipe(
+          Effect.provideService(FileSystem.FileSystem, recorded),
+        ),
+    };
+  });
 
   it.layer(NodeServices.layer)("Browser page runtime", (it) => {
-    it.effect("persists and reloads a validated navigation snapshot", () =>
-      withPages(({ filePath }) =>
-        Effect.gen(function* () {
-          const pages = yield* makeBrowserPageRuntime(filePath);
-          yield* pages.set(page("browser:one"));
-          yield* pages.setAudioMuted("browser:one", true);
-
-          const reloaded = yield* makeBrowserPageRuntime(filePath);
-          assert.deepEqual(
-            yield* reloaded.get("browser:one"),
-            page("browser:one", { audioMuted: true }),
-          );
-          assert.deepInclude(JSON.parse(fs.readFileSync(filePath, "utf8")), {
-            schemaVersion: 1,
-          });
-        }),
-      ),
+    it.effect("brings a tab's page back after a restart, whatever its addresses are", () =>
+      Effect.gen(function* () {
+        const { run } = yield* makeProfile;
+        const url = `data:text/html,${"x".repeat(80_000)}`;
+        const saved = page("browser:one", {
+          url,
+          navigation: {
+            currentIndex: 2,
+            entries: [
+              { title: "Local", url: "file:///tmp/index.html" },
+              { title: "Web", url: "https://user:secret@example.com/", pageState: "state" },
+              { title: "Data", url },
+            ],
+          },
+        });
+        yield* run((pages) =>
+          Effect.andThen(pages.set(saved), pages.setAudioMuted("browser:one", true)),
+        );
+        const [restored, unknown] = yield* run((pages) =>
+          Effect.all([pages.get("browser:one"), pages.get("browser:two")]),
+        );
+        assert.deepEqual(restored, { ...saved, audioMuted: true });
+        assert.isNull(unknown);
+      }),
     );
 
-    it.effect("round-trips file, credentialed and long data URLs without a navigation cap", () =>
-      withPages(({ filePath }) =>
-        Effect.gen(function* () {
-          const pages = yield* makeBrowserPageRuntime(filePath);
-          const url = `data:text/html,${"x".repeat(80_000)}`;
-          const snapshot = page("browser:urls", {
-            url,
-            navigation: {
-              currentIndex: 2,
-              entries: [
-                { title: "Local", url: "file:///tmp/index.html" },
-                { title: "Web", url: "https://user:secret@example.com/" },
-                { title: "Data", url },
-              ],
-            },
-          });
-          yield* pages.set(snapshot);
-          const reloaded = yield* makeBrowserPageRuntime(filePath);
-          assert.deepEqual(yield* reloaded.get("browser:urls"), snapshot);
-        }),
-      ),
+    it.effect("saves a page that keeps changing its title once, and no other page with it", () =>
+      Effect.gen(function* () {
+        const { run, saves } = yield* makeProfile;
+        yield* run((pages) =>
+          Effect.gen(function* () {
+            yield* pages.set(page("browser:one"));
+            yield* pages.set(page("browser:two"));
+          }),
+        );
+        assert.sameMembers(saves.splice(0), [fileOf("browser:one"), fileOf("browser:two")]);
+
+        yield* run((pages) =>
+          Effect.gen(function* () {
+            for (let unread = 1; unread <= 500; unread += 1) {
+              yield* pages.set(page("browser:one", { title: `(${unread}) Inbox` }));
+              yield* TestClock.adjust("100 millis");
+            }
+          }),
+        );
+        assert.deepEqual(saves.splice(0), [fileOf("browser:one")]);
+
+        const title = yield* run((pages) =>
+          Effect.map(pages.get("browser:one"), (restored) => restored?.title),
+        );
+        assert.strictEqual(title, "(500) Inbox");
+        assert.isEmpty(saves);
+      }),
     );
 
-    it.effect("keeps at most 500 navigation entries and 100 pages", () =>
-      withPages(({ filePath }) =>
-        Effect.gen(function* () {
-          const pages = yield* makeBrowserPageRuntime(filePath);
-          yield* pages.set(
-            page("browser:long", {
-              navigation: {
-                currentIndex: 549,
-                entries: Array.from({ length: 550 }, (_, index) => ({
-                  title: `Page ${index}`,
-                  url: `https://example.com/${index}`,
-                })),
-              },
-            }),
-          );
-          const long = yield* pages.get("browser:long");
-          assert.lengthOf(long?.navigation.entries ?? [], 500);
-          assert.strictEqual(long?.navigation.currentIndex, 499);
-
-          for (let index = 0; index < 101; index += 1) {
-            yield* pages.set(page(`browser:${index}`, { updatedAt: index + 1 }));
-          }
-          assert.isNull(yield* pages.get("browser:0"));
-          assert.isNotNull(yield* pages.get("browser:100"));
-        }),
-      ),
+    it.effect("saves where a tab went within seconds, long before Nodex quits", () =>
+      Effect.gen(function* () {
+        const { run, directory } = yield* makeProfile;
+        yield* run((pages) =>
+          Effect.gen(function* () {
+            yield* pages.set(page("browser:one"));
+            yield* TestClock.adjust("1 second");
+            yield* pages.set(page("browser:one", at("https://example.com/next")));
+            assert.isFalse(fs.existsSync(directory));
+            yield* TestClock.adjust("1 second");
+            yield* Effect.promise(() =>
+              vi.waitFor(() =>
+                assert.include(
+                  fs.readFileSync(path.join(directory, fileOf("browser:one")), "utf8"),
+                  "https://example.com/next",
+                ),
+              ),
+            );
+          }),
+        );
+      }),
     );
 
     it.effect("saves a page however long its titles and its own state are", () =>
-      withPages(({ filePath }) =>
-        Effect.gen(function* () {
-          const pages = yield* makeBrowserPageRuntime(filePath);
-          const url = "https://example.com/";
-          const title = "t".repeat(4_096);
-          yield* pages.set(
-            page("browser:verbose", {
-              title,
-              navigation: {
-                currentIndex: 1,
-                entries: [
-                  { title, url, pageState: "s".repeat(2 * 1_024 * 1_024 + 1) },
-                  { title: "Short", url, pageState: "state" },
-                ],
-              },
-            }),
+      Effect.gen(function* () {
+        const { run } = yield* makeProfile;
+        const title = "t".repeat(4_096);
+        const large = "s".repeat(1_024 * 1_024);
+        const entry = (name: string, pageState: string) => ({
+          title,
+          url: `https://example.com/${name}`,
+          pageState,
+        });
+        const saved = yield* run((pages) =>
+          Effect.andThen(
+            pages.set(
+              page("browser:verbose", {
+                title,
+                navigation: {
+                  currentIndex: 2,
+                  entries: [
+                    entry("far", large),
+                    entry("back", large),
+                    entry("current", large.slice(1)),
+                    entry("forward", "f"),
+                  ],
+                },
+              }),
+            ),
+            pages.get("browser:verbose"),
+          ),
+        );
+        assert.strictEqual(saved?.title, "t".repeat(2_048));
+        assert.deepEqual(
+          saved?.navigation.entries.map((kept) => [kept.title.length, kept.pageState?.length]),
+          [
+            [2_048, undefined],
+            [2_048, large.length],
+            [2_048, large.length - 1],
+            [2_048, 1],
+          ],
+        );
+        assert.deepEqual(yield* run((pages) => pages.get("browser:verbose")), saved);
+      }),
+    );
+
+    it.effect("starts without a page nobody can read, and keeps every other", () =>
+      Effect.gen(function* () {
+        const { directory, run } = yield* makeProfile;
+        yield* run((pages) =>
+          Effect.andThen(pages.set(page("browser:one")), pages.set(page("browser:two"))),
+        );
+        fs.writeFileSync(path.join(directory, fileOf("browser:one")), "{not-json");
+        fs.writeFileSync(path.join(directory, `.${fileOf("browser:two")}.tmp`), "{cut off");
+        yield* run((pages) =>
+          Effect.gen(function* () {
+            assert.isNull(yield* pages.get("browser:one"));
+            assert.isNotNull(yield* pages.get("browser:two"));
+          }),
+        );
+        assert.sameMembers(fs.readdirSync(directory), [
+          `${fileOf("browser:one")}.corrupt`,
+          fileOf("browser:two"),
+        ]);
+      }),
+    );
+
+    it.effect("lets go of the pages used longest ago once there are too many", () =>
+      Effect.gen(function* () {
+        const { directory, run } = yield* makeProfile;
+        fs.mkdirSync(directory);
+        for (let index = 0; index <= 500; index += 1) {
+          const id = `browser:${index}`;
+          fs.writeFileSync(
+            path.join(directory, fileOf(id)),
+            JSON.stringify(page(id, { updatedAt: index })),
           );
-          const saved = yield* (yield* makeBrowserPageRuntime(filePath)).get("browser:verbose");
-          assert.strictEqual(saved?.title, "t".repeat(2_048));
-          assert.deepEqual(saved?.navigation.entries, [
-            { title: "t".repeat(2_048), url },
-            { title: "Short", url, pageState: "state" },
-          ]);
-        }),
-      ),
+        }
+        yield* run((pages) =>
+          Effect.gen(function* () {
+            assert.isNull(yield* pages.get("browser:0"));
+            assert.isNotNull(yield* pages.get("browser:1"));
+          }),
+        );
+        assert.lengthOf(fs.readdirSync(directory), 500);
+      }),
     );
 
-    it.effect("quarantines corruption without preventing startup", () =>
-      withPages(({ filePath, root }) =>
-        Effect.gen(function* () {
-          fs.writeFileSync(filePath, "{not-json", "utf8");
-          const pages = yield* makeBrowserPageRuntime(filePath);
-          assert.isNull(yield* pages.get("browser:missing"));
-          const quarantine = fs
-            .readdirSync(root)
-            .find((name) => name.startsWith("browser-sidebar-page-states.json.corrupt-"));
-          assert.isString(quarantine);
-          assert.strictEqual(fs.readFileSync(path.join(root, quarantine!), "utf8"), "{not-json");
-        }),
-      ),
+    it.effect("gives pages that shared one file a file each", () =>
+      Effect.gen(function* () {
+        const { directory, profile, run } = yield* makeProfile;
+        const shared = path.join(profile, "browser-sidebar-page-states.json");
+        fs.writeFileSync(
+          shared,
+          JSON.stringify({
+            schemaVersion: 1,
+            pages: {
+              "browser:one": page("browser:one", { audioMuted: true }),
+              "browser:odd": { schemaVersion: 1 },
+            },
+          }),
+        );
+        assert.deepEqual(
+          yield* run((pages) => pages.get("browser:one")),
+          page("browser:one", { audioMuted: true }),
+        );
+        assert.isFalse(fs.existsSync(shared));
+        assert.deepEqual(fs.readdirSync(directory), [fileOf("browser:one")]);
+      }),
     );
 
-    it.effect("reassociates a page without retaining the source identity", () =>
-      withPages(({ filePath }) =>
-        Effect.gen(function* () {
-          const pages = yield* makeBrowserPageRuntime(filePath);
-          yield* pages.set(page("browser:source"));
-          yield* pages.reassociate("browser:source", "browser:target");
-
-          assert.isNull(yield* pages.get("browser:source"));
-          assert.deepInclude(yield* pages.get("browser:target"), {
-            browserStorageId: "browser:target",
-          });
-        }),
-      ),
+    it.effect("moves a page to another storage and forgets the page of a closed tab", () =>
+      Effect.gen(function* () {
+        const { directory, run } = yield* makeProfile;
+        yield* run((pages) =>
+          Effect.andThen(pages.set(page("browser:source")), pages.set(page("browser:closed"))),
+        );
+        yield* run((pages) =>
+          Effect.gen(function* () {
+            yield* pages.reassociate("browser:source", "browser:target");
+            yield* pages.delete("browser:closed");
+            assert.isNull(yield* pages.get("browser:source"));
+            assert.isNull(yield* pages.get("browser:closed"));
+          }),
+        );
+        assert.deepEqual(fs.readdirSync(directory), [fileOf("browser:target")]);
+        assert.deepInclude(yield* run((pages) => pages.get("browser:target")), {
+          browserStorageId: "browser:target",
+          title: "Example",
+        });
+      }),
     );
 
-    it.effect("clears durable navigation history without touching the Browser profile", () =>
-      withPages(({ filePath }) =>
-        Effect.gen(function* () {
-          const pages = yield* makeBrowserPageRuntime(filePath);
-          yield* pages.set(page("browser:one"));
-          yield* pages.set(page("browser:two"));
-          yield* pages.clear;
-          assert.isNull(yield* pages.get("browser:one"));
-          assert.isNull(yield* pages.get("browser:two"));
-        }),
-      ),
+    it.effect("leaves no trace of any page once the history is cleared", () =>
+      Effect.gen(function* () {
+        const { directory, run } = yield* makeProfile;
+        yield* run((pages) =>
+          Effect.andThen(pages.set(page("browser:one")), pages.set(page("browser:two"))),
+        );
+        fs.writeFileSync(path.join(directory, fileOf("browser:two")), "{not-json");
+        yield* run((pages) =>
+          Effect.gen(function* () {
+            yield* pages.set(page("browser:three"));
+            yield* pages.clear;
+            assert.isFalse(fs.existsSync(directory));
+            assert.isNull(yield* pages.get("browser:one"));
+            // A page that is still open is kept again from there on.
+            yield* pages.set(page("browser:three"));
+          }),
+        );
+        assert.deepEqual(fs.readdirSync(directory), [fileOf("browser:three")]);
+      }),
     );
   });
 });
 
 describe("browser-history-store", () => {
-  const withHistory = <A, E, R>(
-    run: (input: { readonly filePath: string; readonly root: string }) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-browser-history-"));
-        return { root, filePath: path.join(root, "browser-history.json") };
-      }),
-      run,
-      ({ root }) => Effect.sync(() => fs.rmSync(root, { recursive: true, force: true })),
-    );
+  const makeHistory = Effect.gen(function* () {
+    const files = yield* FileSystem.FileSystem;
+    const profile = yield* files.makeTempDirectoryScoped({ prefix: "nodex-browser-history-" });
+    const filePath = path.join(profile, "browser-history.json");
+    return {
+      filePath,
+      profile,
+      /** One run of Nodex on this Profile. */
+      run: <A, E, R>(use: (history: BrowserHistoryRuntime) => Effect.Effect<A, E, R>) =>
+        Effect.scoped(Effect.flatMap(makeBrowserHistoryRuntime(filePath), use)),
+    };
+  });
+  const urls = (history: BrowserHistoryRuntime, query?: string) =>
+    Effect.map(history.list({ query }), ({ entries }) => entries.map(({ url }) => url));
 
   it.layer(NodeServices.layer)("Browser history runtime", (it) => {
-    it.effect("persists searchable visit history and coalesces identical URLs", () =>
-      withHistory(({ filePath }) =>
-        Effect.gen(function* () {
-          const history = yield* makeBrowserHistoryRuntime(filePath);
-          yield* history.record({
-            url: "https://example.com/path?q=one",
-            title: "Example",
-            visitedAt: 10,
-          });
-          yield* history.record({
-            url: "https://example.com/path?q=one",
-            title: "Updated title",
-            visitedAt: 20,
-          });
-          yield* history.record({
-            url: "https://other.example/",
-            title: "Other",
-            visitedAt: 15,
-          });
-
-          assert.deepInclude((yield* history.list()).entries[0], {
-            title: "Updated title",
-            visitCount: 2,
-            lastVisitedAt: 20,
-          });
-          assert.lengthOf((yield* history.list({ query: "other" })).entries, 1);
-          const reloaded = yield* makeBrowserHistoryRuntime(filePath);
-          assert.lengthOf((yield* reloaded.list()).entries, 2);
-        }),
-      ),
+    it.effect("lists every address once, the last visited first, also after a restart", () =>
+      Effect.gen(function* () {
+        const { run } = yield* makeHistory;
+        yield* run((history) =>
+          Effect.gen(function* () {
+            yield* history.record({ url: "https://example.com/path?q=one", title: "Example" });
+            yield* TestClock.adjust(1);
+            yield* history.record({ url: "https://other.example/", title: "Other" });
+            yield* TestClock.adjust(1);
+            yield* history.record({ url: "https://example.com/path?q=one", title: "New title" });
+            yield* history.record({ url: "about:blank", title: "New tab" });
+          }),
+        );
+        yield* run((history) =>
+          Effect.gen(function* () {
+            const { entries } = yield* history.list();
+            assert.deepEqual(
+              entries.map(({ title, visitCount, lastVisitedAt }) => [
+                title,
+                visitCount,
+                lastVisitedAt,
+              ]),
+              [
+                ["New title", 2, 2],
+                ["Other", 1, 1],
+              ],
+            );
+            assert.deepEqual(yield* urls(history, "other"), ["https://other.example/"]);
+          }),
+        );
+      }),
     );
 
-    it.effect("records admitted page URLs without a scheme or credential filter", () =>
-      withHistory(({ filePath }) =>
-        Effect.gen(function* () {
-          const history = yield* makeBrowserHistoryRuntime(filePath);
-          yield* history.record({ url: "javascript:alert(1)", title: "unsafe" });
-          yield* history.record({
-            url: "https://user:secret@example.com/",
-            title: "credential",
-          });
-          yield* history.record({ url: "file:///tmp/index.html", title: "Local" });
-          yield* history.record({ url: `data:text/html,${"x".repeat(20_000)}`, title: "Data" });
-          assert.lengthOf((yield* history.list()).entries, 4);
-        }),
-      ),
+    it.effect("records any address a page may have, except one that is a document in itself", () =>
+      Effect.gen(function* () {
+        const { run } = yield* makeHistory;
+        yield* run((history) =>
+          Effect.gen(function* () {
+            yield* history.record({ url: "javascript:alert(1)", title: "unsafe" });
+            yield* history.record({ url: "https://user:secret@example.com/", title: "credential" });
+            yield* history.record({ url: "file:///tmp/index.html", title: "Local" });
+            yield* history.record({ url: `data:text/html,${"x".repeat(20_000)}`, title: "Data" });
+            yield* history.record({
+              url: `data:text/html,${"x".repeat(9 * 1_024 * 1_024)}`,
+              title: "Enormous",
+            });
+          }),
+        );
+        assert.lengthOf(yield* run((history) => urls(history)), 4);
+      }),
     );
 
-    it.effect("serializes concurrent mutations and reloads their durable result", () =>
-      withHistory(({ filePath }) =>
-        Effect.gen(function* () {
-          const history = yield* makeBrowserHistoryRuntime(filePath);
-          yield* Effect.all(
-            [
-              history.record({ url: "https://one.example/", title: "One", visitedAt: 1 }),
-              history.record({ url: "https://two.example/", title: "Two", visitedAt: 2 }),
-            ],
-            { concurrency: "unbounded" },
-          );
-          const reloaded = yield* makeBrowserHistoryRuntime(filePath);
-          assert.lengthOf((yield* reloaded.list()).entries, 2);
-
-          const [entry] = (yield* history.list({ query: "one" })).entries;
-          yield* history.delete(entry!.id);
-          yield* history.clear;
-          assert.isEmpty((yield* history.list()).entries);
-        }),
-      ),
-    );
-
-    it.effect("quarantines malformed history instead of trusting it", () =>
-      withHistory(({ filePath, root }) =>
-        Effect.gen(function* () {
-          fs.writeFileSync(filePath, "{broken");
-          const history = yield* makeBrowserHistoryRuntime(filePath);
-          assert.isEmpty((yield* history.list()).entries);
-          assert.isTrue(
-            fs.readdirSync(root).some((name) => name.startsWith("browser-history.json.corrupt-")),
-          );
-        }),
-      ),
+    it.effect("leaves no trace of what is deleted or cleared", () =>
+      Effect.gen(function* () {
+        const { filePath, profile, run } = yield* makeHistory;
+        fs.writeFileSync(filePath, "{broken");
+        yield* run((history) =>
+          Effect.gen(function* () {
+            assert.isEmpty(yield* urls(history));
+            assert.deepEqual(fs.readdirSync(profile), ["browser-history.json.corrupt"]);
+            yield* history.record({ url: "https://one.example/", title: "One" });
+            yield* history.record({ url: "https://two.example/", title: "Two" });
+            const [entry] = (yield* history.list({ query: "one" })).entries;
+            yield* history.delete(entry!.id);
+            assert.deepEqual(fs.readdirSync(profile), ["browser-history.json"]);
+            assert.notInclude(fs.readFileSync(filePath, "utf8"), "one.example");
+            assert.include(fs.readFileSync(filePath, "utf8"), "two.example");
+            yield* history.clear;
+            assert.notInclude(fs.readFileSync(filePath, "utf8"), "two.example");
+          }),
+        );
+        assert.isEmpty(yield* run((history) => urls(history)));
+      }),
     );
   });
 });
