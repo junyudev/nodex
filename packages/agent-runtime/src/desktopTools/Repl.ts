@@ -1,30 +1,32 @@
 // @effect-diagnostics nodeBuiltinImport:off -- owns the signed Desktop Tool stdio process boundary
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
-  CancelledNotificationSchema,
-  ElicitRequestSchema,
-  isJSONRPCRequest,
-  isJSONRPCResponse,
+  Client,
+  ReadBuffer,
   isJSONRPCErrorResponse,
-  type ElicitRequest,
-  type ElicitResult,
+  isJSONRPCResultResponse,
+  serializeMessage,
   type JSONRPCMessage,
   type RequestId,
-} from "@modelcontextprotocol/sdk/types.js";
+  type Transport,
+} from "@modelcontextprotocol/client";
+import type { ElicitRequest, ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import type { HostDesktopTools } from "@nodex/provider-core/server/ExecutionHost";
 
 import { spawnDesktopReplProcess } from "./ReplProcess.ts";
 
-interface ReplOptions {
+/** The protocol revision whose requests can name the chat they belong to. */
+const leaseProtocol = "2026-07-28";
+const leaseExtension = "codex/connection-lease";
+
+export interface ReplOptions {
   readonly home: string;
-  readonly sessionId: string;
   readonly server: HostDesktopTools["server"];
   readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string | null;
+  /** Whether several chats lease this REPL. Otherwise one chat owns the process. */
+  readonly shared: boolean;
   readonly elicit: (params: ElicitRequest["params"], signal: AbortSignal) => Promise<ElicitResult>;
 }
 
@@ -35,7 +37,6 @@ interface ReplOptions {
  */
 function desktopToolTransport(
   options: ReplOptions,
-  onReceive: (message: JSONRPCMessage) => void,
 ): Transport & { readonly scratchRoot: string | undefined } {
   let child: ChildProcessWithoutNullStreams | undefined;
   let stop: (() => Promise<void>) | undefined;
@@ -48,7 +49,9 @@ function desktopToolTransport(
     notifiedClosed = true;
     transport.onclose?.();
   };
-  const buffer = new ReadBuffer();
+  // An oversized message ends the process, and other chats may share it. One result can carry
+  // several screenshots, so leave them room.
+  const buffer = new ReadBuffer({ maxBufferSize: 256 * 1024 * 1024 });
   const cancellationAcks = new Map<RequestId, { done: Promise<void>; resolve: () => void }>();
   const windows = process.platform === "win32";
   const transport: Transport & { readonly scratchRoot: string | undefined } = {
@@ -56,7 +59,7 @@ function desktopToolTransport(
       return scratchRoot;
     },
     async start() {
-      const launched = await spawnDesktopReplProcess(options.home, options.sessionId, {
+      const launched = await spawnDesktopReplProcess(options.home, {
         command: options.server.command,
         args: options.server.args,
         cwd: options.cwd ?? undefined,
@@ -84,13 +87,15 @@ function desktopToolTransport(
             message = buffer.readMessage()
           ) {
             if (
-              (isJSONRPCResponse(message) || isJSONRPCErrorResponse(message)) &&
+              (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) &&
               message.id !== undefined
             ) {
               cancellationAcks.get(message.id)?.resolve();
               cancellationAcks.delete(message.id);
             }
-            onReceive(message);
+            // The REPL answers lease requests with a bare object, which the client refuses.
+            if (options.shared && isJSONRPCResultResponse(message))
+              message.result = { resultType: "complete", ...message.result };
             transport.onmessage?.(message);
           }
         } catch {
@@ -107,7 +112,12 @@ function desktopToolTransport(
     send(message: JSONRPCMessage) {
       return new Promise<void>((resolve, reject) => {
         if (!child || closing) return reject(new Error("Desktop Tool transport closed"));
-        if ("method" in message && message.method === "notifications/cancelled") {
+        // A shared REPL never answers a cancelled request.
+        if (
+          !options.shared &&
+          "method" in message &&
+          message.method === "notifications/cancelled"
+        ) {
           const id = message.params?.requestId;
           if (typeof id === "string" || typeof id === "number") {
             let acknowledge = () => {};
@@ -159,92 +169,43 @@ function desktopToolTransport(
   return transport;
 }
 
-/** One lazy client per Thread. Concurrent callers share startup and a crash clears the slot. */
-export function makeRepl(options: ReplOptions) {
-  let current: Promise<Client> | undefined;
-  let running: { readonly client: Client; readonly scratchRoot: string | undefined } | undefined;
-  const transports = new Set<Transport>();
-  let closed = false;
-
-  // The next launch uses this cwd. The caller releases the current process before rebinding it.
-  const get = (cwd = options.cwd) => {
-    if (closed) return Promise.reject(new Error("Desktop Tool runtime closed"));
-    if (current) return current;
-    const elicitations = new Map<RequestId, AbortController>();
-    const transport = desktopToolTransport({ ...options, cwd }, (message) => {
-      if (isJSONRPCRequest(message) && message.method === "elicitation/create") {
-        elicitations.set(message.id, new AbortController());
-      }
-    });
-    transports.add(transport);
-    const client = new Client(
-      { name: "nodex-desktop-tools", version: "1" },
-      { capabilities: { elicitation: { form: {} } } },
-    );
-    client.setRequestHandler(ElicitRequestSchema, async (request, extra) => {
-      const controller = elicitations.get(extra.requestId);
-      if (!controller) return { action: "cancel" };
-      try {
-        return await options.elicit(
-          request.params,
-          AbortSignal.any([extra.signal, controller.signal]),
-        );
-      } finally {
-        elicitations.delete(extra.requestId);
-      }
-    });
-    // MCP SDK 1.32.3 ignores requestId 0. The controller is installed before SDK
-    // dispatch so a cancellation in the same read can also find it.
-    client.setNotificationHandler(CancelledNotificationSchema, ({ params }) => {
-      if (params.requestId !== undefined) elicitations.get(params.requestId)?.abort();
-    });
-    const forget = () => {
-      if (current === starting) current = undefined;
-      if (running?.client === client) running = undefined;
-      for (const controller of elicitations.values()) controller.abort();
-      void transport.close().then(() => transports.delete(transport));
-    };
-    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- MCP Protocol uses a callback
-    client.onclose = forget;
-    // A crashed launcher can leave descendants alive briefly. Drain its group before
-    // starting another one for the same Thread.
-    const previous = [...transports].filter((entry) => entry !== transport);
-    const starting = Promise.all(previous.map((entry) => entry.close()))
-      .then(() => {
-        if (closed) throw new Error("Desktop Tool runtime closed");
-        return client.connect(transport, { timeout: 30_000 });
-      })
-      .then(() => {
-        if (closed || current !== starting) throw new Error("Desktop Tool runtime closed");
-        running = { client, scratchRoot: transport.scratchRoot };
-        return client;
-      })
-      .catch(() => {
-        forget();
-        throw new Error("Desktop Tool runtime unavailable");
-      });
-    current = starting;
-    return starting;
-  };
-
-  /** Stops the running kernel and its process tree; the next `get` starts a fresh kernel. */
-  const release = async () => {
-    current = undefined;
-    running = undefined;
-    await Promise.all([...transports].map((transport) => transport.close()));
-  };
-
-  const close = async () => {
-    closed = true;
-    // Let outstanding SDK abort handlers write their cancellation before closing stdin.
-    await Promise.resolve();
-    await Promise.all([...transports].map((transport) => transport.close()));
-  };
+/** One launched REPL and the client that speaks to it. It never restarts. */
+export function connectRepl(options: ReplOptions) {
+  const transport = desktopToolTransport(options);
+  const gone = new AbortController();
+  // The client chains this callback, so requests that fail with the process find it gone.
+  // oxlint-disable-next-line unicorn/prefer-add-event-listener -- MCP transports use a callback
+  transport.onclose = () => gone.abort();
+  const client = new Client(
+    { name: "nodex-desktop-tools", version: "1" },
+    {
+      capabilities: {
+        elicitation: { form: {} },
+        ...(options.shared ? { extensions: { [leaseExtension]: {} } } : {}),
+      },
+      versionNegotiation: { mode: options.shared ? { pin: leaseProtocol } : "legacy" },
+    },
+  );
+  // Only an unshared REPL asks this way. A shared one asks through the result of the call.
+  client.setRequestHandler("elicitation/create", (request, { mcpReq }) =>
+    options.elicit(request.params as ElicitRequest["params"], mcpReq.signal),
+  );
+  const ready = client.connect(transport, { timeout: 30_000 }).catch((error: unknown) => {
+    void transport.close();
+    throw error;
+  });
+  // A REPL closed while it starts must not surface as an unhandled rejection.
+  ready.catch(() => {});
   return {
-    get,
-    running: () => running?.client,
-    scratchRoot: () => running?.scratchRoot,
-    release,
-    close,
+    client,
+    ready,
+    live: () => !gone.signal.aborted,
+    gone: gone.signal,
+    scratchRoot: () => transport.scratchRoot,
+    /** Stops the process tree and removes its scratch directory. */
+    close: () => {
+      gone.abort();
+      return transport.close();
+    },
   };
 }

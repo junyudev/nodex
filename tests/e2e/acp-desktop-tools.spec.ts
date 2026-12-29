@@ -163,6 +163,7 @@ for (const scenario of ["browser", "approval", "unavailable"] as const) {
                   script[step].map(() => step === "decline"),
                 );
                 const output = results.flatMap(({ text }) => text ?? []).join("\n");
+                if (step === "neighbor") expect(output).toContain(`${title} undefined`);
                 if (step === "memory") expect(output).toContain("DESKTOP_MEMORY_RETAINED");
                 if (step === "origin") {
                   expect(results[0]?.text?.[0]).toContain(desktopResetNotice.permissionMode);

@@ -43,12 +43,14 @@ process.once("message", ({ command, args, cwd, env }) => {
 });
 `;
 
+/** The identity Desktop Tools gives a chat. Other clients of the same Codex home use UUIDs. */
+const chatSessionId = /^[a-f0-9]{64}$/u;
+
 interface ReplRecord {
   readonly token: string;
   readonly group: number;
   readonly started: string;
   readonly codexHome?: string;
-  readonly sessionId: string;
 }
 
 interface ProcessRow {
@@ -79,8 +81,6 @@ function parseRecord(value: unknown, token: string): ReplRecord {
     record.group <= 1 ||
     typeof record.started !== "string" ||
     !startPattern.test(record.started) ||
-    typeof record.sessionId !== "string" ||
-    !/^[a-f0-9]{64}$/u.test(record.sessionId) ||
     (record.codexHome !== undefined &&
       (typeof record.codexHome !== "string" || !isAbsolute(record.codexHome)))
   )
@@ -157,7 +157,8 @@ async function reapRecord(
         | { sessionId?: unknown; nodeReplPid?: unknown }
         | undefined;
       if (
-        value?.sessionId === record.sessionId &&
+        typeof value?.sessionId === "string" &&
+        chatSessionId.test(value.sessionId) &&
         typeof value.nodeReplPid === "number" &&
         !live.has(value.nodeReplPid)
       )
@@ -225,11 +226,7 @@ function childEvents(child: ChildProcessWithoutNullStreams) {
 }
 
 /** Own the launcher transport and its physical lifetime at the same boundary. */
-export async function spawnDesktopReplProcess(
-  home: string,
-  sessionId: string,
-  launch: Launch,
-): Promise<LaunchedRepl> {
+export async function spawnDesktopReplProcess(home: string, launch: Launch): Promise<LaunchedRepl> {
   const stdio = ["pipe", "pipe", "pipe"] as const;
   // The Windows launcher holds the only handle of a kill-on-close job, so the REPL and every
   // kernel end with it, and with this Runtime: the job also follows the launcher's parent.
@@ -291,7 +288,6 @@ export async function spawnDesktopReplProcess(
         token,
         group: child.pid,
         started,
-        sessionId,
         ...(codexHome && isAbsolute(codexHome) ? { codexHome } : {}),
       };
       await writeFile(path + ".tmp", JSON.stringify(receipt), { mode: 0o600 });

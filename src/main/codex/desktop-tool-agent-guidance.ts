@@ -260,7 +260,7 @@ const MAC_NODE_REPL_POLICY = [
   "| Codex read-only context | Paths allowed by the sandbox | Blocked by default | Blocked by default |",
   "",
   "Codex also honors writable roots in its native workspace policy. Browser and app access have separate consent.",
-  "`nodeRepl.cwd` and `nodeRepl.tmpDir` report paths. Scratch is removed when the REPL process exits. Host-managed REPLs are released after 30 minutes idle. Bindings clear on kernel reset or when its effective policy or working directory changes.",
+  "`nodeRepl.cwd` and `nodeRepl.tmpDir` report paths. Chats can share a REPL process: each has its own bindings and permissions, scratch is common to them and is removed when the process exits, and one call runs at a time, so split long waits into short calls. Host-managed sessions are released after 30 minutes idle. Bindings clear on kernel reset or when its effective policy or working directory changes.",
 ].join("\n");
 
 const NODE_REPL_BINDINGS =

@@ -119,27 +119,43 @@ and execution failures as typed tool errors.
 
 ### Agent Runtime owns the REPL for local non-Codex Threads
 
-Each Thread has one signed REPL, launched by its first tool call and released
-after an idle period. Local providers connect to the Runtime's `node_repl` MCP
-server on its loopback listener, using the Thread's existing MCP credential.
-Every provider session connects and lists tools whether or not its chat uses
-them, so connecting never launches the Thread's REPL: the Runtime reads the
-launcher's instructions and tools once, through a short-lived REPL, and answers
-every Thread from that catalogue. The server hides lifecycle tools, removes
-read-only hints, and stamps calls with the Thread's Desktop session and active
-Run attempt. Main treats those ids as opaque when routing the Browser to its
-owning window.
+Each Thread has its own JavaScript kernel in a signed REPL, from its first tool
+call until an idle period passes. Local providers connect to the Runtime's
+`node_repl` MCP server on its loopback listener, using the Thread's existing MCP
+credential. Every provider session connects and lists tools whether or not its
+chat uses them, so connecting never starts a kernel: the Runtime reads the
+launcher's instructions and tools once and answers every Thread from that
+catalogue. The server hides lifecycle tools, removes read-only hints, and stamps
+calls with the Thread's Desktop session and active Run attempt. Main treats
+those ids as opaque when routing the Browser to its owning window.
 
-Threads do not share a REPL process, although `node_repl` supports it: over MCP
-2026-07-28 with the `codex/connection-lease` extension, each lease has its own
-kernel, bindings, working directory and sandbox, a crash stays in its lease, and
-releasing a lease ends only its kernel. Isolation is therefore not the obstacle.
-Execution is: one `node_repl` runs JavaScript for all its leases one call at a
-time, so a chat waiting on a slow page would hold up every other chat's tools.
-Six leases that each waited one second took six seconds together, against one
-second in six processes. Sharing would save the launch chain of each recently
-active chat, about 45 MB, which does not justify serializing parallel Agents.
-Reconsider it if a pinned `node_repl` runs leases concurrently.
+On macOS, Threads whose host resolved the same launcher share one REPL process,
+as Codex Threads do. The Runtime speaks MCP 2026-07-28 to it with the
+`codex/connection-lease` extension: each Thread holds a lease, and each call
+names that lease with the Thread's working directory and sandbox. A lease has
+its own kernel, bindings and permissions; releasing it ends only its kernel, and
+the last one to leave ends the process. The scratch directory belongs to the
+process, so its Threads share it. The process starts in the Runtime home, not in
+a workspace. Windows and Linux take a Thread's directory from the process
+itself, so there each Thread has a process and the legacy handshake.
+
+Sharing costs concurrency. `node_repl` runs one call at a time for all its
+leases, so a Thread's call can wait for another Thread's script. We accept that
+for one launch chain instead of one per active Thread: eight Threads using
+JavaScript take about 240 MB instead of 570 MB, and a Thread's first call no
+longer waits for a process to start. Two kinds of waiting are not accepted,
+because nothing bounds them:
+
+- A call that asks a person holds the REPL until they answer. After a few
+  seconds, other Threads' calls leave for another process and start a fresh
+  kernel there, and no new Thread joins the held one.
+- A question whose Run attempt ended has no request left to cancel. The Runtime
+  resets that Thread's kernel, which frees the REPL.
+
+The end-of-turn hook also takes its turn in the REPL, so it has a long timeout,
+and Main hears that the turn ended after a short grace whether or not the hook
+has run. A crash of the process ends the kernel of every Thread in it; each
+starts a fresh one with its next call.
 
 On macOS and Linux, a watchdog above the signed launcher leads the REPL process
 group. It ends the group when the Runtime's private IPC channel closes, including

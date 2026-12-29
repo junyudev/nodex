@@ -47,6 +47,7 @@ export const desktopResetNotice = {
 } as const;
 
 export function desktopSmokeScript(url: string, unapprovedUrl: string) {
+  const neighborUrl = `${url}?neighbor`;
   const browserSetup = `const { setupBrowserRuntime } = await import(${JSON.stringify(browserClient)}); const agent = await setupBrowserRuntime(); const iab = await agent.browsers.get("iab");`;
   return {
     browser: [
@@ -57,6 +58,12 @@ export function desktopSmokeScript(url: string, unapprovedUrl: string) {
       js(
         "Open the Browser fixture",
         `const tab = await iab.tabs.new(); await tab.goto(${JSON.stringify(url)}); await tab.markDeliverable(); await (await iab.capabilities.get("visibility")).set(true); nodeRepl.write(await tab.title()); await nodeRepl.emitImage(await tab.screenshot({fullPage:false}));`,
+      ),
+    ],
+    neighbor: [
+      js(
+        "Use the in-app Browser from a second chat",
+        `${browserSetup} const own = await iab.tabs.new(); await own.goto(${JSON.stringify(neighborUrl)}); await own.markDeliverable(); nodeRepl.write(await own.title() + " " + typeof kept);`,
       ),
     ],
     memory: [js("Read the Browser binding from the previous Turn", "nodeRepl.write(kept);")],
@@ -91,6 +98,7 @@ export function desktopSmokeScript(url: string, unapprovedUrl: string) {
 export type DesktopSmokeStep = keyof ReturnType<typeof desktopSmokeScript>;
 const prompts: Record<DesktopSmokeStep, string> = {
   browser: "Use the in-app Browser to open the loopback fixture, show it and take a screenshot.",
+  neighbor: "Open the loopback fixture in the in-app Browser from this second chat.",
   memory: "Read the Browser binding from the previous Turn.",
   grant: "Run two JavaScript calls to exercise the chat grant.",
   origin: "Navigate to another loopback origin through the in-app Browser.",
@@ -153,7 +161,10 @@ function activeExecs(home: string): ActiveExec[] {
 }
 
 function processTable() {
-  return execFileSync("ps", ["-axww", "-o", "pid=,ppid=,pgid=,command="], { encoding: "utf8" })
+  return execFileSync("ps", ["-axww", "-o", "pid=,ppid=,pgid=,command="], {
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  })
     .split("\n")
     .flatMap((line) => {
       const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/u.exec(line);
@@ -271,23 +282,26 @@ export async function runDesktopSmoke(
     if (!isRecord(project) || typeof project.id !== "string")
       throw new Error("Missing scenario Project");
     const projectId = project.id;
-    let sessionId: string | undefined;
-    await expect
-      .poll(async () => {
-        const tasks = requireRecord(
-          await invokeIpc(page!, "workspace:tasks:list", projectId, { first: 20 }),
-          "Scenario tasks",
-        );
-        const draft =
-          Array.isArray(tasks.items) &&
-          tasks.items.find(
-            (item) => isRecord(item) && item.thread === null && item.executionRef == null,
+    const draftSession = async () => {
+      let draftId: string | undefined;
+      await expect
+        .poll(async () => {
+          const tasks = requireRecord(
+            await invokeIpc(page!, "workspace:tasks:list", projectId, { first: 20 }),
+            "Scenario tasks",
           );
-        sessionId = isRecord(draft) && typeof draft.id === "string" ? draft.id : undefined;
-        return sessionId;
-      })
-      .toBeDefined();
-    if (!sessionId) throw new Error("Missing scenario draft Session");
+          const draft =
+            Array.isArray(tasks.items) &&
+            tasks.items.find(
+              (item) => isRecord(item) && item.thread === null && item.executionRef == null,
+            );
+          draftId = isRecord(draft) && typeof draft.id === "string" ? draft.id : undefined;
+          return draftId;
+        })
+        .toBeDefined();
+      return draftId!;
+    };
+    const sessionId = await draftSession();
     await agent.select();
     if (scenario === "browser") {
       expect(fs.readFileSync(browserSkill, "utf8")).toContain("setupBrowserRuntime()");
@@ -373,6 +387,47 @@ export async function runDesktopSmoke(
         size: attachment.dataUrl.length,
       });
       await screenshot(page, provider, "browser-mcp.png");
+
+      // A second chat works in the same REPL process, with bindings and a Browser of its own.
+      // Codex and other Profiles can run the same executable, so count only the process groups
+      // this Profile's Runtime holds a receipt for.
+      const receipts = path.join(harness.profile.nodexHome, "agent-runtime/desktop-repl");
+      const repls = () => {
+        const groups = fs
+          .readdirSync(receipts)
+          .filter((file) => file.endsWith(".json"))
+          .map((file) => {
+            const receipt = JSON.parse(fs.readFileSync(path.join(receipts, file), "utf8"));
+            return (receipt as { group: number }).group;
+          });
+        return processTable().filter(
+          ({ command, group }) =>
+            groups.includes(group) &&
+            command.startsWith(path.resolve(browserPlugin, "../../../bin/node_repl")),
+        );
+      };
+      expect(repls()).toHaveLength(1);
+      await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+      const neighborId = await draftSession();
+      await agent.select();
+      await setMode(page, "Full access");
+      const neighbor = {
+        sessionId: neighborId,
+        threadId: await sendAgentPrompt(page, neighborId, smokePrompt("neighbor")),
+      };
+      await waitForFinalMarker(page, smokeMarker("neighbor"));
+      await waitForRuntimeCompletedAgentTurn(page, neighbor, 45_000);
+      await agent.verify("neighbor");
+      expect(repls()).toHaveLength(1);
+      const { state: tabs } = (await invokeIpc(
+        page,
+        "browser-sidebar-runtime-snapshot",
+      )) as BrowserSidebarRuntimeSnapshot;
+      const owner = (url: string) =>
+        tabs.tabs.find((tab) => tab.url === url)?.browserConversationId;
+      expect(owner(fixture.url)).toBe(target.sessionId);
+      expect(owner(`${fixture.url}?neighbor`)).toBe(neighborId);
+      await page.locator(`[data-app-action-sidebar-thread-id="${target.threadId}"]`).click();
 
       await followUp("memory");
       await finish("memory");

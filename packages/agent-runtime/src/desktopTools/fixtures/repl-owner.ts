@@ -3,9 +3,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
-import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { acquire } from "../../platform/node/RuntimeHomeLease.ts";
-import { makeRepl } from "../Repl.ts";
+import { makeReplPool } from "../ReplPool.ts";
 import { reapDesktopReplProcesses } from "../ReplProcess.ts";
 
 const [home, mode] = process.argv.slice(2) as [string, string];
@@ -21,20 +20,22 @@ await Effect.runPromise(
       Effect.andThen(
         Effect.promise(async () => {
           if (mode === "replacement") return;
-          const repl = makeRepl({
+          const pool = makeReplPool({
             home,
-            sessionId,
-            server: {
+            environment: {},
+            shared: true,
+            elicit: async () => ({ action: "decline" }),
+          });
+          const lease = pool.lease(
+            {
               command: process.execPath,
               args: [fileURLToPath(new URL("./repl.mjs", import.meta.url)), trace, "lifetime"],
               env: { CODEX_HOME: codexHome },
             },
-            environment: {},
-            cwd: home,
-            elicit: async () => ({ action: "decline" }),
-          });
-          const client = await repl.get();
-          const scratchRoot = repl.scratchRoot();
+            home,
+          );
+          await lease.ready;
+          const scratchRoot = lease.scratchRoot();
           if (scratchRoot) await writeFile(join(scratchRoot, "fixture"), mode);
           const [started] = (await readFile(trace, "utf8")).split("\n");
           if (!started) throw new Error("Fixture REPL did not report its process IDs");
@@ -44,12 +45,8 @@ await Effect.runPromise(
           };
           if (mode === "idle") process.send!({ nodeReplPid, kernelPid, scratchRoot });
           else {
-            const call = client.request(
-              {
-                method: "tools/call",
-                params: { name: "js", arguments: { code: "long" }, _meta: { progressToken: 7 } },
-              },
-              CallToolResultSchema,
+            const call = lease.callTool(
+              { name: "js", arguments: { code: "long" } },
               {
                 onprogress: async () => {
                   await mkdir(activeExecs, { recursive: true });

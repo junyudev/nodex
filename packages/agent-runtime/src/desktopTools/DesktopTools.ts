@@ -10,11 +10,10 @@ import { desktopToolAttachmentFromRepl } from "../../../../src/shared/desktop-to
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import {
-  CallToolResultSchema,
-  ErrorCode,
-  McpError,
   type CallToolRequest,
   type CallToolResult,
   type ElicitRequest,
@@ -48,7 +47,7 @@ import {
 import { field } from "../orchestration-v2/unknownField.ts";
 import { makeCaptures, publicArguments } from "./Captures.ts";
 import { makeReplCatalogues } from "./Catalogue.ts";
-import { makeRepl } from "./Repl.ts";
+import { makeRepl, makeReplPool, ReplHeldError, type ReplLease } from "./ReplPool.ts";
 import { replSandboxMetadata, type ReplExecutionPolicy } from "./ReplSandboxState.ts";
 import { readDesktopToolSkills } from "./Skills.ts";
 import { withoutNodeOptions } from "../nodex/NodeStartup.ts";
@@ -56,6 +55,10 @@ import { withoutNodeOptions } from "../nodex/NodeStartup.ts";
 export const desktopToolsPath = "/mcp/node_repl";
 const turnMetadataKey = "x-codex-turn-metadata";
 const timeout = 65 * 60_000;
+/** A turn's hook waits behind JavaScript that other chats are running, as their calls do. */
+const hookTimeout = 10 * 60_000;
+/** How long the end of a turn waits for its hook before it is reported without it. */
+const hookGrace = 3_000;
 
 export interface DesktopCaller {
   readonly threadId: ThreadId;
@@ -117,6 +120,7 @@ const resetReasons = {
   executionPolicy: "the chat's execution policy changed",
   cwd: "the chat's working directory changed",
   idle: "the chat's JavaScript session was idle",
+  held: "another chat was waiting for an answer from the user",
   stopped: "the previous JavaScript call was stopped",
   timeout: "the previous JavaScript call timed out",
   reset: "the Agent reset the JavaScript session",
@@ -153,6 +157,9 @@ const whileWaiting = <A>(work: Promise<A>, signal: AbortSignal) =>
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 
+const briefly = (work: Promise<unknown>) =>
+  Promise.race([work, delay(hookGrace, undefined, { ref: false })]);
+
 function hidden(tool: Tool): boolean {
   const visibility = field(tool._meta?.ui, "visibility");
   return tool.name === "turn_ended" || (Array.isArray(visibility) && visibility.length === 0);
@@ -168,13 +175,35 @@ const REPL_IDLE_RELEASE_MS = 30 * 60_000;
 export function makeDesktopTools(
   home: string,
   ports: Ports,
-  options: { readonly replIdleReleaseMs?: number } = {},
+  options: { readonly replIdleReleaseMs?: number; readonly questionGraceMs?: number } = {},
 ) {
   const replIdleReleaseMs = options.replIdleReleaseMs ?? REPL_IDLE_RELEASE_MS;
   // The provider's account, the workspace's setup and the person's Node options do not
   // configure this launcher: it, `node_repl` and its kernels are Nodex's own programs.
   const environment = withoutNodeOptions(ports.environment ?? process.env, process.platform);
-  const catalogues = makeReplCatalogues(home, environment);
+  const managesSandbox = process.platform === "darwin";
+  const pool = makeReplPool({
+    home,
+    environment,
+    // Only here does each call name its chat's directory and permissions.
+    shared: managesSandbox,
+    ...(options.questionGraceMs === undefined ? {} : { questionGraceMs: options.questionGraceMs }),
+    async elicit(params, signal) {
+      // The REPL echoes the originating call ID, which is what tells its chats apart.
+      const callId = params._meta?.callId;
+      if (typeof callId !== "string") return { action: "decline" };
+      for (const { invocations } of threads.values()) {
+        const invocation = invocations.get(callId);
+        if (
+          invocation &&
+          isDeepStrictEqual(params._meta?.[turnMetadataKey], invocation.turn.metadata)
+        )
+          return await elicit(params, invocation, AbortSignal.any([invocation.signal, signal]));
+      }
+      return { action: "decline" };
+    },
+  });
+  const catalogues = makeReplCatalogues(pool);
   const captures = makeCaptures();
   const threads = new Map<ThreadId, Thread>();
   const javaScriptSessions = new Map<ThreadId, JavaScriptSession>();
@@ -187,7 +216,6 @@ export function makeDesktopTools(
       readonly policy: ReplExecutionPolicy;
     }
   >();
-  const managesSandbox = process.platform === "darwin";
   let closed = false;
 
   const prepareRun = (
@@ -234,7 +262,8 @@ export function makeDesktopTools(
     let activeProvider: ProviderInstanceId;
     let closing = false;
     let idle: ReturnType<typeof setTimeout> | undefined;
-    const inUse = () => turns.size > 0 || invocations.size > 0 || abandoned.size > 0;
+    const inUse = () =>
+      turns.size > 0 || invocations.size > 0 || abandoned.size > 0 || hooks.size > 0;
     const keepKernel = () => {
       clearTimeout(idle);
       idle = undefined;
@@ -248,31 +277,13 @@ export function makeDesktopTools(
       }, replIdleReleaseMs);
       idle.unref?.();
     };
-    const repl = makeRepl({
-      home,
-      sessionId: desktopSessionId(threadId),
-      server: launch.tools.server,
-      cwd: launch.cwd,
-      environment,
-      async elicit(params, signal) {
-        // The REPL echoes the originating call ID. Its reverse request has its own progress token.
-        const callId = params._meta?.callId;
-        const invocation = typeof callId === "string" ? invocations.get(callId) : undefined;
-        if (
-          !invocation ||
-          !isDeepStrictEqual(params._meta?.[turnMetadataKey], invocation.turn.metadata)
-        )
-          return { action: "decline" };
-        return await elicit(params, invocation, AbortSignal.any([invocation.signal, signal]));
-      },
-    });
+    const repl = makeRepl(pool, launch.tools.server);
 
-    type ReplClient = Awaited<ReturnType<typeof repl.get>>;
-    let javaScriptClient: ReplClient | undefined;
-    const noteReset = (reason: ResetReason, client = javaScriptClient) => {
-      if (!javaScriptClient || javaScriptClient !== client) return;
-      if (repl.running() !== javaScriptClient) reason = "restarted";
-      javaScriptClient = undefined;
+    let javaScriptLease: ReplLease | undefined;
+    const noteReset = (reason: ResetReason, lease = javaScriptLease) => {
+      if (!javaScriptLease || javaScriptLease !== lease) return;
+      if (repl.running() !== javaScriptLease) reason = "restarted";
+      javaScriptLease = undefined;
       // Retain the reason bindings were first lost if no call has reported it yet.
       // A new notice also keeps a late result from the retired kernel from consuming it.
       session.notice = { reason: session.notice?.reason ?? reason };
@@ -280,6 +291,10 @@ export function makeDesktopTools(
     const releaseKernel = (reason: ResetReason) => {
       noteReset(reason);
       return repl.release();
+    };
+    /** Leaves a REPL that another chat is holding. A concurrent call may have left it already. */
+    const leaveKernel = async (lease: ReplLease) => {
+      if (repl.running() === lease) await releaseKernel("held");
     };
     const rememberSession = () =>
       (session.remembered ??= mkdir(sessionMarker(threadId), { recursive: true })
@@ -291,9 +306,9 @@ export function makeDesktopTools(
           delete session.remembered;
           throw error;
         }));
-    const useJavaScript = (client: ReplClient) => {
-      if (javaScriptClient !== client) noteReset("restarted");
-      javaScriptClient = client;
+    const useJavaScript = (lease: ReplLease) => {
+      if (javaScriptLease !== lease) noteReset("restarted");
+      javaScriptLease = lease;
       return session.notice;
     };
     const withResetNotice = (result: CallToolResult, notice: ResetNotice | undefined) => {
@@ -312,12 +327,16 @@ export function makeDesktopTools(
     };
 
     let appliedPolicy: ReplExecutionPolicy | undefined;
-    let clientQueue = Promise.resolve();
-    const client = (policy?: ReplExecutionPolicy, validate?: () => void) => {
-      if (!managesSandbox) return repl.get();
-      const pending = clientQueue.then(async () => {
+    let leaseQueue = Promise.resolve();
+    const lease = (policy?: ReplExecutionPolicy, validate?: () => void) => {
+      if (!managesSandbox) return repl.get(launch.cwd);
+      const pending = leaseQueue.then(async () => {
         validate?.();
         if (policy && !isDeepStrictEqual(appliedPolicy, policy)) {
+          // The previous turn's hook still needs the kernel this replaces, unless it is stuck
+          // behind another chat's call.
+          if (appliedPolicy) await briefly(Promise.all(hooks));
+          validate?.();
           const previousCwd = appliedPolicy ? appliedPolicy.cwd : launch.cwd;
           if (policy.cwd !== previousCwd) await releaseKernel("cwd");
           else if (appliedPolicy)
@@ -331,7 +350,7 @@ export function makeDesktopTools(
         }
         return await repl.get(appliedPolicy ? appliedPolicy.cwd : launch.cwd);
       });
-      clientQueue = pending.then(
+      leaseQueue = pending.then(
         () => {},
         () => {},
       );
@@ -339,7 +358,7 @@ export function makeDesktopTools(
     };
     const sandboxMetadata = (policy: ReplExecutionPolicy | undefined) => {
       if (!policy) return {};
-      const scratchRoot = repl.scratchRoot();
+      const scratchRoot = repl.running()?.scratchRoot();
       if (!scratchRoot) throw new Error("Desktop Tool scratch directory unavailable");
       return replSandboxMetadata(
         policy,
@@ -351,7 +370,9 @@ export function makeDesktopTools(
 
     const end = (turn: Turn, hook: "Stop" | "Interrupt") => {
       if (!turns.delete(turn.identity.attemptId)) return Promise.resolve();
-      if (turn.runningJavaScript > 0) noteReset("stopped");
+      // Stopping a call resets the kernel only once the call has begun. One still waiting behind
+      // another chat's leaves every binding in place.
+      if (turn.runningJavaScript > 0 && repl.running()?.executing()) noteReset("stopped");
       turn.controller.abort();
       if (!turn.started) {
         releaseWhenIdle();
@@ -359,29 +380,26 @@ export function makeDesktopTools(
       }
       const cleanup = Promise.resolve()
         .then(async () => {
-          await repl.running()?.request(
+          await repl.running()?.callTool(
             {
-              method: "tools/call",
-              params: {
-                name: "turn_ended",
-                arguments: {
-                  hook_event_name: hook,
-                  session_id: turn.metadata.session_id,
-                  turn_id: turn.metadata.turn_id,
-                },
-                ...(turn.executionPolicy ? { _meta: sandboxMetadata(turn.executionPolicy) } : {}),
+              name: "turn_ended",
+              arguments: {
+                hook_event_name: hook,
+                session_id: turn.metadata.session_id,
+                turn_id: turn.metadata.turn_id,
               },
+              ...(turn.executionPolicy ? { _meta: sandboxMetadata(turn.executionPolicy) } : {}),
             },
-            CallToolResultSchema,
-            { timeout: 3_000 },
+            { timeout: hookTimeout },
           );
         })
         .catch(() => {})
         .finally(() => {
           hooks.delete(cleanup);
+          releaseWhenIdle();
         });
       hooks.add(cleanup);
-      const retiring = Promise.all([turn.started, cleanup])
+      const retiring = Promise.all([turn.started, briefly(cleanup)])
         .then(() => observe(turn, { phase: "ended", completed: hook === "Stop" }))
         .finally(() => {
           retirements.delete(retiring);
@@ -408,15 +426,16 @@ export function makeDesktopTools(
       keepKernel();
       for (const turn of turns.values()) void end(turn, "Interrupt");
       // The Main connection can already be closing during Runtime shutdown.
-      await Promise.all(hooks);
+      await briefly(Promise.all(hooks));
       await repl.close();
       await Promise.all(retirements);
     };
     return {
       launch,
-      client,
+      lease,
       sandboxMetadata,
       noteReset,
+      leaveKernel,
       rememberSession,
       useJavaScript,
       withResetNotice,
@@ -518,7 +537,7 @@ export function makeDesktopTools(
     };
   };
 
-  const getClient = async (
+  const getLease = async (
     caller: DesktopCaller,
     expected: Thread,
     signal: AbortSignal,
@@ -529,7 +548,7 @@ export function makeDesktopTools(
     await pendingCloses.get(caller.threadId);
     signal.throwIfAborted();
     if (lookup(caller) !== expected) throw new Error("Desktop tools are unavailable");
-    return await expected.client(policy, assertCurrent);
+    return await expected.lease(policy, assertCurrent);
   };
 
   const catalogue = async (caller: DesktopCaller, signal: AbortSignal) => {
@@ -617,8 +636,8 @@ export function makeDesktopTools(
     const startedAtMs = Date.now();
     thread.invocations.set(callId, invocation);
 
-    const assertCurrent = () => {
-      signal.throwIfAborted();
+    const assertCurrent = (wanted = signal) => {
+      wanted.throwIfAborted();
       if (
         lookup(caller) !== thread ||
         (managesSandbox && runPolicies.get(caller.threadId) !== prepared)
@@ -645,7 +664,7 @@ export function makeDesktopTools(
       if (signal.aborted || lookup(caller) !== thread)
         return toolError("Desktop tool call cancelled");
       const executesJavaScript = params.name === NODE_REPL_JS_TOOL;
-      // One kernel runs this Thread's calls, so a call its caller gave up on finishes first.
+      // One kernel runs this chat's calls, so a call its caller gave up on finishes first.
       // JavaScript waits for all earlier JavaScript: the next call can arrive before the
       // Runtime notices that the previous caller has gone.
       await whileWaiting(
@@ -659,43 +678,56 @@ export function makeDesktopTools(
         if (!current || !sameRunOwner(current.identity, identity))
           return toolError("Desktop tool call cancelled");
       }
-      assertCurrent();
-      const client = await getClient(caller, thread, signal, turn.executionPolicy, assertCurrent);
-      assertCurrent();
-      const sandbox = thread.sandboxMetadata(turn.executionPolicy);
-      const notice = usesJavaScript ? thread.useJavaScript(client) : undefined;
-      // The REPL can only cancel running JavaScript by resetting its kernel, which discards
-      // every binding the Agent has built. A caller that stops waiting, as a provider does when
-      // a new message redirects its turn, is not a reason to do that: the call belongs to the
-      // Run attempt, finishes on its own, and is cancelled upstream only when the attempt ends.
-      if (executesJavaScript) turn.runningJavaScript++;
-      const running = client
-        .request(
-          {
-            method: "tools/call",
-            params: {
+      const acquire = async (wanted: AbortSignal) => {
+        const current = () => assertCurrent(wanted);
+        current();
+        const lease = await whileWaiting(
+          getLease(caller, thread, wanted, turn.executionPolicy, current),
+          wanted,
+        );
+        current();
+        return lease;
+      };
+      let lease = await acquire(signal);
+      let notice: ResetNotice | undefined;
+      const dispatch = async (): Promise<CallToolResult> => {
+        notice = usesJavaScript ? thread.useJavaScript(lease) : undefined;
+        try {
+          return await lease.callTool(
+            {
               name: params.name,
               arguments: args,
               _meta: {
                 callId,
                 [turnMetadataKey]: turn.metadata,
-                ...sandbox,
+                ...thread.sandboxMetadata(turn.executionPolicy),
               },
             },
-          },
-          CallToolResultSchema,
-          {
-            signal: turn.controller.signal,
-            timeout,
-            onprogress: (progress) => {
-              if (!requestSignal.aborted) onprogress(progress);
+            {
+              signal: turn.controller.signal,
+              timeout,
+              onprogress: (progress) => {
+                if (!requestSignal.aborted) onprogress(progress);
+              },
             },
-          },
-        )
+          );
+        } catch (error) {
+          if (!(error instanceof ReplHeldError)) throw error;
+          await thread.leaveKernel(lease);
+          lease = await acquire(turn.controller.signal);
+          return await dispatch();
+        }
+      };
+      // The REPL can only cancel running JavaScript by resetting its kernel, which discards
+      // every binding the Agent has built. A caller that stops waiting, as a provider does when
+      // a new message redirects its turn, is not a reason to do that: the call belongs to the
+      // Run attempt, finishes on its own, and is cancelled upstream only when the attempt ends.
+      if (executesJavaScript) turn.runningJavaScript++;
+      const running = dispatch()
         .then(
           (result) => {
             if (params.name === "js_reset" && !result.isError && lookup(caller) === thread)
-              thread.noteReset("reset", client);
+              thread.noteReset("reset", lease);
             return result;
           },
           (error: unknown) => {
@@ -703,10 +735,10 @@ export function makeDesktopTools(
               executesJavaScript &&
               !turn.controller.signal.aborted &&
               lookup(caller) === thread &&
-              error instanceof McpError &&
-              error.code === Number(ErrorCode.RequestTimeout)
+              error instanceof SdkError &&
+              error.code === SdkErrorCode.RequestTimeout
             )
-              thread.noteReset("timeout", client);
+              thread.noteReset("timeout", lease);
             throw error;
           },
         )
@@ -800,7 +832,8 @@ export function makeDesktopTools(
       closed = true;
       runPolicies.clear();
       for (const threadId of threads.keys()) void remove(threadId);
-      await Promise.all([catalogues.close(), ...pendingCloses.values()]);
+      await Promise.all(pendingCloses.values());
+      await pool.close();
     },
   };
 }
