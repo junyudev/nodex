@@ -261,7 +261,6 @@ import type {
   DictationSettingsPatch,
   GlobalDictationPermissionSnapshot,
   MicrophoneAccessResult,
-  MicrophoneAccessStatus,
 } from "./dictation";
 import type {
   DictationRecordingAppendInput,
@@ -2399,10 +2398,6 @@ export interface IpcApi
   "codex:dictation:state:read": {
     args: [];
     result: CodexDictationStateSnapshot;
-  };
-  "codex:dictation:microphone-access:read": {
-    args: [];
-    result: MicrophoneAccessStatus;
   };
   "codex:dictation:microphone-access:request": {
     args: [];

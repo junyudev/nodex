@@ -200,7 +200,6 @@ type QueryEndpointPolicy =
   | "codex:dictation:global-permissions:read"
   | "codex:dictation:history:list"
   | "codex:dictation:history:read-audio"
-  | "codex:dictation:microphone-access:read"
   | "codex:dictation:microphone-route-hint:read"
   | "codex:dictation:settings:read"
   | "codex:dictation:voice-language:read"

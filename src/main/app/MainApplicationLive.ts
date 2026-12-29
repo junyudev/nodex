@@ -78,6 +78,7 @@ import { requestsExplicitNewWindow } from "../main-runtime-startup-events";
 import { getLogger } from "../logging/logger";
 import { ElectronApp } from "../platform/electron/ElectronApp";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
+import type { ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
 import { ElectronIpc, ElectronSyncIpc, ElectronSpaceIpc } from "../platform/electron/ElectronIpc";
 import { ElectronWindowHost } from "../platform/electron/ElectronWindowHost";
 import { ElectronSessionHost } from "../platform/electron/ElectronSessionHost";
@@ -261,6 +262,7 @@ export const live: Layer.Layer<
   | ApplicationSettings
   | TemporaryAssets
   | ElectronDesktop
+  | ElectronPrivacy
   | ElectronIpc
   | ElectronSpaceIpc
   | ElectronSyncIpc

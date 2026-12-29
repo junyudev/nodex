@@ -95,6 +95,7 @@ import { WorktreeWorkerRuntime } from "../host-runtime/WorktreeWorkerRuntime";
 import { ElectronApp } from "../platform/electron/ElectronApp";
 import { live as electronClipboardLive } from "../platform/electron/ElectronClipboard";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
+import type { ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
 import { ElectronSessionHost } from "../platform/electron/ElectronSessionHost";
 import * as ElectronNet from "../platform/electron/ElectronNet";
 import { ElectronWindowHost } from "../platform/electron/ElectronWindowHost";
@@ -441,6 +442,7 @@ export const live: Layer.Layer<
   | ScopedCallbackRuntime
   | ElectronApp
   | ElectronDesktop
+  | ElectronPrivacy
   | ElectronSessionHost
   | ElectronWindowHost
   | FileSystem.FileSystem

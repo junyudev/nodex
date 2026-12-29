@@ -1,5 +1,6 @@
 import { getIntl, useIntl } from "@/lib/i18n";
 import { dictationErrorMessage } from "@/features/dictation/dictation-errors";
+import { showDictationStartError } from "@/features/dictation/microphone-failure-toast";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckmarkIcon, DictationMicrophoneIcon, DeleteIcon } from "@/components/shared/icons";
@@ -260,7 +261,7 @@ function AnnotationCommentEditor({
       insertTranscript(text);
       finish(true);
     },
-    onStartError: (error) => toast.danger(dictationErrorMessage(error)),
+    onStartError: showDictationStartError,
     onTranscribeError: (error) => toast.danger(dictationErrorMessage(error)),
     onUnsupported: () =>
       toast.danger(

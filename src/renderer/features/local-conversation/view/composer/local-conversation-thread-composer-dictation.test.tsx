@@ -432,7 +432,7 @@ describe("ThreadComposer dictation", () => {
     installWindowApi({
       invoke: async (channel: string) => {
         if (channel === "codex:dictation:microphone-access:request") {
-          return { kind: "granted", status: "granted" };
+          return { kind: "granted" };
         }
         if (channel === "codex:dictation:microphone-lease:acquire") return true;
         if (channel === "codex:dictation:microphone-lease:release") return true;

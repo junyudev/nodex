@@ -3,6 +3,7 @@ import { useId, useRef } from "react";
 import { DictationMicrophoneIcon, StopIcon } from "@/components/shared/icons";
 import { toast } from "@/components/ui/toast";
 import { dictationErrorMessage } from "@/features/dictation/dictation-errors";
+import { showDictationStartError } from "@/features/dictation/microphone-failure-toast";
 import { useComposerDictation } from "./use-composer-dictation";
 
 /** Question dictation uses the same microphone lease and transcription owner as the Composer. */
@@ -53,9 +54,7 @@ export function QuestionDictationButton({
     onTranscriptInsert: insert,
     onTranscriptAppend: insert,
     onTranscriptSend: insert,
-    onStartError: (error) => {
-      toast.danger(dictationErrorMessage(error));
-    },
+    onStartError: showDictationStartError,
     onTranscribeError: (error) => {
       toast.danger(dictationErrorMessage(error));
     },

@@ -112,7 +112,7 @@ const createFixture = (
         : options.recordingDurationLimitMs,
     lease,
     permissions: {
-      request: options.requestPermission ?? (async () => ({ kind: "granted", status: "granted" })),
+      request: options.requestPermission ?? (async () => ({ kind: "granted" })),
     },
     devices: { acquire },
     recorder: {

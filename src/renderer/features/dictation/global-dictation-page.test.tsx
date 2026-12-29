@@ -190,8 +190,7 @@ describe("GlobalDictationRoot", () => {
         }
         if (channel === "codex:dictation:settings:read") return DEFAULT_DICTATION_SETTINGS;
         if (channel === "codex:dictation:microphone-lease:acquire") return true;
-        if (channel === "codex:dictation:microphone-access:request")
-          return { kind: "granted", status: "granted" };
+        if (channel === "codex:dictation:microphone-access:request") return { kind: "granted" };
         if (channel === "codex:dictation:transcribe")
           return await transcribe(input as { requestId: string });
         if (channel === "codex:dictation:history:set-diagnostics")
@@ -321,8 +320,7 @@ describe("GlobalDictationRoot", () => {
       const sendEvent = vi.fn(async () => true);
       const invoke = vi.fn(async (channel: string) => {
         if (channel === "codex:dictation:microphone-lease:acquire") return true;
-        if (channel === "codex:dictation:microphone-access:request")
-          return { kind: "granted", status: "granted" };
+        if (channel === "codex:dictation:microphone-access:request") return { kind: "granted" };
         if (channel === "codex:dictation:settings:read")
           return { ...DEFAULT_DICTATION_SETTINGS, dictationSoundsEnabled: preference };
         if (channel === "codex:dictation:state:read")

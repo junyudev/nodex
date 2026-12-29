@@ -275,7 +275,7 @@ test("streams, cancels and inserts dictation regardless of the remote streaming 
         });
       const streamEvidence = service;
       const readiness = await page.evaluate(async () => ({
-        microphone: await window.api!.invoke("codex:dictation:microphone-access:read"),
+        microphone: await window.api!.invoke("codex:dictation:microphone-access:request"),
         settings: await window.api!.invoke("codex:dictation:settings:read"),
         state: await window.api!.invoke("codex:dictation:state:read"),
       }));
@@ -283,7 +283,7 @@ test("streams, cancels and inserts dictation regardless of the remote streaming 
         testInfo.outputPath(`${mode}-readiness.json`),
         JSON.stringify(readiness, null, 2),
       );
-      expect(readiness.microphone).toBe("granted");
+      expect(readiness.microphone).toEqual({ kind: "granted" });
       await page.getByRole("button", { name: "New chat", exact: true }).first().click();
       const composer = page.locator('[data-codex-composer="true"][aria-label="Do anything"]');
       await expect(composer).toBeVisible();
