@@ -184,6 +184,7 @@ const makeFixture = Effect.fnUntraced(function* ({
     notifications: Stream.fromPubSub(events),
     subscribeNotifications: PubSub.subscribe(events).pipe(Effect.map(Stream.fromSubscription)),
     liveness: Stream.make("ready" as const),
+    watchReads: () => Effect.void,
     subscribeExecutionNotifications: PubSub.subscribe(events).pipe(
       Effect.map(Stream.fromSubscription),
     ),

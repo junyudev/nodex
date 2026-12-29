@@ -197,6 +197,7 @@ export const make = Effect.fn("AgentRuntimeSupervisor.make")(function* <Requirem
     identity: connection.identity,
     terminated: connection.terminated,
     liveness: connection.liveness,
+    watchReads: connection.watchReads,
     notifications: connection.notifications,
     request: (method, input) => tracked(connection.request(method, input)),
     // A live renderer or Session observer is use; per-generation execution observers are not.

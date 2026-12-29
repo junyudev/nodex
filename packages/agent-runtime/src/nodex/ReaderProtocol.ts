@@ -31,6 +31,8 @@ export const READER_METHODS = [
   "events.unobserve",
 ] as const satisfies readonly AgentRuntimeMethod[];
 export type ReaderMethod = (typeof READER_METHODS)[number];
+/** Which of a window's reads someone waits for, by the same rule as the Host's own. */
+export { isAgentRuntimeWatchedRead } from "./WatchedReads.ts";
 
 export const isReaderMethod = (method: string): method is ReaderMethod =>
   (READER_METHODS as readonly string[]).includes(method);

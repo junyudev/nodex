@@ -716,6 +716,7 @@ describe("AgentRuntimePresentationRelease", () => {
       notifications: Stream.fromPubSub(events),
       subscribeNotifications: PubSub.subscribe(events).pipe(Effect.map(Stream.fromSubscription)),
       liveness: Stream.make("ready" as const),
+      watchReads: () => Effect.void,
       subscribeExecutionNotifications: PubSub.subscribe(events).pipe(
         Effect.map(Stream.fromSubscription),
       ),
@@ -887,6 +888,7 @@ describe("AgentRuntimeUserInputAutoResolution", () => {
       notifications: Stream.never,
       subscribeNotifications: Effect.succeed(Stream.never),
       liveness: Stream.make("ready" as const),
+      watchReads: () => Effect.void,
       subscribeExecutionNotifications: Effect.succeed(Stream.never),
       request: ((method: string, input: unknown) =>
         Effect.sync(() => {

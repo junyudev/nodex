@@ -362,6 +362,7 @@ type ControlEndpointPolicy =
   | "skills:watch:stop"
   | "skills:watch:start"
   | "agent-runtime:restart"
+  | "agent-runtime:reader:waiting"
   | "agent-runtime:windows-sandbox:setup"
   | "agent-runtime:windows-sandbox:cancel"
   | "page-file-html:admit"

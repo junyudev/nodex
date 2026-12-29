@@ -1145,8 +1145,9 @@ execution reference before querying or commanding its root and descendants;
 the target selects this owner regardless of the calling Provider. Windows of the personal Space
 read Runtime snapshots, history, item details and transcript observations directly, over a
 loopback reader Main grants each window document and revokes with it; the Runtime serves those
-reads through the same admission as the Host's requests. Commands, exact content continuations,
-passive native Codex Adapters and team Space reads stay behind Main. See
+reads through the same admission as the Host's requests. Main alone judges whether the Runtime
+responds, so each window reports the reads it still waits for. Commands, exact content
+continuations, passive native Codex Adapters and team Space reads stay behind Main. See
 [Security](SECURITY.md). Discovery merges owner catalogs after Core validates
 their current Session bindings; Runtime conversation recency, previews and indexed message
 evidence remain Runtime facts. Core owns each Session's activity, its creation, the person's

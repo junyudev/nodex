@@ -2043,8 +2043,10 @@ A definite answer, such as a chat that no longer belongs to its Session, shows a
 
 The process keeps its own control loop free: execution storage commits, checkpoints and reads on
 worker threads, and a watchdog thread reports to Main once a second, apart from the process's
-replies, how long that loop has gone without running. Main judges the process only while a
-request waits, in checks every five seconds:
+replies, how long that loop has gone without running. Main judges the process only while someone
+waits for it, in checks every five seconds. That covers Main's own requests and the chat reads a
+window makes over its own connection to the process. Main sees neither those reads nor their
+answers, so the window reports each one that has waited for a second until it is answered:
 
 - Busy: the loop has gone two seconds or more without running, no report has arrived for about
   ten seconds, or an interactive read on that lane has taken about ten seconds. Busy is still

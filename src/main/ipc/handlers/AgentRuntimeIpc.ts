@@ -224,6 +224,11 @@ export const live = Layer.effectDiscard(
         ),
       ),
     );
+    yield* ipc.handleControl("agent-runtime:reader:waiting", (event, value) =>
+      handle(event, Inputs.AgentRuntimeReaderWaitingSchema, value, ({ reads }) =>
+        readers.waiting(event.sender, reads),
+      ),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:launch", (event, value) =>
       handle(event, Inputs.AgentRuntimeLaunchSchema, value, outbox.launch),
     );

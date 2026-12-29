@@ -1058,6 +1058,29 @@ it.live.skipIf(process.platform === "win32")(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.live("a read a window waits for over its own connection is judged as Main's own are", () =>
+  Effect.gen(function* () {
+    const connection = yield* acquire(undefined, ANSWERING_TICK_MS);
+    const states = yield* observeLiveness(connection);
+    let answered = 0;
+    /** One tick of a window that waits for `stuck` while its other reads keep being answered. */
+    const reading = (...stuck: readonly string[]) =>
+      Effect.suspend(() => connection.watchReads(1, [...stuck, `answered:${answered++}`])).pipe(
+        // oxlint-disable-next-line nodex/no-real-time-wait-in-tests -- The watchdog ticks on the live clock, and this window reads at its pace.
+        Effect.andThen(Effect.sleep(ANSWERING_TICK_MS)),
+      );
+    // Slow answers that keep coming are not one stuck read.
+    yield* Effect.repeat(reading(), { times: AGENT_RUNTIME_STALLED_READ_TICKS + 10 });
+    assert.notInclude(states, "unresponsive");
+    const waiting = yield* Effect.forever(reading("stuck")).pipe(Effect.forkScoped);
+    yield* reach(connection, "unresponsive");
+    yield* Fiber.interrupt(waiting);
+    yield* connection.watchReads(2, ["another window's"]);
+    yield* connection.watchReads(1, []);
+    yield* reach(connection, "ready");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live("work outside the watched reads may take as long as it needs", () =>
   Effect.gen(function* () {
     const connection = yield* acquire(undefined, ANSWERING_TICK_MS);

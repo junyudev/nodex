@@ -9,6 +9,7 @@ export const AGENT_RUNTIME_WATCHABLE_READS: ReadonlySet<AgentRuntimeMethod> =
     "thread.read",
     "thread.snapshot",
     "thread.control",
+    "thread.read-details",
     "thread.history",
     "thread.timeline",
     "thread.queue",
