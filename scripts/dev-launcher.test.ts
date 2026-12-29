@@ -14,6 +14,9 @@ import {
 } from "./dev-launcher";
 
 const homeRoot = path.resolve("/tmp/nodex-dev");
+// Cargo reads the settings of every directory above a checkout, so a plan for the real one would
+// follow the personal settings of whoever runs these tests.
+const repository = path.join(homeRoot, "repository");
 const HOME: DevelopmentEnvironmentHome = {
   root: homeRoot,
   nodexHome: path.join(homeRoot, ".nodex"),
@@ -21,12 +24,12 @@ const HOME: DevelopmentEnvironmentHome = {
   workspace: path.join(homeRoot, "workspace"),
   artifacts: path.join(homeRoot, "artifacts"),
   manifestPath: path.join(homeRoot, "dev-home.json"),
-  repositoryRealpath: path.resolve("."),
+  repositoryRealpath: repository,
   wasCreated: true,
   manifest: {
     version: 1,
     environmentId: "11111111-1111-4111-8111-111111111111",
-    repositoryRealpath: path.resolve("."),
+    repositoryRealpath: repository,
     createdAt: "2026-08-16T00:00:00.000Z",
   },
 };
@@ -158,6 +161,7 @@ describe("dev launcher", () => {
         NODEX_CLI_TASK_ID: "outer",
         // The Host composes this with the machine's own separators.
         PATH: [path.join("/outer", "runtime", "agent-cli", "bin"), "/usr/bin"].join(path.delimiter),
+        CARGO_HOME: path.join(homeRoot, "cargo"),
       },
       home: HOME,
       platform: "darwin",
