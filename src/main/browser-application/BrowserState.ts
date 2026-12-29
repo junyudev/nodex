@@ -656,13 +656,7 @@ export class BrowserState {
       function* (this: BrowserState) {
         this.fork(this.pageEmulation.retainDebugger(contents).pipe(Effect.asVoid));
         yield* this.startPage(key, contents, attached);
-        yield* this.syncPageColorScheme(
-          attached,
-          contents,
-          this.themeVariantsByViewScope.get(attached.browserViewScopeId) ?? "light",
-        );
-        if (contents.isDestroyed()) return;
-        yield* this.syncDeviceEmulation(this.tabs.get(key) ?? attached, contents);
+        yield* this.syncPageEmulation(key, contents);
         if (!this.isCurrentBrowserGuest(contents)) return;
         this.events.publish({ kind: "webviewAttached", value: browserIdentity(attached) });
         this.enforceBrowserTabBudget(attached.browserViewScopeId);
@@ -891,14 +885,15 @@ export class BrowserState {
     });
   }
 
+  /**
+   * Ends everything an Agent set in a page's debugger session: requests held for it to answer, a
+   * focus the page doesn't have, scripts for each new document. The page keeps its own emulation.
+   */
   releaseBrowserUseDebugger(contents: BrowserWebContentsLike): void {
-    if (contents.isDestroyed() || this.pageEmulation.isDebuggerRetained(contents)) return;
-    try {
-      const debuggerPort = contents.debugger;
-      if (debuggerPort?.isAttached()) debuggerPort.detach?.();
-    } catch {
-      // The WebContents lifecycle remains authoritative during teardown.
-    }
+    if (contents.isDestroyed()) return;
+    this.pageEmulation.restartDebugger(contents);
+    const key = this.webContentsTabIds.get(contents.id);
+    if (key) this.fork(this.syncPageEmulation(key, contents));
   }
 
   getIdentityForWebContents(webContentsId: number): BrowserSidebarTabIdentity | null {
@@ -2955,6 +2950,23 @@ export class BrowserState {
       failure: classifyBrowserPageFailure(code, url, description),
       errorMessage: description ?? "Failed to load page",
     });
+  }
+
+  /** Gives a page's debugger session what its tab asks for: the color scheme and the device. */
+  private syncPageEmulation(key: string, contents: BrowserWebContentsLike): Effect.Effect<void> {
+    return Effect.gen(
+      function* (this: BrowserState) {
+        const tab = this.tabs.get(key);
+        if (!tab) return;
+        yield* this.syncPageColorScheme(
+          tab,
+          contents,
+          this.themeVariantsByViewScope.get(tab.browserViewScopeId) ?? "light",
+        );
+        if (contents.isDestroyed()) return;
+        yield* this.syncDeviceEmulation(this.tabs.get(key) ?? tab, contents);
+      }.bind(this),
+    );
   }
 
   private syncDeviceEmulation(

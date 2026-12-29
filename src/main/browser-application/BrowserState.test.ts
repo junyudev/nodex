@@ -43,7 +43,7 @@ class FakeWebContents extends EventEmitter {
     attach: () => undefined,
     detach: () => undefined,
     isAttached: () => true,
-    sendCommand: async () => undefined,
+    sendCommand: async (_method: string) => undefined,
   });
   readonly loadUrls: string[] = [];
   readonly loadedMuted: boolean[] = [];
@@ -1143,6 +1143,44 @@ describe("Browser entry-point navigation policies", () => {
       });
       assert.isFalse(prevented);
       unsubscribe();
+    }),
+  );
+
+  it.effect("ends what an Agent set in a page's debugger session and keeps its emulation", () =>
+    Effect.gen(function* () {
+      const contents = new FakeWebContents();
+      let session: string[] | null = null;
+      Object.assign(contents.debugger, {
+        attach: () => {
+          assert.isNull(session, "A page takes one debugger session at a time");
+          session = [];
+        },
+        detach: () => {
+          session = null;
+        },
+        isAttached: () => session !== null,
+        sendCommand: async (method: string) => void session?.push(method),
+      });
+      const { state } = yield* makeFixture({ contents });
+      yield* registerTab(state);
+      yield* state.handleCommand({
+        type: "set-device-toolbar-visible",
+        ...identity,
+        visible: true,
+      });
+      yield* attachGuest(state);
+      const emulation = [
+        "Emulation.setEmulatedMedia",
+        "Emulation.setDeviceMetricsOverride",
+        "Emulation.setTouchEmulationEnabled",
+      ];
+      expect(session).toEqual(emulation);
+
+      // Left enabled, it holds every page the person goes to next for an Agent to let through.
+      yield* Effect.promise(() => contents.debugger.sendCommand("Fetch.enable"));
+      state.releaseBrowserUseDebugger(contents as unknown as BrowserWebContentsLike);
+      yield* Effect.yieldNow;
+      expect(session).toEqual(emulation);
     }),
   );
 

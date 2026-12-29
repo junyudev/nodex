@@ -126,7 +126,7 @@ requires automatic review is declined in every mode.
 
 ## Pages an Agent controls
 
-While an Agent controls a page in the built-in Browser, **Annotate** is paused for it and the chat's pages stay with the window they are in. Control ends with the Turn. A page the Agent opened then closes unless the Agent kept it, and a page the user opened stays.
+While an Agent controls a page in the built-in Browser, **Annotate** is paused for it and the chat's pages stay with the window they are in. Control ends with the Turn. A page the Agent opened then closes unless the Agent kept it, and a page the user opened stays. A page that stays is an ordinary page again: nothing the Agent set up in it is left.
 
 If the process running the Agent stops before the Turn ends, because it crashed, was restarted or its configuration changed, control ends at that moment and every page stays open as a tab of the chat. A script that outlives its Turn cannot take a page over.
 

@@ -627,7 +627,9 @@ debugger session for each exact guest generation, and one semaphore serializes d
 touch, and color-scheme commands for that guest. Guest release closes admission before invalidating
 the entry; invalidation or Sidebar Scope close interrupts pending commands and deterministically
 detaches the debugger. CDP Promises exist only at the Electron adapter projection, while deadlines
-and serialization remain inside the scoped runtime.
+and serialization remain inside the scoped runtime. A guest has a single debugger session, so an
+Agent works in this one. However its control ends, the session starts again and takes the emulation
+from the tab's state, so nothing an Agent set in a page outlives its control of it.
 
 Browser site-status policy is a profile-independent Main-scoped Effect runtime, not an HTTP client
 or a Sidebar-owned cache. It borrows authenticated requests from `ChatGptDesktop`, keeps only valid

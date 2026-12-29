@@ -1109,7 +1109,7 @@ describe("browser-page-emulation", () => {
               presetId: "iphone-15-pro",
             });
             assert.deepEqual(result, { ok: true });
-            assert.isTrue(runtime.isDebuggerRetained(fixture.target));
+            assert.isTrue(fixture.target.debugger.isAttached());
           }),
         );
 
@@ -1189,7 +1189,6 @@ describe("browser-page-emulation", () => {
           const release = yield* Effect.forkChild(runtime.release(fixture.target));
           yield* Effect.yieldNow;
           assert.strictEqual(fixture.target.debugger.detach.mock.calls.length, 0);
-          assert.isTrue(runtime.isDebuggerRetained(fixture.target));
           assert.deepEqual(yield* runtime.retainDebugger(fixture.target), {
             ok: false,
             reason: "target-destroyed",
@@ -1199,7 +1198,6 @@ describe("browser-page-emulation", () => {
           assert.deepEqual(yield* Fiber.join(command), { ok: true });
           yield* Fiber.join(release);
           assert.strictEqual(fixture.target.debugger.detach.mock.calls.length, 1);
-          assert.isFalse(runtime.isDebuggerRetained(fixture.target));
           assert.deepEqual(yield* runtime.retainDebugger(fixture.target), {
             ok: false,
             reason: "target-destroyed",
@@ -1236,7 +1234,6 @@ describe("browser-page-emulation", () => {
             reason: "target-destroyed",
           });
           yield* runtime.release(guest);
-          assert.isFalse(runtime.isDebuggerRetained(guest));
           assert.isEmpty(fixture.commands);
         }),
       ),
