@@ -25,6 +25,7 @@ import {
   WORKBENCH_FLOATING_COMPOSER_DOCKS,
   WORKBENCH_SCENE_MAX_PANEL_SURFACES,
   WORKBENCH_SCENE_VERSION,
+  WORKBENCH_SURFACE_TITLE_MAX_LENGTH,
   inboxSurface,
   isLibrarySceneSurfaceAllowed,
   isWorkbenchCustomizeItemKind,
@@ -64,7 +65,7 @@ import type { LibraryPlacedResourceTarget } from "../library-module";
 
 const idSchema = z.string().min(1).max(512);
 const surfaceIdSchema = WorkbenchSurfaceIdSchema;
-const titleSchema = z.string().max(2_000);
+const titleSchema = z.string().max(WORKBENCH_SURFACE_TITLE_MAX_LENGTH);
 
 function encodedJsonBytes(value: unknown): number {
   try {
@@ -174,7 +175,7 @@ export const WorkbenchDbViewSurfaceConfigSchema = z
 export const WorkbenchPageStageSurfaceConfigSchema = z
   .object({
     pageId: idSchema,
-    titleSnapshot: z.string().max(2_000).optional(),
+    titleSnapshot: titleSchema.optional(),
   })
   .strict();
 
@@ -182,7 +183,7 @@ export const WorkbenchCanvasStageSurfaceConfigSchema = z
   .object({
     routingContext: ContentRoutingContextSchema,
     canvasBlockId: idSchema,
-    titleSnapshot: z.string().max(2_000).optional(),
+    titleSnapshot: titleSchema.optional(),
   })
   .strict();
 
@@ -219,7 +220,7 @@ const WorkbenchBrowserSurfaceConfigSchema = z
       .optional(),
     browserStorageId: idSchema.optional(),
     url: z.string().optional(),
-    title: z.string().max(2_000).optional(),
+    title: titleSchema.optional(),
     faviconUrl: z.string().optional(),
     deviceToolbarVisible: z.boolean().optional(),
     deviceToolbarState: BrowserSidebarDeviceToolbarStateSchema.optional(),
@@ -465,7 +466,7 @@ const WorkbenchPageStageSurfaceConfigV3Schema = z
   .object({
     projectId: idSchema,
     pageId: idSchema,
-    titleSnapshot: z.string().max(2_000).optional(),
+    titleSnapshot: titleSchema.optional(),
   })
   .strict();
 
@@ -473,7 +474,7 @@ const WorkbenchCanvasStageSurfaceConfigV3Schema = z
   .object({
     projectId: idSchema,
     canvasBlockId: idSchema,
-    titleSnapshot: z.string().max(2_000).optional(),
+    titleSnapshot: titleSchema.optional(),
   })
   .strict();
 

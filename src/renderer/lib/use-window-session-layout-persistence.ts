@@ -8,6 +8,8 @@ import type {
 } from "./workbench-window-owner";
 
 const WINDOW_SESSION_LAYOUT_SAVE_DEBOUNCE_MS = 350;
+/** A save rewrites the whole layout, and a page can rename its tab every second for hours. */
+const WINDOW_SESSION_PAGE_SAVE_INTERVAL_MS = 60_000;
 
 export function useWindowSessionLayoutPersistence(input: {
   readonly sessionId: string;
@@ -46,23 +48,35 @@ export function useWindowSessionLayoutPersistence(input: {
 
   useLayoutEffect(() => {
     const unregisterCommit = owner.registerPersistenceCommit(commit);
-    let previousWindowState = owner.read().windowState;
-    const schedule = () => {
+    let previous = owner.read();
+    let pagesSavedAt = Number.NEGATIVE_INFINITY;
+    const schedule = (delayMs: number, onSave?: () => void) => {
       clearTimer();
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
+        onSave?.();
         void commitCurrent().catch((error: unknown) => {
           console.error("Failed to persist Window Session layout", error);
         });
-      }, WINDOW_SESSION_LAYOUT_SAVE_DEBOUNCE_MS);
+      }, delayMs);
     };
     // Initial materialization may have happened in a child's layout effect before this subscription.
-    schedule();
+    schedule(WINDOW_SESSION_LAYOUT_SAVE_DEBOUNCE_MS);
     const unsubscribe = owner.subscribe(() => {
-      const current = owner.read().windowState;
-      if (current === previousWindowState) return;
-      previousWindowState = current;
-      schedule();
+      const current = owner.read();
+      if (current.windowState === previous.windowState) return;
+      const changedByPage = current.presentationRevision === previous.presentationRevision;
+      previous = current;
+      if (!changedByPage) {
+        schedule(WINDOW_SESSION_LAYOUT_SAVE_DEBOUNCE_MS);
+        return;
+      }
+      // The save already waiting takes this change along; a busy page must not keep putting it off.
+      if (timerRef.current !== null) return;
+      const interval = pagesSavedAt + WINDOW_SESSION_PAGE_SAVE_INTERVAL_MS - performance.now();
+      schedule(Math.max(WINDOW_SESSION_LAYOUT_SAVE_DEBOUNCE_MS, interval), () => {
+        pagesSavedAt = performance.now();
+      });
     });
     return () => {
       unsubscribe();
@@ -76,4 +90,5 @@ export function useWindowSessionLayoutPersistence(input: {
 
 export const windowSessionLayoutPersistenceTiming = {
   saveDebounceMs: WINDOW_SESSION_LAYOUT_SAVE_DEBOUNCE_MS,
+  pageSaveIntervalMs: WINDOW_SESSION_PAGE_SAVE_INTERVAL_MS,
 };

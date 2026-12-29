@@ -315,9 +315,8 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
       ...browserUseTab,
       browserStorageId: `browser:use:${browserUseTab.browserTabId}`,
       hostKind: "panel",
-      initialUrl: browserUseTab.url,
       pagePersistence: "browser-use",
-      tabRegistration: "preestablished",
+      registerTab: null,
       presentation: {
         bounds: { height: 600, width: 800, x: 20, y: 30 },
         isVisible: true,

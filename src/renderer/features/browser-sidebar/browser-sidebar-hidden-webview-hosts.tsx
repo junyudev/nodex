@@ -270,14 +270,15 @@ function HiddenBrowserWebviewHost({
       browserStorageId: descriptor.browserStorageId,
       projectId: descriptor.projectId,
       hostKind: descriptor.hostKind,
-      initialUrl,
-      title: descriptor.title,
-      faviconUrl: descriptor.faviconUrl,
-      deviceToolbarVisible: descriptor.deviceToolbarVisible,
-      deviceToolbarState: descriptor.deviceToolbarState,
       pagePersistence: descriptor.hostKind === "retained" ? "browser-use" : "durable",
-      // No visible panel route exists to establish hidden and retained tabs.
-      tabRegistration: "ensure",
+      // No panel is mounted to register a hidden or retained tab.
+      registerTab: {
+        initialUrl,
+        title: descriptor.title,
+        faviconUrl: descriptor.faviconUrl,
+        deviceToolbarVisible: descriptor.deviceToolbarVisible,
+        deviceToolbarState: descriptor.deviceToolbarState,
+      },
       presentation: {
         bounds:
           descriptor.hostKind === "retained"
@@ -301,12 +302,9 @@ function HiddenBrowserWebviewHost({
 
   useLayoutEffect(() => {
     if (!window.api) return undefined;
-    const input = readClaimInput();
-    if (isBlankBrowserUrl(input.initialUrl) && input.hostKind !== "retained") {
-      return undefined;
-    }
+    if (isBlankBrowserUrl(initialUrl) && descriptor.hostKind !== "retained") return undefined;
     const lease = browserSidebarRendererWebviewManager.claimHost({
-      ...input,
+      ...readClaimInput(),
       browserConversationId: descriptor.browserConversationId,
       browserStorageId: descriptor.browserStorageId,
       browserTabId: descriptor.browserTabId,
@@ -326,6 +324,7 @@ function HiddenBrowserWebviewHost({
     descriptor.browserViewScopeId,
     descriptor.hostKind,
     descriptor.projectId,
+    initialUrl,
   ]);
 
   useLayoutEffect(() => {

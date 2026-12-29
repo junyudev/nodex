@@ -385,6 +385,38 @@ describe("BrowserState semantic capability", () => {
     }),
   );
 
+  it.effect("lets an open page name itself when its window registers the tab again", () =>
+    Effect.gen(function* () {
+      const { contents, state } = yield* attachedBrowserFixture();
+      const page = { title: "News (3)", faviconUrl: "https://example.com/new.png" };
+      contents.title = page.title;
+      contents.emit("page-favicon-updated", {}, [page.faviconUrl]);
+      const kept = { title: "News", faviconUrl: "https://example.com/old.png" };
+      const register = (tabIdentity: BrowserSidebarTabIdentity, initialUrl: string) =>
+        state.handleCommand({
+          type: "register-tab",
+          ...tabIdentity,
+          projectId: "project-1",
+          initialUrl,
+          ...kept,
+        });
+      expect(yield* register(identity, "https://example.com/page")).toMatchObject({
+        ok: true,
+        snapshot: page,
+      });
+
+      // Without a page, the tab goes by what its window kept.
+      const blank = { ...identity, browserTabId: "browser-tab-blank" };
+      yield* state.handleCommand({
+        type: "register-tab",
+        ...blank,
+        projectId: "project-1",
+        initialUrl: "about:blank",
+      });
+      expect(yield* register(blank, "about:blank")).toMatchObject({ ok: true, snapshot: kept });
+    }),
+  );
+
   const savedPage: BrowserSerializedPage = {
     schemaVersion: 1,
     runtime: "electron-webview",

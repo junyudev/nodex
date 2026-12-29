@@ -61,6 +61,8 @@ import {
 
 export const WORKBENCH_SCENE_VERSION = 11 as const;
 export const WORKBENCH_SCENE_MAX_PANEL_SURFACES = 2_048;
+/** A saved tab's name is at most this long. */
+export const WORKBENCH_SURFACE_TITLE_MAX_LENGTH = 2_000;
 
 export type WorkbenchSceneOwner =
   | {

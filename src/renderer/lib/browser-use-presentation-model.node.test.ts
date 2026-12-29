@@ -1,8 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
-import type {
-  BrowserSidebarTabSnapshot,
-  BrowserUsePresentationRequest,
-} from "../../shared/browser-sidebar";
+import type { BrowserUsePresentationRequest } from "../../shared/browser-sidebar";
+import { makeBrowserPageFixture } from "../test/browser-page-fixture";
 import {
   buildBrowserUseWorkbenchTabCreateInput,
   findWorkbenchBrowserTabByRuntimeId,
@@ -27,47 +25,14 @@ describe("Browser Use presentation model", () => {
       request,
       sessionId: "session-1",
       targetLeafId: "leaf-right",
-      snapshot: {
-        ...request,
+      snapshot: makeBrowserPageFixture({
+        browserConversationId: request.browserConversationId,
+        browserViewScopeId: request.browserViewScopeId,
+        browserTabId: request.browserTabId,
         browserStorageId: "browser-storage-1",
-        projectId: "project-1",
-        webContentsId: 42,
-        mountGeneration: 1,
         url: "https://example.com",
         title: "Example",
-        isLoading: false,
-        isWaitingForResponse: false,
-        canGoBack: false,
-        canGoForward: false,
-        zoomPercent: 100,
-        deviceToolbarVisible: false,
-        viewport: {
-          width: 1_280,
-          height: 720,
-          presetId: "browser-use",
-          zoomPercent: 100,
-        },
-        deviceToolbarState: {
-          responsiveViewportSize: null,
-          toolbarState: {
-            isEnabled: false,
-            presetId: "responsive",
-            width: 390,
-            height: 844,
-          },
-        },
-        interactionMode: "browse",
-        findState: {
-          open: false,
-          query: "",
-          activeMatchOrdinal: null,
-          matchCount: null,
-          caseSensitive: false,
-        },
-        hasBrowserPage: true,
-        pageActionsDisabled: false,
-        updatedAt: 1,
-      } satisfies BrowserSidebarTabSnapshot,
+      }),
     });
 
     expect(input).toMatchObject({

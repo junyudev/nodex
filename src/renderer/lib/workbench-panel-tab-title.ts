@@ -28,16 +28,15 @@ type TabTitleSource = TabShape<
 >;
 
 export interface WorkbenchPanelTabTitleOptions {
-  readonly browserPage?: { readonly url: string; readonly title: string };
   readonly standardDatabaseTitle?: boolean;
 }
 
-/** Presents a tab using its identity and live Browser state, leaving its snapshot intact. */
+/** Presents a tab using its identity, leaving its snapshot intact. */
 export function presentWorkbenchPanelTabTitle(
   tab: TabTitleSource,
   snapshot: string,
   intl: IntlShape = getIntl(),
-  { browserPage, standardDatabaseTitle }: WorkbenchPanelTabTitleOptions = {},
+  { standardDatabaseTitle }: WorkbenchPanelTabTitleOptions = {},
 ): string {
   switch (tab.kind) {
     case "inbox":
@@ -46,16 +45,16 @@ export function presentWorkbenchPanelTabTitle(
     case "side_chat":
       return presentSessionTitle(snapshot, intl);
     case "browser": {
-      const savedUrl = "url" in tab.config ? tab.config.url : undefined;
+      // The window keeps a tab as its page reads, so these are the live page's too.
+      const url = "url" in tab.config ? tab.config.url : undefined;
       const savedTitle = "title" in tab.config ? tab.config.title : undefined;
-      const url = browserPage?.url ?? savedUrl;
-      // A restored tab without a saved URL may still have a previous page's title.
+      // A tab can name its page without keeping an address, such as one too long to keep.
       if (url === undefined && snapshot.trim() && snapshot !== BROWSER_NEW_TAB_TITLE) {
         return snapshot === "Browser"
           ? intl.formatMessage(BROWSER_TAB_FALLBACK_MESSAGES.browser)
           : snapshot;
       }
-      const title = browserPage?.title ?? savedTitle ?? (snapshot === "Browser" ? "" : snapshot);
+      const title = savedTitle ?? (snapshot === "Browser" ? "" : snapshot);
       const fallback = browserTabFallbackMessage(url, title);
       return fallback ? intl.formatMessage(fallback) : title.trim();
     }

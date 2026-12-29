@@ -22,6 +22,7 @@ import {
   type WorkbenchSceneOwner,
   type WorkbenchSceneSnapshot,
 } from "../../shared/workbench-scene";
+import type { WorkbenchFocusTarget } from "./workbench-focus-landing";
 
 const MAX_WORKBENCH_LOCATION_HISTORY = 50;
 
@@ -29,6 +30,8 @@ export interface WorkbenchWindowNavigationSnapshot {
   readonly location: WorkbenchLocation;
   readonly homeLocation: WorkbenchHomeLocation;
   readonly scenesByOwnerKey: Readonly<Record<string, WorkbenchSceneSnapshot>>;
+  /** What had focus when the window left this place. */
+  readonly focus?: WorkbenchFocusTarget;
 }
 
 export interface WorkbenchLocationHistory {

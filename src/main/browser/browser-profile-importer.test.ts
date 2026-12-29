@@ -871,6 +871,34 @@ describe("browser-page-store", () => {
       ),
     );
 
+    it.effect("saves a page however long its titles and its own state are", () =>
+      withPages(({ filePath }) =>
+        Effect.gen(function* () {
+          const pages = yield* makeBrowserPageRuntime(filePath);
+          const url = "https://example.com/";
+          const title = "t".repeat(4_096);
+          yield* pages.set(
+            page("browser:verbose", {
+              title,
+              navigation: {
+                currentIndex: 1,
+                entries: [
+                  { title, url, pageState: "s".repeat(2 * 1_024 * 1_024 + 1) },
+                  { title: "Short", url, pageState: "state" },
+                ],
+              },
+            }),
+          );
+          const saved = yield* (yield* makeBrowserPageRuntime(filePath)).get("browser:verbose");
+          assert.strictEqual(saved?.title, "t".repeat(2_048));
+          assert.deepEqual(saved?.navigation.entries, [
+            { title: "t".repeat(2_048), url },
+            { title: "Short", url, pageState: "state" },
+          ]);
+        }),
+      ),
+    );
+
     it.effect("quarantines corruption without preventing startup", () =>
       withPages(({ filePath, root }) =>
         Effect.gen(function* () {

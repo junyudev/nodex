@@ -62,18 +62,22 @@ export interface BrowserSidebarHostPresentation {
   readonly shouldPaint: boolean;
 }
 
-export interface BrowserSidebarHostClaimInput extends ManagedWebviewInput {
-  readonly browserStorageId: string;
+/** What a tab opens with when Main holds no page for it. */
+export interface BrowserSidebarTabStart {
   readonly deviceToolbarState?: BrowserSidebarTabSnapshot["deviceToolbarState"];
   readonly deviceToolbarVisible?: boolean;
   readonly faviconUrl?: string;
   readonly initialUrl: string;
+  readonly title?: string;
+}
+
+export interface BrowserSidebarHostClaimInput extends ManagedWebviewInput {
+  readonly browserStorageId: string;
   readonly pagePersistence: "browser-use" | "durable";
   readonly presentation: BrowserSidebarHostPresentation;
-  /** Whether this claim owns creating the Main-side tab route before it registers a host. */
-  readonly tabRegistration: "ensure" | "preestablished";
+  /** Registers the tab with Main before its host; null when its panel has registered it. */
+  readonly registerTab: BrowserSidebarTabStart | null;
   readonly themeVariant: BrowserSidebarThemeVariant;
-  readonly title?: string;
 }
 
 export interface BrowserSidebarHostLease {
@@ -659,7 +663,7 @@ export class BrowserSidebarRendererWebviewManager {
       });
       if (!isCurrent()) return "stale";
       if (!rendererResult.ok) return "retry";
-      if (input.tabRegistration === "ensure") {
+      if (input.registerTab) {
         const tabResult = await invokeBrowserSidebarCommand({
           type: "register-tab",
           browserConversationId: input.browserConversationId,
@@ -667,11 +671,7 @@ export class BrowserSidebarRendererWebviewManager {
           browserTabId: input.browserTabId,
           browserStorageId: input.browserStorageId,
           projectId: input.projectId,
-          initialUrl: input.initialUrl,
-          title: input.title,
-          faviconUrl: input.faviconUrl,
-          deviceToolbarVisible: input.deviceToolbarVisible,
-          deviceToolbarState: input.deviceToolbarState,
+          ...input.registerTab,
         });
         if (!isCurrent()) return "stale";
         if (!tabResult.ok) return "retry";

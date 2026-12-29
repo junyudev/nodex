@@ -101,7 +101,7 @@ import type {
   BrowserCredentialSummary,
   BrowserSiteInfo,
 } from "../../../shared/browser-profile";
-import { isBlankBrowserUrl, resolveBrowserTabTitle } from "../../../shared/browser-url";
+import { isBlankBrowserUrl } from "../../../shared/browser-url";
 import { normalizeBrowserAddressInput } from "../../../shared/browser-address-input";
 import { isErrorPageExternalUrl } from "../../../shared/browser-url-policy";
 import { createSecureRuntimeId } from "../../../shared/secure-runtime-id";
@@ -136,7 +136,7 @@ import {
   updateBrowserViewportDimension,
   type BrowserLocalServerSettings,
 } from "./browser-sidebar-ui-model";
-import type { WorkbenchTabProjection, WorkbenchTabUpdateInput } from "@/lib/types";
+import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 import { useRegisterContentSearchBrowserTarget } from "@/features/content-search/content-search-context";
 import {
@@ -228,8 +228,6 @@ import {
   runBrowserDownloadAction,
 } from "./browser-profile-runtime";
 
-type BrowserTab = WorkbenchTabProjection & { preview?: true };
-
 export interface BrowserSurfaceContext {
   /** Stable presentation owner used to isolate Browser hosts and snapshots. */
   readonly browserConversationId: string;
@@ -280,8 +278,6 @@ const DEFAULT_BROWSER_SNAPSHOT: Omit<
   pageActionsDisabled: true,
 };
 
-const ignoreBrowserTabUpdate = (): null => null;
-
 export type { BrowserAddressWorkspaceOption } from "./browser-address-field";
 
 export interface BrowserAddressSuggestionsSource {
@@ -303,19 +299,17 @@ export function BrowserSidebarPanel({
   activeSession,
   surfaceContext,
   browserViewScopeId,
-  onUpdateTab = ignoreBrowserTabUpdate,
   onOpenBrowserSettings,
   activeForContentSearch = false,
   isVisible,
   renderNewTabPage,
   addressSuggestions = EMPTY_ADDRESS_SUGGESTIONS,
 }: {
-  tab: BrowserTab;
+  tab: WorkbenchTabProjection;
   activeSession?: WorkbenchSessionRenderProjection;
   surfaceContext?: BrowserSurfaceContext;
   browserViewScopeId: string;
   onRefreshSessions: (projectId: string | null) => Promise<WorkbenchSessionRenderProjection[]>;
-  onUpdateTab?: (tabId: string, patch: WorkbenchTabUpdateInput) => WorkbenchTabProjection | null;
   onOpenBrowserSettings?: (sectionId: BrowserSettingsDestination) => void;
   activeForContentSearch?: boolean;
   isVisible: boolean;
@@ -408,13 +402,6 @@ export function BrowserSidebarPanel({
   const [annotationSending, setAnnotationSending] = useState(false);
   const pageActionsDisabled = snapshot.pageActionsDisabled || isBlank;
   const canOpenExternally = !snapshot.failure || isErrorPageExternalUrl(snapshot.failure.failedUrl);
-  const [initialWebviewUrl, setInitialWebviewUrl] = useState(snapshot.url);
-  if (isBlank && initialWebviewUrl !== "about:blank") {
-    setInitialWebviewUrl("about:blank");
-  } else if (!isBlank && isBlankBrowserUrl(initialWebviewUrl)) {
-    setInitialWebviewUrl(snapshot.url);
-  }
-  const readInitialWebviewUrl = useEffectEvent(() => initialWebviewUrl);
 
   const command = useCallback(
     async (input: BrowserSidebarCommand): Promise<BrowserSidebarCommandResult> => {
@@ -430,22 +417,16 @@ export function BrowserSidebarPanel({
     [],
   );
   const browserTabId = requireWorkbenchBrowserTabProjectionId(tab);
-  const tabInitialUrl = readBrowserConfigUrl(tab);
-  const tabFaviconUrl = readBrowserConfigFavicon(tab);
-  const tabDeviceToolbarVisible = readBrowserConfigDeviceToolbarVisible(tab);
-  const tabDeviceToolbarStateKey = JSON.stringify(readBrowserConfigDeviceToolbarState(tab) ?? null);
-  // Registration follows the serialized configuration, even when validation returns a fresh object.
-  const tabDeviceToolbarState = useMemo(
-    () =>
-      (JSON.parse(tabDeviceToolbarStateKey) ?? undefined) as ReturnType<
-        typeof readBrowserConfigDeviceToolbarState
-      >,
-    [tabDeviceToolbarStateKey],
-  );
-  const readDeviceToolbarState = useEffectEvent(() => tabDeviceToolbarState);
+  // The tab reads as its page does, so these change with the page; only registering it needs them.
+  const readTabStart = useEffectEvent(() => ({
+    initialUrl: readBrowserConfigUrl(tab),
+    title: tab.title,
+    faviconUrl: readBrowserConfigFavicon(tab),
+    deviceToolbarVisible: readBrowserConfigDeviceToolbarVisible(tab),
+    deviceToolbarState: readBrowserConfigDeviceToolbarState(tab),
+  }));
   const browserStorageId = readBrowserConfigStorageId(tab) ?? `browser:legacy:${browserTabId}`;
   const tabProjectId = tab.projectId;
-  const tabTitle = tab.title;
   const browserIdentity = useMemo(
     () => ({
       browserConversationId,
@@ -1154,12 +1135,8 @@ export function BrowserSidebarPanel({
         type: "register-tab",
         ...browserIdentity,
         projectId: tabProjectId,
-        initialUrl: tabInitialUrl,
-        title: tabTitle,
-        faviconUrl: tabFaviconUrl,
-        deviceToolbarVisible: tabDeviceToolbarVisible,
-        deviceToolbarState: tabDeviceToolbarState,
         browserStorageId,
+        ...readTabStart(),
       });
       if (!result.ok || cancelled) return;
       setRegisteredBrowserKey(browserIdentityKey);
@@ -1179,12 +1156,7 @@ export function BrowserSidebarPanel({
     browserStorageId,
     browserViewScopeId,
     command,
-    tabDeviceToolbarState,
-    tabDeviceToolbarVisible,
-    tabFaviconUrl,
-    tabInitialUrl,
     tabProjectId,
-    tabTitle,
   ]);
 
   useEffect(() => {
@@ -1269,14 +1241,9 @@ export function BrowserSidebarPanel({
         browserStorageId,
         projectId: tab.projectId,
         hostKind: "panel",
-        initialUrl: readInitialWebviewUrl(),
-        title: tabTitle,
-        faviconUrl: tabFaviconUrl,
-        deviceToolbarVisible: tabDeviceToolbarVisible,
-        deviceToolbarState: readDeviceToolbarState(),
         pagePersistence: browserPagePersistence,
-        // The route effect above owns registration and snapshot installation for a panel.
-        tabRegistration: "preestablished",
+        // The effect above registers a panel's tab and shows the page Main holds for it.
+        registerTab: null,
         presentation: {
           ...(visible ? readWebviewHostPlacement(container) : { bounds: null }),
           isVisible: visible,
@@ -1320,9 +1287,6 @@ export function BrowserSidebarPanel({
     shouldMountWebview,
     snapshot.failure,
     tab.projectId,
-    tabDeviceToolbarVisible,
-    tabFaviconUrl,
-    tabTitle,
   ]);
 
   useLayoutEffect(() => {
@@ -1349,38 +1313,6 @@ export function BrowserSidebarPanel({
       setAddressValue(readBrowserAddressValue(snapshot.url));
     }
   }
-
-  useEffect(() => {
-    if (tab.preview) return undefined;
-    const title = resolveBrowserTabTitle(snapshot.url, snapshot.title);
-    const url = isBlankBrowserUrl(snapshot.url) ? undefined : snapshot.url;
-    const timeout = window.setTimeout(() => {
-      onUpdateTab(tab.id, {
-        title,
-        config: {
-          projectId: tab.projectId,
-          browserStorageId,
-          ...(url ? { url } : {}),
-          ...(title ? { title } : {}),
-          ...(snapshot.faviconUrl ? { faviconUrl: snapshot.faviconUrl } : {}),
-          deviceToolbarVisible: snapshot.deviceToolbarVisible,
-          deviceToolbarState: snapshot.deviceToolbarState,
-        },
-      });
-    }, 650);
-    return () => window.clearTimeout(timeout);
-  }, [
-    onUpdateTab,
-    browserStorageId,
-    snapshot.deviceToolbarVisible,
-    snapshot.deviceToolbarState,
-    snapshot.faviconUrl,
-    snapshot.title,
-    snapshot.url,
-    tab.id,
-    tab.preview,
-    tab.projectId,
-  ]);
 
   const navigateTo = useCallback(
     (url: string, originalUrl = url) => {
@@ -4630,7 +4562,7 @@ export function BrowserUnavailableState() {
 }
 
 function makeInitialSnapshot(
-  tab: BrowserTab,
+  tab: WorkbenchTabProjection,
   browserConversationId: string,
   browserViewScopeId = "unassigned-window-session",
 ): BrowserSidebarTabSnapshot {

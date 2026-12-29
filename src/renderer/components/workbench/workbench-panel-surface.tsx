@@ -517,7 +517,6 @@ export function WorkbenchTabProjectionPanel({
         activeSession={activeSession}
         browserViewScopeId={browserViewScopeId}
         onRefreshSessions={onRefreshSessions}
-        onUpdateTab={onUpdateTab}
         onOpenBrowserSettings={onOpenBrowserSettings}
         activeForContentSearch={isActivePanelTab}
         isVisible={isMountedPanelTab}

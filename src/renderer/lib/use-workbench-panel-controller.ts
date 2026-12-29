@@ -112,11 +112,6 @@ export interface WorkbenchSceneDurablePanelCommands {
       readonly openerSurfaceId?: string;
     },
   ) => WorkbenchSceneSnapshot;
-  readonly updateSurface: (
-    owner: WorkbenchSceneOwner,
-    surfaceId: string,
-    patch: Parameters<typeof updateWorkbenchSceneSurface>[2],
-  ) => WorkbenchSceneSnapshot;
   readonly patchPanel: (
     owner: WorkbenchSceneOwner,
     panelId: Parameters<typeof patchWorkbenchScenePanel>[1],
@@ -610,8 +605,6 @@ export function useWorkbenchPanelController({
         }
         return next;
       },
-      updateSurface: (owner, surfaceId, patch) =>
-        mutateScene(owner, (scene) => updateWorkbenchSceneSurface(scene, surfaceId, patch)),
       patchPanel: (owner, panelId, patch) =>
         mutateScene(owner, (scene) => patchWorkbenchScenePanel(scene, panelId, patch)),
       activateSurface: (owner, panelId, leafId, surfaceId) => {
