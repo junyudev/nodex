@@ -1273,7 +1273,6 @@ test("keeps a pasted image visible when steering a running Turn and after restar
           (request) =>
             request.isThreadSource(AGENT_RUNTIME_CODEX_THREAD_SOURCE) &&
             request.hasUserInputText(prompt),
-          30_000,
         );
         await expect
           .poll(
@@ -1317,7 +1316,6 @@ test("keeps a pasted image visible when steering a running Turn and after restar
           (request) =>
             request.isThreadSource(AGENT_RUNTIME_CODEX_THREAD_SOURCE) &&
             request.hasUserInputText(steer),
-          30_000,
         );
         const active = await readRuntimeConversation(page, target);
         expect(active.snapshot.projection.runs).toHaveLength(1);
@@ -1514,9 +1512,8 @@ nodeRepl.write(JSON.stringify({ title: await tab.title(), url: await tab.url() }
             origin: new URL(fixture.url).origin,
             resource: "origin",
           });
-          const initialRequest = modelServer.waitForRequest(
-            (request) => request.hasInputText(promptMarker),
-            30_000,
+          const initialRequest = modelServer.waitForRequest((request) =>
+            request.hasInputText(promptMarker),
           );
           // The Browser start stays held until the chat is out of view, so the prompt can
           // finish linking its Thread before the page moves to the Library.
@@ -1535,7 +1532,7 @@ nodeRepl.write(JSON.stringify({ title: await tab.title(), url: await tab.url() }
           releaseBrowserStart();
           const target = { sessionId: draft.projectSessionId, threadId };
           await waitForAgentThreadExecutionProfile(page, target, selectedProfile);
-          await modelServer.waitForRequest((request) => request.hasToolCallOutput(callId), 30_000);
+          await modelServer.waitForRequest((request) => request.hasToolCallOutput(callId));
           await expect(
             page.locator(
               '[data-browser-sidebar-webview-manager-root][data-browser-sidebar-webview-host-kind="retained"]',
@@ -1846,17 +1843,14 @@ test("keeps a real collaboration subagent Active until completion, then converge
         const [childRequest, rootRequest] = await Promise.all([
           modelServer.waitForRequest(
             (request) => request.isSubagentRequest() && request.hasInputText(childPromptMarker),
-            30_000,
           ),
           modelServer.waitForRequest(
             (request) =>
               request.isThreadSource(AGENT_RUNTIME_CODEX_THREAD_SOURCE) &&
               request.hasUserInputText(promptMarker),
-            30_000,
           ),
           modelServer.waitForRequest(
             (request) => request.hasFunctionCallOutput(spawnCallId) && !request.isSubagentRequest(),
-            30_000,
           ),
         ]);
         assertRequestModel(rootRequest, selectedProfile.modelId);
@@ -1887,10 +1881,7 @@ test("keeps a real collaboration subagent Active until completion, then converge
         await expect(active.locator('[aria-label^="Open subagent "]')).toHaveCount(1);
 
         fs.writeFileSync(releasePath, "", "utf8");
-        await modelServer.waitForRequest(
-          (request) => request.hasFunctionCallOutput(waitCallId),
-          30_000,
-        );
+        await modelServer.waitForRequest((request) => request.hasFunctionCallOutput(waitCallId));
         await waitForRuntimeCompletedAgentTurn(page, target, 30_000);
         await waitForFinalMarker(page, finalMarker);
 

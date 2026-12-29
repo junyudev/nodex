@@ -375,9 +375,8 @@ test("native Workbench observations keep two windows independent and preserve th
         await expect(followUpComposer).toBeVisible();
         await followUpComposer.fill(ANCHOR_PROMPT);
         await first.getByRole("button", { name: "Send prompt", exact: true }).click();
-        await model.waitForRequest(
-          (request) => request.hasToolCallOutput("multiwindow_anchor_before"),
-          30_000,
+        await model.waitForRequest((request) =>
+          request.hasToolCallOutput("multiwindow_anchor_before"),
         );
         await first.getByRole("tab", { name: "Replacement Page", exact: true }).click();
         await expect(

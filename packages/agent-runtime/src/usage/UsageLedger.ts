@@ -190,6 +190,8 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   const progress = yield* Ref.make(idle);
   /** Withdrawing access owns the pass in flight, so starting one and withdrawing take turns. */
   const accessLock = yield* Semaphore.make(1);
+  /** Two passes at once would report into one progress and ingest the same new lines twice. */
+  const passLock = yield* Semaphore.make(1);
   const scanFiber = yield* Ref.make<Fiber.Fiber<void> | undefined>(undefined);
   const revision = yield* Ref.make(0);
   const bump = Ref.update(revision, (value) => value + 1);
@@ -566,6 +568,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     yield* bump;
   }).pipe(
     Effect.onError(() => Ref.update(progress, (value) => ({ ...value, state: "idle" as const }))),
+    passLock.withPermit,
   );
 
   const ensureScan = Effect.gen(function* () {

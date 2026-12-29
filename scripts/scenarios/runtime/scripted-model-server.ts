@@ -2,6 +2,7 @@ import { createServer, type IncomingHttpHeaders, type IncomingMessage } from "no
 import type { Socket } from "node:net";
 import { zstdDecompressSync } from "node:zlib";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { MODEL_REQUEST_TIMEOUT_MS } from "../../../config/test-timeouts";
 
 const DEFAULT_MAXIMUM_REQUEST_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAXIMUM_RESPONSE_CONTEXTS = 1_024;
@@ -827,7 +828,7 @@ export class ScriptedModelServer {
 
   async waitForRequest(
     match: (request: ScriptedModelRequest) => boolean,
-    timeoutMs = 5_000,
+    timeoutMs = MODEL_REQUEST_TIMEOUT_MS,
   ): Promise<ScriptedModelRequest> {
     const existing = this.requests().find(match);
     if (existing) return existing;

@@ -1439,7 +1439,9 @@ describe("task tools", () => {
               idempotencyKey: "cancel-blocking",
             }),
           ).pipe(Effect.orDie);
-          expect(cancelled).toEqual({ taskId: blocking.taskId, status: "cancel_requested" });
+          // The Agent may already have stopped by the time the answer is read.
+          expect(cancelled.taskId).toBe(blocking.taskId);
+          expect(["cancel_requested", "cancelled", "interrupted"]).toContain(cancelled.status);
           const stopped = yield* decodeTaskView(
             yield* call("task_wait", { taskId: blocking.taskId }),
           ).pipe(Effect.orDie);
