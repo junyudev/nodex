@@ -20,7 +20,6 @@ import type {
   DictationSurface,
   GlobalDictationPermissionSnapshot,
   MicrophoneAccessResult,
-  MicrophoneAccessStatus,
 } from "../../shared/dictation";
 import type {
   DictationRecordingAppendInput,
@@ -53,9 +52,12 @@ import {
 import { createWindowsDictationNativeHelperClient } from "../platform/electron/WindowsDictationNative";
 import { captureMacBareModifier } from "../platform/electron/MacBareModifierCapture";
 import { compileWindowsDictationHotkey } from "../dictation/windows-dictation-native-helper-client";
-import { createSystemMicrophonePermissionService } from "../dictation/system-microphone-permission-service";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
-import { ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
+import {
+  allowsDevice,
+  ElectronPrivacy,
+  type DeviceAccess,
+} from "../platform/electron/ElectronPrivacy";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import { RendererClientRuntime } from "./RendererClientRuntime";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
@@ -97,8 +99,8 @@ export class DictationRuntime extends Context.Service<
     ) => Effect.Effect<boolean>;
     readonly ownsGlobalRenderer: (webContentsId: number) => boolean;
     readonly releaseOwner: (webContentsId: number) => Effect.Effect<void>;
-    readonly readMicrophoneAccess: Effect.Effect<MicrophoneAccessStatus>;
-    readonly requestMicrophoneAccess: Effect.Effect<MicrophoneAccessResult, DictationRuntimeError>;
+    readonly requestMicrophoneAccess: Effect.Effect<MicrophoneAccessResult>;
+    readonly openMicrophoneSettings: Effect.Effect<void, DictationRuntimeError>;
     readonly acquireMicrophone: (input: {
       readonly webContentsId: number;
       readonly sessionId: string;
@@ -172,6 +174,20 @@ const attemptPromise = <A>(operation: string, run: () => Promise<A>) =>
     catch: (cause) => new DictationRuntimeError({ operation, cause }),
   });
 
+const microphoneAccessResult = (access: DeviceAccess): MicrophoneAccessResult => {
+  if (allowsDevice(access)) return { kind: "granted" };
+  if (access !== "not-determined") return { kind: "blocked", status: access };
+  return {
+    kind: "failed",
+    error: {
+      kind: "unknown",
+      operation: "permission",
+      retryable: true,
+      nativeName: "PermissionUnresolved",
+    },
+  };
+};
+
 export const live = (options: {
   readonly preloadPath: string;
 }): Layer.Layer<
@@ -202,10 +218,6 @@ export const live = (options: {
       const settings = new DictationSettingsStore(config.nodexHome);
       const recordings = new FileDictationRecordingStore({ profileRoot: config.nodexHome });
       const microphone = yield* makeSharedMicrophoneAuthority;
-      const permission = createSystemMicrophonePermissionService({
-        platform: config.platform as NodeJS.Platform,
-        systemPreferences: privacy.systemPreferences,
-      });
       let accepting = true;
       const publish = (): void => {
         if (accepting) PubSub.publishUnsafe(events, undefined);
@@ -408,10 +420,17 @@ export const live = (options: {
             microphone.releaseOwner(webContentsId);
             globalManager?.handleWebContentsGone(webContentsId);
           }).pipe(Effect.andThen(hotkeyCapture.cancel(webContentsId)), Effect.asVoid),
-        readMicrophoneAccess: Effect.sync(permission.readStatus),
-        requestMicrophoneAccess: attemptPromise("request-microphone-access", () =>
-          permission.requestAccess(),
-        ),
+        requestMicrophoneAccess: privacy
+          .requestDeviceAccess("microphone")
+          .pipe(Effect.map(microphoneAccessResult)),
+        openMicrophoneSettings: privacy
+          .openDeviceSettings("microphone")
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new DictationRuntimeError({ operation: "open-microphone-settings", cause }),
+            ),
+          ),
         acquireMicrophone: (input) =>
           Effect.sync(() =>
             microphone.acquireDictation(

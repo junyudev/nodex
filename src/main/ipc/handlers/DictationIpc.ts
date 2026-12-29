@@ -323,9 +323,6 @@ export const live = (
       yield* ipc.handleQuery("codex:dictation:state:read", (event) =>
         authorized(event, "Dictation capability state", media.dictationState),
       );
-      yield* ipc.handleQuery("codex:dictation:microphone-access:read", (event) =>
-        authorized(event, "Microphone permission state", dictation.readMicrophoneAccess),
-      );
       yield* ipc.handlePlainCommand("codex:dictation:microphone-access:request", (event) =>
         authorized(event, "Microphone permission request", dictation.requestMicrophoneAccess),
       );
@@ -360,18 +357,7 @@ export const live = (
           ),
       );
       yield* ipc.handlePlainCommand("codex:dictation:microphone-access:open-settings", (event) =>
-        authorized(
-          event,
-          "Microphone privacy settings",
-          Effect.tryPromise({
-            try: () =>
-              desktop.shell.openExternal(
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-              ),
-            catch: (cause) =>
-              new DictationIpcError({ operation: "open-microphone-settings", cause }),
-          }),
-        ),
+        authorized(event, "Microphone privacy settings", dictation.openMicrophoneSettings),
       );
       yield* ipc.handleQuery("codex:dictation:microphone-route-hint:read", (event) =>
         authorized(event, "Dictation microphone route", dictation.readMicrophoneRouteHint),

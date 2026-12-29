@@ -49,8 +49,7 @@ import {
 import type { AppComponents } from "../app-components/AppComponents";
 import { AppUpdateRuntime, live as appUpdateRuntimeLive } from "../host-runtime/AppUpdateRuntime";
 import {
-  ApplicationHostRuntime,
-  ApplicationHostRuntimeError,
+  type ApplicationHostRuntimeError,
   live as applicationHostRuntimeLive,
 } from "../host-runtime/ApplicationHostRuntime";
 import {
@@ -95,7 +94,7 @@ import {
   live as electronClipboardLive,
 } from "../platform/electron/ElectronClipboard";
 import { ElectronIpc } from "../platform/electron/ElectronIpc";
-import { ElectronPrivacy, live as electronPrivacyLive } from "../platform/electron/ElectronPrivacy";
+import type { ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
 import { ElectronSessionHost } from "../platform/electron/ElectronSessionHost";
 import * as ElectronNet from "../platform/electron/ElectronNet";
 import { ElectronWindowHost } from "../platform/electron/ElectronWindowHost";
@@ -127,7 +126,6 @@ const rendererClients = rendererClientRuntimeLive();
 const turnPresentation = Layer.effect(CodexTurnPresentation, makeTurnPresentation).pipe(
   Layer.provideMerge(workbenchAgentBridgeLive),
 );
-const privacy = electronPrivacyLive;
 const structuralClipboard = structuralClipboardRuntimeLive.pipe(
   Layer.provideMerge(Layer.merge(electronClipboardLive, rendererClients)),
 );
@@ -238,7 +236,7 @@ const applicationWindows = Layer.unwrap(
 
 const dictation = dictationRuntimeLive({
   preloadPath: resolveBundledElectronPreload(__dirname, "global-dictation.js"),
-}).pipe(Layer.provideMerge(Layer.mergeAll(privacy, rendererClients, applicationWindows)));
+}).pipe(Layer.provideMerge(Layer.merge(rendererClients, applicationWindows)));
 const codexMedia = codexMediaLive.pipe(
   Layer.provide(dictationNetworkLive),
   Layer.provideMerge(dictation),
@@ -297,7 +295,6 @@ const workbenchNotifications = workbenchNotificationDeliveryLive.pipe(
 /** Physical Window resources and their bounded, scope-owned shutdown policy. */
 export const live: Layer.Layer<
   | AppUpdateRuntime
-  | ApplicationHostRuntime
   | ApplicationMenuRuntime
   | ApplicationWindowRuntime
   | ComposerAppshotRuntime
@@ -309,7 +306,6 @@ export const live: Layer.Layer<
   | WorkbenchNotificationDelivery
   | DeepLinkRuntime
   | DictationRuntime
-  | ElectronPrivacy
   | ElectronClipboard
   | McpAppSandboxRuntime
   | PageFileHtmlRuntime
@@ -350,6 +346,7 @@ export const live: Layer.Layer<
   | ComputerUseRuntime
   | ElectronApp
   | ElectronDesktop
+  | ElectronPrivacy
   | ElectronIpc
   | ElectronSessionHost
   | ElectronWindowHost

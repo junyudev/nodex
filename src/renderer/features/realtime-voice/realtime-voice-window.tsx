@@ -19,6 +19,8 @@ import {
   type RealtimeVoiceContextOrigin,
 } from "./realtime-voice-window-owner";
 import { ScopeContextBridge } from "../../lib/maitai";
+import { classifyMicrophoneError } from "../dictation/dictation-errors";
+import { showMicrophoneFailure } from "../dictation/microphone-failure-toast";
 import type { ComposerAppModelContextRecipient } from "../local-conversation/view/composer/composer-app-model-context";
 
 const OwnerContext = createContext<RealtimeVoiceWindowOwner | null>(null);
@@ -49,15 +51,15 @@ export function RealtimeVoiceWindowProvider({
     () =>
       provided ??
       createRealtimeVoiceWindowOwner({
-        onError: (error) =>
-          toast.danger(
-            error instanceof Error
-              ? error.message
-              : getIntl().formatMessage({
-                  id: "realtimeVoice.realtimeVoiceWindow.startFailed",
-                  defaultMessage: "Could not start voice",
-                }),
-          ),
+        onError: (error) => {
+          const notStarted = getIntl().formatMessage({
+            id: "realtimeVoice.realtimeVoiceWindow.startFailed",
+            defaultMessage: "Could not start voice",
+          });
+          const microphone = classifyMicrophoneError(error);
+          if (microphone) showMicrophoneFailure(notStarted, microphone);
+          else toast.danger(error instanceof Error ? error.message : notStarted);
+        },
         onWarning: (message) => {
           toast.warning(message);
         },

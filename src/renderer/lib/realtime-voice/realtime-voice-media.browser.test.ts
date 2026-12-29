@@ -104,7 +104,7 @@ test("carries synthetic buffered audio and string initialization over a local We
         },
         signal: controller.signal,
         assertCanCapture: () => true,
-        requestMicrophoneAccess: async () => ({ kind: "granted", status: "granted" }),
+        requestMicrophoneAccess: async () => ({ kind: "granted" }),
         onConnected,
         onInitialized,
         onFailure,

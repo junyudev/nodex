@@ -62,6 +62,20 @@ export const classifyDictationCaptureError = (error: unknown): DictationError =>
   }
 };
 
+/** What is wrong with the microphone itself, for any feature that opens it; else null. */
+export const classifyMicrophoneError = (error: unknown): DictationError | null => {
+  const failure = classifyDictationCaptureError(error);
+  switch (failure.kind) {
+    case "microphone-permission-denied":
+    case "microphone-not-found":
+    case "microphone-busy":
+    case "constraint-unsatisfied":
+      return failure;
+    default:
+      return null;
+  }
+};
+
 export const classifyDictationTranscriptionError = (error: unknown): DictationError => {
   const status =
     error && typeof error === "object" && "status" in error
@@ -106,7 +120,7 @@ export const dictationErrorMessage = (error: DictationError): string => {
     case "microphone-permission-denied":
       return getIntl().formatMessage({
         id: "dictation.dictationErrors.microphonePermissionDenied",
-        defaultMessage: "Allow microphone access in System Settings to use dictation.",
+        defaultMessage: "Allow Nodex to use the microphone in your system settings.",
       });
     case "microphone-restricted":
       return getIntl().formatMessage({

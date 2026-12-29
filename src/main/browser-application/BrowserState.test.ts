@@ -21,6 +21,8 @@ import type {
   BrowserPageFrame,
   BrowserWebContentsLike,
 } from "../platform/electron/BrowserElectronPlatform";
+import type { ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
+import { makeTestPrivacy } from "../platform/electron/ElectronPrivacy.test-support";
 import { BrowserState } from "./BrowserState";
 import { BROWSER_PAGE_DIALOG_MESSAGE_LIMIT } from "../browser/BrowserPageDialogs";
 import { makeWebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
@@ -180,6 +182,7 @@ const makeFixture = (
     readonly replacement?: FakeWebContents;
     readonly page?: BrowserSerializedPage;
     readonly permissionStore?: BrowserPermissionStore;
+    readonly privacy?: ElectronPrivacy["Service"];
     readonly saveBrowserImage?: ConstructorParameters<typeof BrowserState>[0]["saveBrowserImage"];
   } = {},
 ) =>
@@ -224,6 +227,7 @@ const makeFixture = (
       logger: { debug: () => undefined, info: () => undefined, warn: () => undefined },
       pageEmulation: makeBrowserPageEmulationRuntimeUnsafe(),
       pageStore: pages.runtime,
+      privacy: options.privacy ?? makeTestPrivacy().privacy,
       runtimeRegistry,
       saveBrowserImage:
         options.saveBrowserImage ??

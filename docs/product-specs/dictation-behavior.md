@@ -113,11 +113,12 @@ Each recent recording can disclose the latest attempt's local performance detail
 
 ## Permissions and errors
 
-- macOS microphone access is a typed, awaited operation. `granted` proceeds; `denied` and `restricted` do not repeatedly prompt and offer System Settings; unavailable platforms report unavailability.
+- macOS asks once whether Nodex may use the microphone, before the first recording or voice conversation opens it. `denied` and `restricted` are not asked about again. Windows and Linux answer when the microphone is opened.
+- In the app, dictation that does not start says why. When the system refuses the microphone, the message offers `Open microphone settings`, which opens that page of the macOS or Windows settings.
 - Electron grants only audio capture to an owned, top-level, trusted app renderer. Camera, guest, subframe, cross-origin, and unowned requests are denied.
 - User-facing failures distinguish microphone blocked, missing, busy, unsupported constraints/capture, interrupted capture, network, rate limit, authentication, service, history, Accessibility, and paste.
 - Errors retain only stable operation/kind/status/native-name diagnostics. Audio, transcript, device labels, dictionary values, clipboard content, and raw service bodies are never logged or sent to telemetry.
 
 ## Platform and release boundary
 
-Composer dictation requires an Electron media environment. Global dictation has macOS and Windows adapters; Linux reports it unavailable. macOS releases require the microphone usage description and audio-input entitlement, appropriate nested-code entitlements, and a packaged native helper that passes runtime manifest and architecture checks. Windows releases additionally require native shortcut, release-monitor, and clipboard validation on Windows. Nodex currently distributes macOS releases. The Windows adapters do not by themselves supply a Windows application: primary/Core/native resource packaging and release validation remain prerequisites. A Windows distribution must also provide verified routing discovery when its primary runtime lacks it; unknown routes are never guessed.
+Composer dictation requires an Electron media environment. Global dictation has macOS and Windows adapters; Linux reports it unavailable. macOS releases require the microphone usage description and audio-input entitlement, appropriate nested-code entitlements, and a packaged native helper that passes runtime manifest and architecture checks. Windows releases additionally require native shortcut, release-monitor, and clipboard validation on Windows. A Windows distribution must also provide verified routing discovery when its primary runtime lacks it; unknown routes are never guessed.

@@ -109,7 +109,6 @@ const fixture = (overrides: Partial<RealtimeVoiceMediaInput> = {}) => {
     assertCanCapture: () => current,
     requestMicrophoneAccess: vi.fn(async () => ({
       kind: "granted" as const,
-      status: "granted" as const,
     })),
     onConnected: vi.fn(),
     onInitialized: vi.fn(),
@@ -257,11 +256,11 @@ it("blocks capture at permission and lifetime boundaries without opening media r
   await expect(denied.start()).rejects.toMatchObject({ name: "NotAllowedError" });
   expect(denied.getUserMedia).not.toHaveBeenCalled();
   expect(denied.platform.createContext).not.toHaveBeenCalled();
-  const permission = deferred<{ kind: "granted"; status: "granted" }>();
+  const permission = deferred<{ kind: "granted" }>();
   const retired = fixture({ requestMicrophoneAccess: () => permission.promise });
   const starting = retired.start();
   retired.retire();
-  permission.resolve({ kind: "granted", status: "granted" });
+  permission.resolve({ kind: "granted" });
   await expect(starting).rejects.toMatchObject({ name: "AbortError" });
   expect(retired.getUserMedia).not.toHaveBeenCalled();
   expect(retired.platform.createContext).not.toHaveBeenCalled();

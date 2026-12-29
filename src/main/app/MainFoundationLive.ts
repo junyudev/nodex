@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import { BrowserProfileHelperPlatform } from "../browser/browser-profile-helper-client";
 import * as ElectronApp from "../platform/electron/ElectronApp";
 import * as ElectronDesktop from "../platform/electron/ElectronDesktop";
+import * as ElectronPrivacy from "../platform/electron/ElectronPrivacy";
 import * as NativeNotificationAuthorization from "../platform/electron/NativeNotificationAuthorization";
 import * as SecretEncryption from "../platform/electron/SecretEncryption";
 import * as ElectronIpc from "../platform/electron/ElectronIpc";
@@ -27,6 +28,7 @@ export type MainFoundation =
   | ScopedCallbackRuntime.ScopedCallbackRuntime
   | ElectronApp.ElectronApp
   | ElectronDesktop.ElectronDesktop
+  | ElectronPrivacy.ElectronPrivacy
   | NativeNotificationAuthorization.NativeNotificationAuthorization
   | ElectronIpc.ElectronIpc
   | ElectronIpc.ElectronSyncIpc
@@ -42,6 +44,7 @@ export type MainFoundation =
 const electronPlatform = Layer.mergeAll(
   ElectronApp.live,
   ElectronDesktop.live,
+  ElectronPrivacy.live,
   ElectronIpc.live,
   ElectronSessionHost.live,
   ElectronWindowHost.live,

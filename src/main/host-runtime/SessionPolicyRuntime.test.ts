@@ -13,13 +13,14 @@ import { testLayer as mainConfigLayer } from "../app/MainConfig";
 import { live } from "./SessionPolicyRuntime";
 
 const permissions = () =>
-  new BrowserSessionPermissions({
-    findPage: () => null,
-    publish: () => undefined,
-    systemStatus: () => "unknown",
-    openSystemSettings: async () => undefined,
-    admitDevice: (_id, _origin, allow) => allow(),
-  });
+  new BrowserSessionPermissions(
+    {
+      findPage: () => null,
+      publish: () => undefined,
+      admitDevice: (_id, _origin, allow) => allow(),
+    },
+    { deviceAccess: () => "unknown", openDeviceSettings: () => Effect.void },
+  );
 
 const fakeSession = () => {
   let permissionCheck: unknown = null;

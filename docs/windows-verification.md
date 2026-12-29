@@ -172,8 +172,10 @@ Use Windows 11 Pro or Enterprise in a hypervisor with snapshot support.
    that `Get-StartApps` resolves `app.jyu.nodex` to Nodex. A legacy development
    shortcut pointing to the Nodex development runtime can claim the installed
    identity. Move that shortcut out of the Start Menu before verifying.
-8. **Shortcuts and notifications**: Windows keymap labels, global dictation hotkey,
-   notifications attributed to Nodex.
+8. **Shortcuts, voice and notifications**: Windows keymap labels, global dictation
+   hotkey, notifications attributed to Nodex. Record a dictation and start a voice
+   conversation. With microphone access for desktop apps turned off in Windows Settings,
+   both say so, and **Open microphone settings** opens that page.
 9. **Upgrade and uninstall**: installing over a previous build while Core is running,
    and uninstalling without leaving application files behind (the Profile remains).
 10. **Notification area and login**: close the last window during a live Agent turn,

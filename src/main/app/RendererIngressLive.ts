@@ -40,7 +40,6 @@ import * as AppComponentsIpc from "../ipc/handlers/AppComponentsIpc";
 import * as NodexAccountIpc from "../ipc/handlers/NodexAccountIpc";
 import * as OpenCodeSetup from "../host-runtime/OpenCodeSetup";
 import * as OpenCodeInstallPlatform from "../platform/node/OpenCodeInstallPlatform";
-import * as ApplicationLifecycleIpc from "../ipc/handlers/ApplicationLifecycleIpc";
 import * as ApplicationSyncIpc from "../ipc/handlers/ApplicationSyncIpc";
 import * as BrowserProfileIpc from "../ipc/handlers/BrowserProfileIpc";
 import * as BrowserSidebarIpc from "../ipc/handlers/BrowserSidebarIpc";
@@ -148,7 +147,6 @@ export const live = Layer.mergeAll(
     Layer.provide(WorkspaceTextSearch.live.pipe(Layer.provide(workspaceSearchPlatform))),
   ),
   CodexFilesystemAssetRuntime.live,
-  ApplicationLifecycleIpc.live,
   ComposerAppshotIpc.live,
   CodexApplicationIpc.live,
   PluginManagerIpc.live,

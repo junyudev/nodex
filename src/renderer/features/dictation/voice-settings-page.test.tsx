@@ -102,7 +102,6 @@ vi.mock("@/lib/api", () => ({
     inputMonitoring: false,
     accessibility: false,
   }),
-  readMicrophoneAccess: async () => "granted",
   requestMicrophoneAccess: vi.fn(),
   requestGlobalDictationAccessibility: mocks.requestAccessibility,
   requestGlobalDictationInputMonitoring: mocks.requestInputMonitoring,

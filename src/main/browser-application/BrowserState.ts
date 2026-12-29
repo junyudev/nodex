@@ -24,7 +24,6 @@ import type { WebContentsDestructionSubscriptions } from "../platform/electron/W
 import {
   BrowserSessionPermissions,
   type BrowserPermissionPage,
-  type BrowserPermissionRuntimeError,
 } from "../browser/browser-session-permissions";
 import {
   permissionOrigin,
@@ -96,6 +95,7 @@ import type {
   BrowserElectronPlatform,
   BrowserWebContentsLike,
 } from "../platform/electron/BrowserElectronPlatform";
+import type { ElectronPrivacy, ElectronPrivacyError } from "../platform/electron/ElectronPrivacy";
 
 type BrowserUseCommand = Extract<
   BrowserSidebarCommand,
@@ -122,6 +122,7 @@ interface BrowserStateDeps {
   runtimeRegistry: BrowserRuntimeRegistry;
   webContentsListeners: BrowserWebContentsListenerRuntime;
   electron: BrowserElectronPlatform;
+  privacy: ElectronPrivacy["Service"];
   logger?: Pick<BackendLogger, "debug" | "info" | "warn">;
   pageStore?: BrowserPageRuntime;
   historyStore?: Pick<BrowserHistoryRuntime, "clear" | "record">;
@@ -443,27 +444,13 @@ export class BrowserState {
           const key = browserTabKey(identity);
           if (this.tabs.has(key)) this.updateTab(key, { permissionPrompts });
         },
-        systemStatus: (permission) => {
-          if (permission !== "camera" && permission !== "microphone") return "unknown";
-          return this.electron.getMediaAccessStatus?.(permission) ?? "unknown";
-        },
-        openSystemSettings: async (permission) => {
-          const pane =
-            permission === "camera"
-              ? "Camera"
-              : permission === "microphone"
-                ? "Microphone"
-                : "LocationServices";
-          await this.electron.openExternal(
-            `x-apple.systempreferences:com.apple.preference.security?Privacy_${pane}`,
-          );
-        },
         admitDevice: (id, origin, allow) => {
           const contents = this.electron.webContentsFromId(id);
           if (contents) this.devices.admit(contents, origin, allow);
           else allow();
         },
       },
+      deps.privacy,
       deps.permissionStore,
     );
   }
@@ -1875,7 +1862,7 @@ export class BrowserState {
         ) {
           const operation: Effect.Effect<
             BrowserSidebarCommandResult,
-            BrowserPermissionStoreError | BrowserPermissionRuntimeError
+            BrowserPermissionStoreError | ElectronPrivacyError
           > =
             command.type === "respond-permission"
               ? this.permissions.respond(command, context.ownerWebContentsId)

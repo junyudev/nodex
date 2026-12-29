@@ -77,11 +77,11 @@ describe("browser-session-permissions", () => {
           publish: (_identity, values) => {
             prompts = values;
           },
-          systemStatus: (permission) => (osDenied.has(permission) ? "denied" : "granted"),
-          openSystemSettings: async (permission) => {
-            opened.push(permission);
-          },
           admitDevice: (_id, _origin, allow) => allow(),
+        },
+        {
+          deviceAccess: (device) => (osDenied.has(device) ? "denied" : "granted"),
+          openDeviceSettings: (device) => Effect.sync(() => void opened.push(device)),
         },
         store,
       );

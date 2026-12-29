@@ -263,6 +263,46 @@ describe("window Voice claim and query lifecycle", () => {
       mediaFactory.create.mockReset();
     }
   });
+  test("a microphone the system refuses is explained, with its settings at hand", async () => {
+    mediaFactory.create.mockRejectedValue(
+      new DOMException("Permission denied by system", "NotAllowedError"),
+    );
+    const settings = vi.fn();
+    installWindowApi({
+      invoke: async (channel: string) => {
+        if (channel === "codex:realtime-voice:read") return { available: true, session: null };
+        if (channel === "codex:realtime-voice:prepare") return grant;
+        if (channel === "codex:realtime-voice:release") return true;
+        if (channel === "codex:dictation:microphone-access:open-settings") return settings();
+        throw new Error(`Unexpected Voice command ${channel}`);
+      },
+      on: () => () => undefined,
+    });
+    const client = createTestQueryClient();
+    const view = render(
+      <TestQueryProvider client={client}>
+        <RealtimeVoiceWindowProvider>
+          <NodexTooltipProvider>
+            <NodexToastProvider>
+              <Controls />
+            </NodexToastProvider>
+          </NodexTooltipProvider>
+        </RealtimeVoiceWindowProvider>
+      </TestQueryProvider>,
+    );
+    try {
+      fireEvent.click(await view.findByRole("button", { name: "Start voice" }));
+      await view.findByText("Could not start voice");
+      expect(view.queryByText("Permission denied by system")).toBeNull();
+      fireEvent.click(view.getByRole("button", { name: "Open microphone settings" }));
+      await waitFor(() => expect(settings).toHaveBeenCalledOnce());
+    } finally {
+      view.unmount();
+      client.clear();
+      __resetNodexToastStoreForTests();
+      mediaFactory.create.mockReset();
+    }
+  });
   test("released claims refresh two visible windows without focus or policy changes", async () => {
     const f = fixture();
     f.setSession(snapshot("active"));

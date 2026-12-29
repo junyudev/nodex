@@ -146,7 +146,6 @@ import type {
   DictationSettingsPatch,
   GlobalDictationPermissionSnapshot,
   MicrophoneAccessResult,
-  MicrophoneAccessStatus,
 } from "../../shared/dictation";
 import type {
   DictationRecordingAppendInput,
@@ -352,10 +351,6 @@ export function getGitWorkerClient(): GitWorkerClient {
     subscribe: (listener) => transport.subscribeGitWorkerMessages(listener),
   });
   return gitWorkerClient;
-}
-
-export function readMicrophoneAccess(): Promise<MicrophoneAccessStatus> {
-  return invokeRendererQuery("codex:dictation:microphone-access:read");
 }
 
 export function readDictationCapabilityState() {

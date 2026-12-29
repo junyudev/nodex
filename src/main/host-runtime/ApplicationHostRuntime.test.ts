@@ -1,19 +1,12 @@
 import { join } from "node:path";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vitest";
 import { testLayer as mainConfigLayer } from "../app/MainConfig";
-import {
-  ApplicationHostRuntime,
-  type ApplicationHostNativePort,
-  live,
-} from "./ApplicationHostRuntime";
+import { type ApplicationHostNativePort, live } from "./ApplicationHostRuntime";
 
 const makeNative = (): ApplicationHostNativePort => ({
-  askForMicrophoneAccess: vi.fn(async () => true),
-  getMicrophoneAccessStatus: vi.fn(() => "not-determined"),
   setDevelopmentDockIcon: vi.fn(),
   setDefaultProtocolClient: vi.fn(),
 });
@@ -28,13 +21,12 @@ describe("ApplicationHostRuntime", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const native = makeNative();
-        const context = yield* build(native, {
+        yield* build(native, {
           argv: ["electron", "./entry.js"],
           isDefaultApp: true,
           platform: "win32",
           runtimeBinaryPath: "/runtime/electron",
         });
-        Context.get(context, ApplicationHostRuntime);
 
         expect(native.setDefaultProtocolClient).toHaveBeenCalledWith("nodex", "/runtime/electron", [
           expect.stringMatching(/entry\.js$/),
@@ -55,21 +47,15 @@ describe("ApplicationHostRuntime", () => {
     ),
   );
 
-  it.effect("requests macOS microphone access through the scoped host capability", () =>
+  it.effect("gives a development build its own Dock icon", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const native = makeNative();
-        const context = yield* build(native, {
-          platform: "darwin",
-          projectRootPath: "/workspace/nodex",
-        });
-        const host = Context.get(context, ApplicationHostRuntime);
-        yield* host.requestMicrophonePermission;
+        yield* build(native, { platform: "darwin", projectRootPath: "/workspace/nodex" });
 
         expect(native.setDevelopmentDockIcon).toHaveBeenCalledWith(
           join("/workspace/nodex", "resources", "icon.png"),
         );
-        expect(native.askForMicrophoneAccess).toHaveBeenCalledOnce();
       }),
     ),
   );

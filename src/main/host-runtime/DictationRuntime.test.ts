@@ -19,7 +19,9 @@ import { testLayer as mainConfigTestLayer } from "../app/MainConfig";
 import { CodexPlatform } from "../../host/ProviderPlatform";
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
-import { ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
+import type { MicrophoneAccessResult } from "../../shared/dictation";
+import { ElectronPrivacy, type DeviceAccess } from "../platform/electron/ElectronPrivacy";
+import { makeTestPrivacy } from "../platform/electron/ElectronPrivacy.test-support";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
 import { ApplicationWindowRuntime } from "../window-runtime/ApplicationWindowRuntime";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
@@ -79,6 +81,7 @@ beforeEach(() => {
 const buildRuntime = Effect.fn("DictationRuntimeTest.build")(function* (
   scope: Scope.Closeable,
   platform: "win32" | "darwin" = "win32",
+  privacy = makeTestPrivacy({ platform }).privacy,
 ) {
   const nodexHome = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(path.join(tmpdir(), "nodex-dictation-scope-test-"))),
@@ -101,9 +104,7 @@ const buildRuntime = Effect.fn("DictationRuntimeTest.build")(function* (
     Layer.succeed(CodexPlatform, {
       desktopTools: { browserRuntime: {} },
     } as unknown as CodexPlatform["Service"]),
-    Layer.succeed(ElectronPrivacy, {
-      systemPreferences: {},
-    } as unknown as ElectronPrivacy["Service"]),
+    Layer.succeed(ElectronPrivacy, privacy),
     Layer.succeed(ElectronDesktop, {
       shell: { openExternal: () => Promise.resolve() },
     } as unknown as ElectronDesktop["Service"]),
@@ -228,4 +229,35 @@ it.effect("Scope closure accepts the concrete Mac helper's synchronous disposal"
       }),
     (scope) => Scope.close(scope, Exit.void),
   ),
+);
+
+it.effect("asks for the microphone when the system has not, and goes by what it then holds", () =>
+  Effect.gen(function* () {
+    const request = Effect.fn(function* (system: ReturnType<typeof makeTestPrivacy>) {
+      const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+        Scope.close(scope, Exit.void),
+      );
+      const dictation = yield* buildRuntime(scope, "darwin", system.privacy);
+      const result = yield* dictation.requestMicrophoneAccess;
+      return { asked: system.asked.length, result };
+    }, Effect.scoped);
+    const holding = (microphone: DeviceAccess) => makeTestPrivacy({ access: { microphone } });
+    const answering = (microphone: DeviceAccess) =>
+      makeTestPrivacy({ access: { microphone: "not-determined" }, answers: { microphone } });
+
+    const granted: MicrophoneAccessResult = { kind: "granted" };
+    assert.deepEqual(yield* request(holding("granted")), { asked: 0, result: granted });
+    assert.deepEqual(yield* request(answering("granted")), { asked: 1, result: granted });
+    for (const status of ["denied", "restricted"] as const) {
+      const blocked: MicrophoneAccessResult = { kind: "blocked", status };
+      assert.deepEqual(yield* request(holding(status)), { asked: 0, result: blocked });
+      assert.deepEqual(yield* request(answering(status)), { asked: 1, result: blocked });
+    }
+    // An app that may not ask is told no, and the system goes on holding nothing.
+    const unresolved = yield* request(answering("not-determined"));
+    assert.strictEqual(unresolved.result.kind, "failed");
+    // Windows answers once the microphone is opened, so voice input goes on to open it.
+    const windows = makeTestPrivacy({ access: { microphone: "denied" }, platform: "win32" });
+    assert.deepEqual(yield* request(windows), { asked: 0, result: granted });
+  }),
 );

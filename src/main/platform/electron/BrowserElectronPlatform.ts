@@ -4,7 +4,6 @@ import {
   Menu,
   session,
   shell,
-  systemPreferences,
   webContents,
   type MenuItemConstructorOptions,
   type WebContents,
@@ -83,7 +82,6 @@ export type BrowserWebContentsLike = Pick<
 /** Stateless Electron adapter for the Browser aggregate's synchronous physical operations. */
 export interface BrowserElectronPlatform {
   readonly confirmLeavePage: (ownerWebContentsId: number) => boolean;
-  readonly getMediaAccessStatus?: typeof systemPreferences.getMediaAccessStatus;
   readonly sessionFromPartition: typeof session.fromPartition;
   readonly openExternal: typeof shell.openExternal;
   readonly presentContextMenu: (
@@ -120,8 +118,6 @@ export const browserElectronPlatform: BrowserElectronPlatform = {
       }) === 0
     );
   },
-  getMediaAccessStatus: (mediaType) =>
-    process.platform === "darwin" ? systemPreferences.getMediaAccessStatus(mediaType) : "unknown",
   sessionFromPartition: (partition) => session.fromPartition(partition),
   openExternal: (url, options) => shell.openExternal(url, options),
   presentContextMenu: (template, ownerWebContentsId) => {

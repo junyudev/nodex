@@ -973,9 +973,9 @@ provides attribution, and removing it drops Agent authorship.
   requests. Site information reports effective permissions and can reset one or all
   decisions for its current origin. Native input activation permits sanitized
   clipboard writes without a prompt; there is no blanket main-frame grant. Device
-  and display capture remain blocked without a chooser. macOS camera/microphone
-  denial offers the corresponding privacy settings pane; stock Electron exposes
-  neither location OS status nor geolocation accuracy selection.
+  and display capture remain blocked without a chooser. A camera or microphone also
+  needs [the operating system's permission](#camera-and-microphone); stock Electron
+  exposes neither location OS status nor geolocation accuracy selection.
 - Main hands a page an allowed camera or microphone only once it can follow what the
   page does with it, and then shows the device on the page's tab, and in the
   navigation rail while the page is out of sight, until the page lets it go. Electron
@@ -1422,10 +1422,20 @@ provides attribution, and removing it drops Agent authorship.
   the companion contract. Its in-process grant cannot authorize phone operations or
   register for push.
 
+### Camera and microphone
+
+- A web page and Nodex's own voice features each need two answers before they get a
+  device: Nodex's, by the rules of that feature, and the operating system's.
+  `ElectronPrivacy` in Main alone speaks to the system. Electron never has macOS ask,
+  so Main asks before a voice feature opens the microphone. macOS asks its person once
+  for each device, and Nodex goes by what macOS holds afterwards, not by what the request
+  returned. A refusal is not asked about again, and only the system's settings change it.
+- Only macOS decides this for each app. Elsewhere the device answers when it is opened.
+
 ### Dictation and microphone controls
 
 - The final signed macOS app carries a microphone usage description and the `com.apple.security.device.audio-input` entitlement. Nested Electron code uses a separate inherit entitlement set with its required runtime allowances but does not inherit microphone authority; native helpers are signed without the Electron runtime entitlements. The staged and final app are both checked; source plist presence is not release evidence.
-- Main owns the macOS TCC request. Electron Session policy grants only `mediaType=audio` to an owned top-level renderer at the exact app origin. Camera, guest, subframe, cross-origin, and unowned requests fail closed.
+- The app's own Electron Session grants only `mediaType=audio`, to an owned top-level renderer at the exact app origin. Camera, guest, subframe, cross-origin, and unowned requests fail closed.
 - Dictation IPC requires a trusted owned renderer and validates request identity, audio MIME, payload bounds, history identity, and operation shape. A dedicated streaming RPC port is admitted synchronously only for a trusted main frame of an owned app or global capture window and is bound to that surface. One port grants one Main-owned socket; the renderer cannot supply an endpoint, credentials, request headers, or another surface. Frames and RPC envelopes are bounded, redirects are rejected, and production endpoints require TLS. Shared backend request preparation enforces the primary host's application network requirements against the final routed destination; an enabled policy permits only explicitly allowed exact domains. Invalid or unavailable modern requirements fail closed. Authentication and account-routing headers never leave Main; production renderer CSP grants no external WebSocket origins. Port loss, renderer navigation/teardown, account changes, and application Scope closure revoke pending work and live sockets. Only selected header presence, desktop metadata, HTTP status, and categorical network evidence may enter diagnostics; credentials, account values, routing URLs, raw errors, and response bodies are excluded.
 - The global dictation window has a dedicated preload allowlist containing only capture, settings-read, history-write, transcription, a surface-bound streaming-port transfer, Accessibility-settings, and global-session messages. It has no general `window.api`, Core, filesystem, shell, or Workbench capability.
 - The signed macOS helper accepts bounded JSON-lines messages, verifies request/protocol shape, and has no auth, history, or clipboard-content logging access. Input Monitoring and Accessibility are independent capabilities. Global paste acts on the application in the foreground at delivery; activation-time foreground metadata is not a target pin. Focus-scoped shortcut capture suspends global bindings and ends on focus loss, navigation, renderer loss, or explicit cancellation.

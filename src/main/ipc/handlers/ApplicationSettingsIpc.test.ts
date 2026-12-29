@@ -54,8 +54,6 @@ const languageBroadcasts = vi.hoisted(() => ({
 }));
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
-  // Electron's Node-mode runner omits this export; ElectronPrivacy captures it at import.
-  systemPreferences: undefined,
   app: {
     getPreferredSystemLanguages: () => [],
     getLocale: () => "zh-HK",

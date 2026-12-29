@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import {
+  BROWSER_PAGE_DEVICES,
   BROWSER_SITE_PERMISSION_NAMES,
+  type BrowserPageDevice,
   type BrowserPermissionDescriptor,
   type BrowserPermissionPrompt,
   type BrowserSitePermissionName,
@@ -16,6 +17,7 @@ import {
   type BrowserSidebarTabIdentity,
   type BrowserSidebarHostRouteIdentity,
 } from "../../shared/browser-sidebar";
+import type { ElectronPrivacy, ElectronPrivacyError } from "../platform/electron/ElectronPrivacy";
 import {
   permissionOrigin,
   type BrowserPermissionStore,
@@ -118,11 +120,6 @@ interface PendingPermission {
   resolving: boolean;
 }
 
-export class BrowserPermissionRuntimeError extends Schema.TaggedError<BrowserPermissionRuntimeError>()(
-  "BrowserPermissionRuntimeError",
-  { cause: Schema.Defect() },
-) {}
-
 type PromptCommand = Extract<
   BrowserSidebarCommand,
   { type: "respond-permission" | "open-permission-system-settings" }
@@ -134,10 +131,6 @@ export interface BrowserPermissionHost {
     identity: BrowserSidebarTabIdentity,
     prompts: BrowserPermissionPrompt[],
   ) => void;
-  readonly systemStatus: (
-    permission: BrowserSitePermissionName,
-  ) => "granted" | "denied" | "restricted" | "unknown" | "not-determined";
-  readonly openSystemSettings: (permission: BrowserSitePermissionName) => Promise<void>;
   /** Hands a page the camera or microphone it was allowed, once its use of it can be seen. */
   readonly admitDevice: (webContentsId: number, origin: string, allow: () => void) => void;
 }
@@ -152,6 +145,10 @@ export class BrowserSessionPermissions {
 
   constructor(
     private readonly host: BrowserPermissionHost,
+    private readonly privacy: Pick<
+      ElectronPrivacy["Service"],
+      "deviceAccess" | "openDeviceSettings"
+    >,
     private readonly store?: BrowserPermissionStore,
   ) {}
 
@@ -196,7 +193,7 @@ export class BrowserSessionPermissions {
     if (permissions.length === 0) return callback(false);
     const states = permissions.map(({ name }) => this.state(page.webContentsId, origin, name));
     if (states.includes("block")) return callback(false);
-    const osBlocked = permissions.some(({ name }) => this.isSystemBlocked(name));
+    const osBlocked = this.blockedBySystem(permissions) !== undefined;
     if (!osBlocked && states.every((state) => state === "allow")) return callback(true);
     if (!osBlocked && permission === "clipboard-sanitized-write" && page.hasUserGesture)
       return callback(true);
@@ -230,8 +227,7 @@ export class BrowserSessionPermissions {
         ? { mediaTypes: details.mediaType === "unknown" ? [] : [details.mediaType] }
         : {}),
     });
-    if (permissions.length === 0) return false;
-    if (permissions.some(({ name }) => this.isSystemBlocked(name))) return false;
+    if (permissions.length === 0 || this.blockedBySystem(permissions)) return false;
     if (
       permissions.every(
         ({ name }) => this.state(page?.webContentsId, requestingOrigin, name) === "allow",
@@ -286,8 +282,7 @@ export class BrowserSessionPermissions {
           this.temporary.set(pending.page.webContentsId, temporary);
         }
         const allowed = command.action === "allow" || command.action === "allow-this-time";
-        const osBlocked = pending.prompt.permissions.some(({ name }) => this.isSystemBlocked(name));
-        this.finish(pending, allowed && !osBlocked);
+        this.finish(pending, allowed && !this.blockedBySystem(pending.prompt.permissions));
         return { ok: true };
       }.bind(this),
     );
@@ -296,21 +291,16 @@ export class BrowserSessionPermissions {
   openSystemSettings(
     command: Extract<PromptCommand, { type: "open-permission-system-settings" }>,
     ownerWebContentsId: number | undefined,
-  ): Effect.Effect<BrowserSidebarCommandResult, BrowserPermissionRuntimeError> {
+  ): Effect.Effect<BrowserSidebarCommandResult, ElectronPrivacyError> {
     return Effect.gen(
       function* (
         this: BrowserSessionPermissions,
-      ): Effect.fn.Return<BrowserSidebarCommandResult, BrowserPermissionRuntimeError> {
+      ): Effect.fn.Return<BrowserSidebarCommandResult, ElectronPrivacyError> {
         const pending = this.current(command, ownerWebContentsId);
         if (!pending || pending.prompt.variant !== "os-system-settings") return rejected();
-        const permission = pending.prompt.permissions.find(({ name }) =>
-          this.isSystemBlocked(name),
-        );
-        if (!permission) return rejected();
-        yield* Effect.tryPromise({
-          try: () => this.host.openSystemSettings(permission.name),
-          catch: (cause) => new BrowserPermissionRuntimeError({ cause }),
-        });
+        const device = this.blockedBySystem(pending.prompt.permissions);
+        if (!device) return rejected();
+        yield* this.privacy.openDeviceSettings(device);
         return { ok: true };
       }.bind(this),
     );
@@ -325,7 +315,7 @@ export class BrowserSessionPermissions {
       state:
         permission === "display-capture" ||
         permission === "speaker-selection" ||
-        this.isSystemBlocked(permission)
+        this.blockedBySystem([{ name: permission }])
           ? "block"
           : this.state(webContentsId, origin, permission),
     }));
@@ -382,9 +372,14 @@ export class BrowserSessionPermissions {
     return temporary?.origins.get(origin)?.has(permission) ? "allow" : "ask";
   }
 
-  private isSystemBlocked(permission: BrowserSitePermissionName): boolean {
-    const status = this.host.systemStatus(permission);
-    return status === "denied" || status === "restricted";
+  /** A device among these that only the person can free, in the system's own settings. */
+  private blockedBySystem(
+    permissions: readonly BrowserPermissionDescriptor[],
+  ): BrowserPageDevice | undefined {
+    return devicesIn(permissions).find((device) => {
+      const access = this.privacy.deviceAccess(device);
+      return access === "denied" || access === "restricted";
+    });
   }
 
   private current(
@@ -442,6 +437,8 @@ const policyFor = (permission: string): Policy =>
   Object.hasOwn(BROWSER_PERMISSION_POLICY, permission)
     ? BROWSER_PERMISSION_POLICY[permission as ElectronPermission]
     : "deny";
+const devicesIn = (permissions: readonly BrowserPermissionDescriptor[]) =>
+  BROWSER_PAGE_DEVICES.filter((device) => permissions.some(({ name }) => name === device));
 const requestOrigin = (details: RequestDetails): string | null =>
   permissionOrigin(
     "securityOrigin" in details && details.securityOrigin

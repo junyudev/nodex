@@ -259,15 +259,11 @@ const permissionError = (
   result: Exclude<MicrophoneAccessResult, { kind: "granted" }>,
 ): DictationError => {
   if (result.kind === "failed") return result.error;
-  if (result.kind === "blocked") {
-    return {
-      kind:
-        result.status === "restricted" ? "microphone-restricted" : "microphone-permission-denied",
-      operation: "permission",
-      retryable: false,
-    };
-  }
-  return { kind: "capture-unsupported", operation: "permission", retryable: false };
+  return {
+    kind: result.status === "restricted" ? "microphone-restricted" : "microphone-permission-denied",
+    operation: "permission",
+    retryable: false,
+  };
 };
 
 const stopTracks = (stream: MediaStream | null): void => {

@@ -42,25 +42,9 @@ export interface DictationError {
   readonly nativeName?: string;
 }
 
-export type MicrophoneAccessStatus =
-  | "not-determined"
-  | "granted"
-  | "denied"
-  | "restricted"
-  | "unavailable"
-  | "unknown";
-
 export type MicrophoneAccessResult =
-  | { readonly kind: "granted"; readonly status: "granted" }
-  | {
-      readonly kind: "blocked";
-      readonly status: "denied" | "restricted";
-      readonly restartRequired: boolean;
-    }
-  | {
-      readonly kind: "unavailable";
-      readonly status: "unavailable" | "unknown";
-    }
+  | { readonly kind: "granted" }
+  | { readonly kind: "blocked"; readonly status: "denied" | "restricted" }
   | { readonly kind: "failed"; readonly error: DictationError };
 
 export interface DictationCapabilitySnapshot {

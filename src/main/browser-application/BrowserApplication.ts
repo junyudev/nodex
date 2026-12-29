@@ -60,6 +60,7 @@ import {
   type BrowserWebContentsLike,
 } from "../platform/electron/BrowserElectronPlatform";
 import { ElectronNet } from "../platform/electron/ElectronNet";
+import { ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
 import { BrowserSiteStatusRuntime } from "../host-runtime/BrowserSiteStatusRuntime";
 
 export interface BrowserCommandContext {
@@ -211,6 +212,7 @@ export const live = (
   | BrowserSiteStatusRuntime
   | ElectronNet
   | ElectronClipboard
+  | ElectronPrivacy
   | FileSystem.FileSystem
   | TemporaryAssets
 > =>
@@ -222,6 +224,7 @@ export const live = (
       const assets = yield* TemporaryAssets;
       const electronNet = yield* ElectronNet;
       const clipboard = yield* ElectronClipboard;
+      const privacy = yield* ElectronPrivacy;
       const events = yield* makeBrowserSidebarEventHub;
       const pageEmulation = yield* makeBrowserPageEmulationRuntime;
       const runBackground = yield* FiberSet.makeRuntime<never, void, never>();
@@ -262,6 +265,7 @@ export const live = (
         historyStore: history,
         pageEmulation,
         pageStore: pages,
+        privacy,
         runtimeRegistry,
         siteStatus,
         saveBrowserImage: assets.saveUploadedImage,

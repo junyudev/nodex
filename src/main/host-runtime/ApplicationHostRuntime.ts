@@ -1,15 +1,11 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { app, nativeImage, systemPreferences } from "electron";
+import { app, nativeImage } from "electron";
 import { join, resolve } from "node:path";
 import { MainConfig } from "../app/MainConfig";
-import { getLogger } from "../logging/logger";
 
 export interface ApplicationHostNativePort {
-  readonly askForMicrophoneAccess: () => Promise<boolean>;
-  readonly getMicrophoneAccessStatus: () => string;
   readonly setDevelopmentDockIcon: (path: string) => void;
   readonly setDefaultProtocolClient: (
     scheme: string,
@@ -23,16 +19,7 @@ export class ApplicationHostRuntimeError extends Schema.TaggedError<ApplicationH
   { operation: Schema.String, cause: Schema.Defect() },
 ) {}
 
-export class ApplicationHostRuntime extends Context.Service<
-  ApplicationHostRuntime,
-  {
-    readonly requestMicrophonePermission: Effect.Effect<void>;
-  }
->()("nodex/main/host-runtime/ApplicationHostRuntime") {}
-
 const electronNative = (): ApplicationHostNativePort => ({
-  askForMicrophoneAccess: () => systemPreferences.askForMediaAccess("microphone"),
-  getMicrophoneAccessStatus: () => systemPreferences.getMediaAccessStatus("microphone"),
   setDevelopmentDockIcon: (path) => {
     const icon = nativeImage.createFromPath(path);
     if (!icon.isEmpty()) app.dock?.setIcon(icon);
@@ -46,15 +33,14 @@ const electronNative = (): ApplicationHostNativePort => ({
   },
 });
 
+/** Makes this process the application the operating system knows as Nodex. */
 export const live = (
   nativeOverride?: ApplicationHostNativePort,
-): Layer.Layer<ApplicationHostRuntime, ApplicationHostRuntimeError, MainConfig> =>
-  Layer.effect(
-    ApplicationHostRuntime,
+): Layer.Layer<never, ApplicationHostRuntimeError, MainConfig> =>
+  Layer.effectDiscard(
     Effect.gen(function* () {
       const config = yield* MainConfig;
       const native = nativeOverride ?? electronNative();
-      const logger = getLogger({ component: "application-host-runtime" });
 
       yield* Effect.try({
         try: () => {
@@ -71,26 +57,5 @@ export const live = (
         },
         catch: (cause) => new ApplicationHostRuntimeError({ operation: "configure-host", cause }),
       });
-
-      const requestMicrophonePermission =
-        config.platform !== "darwin" || native.getMicrophoneAccessStatus() === "granted"
-          ? Effect.void
-          : Effect.tryPromise({
-              try: native.askForMicrophoneAccess,
-              catch: (cause) =>
-                new ApplicationHostRuntimeError({
-                  operation: "request-microphone-permission",
-                  cause,
-                }),
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.sync(() =>
-                  logger.warn("Could not request macOS microphone permission", { error }),
-                ),
-              ),
-              Effect.asVoid,
-            );
-
-      return ApplicationHostRuntime.of({ requestMicrophonePermission });
     }),
   );
