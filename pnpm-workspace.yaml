@@ -81,8 +81,8 @@ overrides:
   nanoid: 3.3.18
   node-abi: 4.40.0
   # Expo CLI and its certificate helper both use the Forge 1.x API.
-  "@expo/cli>node-forge": 1.4.4
-  "@expo/code-signing-certificates>node-forge": 1.4.4
+  "@expo/cli>node-forge": 1.5.0
+  "@expo/code-signing-certificates>node-forge": 1.5.0
   picomatch: 4.0.4
   postcss: 8.5.34
   prosemirror-model: 1.25.13
