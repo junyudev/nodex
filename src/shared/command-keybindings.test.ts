@@ -319,6 +319,16 @@ describe("command keybindings", () => {
     ).toBe("Alt+F");
   });
 
+  test("answers to the letter a layout types, or to its place on a layout in another script", () => {
+    const typed = (key: string, code: string, shiftKey = false) =>
+      keyboardEventToAccelerator(keyboardEvent(key, { ctrlKey: true, shiftKey, code }), "windows");
+    // AZERTY swaps A and Q.
+    expect(typed("a", "KeyQ")).toBe("CmdOrCtrl+A");
+    expect(typed("A", "KeyQ", true)).toBe("CmdOrCtrl+Shift+A");
+    expect(typed("и", "KeyB")).toBe("CmdOrCtrl+B");
+    expect(typed("ㄖ", "KeyB")).toBe("CmdOrCtrl+B");
+  });
+
   test("matches project-number shortcuts on the physical Option-layer digit", () => {
     const secondDigit = keyboardEvent("™", { code: "Digit2", metaKey: true, altKey: true });
     expect(matchesKeyboardEventToAccelerator(secondDigit, "CmdOrCtrl+Alt+2", "macOS")).toBe(true);

@@ -27,6 +27,10 @@ entry while typing. Pages keep their formatting chords, including `⌘/Ctrl+B` f
 Bold, `⌘/Ctrl+Shift+X` for Strikethrough, `⌘/Ctrl+Shift+E` for inline equations,
 and `⌘/Ctrl+Alt+1`–`4` for headings.
 
+A shortcut names the letter a key types, so on Dvorak or AZERTY it follows the layout.
+On a layout that types another script, such as Cyrillic, Greek or Bopomofo, it follows
+the key's place on a US keyboard.
+
 `⌘/Ctrl+Shift+S` toggles the sidebar wherever the cursor is, Pages and Canvases
 included. `⌘/Ctrl+B` does the same outside Pages, and in a Page while the cursor
 sits at the very start of the title or body with nothing selected, where Bold has

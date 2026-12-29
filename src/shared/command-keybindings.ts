@@ -2960,14 +2960,19 @@ function normalizeKeyName(rawKey: string): string {
   return rawKey;
 }
 
+/** No shortcut names one, so a layout in another script answers by where the key sits. */
+const NON_LATIN_LETTER = /^(?!\p{Script=Latin})\p{L}$/u;
+
 function normalizeEventKey(
   event: Pick<KeyboardShortcutEventLike, "altKey" | "key" | "code" | "shiftKey">,
   layout: KeyboardLayoutSnapshot = DEFAULT_KEYBOARD_LAYOUT_SNAPSHOT,
 ): string {
   if (event.key === " ") return "Space";
   if (event.shiftKey && event.code === "Slash") return "/";
+  // The letter a layout types is the letter its shortcut names, wherever the key sits.
+  if (/^[A-Za-z]$/u.test(event.key)) return normalizeKeyName(event.key);
   if (
-    (event.altKey || event.shiftKey) &&
+    (event.altKey || event.shiftKey || NON_LATIN_LETTER.test(event.key)) &&
     event.code &&
     SUPPORTED_KEYBOARD_CODE_SET.has(event.code)
   ) {
