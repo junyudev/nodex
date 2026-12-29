@@ -1029,7 +1029,7 @@ export class BrowserState {
     const contents = this.getAttachedWebContents(tab) as
       | (BrowserWebContentsLike & { setBackgroundThrottling?: (enabled: boolean) => void })
       | null;
-    if (!contents || contents.isDestroyed()) return;
+    if (!contents) return;
     const key = browserTabKey(tab);
     const capturing = Boolean(this.browserUseCaptureSurfaces.get(key)?.surfaceSize);
     const localActive =
@@ -1056,8 +1056,7 @@ export class BrowserState {
     if (!tab) throw new Error("Browser tab is not registered");
     if (tab.presented) this.seenTabs.add(key);
     const silenced = this.isSilenced(key, tab);
-    const contents = this.getAttachedWebContents(tab);
-    if (contents && !contents.isDestroyed()) contents.setAudioMuted?.(silenced);
+    this.getAttachedWebContents(tab)?.setAudioMuted?.(silenced);
     return this.updateTab(key, { audible: !silenced && this.sounds.has(key) });
   }
 
@@ -1329,7 +1328,7 @@ export class BrowserState {
           ]);
           for (const tab of this.tabs.values()) {
             const contents = this.getAttachedWebContents(tab);
-            if (!contents || contents.isDestroyed()) continue;
+            if (!contents) continue;
             contents.navigationHistory?.clear?.();
             this.fork(this.persistPageSnapshotForWebContents(tab.webContentsId ?? -1, contents));
           }
@@ -1910,9 +1909,7 @@ export class BrowserState {
           if (this.isBrowserUseIdentity(command))
             return { ok: false, message: "The Agent controls this page" };
           const contents = this.getAttachedWebContents(tab);
-          if (!contents || contents.isDestroyed()) {
-            return { ok: false, message: "Browser webview is not attached" };
-          }
+          if (!contents) return { ok: false, message: "Browser webview is not attached" };
           const snapshot = this.updateTab(key, {
             interactionMode: "comment",
             annotationFlow: "quick",
@@ -1987,8 +1984,7 @@ export class BrowserState {
         }
 
         const contents = this.getAttachedWebContents(tab);
-        if (!contents || contents.isDestroyed())
-          return { ok: false, message: "Browser webview is not attached" };
+        if (!contents) return { ok: false, message: "Browser webview is not attached" };
 
         if (command.type === "attach-dragged-image") {
           const ownerWebContentsId = context.ownerWebContentsId;
@@ -2284,13 +2280,13 @@ export class BrowserState {
     const snapshot = this.updateTab(key, {
       url,
       pendingUrl: url,
-      isLoading: Boolean(contents && !contents.isDestroyed()),
-      isWaitingForResponse: Boolean(contents && !contents.isDestroyed()),
+      isLoading: contents !== null,
+      isWaitingForResponse: contents !== null,
       errorMessage: undefined,
       failure: undefined,
     });
 
-    if (!contents || contents.isDestroyed()) {
+    if (!contents) {
       this.logger.info("Browser navigate queued until webview host attaches", {
         ...browserIdentity(tab),
         hasUrl: url.length > 0,
@@ -2339,9 +2335,7 @@ export class BrowserState {
       const tab = this.tabs.get(key);
       if (!tab) return;
       const snapshot = this.updateTab(key, { annotations });
-      const contents = this.getAttachedWebContents(snapshot);
-      if (contents && !contents.isDestroyed())
-        contents.send("browser-annotation-saved", annotations);
+      this.getAttachedWebContents(snapshot)?.send("browser-annotation-saved", annotations);
     }, this.tabs.get(key)!.browserTabId);
     this.annotations.set(key, owner);
     return owner;
@@ -2356,9 +2350,7 @@ export class BrowserState {
   }
 
   private syncAnnotationPresentation(tab: BrowserSidebarTabSnapshot): void {
-    const contents = this.getAttachedWebContents(tab);
-    if (!contents || contents.isDestroyed()) return;
-    contents.send("browser-annotation-presentation", {
+    this.getAttachedWebContents(tab)?.send("browser-annotation-presentation", {
       suspended: tab.annotationSuspended ?? false,
       pinsVisible: tab.annotationPinsVisible ?? true,
       agentControlled: tab.annotationAgentControlled ?? this.isBrowserUseIdentity(tab),
@@ -2875,7 +2867,7 @@ export class BrowserState {
     return Effect.suspend(() => {
       const tab = this.tabs.get(key);
       const contents = tab && this.getAttachedWebContents(tab);
-      if (!contents || contents.isDestroyed()) return Effect.void;
+      if (!contents) return Effect.void;
       const viewport = resolveBrowserPageViewport(
         effectiveBrowserDeviceToolbar(
           tab.deviceToolbar,
@@ -2939,8 +2931,7 @@ export class BrowserState {
     for (const tab of this.tabs.values()) {
       if (tab.browserViewScopeId !== browserViewScopeId) continue;
       const contents = this.getAttachedWebContents(tab);
-      if (!contents || contents.isDestroyed()) continue;
-      this.fork(this.syncPageColorScheme(tab, contents, themeVariant));
+      if (contents) this.fork(this.syncPageColorScheme(tab, contents, themeVariant));
     }
   }
 
@@ -3244,7 +3235,7 @@ export class BrowserState {
           return;
         }
         const contents = this.getAttachedWebContents(tab);
-        if (!contents || contents.isDestroyed()) return;
+        if (!contents) return;
         yield* this.persistPageSnapshotForWebContents(tab.webContentsId, contents);
         const current = this.tabs.get(tabId);
         if (
@@ -3286,9 +3277,11 @@ export class BrowserState {
     this.events.publish({ kind: "destroyWebview", value: request });
   }
 
+  /** The page attached to a tab, while it lives. */
   private getAttachedWebContents(tab: BrowserSidebarTabSnapshot): BrowserWebContentsLike | null {
     if (tab.webContentsId === null) return null;
-    return this.electron.webContentsFromId(tab.webContentsId) ?? null;
+    const contents = this.electron.webContentsFromId(tab.webContentsId);
+    return contents?.isDestroyed() ? null : contents;
   }
 
   private emitState(): void {
