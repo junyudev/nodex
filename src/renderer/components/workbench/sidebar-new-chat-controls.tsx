@@ -1,11 +1,6 @@
 import { useIntl, FormattedMessage } from "@/lib/i18n";
 import { commandTitleMessage } from "../../../shared/command-keybindings";
 import {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -34,76 +29,6 @@ export const SIDEBAR_SCROLL_AREA_CLASS =
 
 export const SIDEBAR_HEADER_TOOL_BUTTON_CLASS =
   "no-drag flex size-7 cursor-interaction items-center justify-center rounded-lg text-(--color-text-secondary-ghost) select-none outline-none hover:bg-(--color-background-secondary-ghost-hover) hover:text-(--color-text-secondary-ghost-hover) active:bg-(--color-background-secondary-ghost-active) focus-visible:ring-2 focus-visible:ring-token-focus-border aria-expanded:bg-(--color-background-secondary-ghost-hover) aria-expanded:text-(--color-text-secondary-ghost-hover)";
-
-interface SidebarScrollChromeState {
-  scrolledContentUnderHeader: boolean;
-  hasContentBelow: boolean;
-}
-
-const INITIAL_SIDEBAR_SCROLL_CHROME_STATE: SidebarScrollChromeState = {
-  scrolledContentUnderHeader: false,
-  hasContentBelow: false,
-};
-
-function getSidebarScrollChromeStyle({
-  scrolledContentUnderHeader,
-  hasContentBelow,
-}: SidebarScrollChromeState): CSSProperties {
-  return {
-    "--sidebar-footer-height": "0px",
-    "--sidebar-scroll-footer-edge-offset": hasContentBelow ? "0px" : "calc(var(--spacing) * 10)",
-    "--sidebar-scroll-header-fade-distance": scrolledContentUnderHeader
-      ? "calc(var(--spacing) * 4)"
-      : "1px",
-    "--sidebar-scroll-header-fade-start": scrolledContentUnderHeader ? "var(--spacing)" : "0px",
-  } as CSSProperties;
-}
-
-export function useSidebarScrollChrome() {
-  const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState(INITIAL_SIDEBAR_SCROLL_CHROME_STATE);
-
-  const syncScrollChrome = useCallback(() => {
-    const scrollArea = scrollAreaRef.current;
-    if (!scrollArea) return;
-
-    const nextState = {
-      scrolledContentUnderHeader: scrollArea.scrollTop > 0,
-      hasContentBelow: scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop > 1,
-    };
-    setState((currentState) =>
-      currentState.scrolledContentUnderHeader === nextState.scrolledContentUnderHeader &&
-      currentState.hasContentBelow === nextState.hasContentBelow
-        ? currentState
-        : nextState,
-    );
-  }, []);
-
-  useLayoutEffect(() => {
-    const scrollArea = scrollAreaRef.current;
-    if (!scrollArea) return undefined;
-
-    syncScrollChrome();
-
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", syncScrollChrome);
-      return () => window.removeEventListener("resize", syncScrollChrome);
-    }
-
-    const resizeObserver = new ResizeObserver(syncScrollChrome);
-    resizeObserver.observe(scrollArea);
-    Array.from(scrollArea.children).forEach((child) => resizeObserver.observe(child));
-    return () => resizeObserver.disconnect();
-  }, [syncScrollChrome]);
-
-  return {
-    scrollAreaRef,
-    scrollChromeStyle: getSidebarScrollChromeStyle(state),
-    scrolledContentUnderHeader: state.scrolledContentUnderHeader,
-    hasContentBelow: state.hasContentBelow,
-    syncScrollChrome,
-  };
-}
 
 export interface SidebarInboxEntry {
   readonly active: boolean;

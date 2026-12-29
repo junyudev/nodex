@@ -10,8 +10,8 @@ import {
   SIDEBAR_NEW_CHAT_ROW_CLASS,
   SIDEBAR_SCROLL_AREA_CLASS,
   WorkbenchSidebarHeader,
-  useSidebarScrollChrome,
 } from "./sidebar-new-chat-controls";
+import { useSidebarScrollChrome } from "./use-sidebar-scroll-chrome";
 import { WorkbenchSidebarFrame, type WorkbenchSidebarFrameProps } from "./workbench-sidebar-frame";
 import { WorkbenchSpaceSidebarContent } from "./workbench-space-sidebar-content";
 import type { WorkbenchSidebarBodyProps } from "./workbench-sidebar";
@@ -23,8 +23,8 @@ export function WorkbenchSpaceSidebar({
   body: WorkbenchSidebarBodyProps;
 }) {
   const intl = useIntl();
-  const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, syncScrollChrome } =
-    useSidebarScrollChrome();
+  const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, onScroll } =
+    useSidebarScrollChrome("space");
 
   return (
     <WorkbenchSidebarFrame
@@ -56,7 +56,7 @@ export function WorkbenchSpaceSidebar({
           ref={scrollAreaRef}
           data-app-action-sidebar-scroll=""
           className={SIDEBAR_SCROLL_AREA_CLASS}
-          onScroll={syncScrollChrome}
+          onScroll={onScroll}
         >
           <WorkbenchSpaceSidebarContent
             collapsed={body.pagesSectionCollapsed}

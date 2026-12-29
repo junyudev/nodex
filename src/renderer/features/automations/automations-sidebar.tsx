@@ -49,8 +49,8 @@ import {
   SIDEBAR_NEW_CHAT_ROW_CLASS,
   SIDEBAR_SCROLL_AREA_CLASS,
   WorkbenchSidebarHeader,
-  useSidebarScrollChrome,
 } from "@/components/workbench/sidebar-new-chat-controls";
+import { useSidebarScrollChrome } from "@/components/workbench/use-sidebar-scroll-chrome";
 import {
   WORKBENCH_SIDEBAR_ROW_METRICS_CLASS,
   WorkbenchSidebarFrame,
@@ -620,8 +620,8 @@ export function AutomationsSidebar({
 }) {
   const intl = useIntl();
   const tasks = navigation.tasks;
-  const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, syncScrollChrome } =
-    useSidebarScrollChrome();
+  const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, onScroll } =
+    useSidebarScrollChrome("automations");
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const [filter, setFilter] = useState<AutomationStatusFilter>(ALL_AUTOMATION_STATUSES);
   const [sectionCollapsed, setSectionCollapsed] = useState(false);
@@ -807,7 +807,7 @@ export function AutomationsSidebar({
           ref={scrollAreaRef}
           data-app-action-sidebar-scroll=""
           className={SIDEBAR_SCROLL_AREA_CLASS}
-          onScroll={syncScrollChrome}
+          onScroll={onScroll}
         >
           <CodexSidebarSection
             heading={intl.formatMessage({

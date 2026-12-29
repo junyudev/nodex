@@ -6,8 +6,8 @@ import { NodexButton } from "@/components/ui/button";
 import {
   SIDEBAR_SCROLL_AREA_CLASS,
   WorkbenchSidebarHeader,
-  useSidebarScrollChrome,
 } from "@/components/workbench/sidebar-new-chat-controls";
+import { useSidebarScrollChrome } from "@/components/workbench/use-sidebar-scroll-chrome";
 import {
   WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS,
   WORKBENCH_SIDEBAR_ROW_METRICS_CLASS,
@@ -236,8 +236,8 @@ export function CustomizeSidebar({
 }) {
   const intl = useIntl();
   const searchLabel = intl.formatMessage(SEARCH_MESSAGE);
-  const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, syncScrollChrome } =
-    useSidebarScrollChrome();
+  const { scrollAreaRef, scrollChromeStyle, scrolledContentUnderHeader, onScroll } =
+    useSidebarScrollChrome("customize");
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputId = useId();
@@ -304,7 +304,7 @@ export function CustomizeSidebar({
           ref={scrollAreaRef}
           data-app-action-sidebar-scroll=""
           className={cn(SIDEBAR_SCROLL_AREA_CLASS, "px-row-x pt-0 pb-row-x")}
-          onScroll={syncScrollChrome}
+          onScroll={onScroll}
         >
           <div className="flex flex-col gap-px">
             <CustomizeNavRow

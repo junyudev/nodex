@@ -44,8 +44,8 @@ import {
   SidebarInboxButton,
   SidebarNewChatButton,
   WorkbenchSidebarHeader,
-  useSidebarScrollChrome,
 } from "./sidebar-new-chat-controls";
+import { useSidebarScrollChrome } from "./use-sidebar-scroll-chrome";
 import {
   SidebarProjectSortableContext,
   replaceVisibleOrder,
@@ -2993,7 +2993,7 @@ export function ProjectSessionSidebar({
     sessionCollectionsByProject,
   ]);
   const moveLibraryRoot = useMoveLibraryRoot();
-  const { scrollAreaRef, ...sidebarScrollChrome } = useSidebarScrollChrome();
+  const { scrollAreaRef, ...sidebarScrollChrome } = useSidebarScrollChrome("home");
   const handleProjectDrop = useCallback(
     (drop: SidebarProjectDropRequest) => {
       const sectionId = readSidebarSectionContainerId(drop.targetContainerId);
@@ -3208,7 +3208,7 @@ export function ProjectSessionSidebar({
               data-app-action-sidebar-scroll=""
               data-content-below={sidebarScrollChrome.hasContentBelow ? "true" : "false"}
               className={SIDEBAR_SCROLL_AREA_CLASS}
-              onScroll={sidebarScrollChrome.syncScrollChrome}
+              onScroll={sidebarScrollChrome.onScroll}
             >
               <SidebarReorderDndProvider
                 getThreadIdByThreadKey={getSidebarThreadIdByKey}
