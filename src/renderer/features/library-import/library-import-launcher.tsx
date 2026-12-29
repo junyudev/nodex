@@ -1,11 +1,15 @@
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { createContext, lazy, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { toast } from "@/components/ui/toast";
 import { getIntl } from "@/lib/i18n";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import { isModalOpen, openModal } from "@/lib/modal-registry";
-import { LibraryImportDialog, type LibraryImportRequest } from "./library-import-dialog";
+import type { LibraryImportRequest } from "./library-import-dialog";
 import type { LibraryImportOwner } from "./library-import-owner";
 import { libraryImportOwner } from "./use-library-import";
+
+const LibraryImportDialog = lazy(async () => ({
+  default: (await import("./library-import-dialog")).LibraryImportDialog,
+}));
 
 export interface LibraryImportLauncher {
   readonly owner: LibraryImportOwner;

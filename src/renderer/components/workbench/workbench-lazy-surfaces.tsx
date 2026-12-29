@@ -45,3 +45,11 @@ export const FirstRunOverlay = lazySurface(
   async () => (await import("@/features/first-run/first-run-overlay")).FirstRunOverlay,
   { resetKey: () => null },
 );
+export const WorkbenchProcessManagerDialog = lazySurface(
+  async () => (await import("./workbench-process-manager-dialog")).WorkbenchProcessManagerDialog,
+  { resetKey: () => null },
+);
+export const KeyboardShortcutHelpDialog = lazySurface(
+  async () => (await import("./keyboard-shortcut-help-dialog")).KeyboardShortcutHelpDialog,
+  { resetKey: () => null },
+);

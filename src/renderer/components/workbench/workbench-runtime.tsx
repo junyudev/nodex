@@ -156,7 +156,6 @@ import type {
   LibraryRouteTarget,
 } from "../../../shared/library-module";
 import type { LibraryResourceTarget as ActionableLibraryResourceTarget } from "../library/library-resource-actions";
-import { WorkbenchProcessManagerDialog } from "./workbench-process-manager-dialog";
 import { LibraryFilesDialog } from "../library/library-files-dialog";
 import {
   ProjectAgentDockLeadingRow,
@@ -502,12 +501,14 @@ import {
   DbViewSessionTab,
   FirstRunOverlay,
   InboxRoute,
+  KeyboardShortcutHelpDialog,
   PluginAppBreadcrumb,
   PluginAppView,
   WorkbenchBrowserSidebarPanel,
   WorkbenchDatabaseViewSurface,
   WorkbenchLibraryResourceSurface,
   WorkbenchPageFileSurface,
+  WorkbenchProcessManagerDialog,
 } from "./workbench-lazy-surfaces";
 import {
   useWorkbenchNewTabPortValue,
@@ -582,7 +583,6 @@ import {
   readPageKeyboardSelection,
 } from "@/lib/keyboard-action-runtime";
 import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
-import { KeyboardShortcutHelpDialog } from "./keyboard-shortcut-help-dialog";
 import type { CommandMenuMode } from "@/lib/command-palette";
 import type { CodexBackgroundTerminalProcessThreadRef } from "@/lib/codex-background-terminal-processes";
 import { primaryCanvasBlockId } from "../../../shared/block-documents";
@@ -7070,21 +7070,25 @@ export function WorkbenchRuntime({
                       />
                     </Suspense>
                   ) : null}
-                  <KeyboardShortcutHelpDialog
-                    open={keyboardShortcutHelpOpen}
-                    onOpenChange={setKeyboardShortcutHelpOpen}
-                    commandKeymapState={commandKeymapState}
-                    onCustomize={openKeyboardShortcutsSettings}
-                  />
-                  <WorkbenchProcessManagerDialog
-                    open={processManagerOpen}
-                    activeThreadId={sessionExecutionThreadId(activeSession)}
-                    threads={processManagerThreads}
-                    control={workbenchCodexControl}
-                    onOpenChange={setProcessManagerOpen}
-                    onOpenThread={openAttachedThreadSession}
-                    onOpenOutput={openProcessManagerOutput}
-                  />
+                  {keyboardShortcutHelpOpen ? (
+                    <KeyboardShortcutHelpDialog
+                      open
+                      onOpenChange={setKeyboardShortcutHelpOpen}
+                      commandKeymapState={commandKeymapState}
+                      onCustomize={openKeyboardShortcutsSettings}
+                    />
+                  ) : null}
+                  {processManagerOpen ? (
+                    <WorkbenchProcessManagerDialog
+                      open
+                      activeThreadId={sessionExecutionThreadId(activeSession)}
+                      threads={processManagerThreads}
+                      control={workbenchCodexControl}
+                      onOpenChange={setProcessManagerOpen}
+                      onOpenThread={openAttachedThreadSession}
+                      onOpenOutput={openProcessManagerOutput}
+                    />
+                  ) : null}
                   <motion.div
                     ref={workbenchRootRef}
                     inert={firstRun.workbenchInert}
