@@ -199,6 +199,13 @@ const sameDestination = (a: string, b: string) =>
   a === b || (URL.canParse(a) && URL.canParse(b) && new URL(a).href === new URL(b).href);
 
 const directBrowserUrl = (value: string | null | undefined): string => value || "about:blank";
+/** Done once a page has arrived. All that belongs to it can take much longer. */
+const arrivalOf = (contents: BrowserWebContentsLike): Effect.Effect<void> =>
+  Effect.callback((resume) => {
+    const arrived = () => resume(Effect.void);
+    contents.once("did-navigate", arrived);
+    return Effect.sync(() => contents.removeListener("did-navigate", arrived));
+  });
 const browserUseNavigationError = (url: string): string =>
   `Blocked browser navigation by Browser Use URL policy: ${url}`;
 
@@ -619,9 +626,11 @@ export class BrowserState {
   ): Effect.Effect<void> {
     return Effect.gen(
       function* (this: BrowserState) {
-        this.fork(this.pageEmulation.retainDebugger(contents).pipe(Effect.asVoid));
-        yield* this.startPage(key, contents, attached);
-        yield* this.syncPageEmulation(key, contents);
+        // A page has its colors and its size from the first thing it shows.
+        yield* Effect.all(
+          [this.syncPageEmulation(key, contents), this.startPage(key, contents, attached)],
+          { concurrency: "unbounded", discard: true },
+        );
         if (!this.isCurrentBrowserGuest(contents)) return;
         this.events.publish({ kind: "webviewAttached", value: browserIdentity(attached) });
         this.enforceBrowserTabBudget(attached.browserViewScopeId);
@@ -3077,23 +3086,23 @@ export class BrowserState {
           failure: undefined,
           errorMessage: undefined,
         });
-        yield* this.runNavigation(
-          key,
-          contents,
-          request,
-          () =>
-            history.restore({
-              entries: page.navigation.entries,
-              index: page.navigation.currentIndex,
-            }),
-          (error) => {
-            // A native failure already describes the destination. Fall back only
-            // when the history operation itself failed before a terminal event.
-            this.logger.warn("Could not restore Browser history", {
-              error: readBoundedErrorMessage(error),
-            });
-            this.loadPage(key, contents, page.url);
-          },
+        const { entries, currentIndex: index } = page.navigation;
+        yield* Effect.raceFirst(
+          arrivalOf(contents),
+          this.runNavigation(
+            key,
+            contents,
+            request,
+            () => history.restore({ entries, index }),
+            (error) => {
+              // A native failure already describes the destination. Fall back only
+              // when the history operation itself failed before a terminal event.
+              this.logger.warn("Could not restore Browser history", {
+                error: readBoundedErrorMessage(error),
+              });
+              this.loadPage(key, contents, page.url);
+            },
+          ),
         );
         const current = this.tabs.get(key);
         if (!this.isCurrentBrowserGuest(contents) || current?.lifecycleState !== "restoring")

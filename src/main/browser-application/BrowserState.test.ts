@@ -104,9 +104,6 @@ class FakeWebContents extends EventEmitter {
   async capturePage() {
     return { isEmpty: () => false };
   }
-  executeJavaScript() {
-    return Promise.resolve(undefined);
-  }
   getTitle() {
     return this.title;
   }
@@ -506,6 +503,31 @@ describe("BrowserState semantic capability", () => {
       expect(pages.get(savedPage.browserStorageId)?.navigation.entries).toEqual(
         contents.historyEntries,
       );
+    }),
+  );
+
+  it.effect("gives a returning page its looks at once, and has it back once it commits", () =>
+    Effect.gen(function* () {
+      const contents = new FakeWebContents();
+      const sent: string[] = [];
+      contents.debugger.sendCommand = async (method) => void sent.push(method);
+      // One of its pictures never arrives.
+      contents.restorePromise = new Promise<void>(() => undefined);
+      const { state, events } = yield* makeFixture({ contents, page: savedPage });
+      const attached = () => events.filter(({ kind }) => kind === "webviewAttached").length;
+      yield* registerTab(state);
+      yield* attachGuest(state);
+      expect(sent).toEqual([
+        "Emulation.setEmulatedMedia",
+        "Emulation.clearDeviceMetricsOverride",
+        "Emulation.setTouchEmulationEnabled",
+      ]);
+      expect([readTab(state).lifecycleState, attached()]).toEqual(["restoring", 0]);
+
+      contents.emit("did-start-navigation", { url: savedPage.url, isMainFrame: true });
+      contents.emit("did-navigate", {}, savedPage.url);
+      yield* Effect.yieldNow;
+      expect([readTab(state).lifecycleState, attached()]).toEqual(["live-attached", 1]);
     }),
   );
 

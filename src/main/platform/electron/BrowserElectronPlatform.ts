@@ -21,7 +21,6 @@ export type BrowserWebContentsLike = Pick<
   | "canGoBack"
   | "canGoForward"
   | "capturePage"
-  | "executeJavaScript"
   | "getTitle"
   | "getURL"
   | "getZoomFactor"
@@ -51,7 +50,11 @@ export type BrowserWebContentsLike = Pick<
     text: string,
     options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean },
   ) => number;
-  readonly mainFrame?: Pick<BrowserPageFrame, "executeJavaScript"> & {
+  /**
+   * Where scripts run in a page. `WebContents.executeJavaScript` is left out on purpose: it waits
+   * until the page has loaded completely, which one picture that never arrives puts off forever.
+   */
+  readonly mainFrame: Pick<BrowserPageFrame, "executeJavaScript"> & {
     readonly framesInSubtree: readonly BrowserPageFrame[];
   };
   setIgnoreMenuShortcuts?: WebContents["setIgnoreMenuShortcuts"];

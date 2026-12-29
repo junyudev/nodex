@@ -135,14 +135,17 @@ class FakeDebugger extends EventEmitter {
 class FakeWebContents extends EventEmitter {
   readonly id = 11;
   readonly debugger = new FakeDebugger();
-  readonly executeJavaScript = vi.fn(async () => ({ ok: true }));
   readonly mainFrame = {
-    executeJavaScript: vi.fn(async (_code: string): Promise<unknown> => ({
-      text: "What the page says",
-      title: "Example",
-      truncated: false,
-      url: this.url,
-    })),
+    executeJavaScript: vi.fn(async (code: string, _userGesture?: boolean): Promise<unknown> =>
+      code.includes("Input.")
+        ? { ok: true }
+        : {
+            text: "What the page says",
+            title: "Example",
+            truncated: false,
+            url: this.url,
+          },
+    ),
   };
   readonly navigationHistory = {
     getActiveIndex: () => 0,
@@ -1277,7 +1280,7 @@ describe("BrowserUseIabApi", () => {
         method: "Input.insertText",
         commandParams: { text: "hello" },
       });
-      expect(service.contents.executeJavaScript).toHaveBeenCalledWith(
+      expect(service.contents.mainFrame.executeJavaScript).toHaveBeenCalledWith(
         expect.stringContaining("Input.insertText"),
         false,
       );

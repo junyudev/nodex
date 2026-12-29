@@ -809,7 +809,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       }
       const translated = await this.asyncRuntime.deadline(
         () =>
-          contents.executeJavaScript(
+          contents.mainFrame.executeJavaScript(
             buildBrowserUseInputTranslationScript(params.method, params.commandParams ?? {}),
             params.method === "Input.dispatchMouseEvent" &&
               params.commandParams?.type === "mouseReleased",

@@ -52,7 +52,7 @@ export class BrowserPageDevices {
       function* (this: BrowserPageDevices) {
         if (contents.isDestroyed()) return false;
         const { id } = contents;
-        const frames = (contents.mainFrame?.framesInSubtree ?? []).filter(
+        const frames = contents.mainFrame.framesInSubtree.filter(
           (frame) => frame.origin === origin,
         );
         yield* Effect.forEach(frames, (frame) => ask(frame, REMEMBER), {
