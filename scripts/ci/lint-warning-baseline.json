@@ -409,9 +409,6 @@
   "tests/e2e/agent-runtime-quiet-launch.spec.ts": {
     "nodex(no-real-time-wait-in-tests)": 1
   },
-  "tests/e2e/agent-runtime-session.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 8
-  },
   "tests/e2e/agent-runtime-starvation.spec.ts": {
     "nodex(no-explicit-test-timeout)": 14,
     "nodex(no-real-time-wait-in-tests)": 1

@@ -1177,6 +1177,119 @@ test("keeps message editing at the exact rewind point across a failed Run", asyn
   );
 });
 
+test("stops a running Turn and goes on in the same conversation", async () => {
+  const token = randomUUID();
+  const stoppedPrompt = `Work on this until you are stopped ${token}`;
+  const lateReply = `Finished what was stopped ${token}`;
+  const nextPrompt = `Go on with something else ${token}`;
+  const nextReply = `Went on with something else ${token}`;
+  let releaseLateReply = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    releaseLateReply = resolve;
+  });
+
+  // The chat's title is asked for with the same words, from a thread of its own.
+  const generatesUntilStopped = (request: ScriptedModelRequest) =>
+    request.isThreadSource(AGENT_RUNTIME_CODEX_THREAD_SOURCE) &&
+    latestUserText(request).includes(stoppedPrompt);
+
+  await withScriptedModelServer(
+    {
+      exchanges: [
+        {
+          name: "generate until the person stops it",
+          match: generatesUntilStopped,
+          respond: async () => {
+            await stopped;
+            return responses.stream([
+              responses.created(`response_late_${token}`),
+              responses.assistantMessage(`message_late_${token}`, lateReply, "final_answer"),
+              responses.completed(`response_late_${token}`, true),
+            ]);
+          },
+        },
+        {
+          name: "answer the next message with the stopped one still in the conversation",
+          match: (request) =>
+            request.isThreadSource(AGENT_RUNTIME_CODEX_THREAD_SOURCE) &&
+            latestUserText(request).includes(nextPrompt),
+          respond: (request) => {
+            expect(request.hasInputText(stoppedPrompt)).toBe(true);
+            expect(request.hasInputText(lateReply)).toBe(false);
+            return responses.stream([
+              responses.created(`response_next_${token}`),
+              responses.assistantMessage(`message_next_${token}`, nextReply, "final_answer"),
+              responses.completed(`response_next_${token}`, true),
+            ]);
+          },
+        },
+        ...standardCodexBackgroundExchanges(),
+      ],
+    },
+    async (modelServer) => {
+      const harness = await ElectronScenarioHarness.create({
+        label: "scripted-agent-stop",
+        cwd: repositoryRoot,
+        prepareAgentRuntime: false,
+        retention: process.env.NODEX_KEEP_SCENARIO_PROFILES === "1" ? "keep" : "dispose",
+        environment: {
+          ...modelServer.loopbackEnvironment(),
+          NODEX_LOG_CONSOLE: "0",
+          NODEX_LOG_FILE: "1",
+          OPENAI_API_KEY: "nodex-scripted-model-test-key",
+        },
+      });
+      fs.writeFileSync(
+        path.join(harness.profile.codexHome, "config.toml"),
+        scriptedCodexConfig(modelServer.baseUrl),
+        { encoding: "utf8", mode: 0o600 },
+      );
+      try {
+        const page = await harness.launch();
+        await setAgentExecutionProfile(page, { preferredModelId: "gpt-5.5" });
+        const draft = await createAgentSmokeDraft(
+          page,
+          harness.profile.projectsDirectory,
+          "Stopping a Turn",
+        );
+        const threadId = await sendAgentPrompt(page, draft.projectSessionId, stoppedPrompt);
+        const target = { sessionId: draft.projectSessionId, threadId };
+        const runStatuses = async () =>
+          (await readRuntimeConversation(page, target)).snapshot.projection.runs.map(
+            (run) => run.status,
+          );
+        // The first generation includes native Agent startup, rather than just a loopback hop.
+        await modelServer.waitForRequest(generatesUntilStopped);
+        await expect.poll(runStatuses).toEqual(["running"]);
+        const stop = page.getByRole("button", { name: "Stop", exact: true });
+        await stop.click();
+        await expect.poll(runStatuses).toEqual(["interrupted"]);
+        await expect(stop).toHaveCount(0);
+
+        // What the model still had to say belongs to nobody anymore.
+        releaseLateReply();
+        await sendAgentFollowUp(page, nextPrompt);
+        await waitForFinalMarker(page, nextReply);
+        await expect.poll(runStatuses).toEqual(["interrupted", "completed"]);
+        await expect(page.locator("[data-user-message-bubble='true']")).toHaveText([
+          stoppedPrompt,
+          nextPrompt,
+        ]);
+        await expect(page.getByText(lateReply)).toHaveCount(0);
+      } catch (error) {
+        const logs = await readBoundedElectronRuntimeLogs(harness.profile);
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)}\n\nElectron runtime logs:\n${logs}`,
+          { cause: error },
+        );
+      } finally {
+        releaseLateReply();
+        await harness.close();
+      }
+    },
+  );
+});
+
 test("keeps a pasted image visible when steering a running Turn and after restart", async ({}, testInfo) => {
   test.setTimeout(150_000);
   const token = randomUUID();
