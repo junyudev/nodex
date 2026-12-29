@@ -439,10 +439,12 @@ place of windows. Nodex never opens a separate window for a page.
   external-app permission allows it, and leave no tab behind.
 - `chrome://downloads` and `chrome://history` open the Browser's downloads and
   history.
-- A tab opened for an address that turns out to be a download closes when the
-  download completes, in Project and chat Scenes alike. It stays if the download
-  fails or is cancelled, and a tab that has already shown a page is never closed by
-  a download.
+- Opening the address of a file downloads it and leaves a tab's page where it is. A
+  tab opened for such an address, in Project and chat Scenes alike, has no page: it
+  is a New tab again and shows the Browser's downloads meanwhile. It closes when its
+  download completes, and stays if the download fails or is cancelled, or once
+  somebody uses it for something else. It never downloads the file again, also after
+  Nodex restarts.
 - While an Agent controls a page, these requests follow its
   [navigation restriction](../SECURITY.md).
 

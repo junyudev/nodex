@@ -55,14 +55,3 @@ export const replaceFile = Effect.fnUntraced(function* (
   if (process.platform === "win32") return;
   yield* Effect.scoped(Effect.flatMap(fs.open(directory, { flag: "r" }), (handle) => handle.sync));
 });
-
-/** Preserve the caller's FileSystem capability and its scoped handle lifetime. */
-export const syncEffectDirectory = (fs: FileSystem.FileSystem, directory: string) => {
-  if (process.platform === "win32") return Effect.void;
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const handle = yield* fs.open(directory, { flag: "r" });
-      yield* handle.sync;
-    }),
-  );
-};

@@ -1,15 +1,12 @@
-import { syncEffectDirectory } from "../platform/node/filesystem-durability";
-import * as Effect from "effect/Effect";
-import * as FiberSet from "effect/FiberSet";
-import * as FileSystem from "effect/FileSystem";
-import * as MutableRef from "effect/MutableRef";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import type * as Scope from "effect/Scope";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
+import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
+import type * as FileSystem from "effect/FileSystem";
+import * as MutableRef from "effect/MutableRef";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import type {
   BrowserDownloadActionRequest,
   BrowserDownloadActionResult,
@@ -17,11 +14,18 @@ import type {
   BrowserDownloadsSnapshot,
 } from "../../shared/browser-download";
 import type { BrowserSidebarTabIdentity } from "../../shared/browser-sidebar";
+import { makeDurableFile } from "../durable-file";
 import {
-  normalizeBrowserDownloadHistory,
-  parseBrowserDownloadHistory,
-  serializeBrowserDownloadHistory,
+  decodeBrowserDownloads,
+  encodeBrowserDownloads,
+  isDownloadUnderWay,
+  withDownload,
+  type BrowserDownloads,
 } from "./browser-download-store";
+
+const STATUS_SAVE_DELAY = "1 second";
+/** How far a download came changes twice a second, and is worth little without the download. */
+const PROGRESS_SAVE_DELAY = "1 minute";
 
 export type BrowserDownloadDoneStatus = "completed" | "cancelled" | "interrupted";
 
@@ -68,19 +72,16 @@ interface BrowserDownloadShell {
   showItemInFolder(path: string): void;
 }
 
-interface BrowserDownloadLogger {
-  readonly warn: (message: string, fields?: Record<string, unknown>) => void;
-}
-
 export interface BrowserDownloadRuntimeOptions {
   readonly downloadsDirectory: string;
   readonly historyFilePath: string;
   readonly idFactory?: () => string;
   readonly isAgentControlled?: (identity: BrowserSidebarTabIdentity) => boolean;
-  readonly logger: BrowserDownloadLogger;
   readonly now?: () => number;
   readonly onSnapshot?: (snapshot: BrowserDownloadsSnapshot) => void;
-  readonly onDownloadDone?: (webContentsId: number, status: BrowserDownloadDoneStatus) => void;
+  /** Told once the download is listed, so its page can point there. */
+  readonly onDownloadStarted?: (webContentsId: number, downloadId: string) => void;
+  readonly onDownloadDone?: (downloadId: string, status: BrowserDownloadDoneStatus) => void;
   readonly resolveIdentity: (webContentsId: number) => BrowserSidebarTabIdentity | null;
   readonly session: BrowserDownloadSession;
   readonly shell: BrowserDownloadShell;
@@ -90,11 +91,6 @@ interface BrowserDownloadGrant {
   readonly webContentsId: number;
   readonly expiresAt: number;
   readonly sourceUrl: string;
-}
-
-interface BrowserDownloadState {
-  readonly liveItems: ReadonlyMap<string, BrowserDownloadItem>;
-  readonly records: ReadonlyMap<string, BrowserDownloadRecord>;
 }
 
 export class BrowserDownloadRuntimeError extends Schema.TaggedError<BrowserDownloadRuntimeError>()(
@@ -150,21 +146,6 @@ const uniqueSavePath = (downloadsDirectory: string, fileName: string): string =>
   return join(downloadsDirectory, `${stem}-${randomUUID()}${extension}`);
 };
 
-const isNotFound = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "reason" in cause &&
-  typeof cause.reason === "object" &&
-  cause.reason !== null &&
-  "_tag" in cause.reason &&
-  cause.reason._tag === "NotFound";
-
-const snapshotFrom = (
-  records: ReadonlyMap<string, BrowserDownloadRecord>,
-): BrowserDownloadsSnapshot => ({
-  downloads: [...records.values()].sort((left, right) => right.startedAt - left.startedAt),
-});
-
 export const makeBrowserDownloadRuntime = (
   options: BrowserDownloadRuntimeOptions,
 ): Effect.Effect<
@@ -173,127 +154,54 @@ export const makeBrowserDownloadRuntime = (
   FileSystem.FileSystem | Scope.Scope
 > =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
     const now = options.now ?? Date.now;
     const idFactory = options.idFactory ?? randomUUID;
     const isAgentControlled = options.isAgentControlled ?? (() => false);
-    const onSnapshot = options.onSnapshot ?? (() => undefined);
     const grants = MutableRef.make<ReadonlyMap<string, BrowserDownloadGrant>>(new Map());
     const runCallback = yield* FiberSet.makeRuntime<never, void, never>();
+    const file = yield* makeDurableFile<BrowserDownloads>({
+      filePath: options.historyFilePath,
+      empty: () => new Map(),
+      decode: decodeBrowserDownloads,
+      encode: encodeBrowserDownloads,
+    }).pipe(Effect.mapError((cause) => runtimeError("read-history", cause)));
+    /** The downloads of this run that can still be paused, resumed or cancelled. */
+    const liveItems = new Map<string, BrowserDownloadItem>();
 
-    const quarantine = fs
-      .rename(options.historyFilePath, `${options.historyFilePath}.corrupt-${now()}`)
-      .pipe(
-        Effect.catch((cause) => (isNotFound(cause) ? Effect.void : Effect.fail(cause))),
-        Effect.mapError((cause) => runtimeError("quarantine-history", cause)),
-      );
-    const loadHistory = fs.exists(options.historyFilePath).pipe(
-      Effect.mapError((cause) => runtimeError("check-history", cause)),
-      Effect.flatMap((exists) =>
-        exists
-          ? fs.readFileString(options.historyFilePath).pipe(
-              Effect.mapError((cause) => runtimeError("read-history", cause)),
-              Effect.flatMap((raw) =>
-                Effect.try({
-                  try: () => normalizeBrowserDownloadHistory(parseBrowserDownloadHistory(raw)),
-                  catch: (cause) => runtimeError("parse-history", cause),
-                }),
-              ),
-              Effect.catch(() => quarantine.pipe(Effect.as(new Map()))),
-            )
-          : Effect.succeed(new Map()),
-      ),
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          options.logger.warn("Could not load Browser download history", {
-            code: "browser-download-history-load-failed",
-            error: String(error.cause),
-          });
-          return new Map<string, BrowserDownloadRecord>();
-        }),
-      ),
-    );
-
-    const initialRecords = yield* loadHistory;
-    const state = yield* Ref.make<BrowserDownloadState>({
-      liveItems: new Map(),
-      records: initialRecords,
+    const snapshot = (): BrowserDownloadsSnapshot => ({
+      downloads: [...file.current().values()].reverse(),
     });
-    const writes = yield* Semaphore.make(1);
+    const publish = Effect.sync(() => options.onSnapshot?.(snapshot()));
 
-    const persist = (
-      records: ReadonlyMap<string, BrowserDownloadRecord>,
-    ): Effect.Effect<void, BrowserDownloadRuntimeError> => {
-      const directoryPath = dirname(options.historyFilePath);
-      const temporaryPath = join(
-        directoryPath,
-        `.${basename(options.historyFilePath)}.${now()}.${randomUUID()}.tmp`,
-      );
-      return fs.makeDirectory(directoryPath, { recursive: true, mode: 0o700 }).pipe(
-        Effect.andThen(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const file = yield* fs.open(temporaryPath, { flag: "wx", mode: 0o600 });
-              yield* file.writeAll(
-                new TextEncoder().encode(serializeBrowserDownloadHistory(records)),
-              );
-              yield* file.sync;
+    const updateRecord = (id: string, patch: Partial<BrowserDownloadRecord>): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const record = file.current().get(id);
+        if (!record) return Effect.void;
+        const updated = { ...record, ...patch, updatedAt: now() };
+        return file
+          .change(
+            (downloads) => new Map(downloads).set(id, updated),
+            updated.status === record.status ? PROGRESS_SAVE_DELAY : STATUS_SAVE_DELAY,
+          )
+          .pipe(Effect.andThen(publish));
+      });
+
+    /** Forgets downloads for good; one that is still under way is stopped with it. */
+    const forget = (
+      operation: string,
+      remains: (record: BrowserDownloadRecord) => boolean,
+    ): Effect.Effect<void, BrowserDownloadRuntimeError> =>
+      file
+        .erase((downloads) => new Map([...downloads].filter(([, record]) => remains(record))))
+        .pipe(
+          Effect.mapError((cause) => runtimeError(operation, cause)),
+          Effect.andThen(
+            Effect.sync(() => {
+              for (const [id, item] of liveItems) if (!file.current().has(id)) item.cancel();
             }),
           ),
-        ),
-        Effect.andThen(fs.rename(temporaryPath, options.historyFilePath)),
-        Effect.andThen(syncEffectDirectory(fs, directoryPath)),
-        Effect.ensuring(fs.remove(temporaryPath, { force: true }).pipe(Effect.ignore)),
-        Effect.mapError((cause) => runtimeError("persist-history", cause)),
-      );
-    };
-
-    const publish = (next: BrowserDownloadState): Effect.Effect<void> =>
-      Ref.set(state, next).pipe(
-        Effect.andThen(Effect.sync(() => onSnapshot(snapshotFrom(next.records)))),
-      );
-
-    const updateRecord = (
-      id: string,
-      patch: Partial<BrowserDownloadRecord>,
-      removeLiveItem = false,
-    ): Effect.Effect<void, BrowserDownloadRuntimeError> =>
-      writes.withPermits(1)(
-        Effect.gen(function* () {
-          const current = yield* Ref.get(state);
-          const record = current.records.get(id);
-          if (record === undefined) return;
-          const nextRecord = { ...record, ...patch, updatedAt: now() };
-          const records = normalizeBrowserDownloadHistory(
-            new Map(current.records).set(id, nextRecord).values(),
-          );
-          const liveItems = removeLiveItem
-            ? new Map([...current.liveItems].filter(([candidate]) => candidate !== id))
-            : current.liveItems;
-          const next = { liveItems, records };
-          yield* publish(next);
-          yield* persist(records);
-        }),
-      );
-
-    const runDownloadCallback = (
-      effect: Effect.Effect<void, BrowserDownloadRuntimeError>,
-      operation: string,
-    ): void => {
-      runCallback(
-        effect.pipe(
-          Effect.catch((error) =>
-            Effect.sync(() =>
-              options.logger.warn("Browser download callback failed", {
-                code: "browser-download-callback-failed",
-                operation,
-                error: String(error.cause),
-              }),
-            ),
-          ),
-        ),
-      );
-    };
+          Effect.andThen(publish),
+        );
 
     const pruneGrants = (): Map<string, BrowserDownloadGrant> => {
       const current = new Map(
@@ -319,25 +227,6 @@ export const makeBrowserDownloadRuntime = (
       return matches || !isAgentControlled(identity);
     };
 
-    const commitDownload = (
-      item: BrowserDownloadItem,
-      record: BrowserDownloadRecord,
-    ): Effect.Effect<void, BrowserDownloadRuntimeError> =>
-      writes.withPermits(1)(
-        Effect.gen(function* () {
-          const current = yield* Ref.get(state);
-          const records = normalizeBrowserDownloadHistory(
-            new Map(current.records).set(record.id, record).values(),
-          );
-          const next = {
-            liveItems: new Map(current.liveItems).set(record.id, item),
-            records,
-          };
-          yield* publish(next);
-          yield* persist(records);
-        }),
-      );
-
     const listener = (
       event: { preventDefault(): void },
       item: BrowserDownloadItem,
@@ -354,8 +243,6 @@ export const makeBrowserDownloadRuntime = (
         return;
       }
 
-      // The guest can be gone by the time its download finishes.
-      const webContentsId = webContents.id;
       const timestamp = now();
       const id = idFactory();
       const fileName = safeDownloadFilename(item.getFilename());
@@ -376,7 +263,7 @@ export const makeBrowserDownloadRuntime = (
         updatedAt: timestamp,
       };
       item.on("updated", (_updatedEvent, status) => {
-        runDownloadCallback(
+        runCallback(
           updateRecord(id, {
             status: item.isPaused()
               ? "paused"
@@ -386,29 +273,32 @@ export const makeBrowserDownloadRuntime = (
             receivedBytes: item.getReceivedBytes(),
             totalBytes: Math.max(0, item.getTotalBytes()),
           }),
-          "update-progress",
         );
       });
       item.on("done", (_doneEvent, status) => {
-        runDownloadCallback(
-          Effect.sync(() => options.onDownloadDone?.(webContentsId, status)).pipe(
+        liveItems.delete(id);
+        runCallback(
+          Effect.sync(() => options.onDownloadDone?.(id, status)).pipe(
             Effect.andThen(
-              updateRecord(
-                id,
-                {
-                  status,
-                  receivedBytes: item.getReceivedBytes(),
-                  totalBytes: Math.max(0, item.getTotalBytes()),
-                  ...(status === "completed" ? { completedAt: now() } : {}),
-                },
-                true,
-              ),
+              updateRecord(id, {
+                status,
+                receivedBytes: item.getReceivedBytes(),
+                totalBytes: Math.max(0, item.getTotalBytes()),
+                ...(status === "completed" ? { completedAt: now() } : {}),
+              }),
             ),
           ),
-          "finish",
         );
       });
-      runDownloadCallback(commitDownload(item, record), "admit");
+      liveItems.set(id, item);
+      runCallback(
+        file
+          .change((downloads) => withDownload(downloads, record), STATUS_SAVE_DELAY)
+          .pipe(
+            Effect.andThen(publish),
+            Effect.andThen(Effect.sync(() => options.onDownloadStarted?.(webContents.id, id))),
+          ),
+      );
     };
     yield* Effect.acquireRelease(
       Effect.try({
@@ -419,11 +309,10 @@ export const makeBrowserDownloadRuntime = (
         Effect.sync(() => {
           options.session.removeListener("will-download", listener);
           MutableRef.set(grants, new Map());
-        }).pipe(
-          Effect.andThen(Ref.update(state, (current) => ({ ...current, liveItems: new Map() }))),
-        ),
+          liveItems.clear();
+        }),
     );
-    yield* Effect.sync(() => onSnapshot(snapshotFrom(initialRecords)));
+    yield* publish;
 
     return {
       grantAgentDownload: (identity, sourceUrl, ttlMs = 10_000) => {
@@ -438,13 +327,12 @@ export const makeBrowserDownloadRuntime = (
           }),
         );
       },
-      snapshot: () => snapshotFrom(Ref.getUnsafe(state).records),
+      snapshot,
       handleAction: (request) =>
         Effect.gen(function* () {
-          const current = yield* Ref.get(state);
-          const record = current.records.get(request.downloadId);
+          const record = file.current().get(request.downloadId);
           if (record === undefined) return { ok: false, message: "Download was not found" };
-          const item = current.liveItems.get(request.downloadId);
+          const item = liveItems.get(request.downloadId);
           if (request.action === "pause") {
             if (item === undefined) return { ok: false, message: "Download is not active" };
             item.pause();
@@ -478,35 +366,9 @@ export const makeBrowserDownloadRuntime = (
             });
             return { ok: true };
           }
-          return yield* writes.withPermits(1)(
-            Effect.gen(function* () {
-              const latest = yield* Ref.get(state);
-              const records = new Map(latest.records);
-              const liveItems = new Map(latest.liveItems);
-              records.delete(request.downloadId);
-              liveItems.delete(request.downloadId);
-              const next = { records, liveItems };
-              yield* publish(next);
-              yield* persist(records);
-              return { ok: true } as const;
-            }),
-          );
+          yield* forget("remove-download", ({ id }) => id !== record.id);
+          return { ok: true };
         }),
-      clearHistory: writes.withPermits(1)(
-        Effect.gen(function* () {
-          const current = yield* Ref.get(state);
-          const records = new Map(
-            [...current.records].filter(([, record]) =>
-              ["starting", "progressing", "paused"].includes(record.status),
-            ),
-          );
-          const liveItems = new Map(
-            [...current.liveItems].filter(([downloadId]) => records.has(downloadId)),
-          );
-          const next = { records, liveItems };
-          yield* publish(next);
-          yield* persist(records);
-        }),
-      ),
+      clearHistory: forget("clear-history", isDownloadUnderWay),
     } satisfies BrowserDownloadRuntime;
   });

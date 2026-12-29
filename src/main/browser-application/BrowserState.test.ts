@@ -931,155 +931,124 @@ describe("BrowserState semantic capability", () => {
   );
 });
 
-describe("Browser initial-load downloads", () => {
-  const attach = (initialUrl = "https://example.com/download") =>
+describe("Browser tabs whose address is a file", () => {
+  const file = "https://example.com/download";
+  const attach = (initialUrl = file) =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
       const { state, contents } = fixture;
+      // Nothing commits, and the load ends the way Electron ends one that finds a file.
+      contents.loadURL = async (url) => {
+        contents.loadUrls.push(url);
+        throw Object.assign(new Error("ERR_FAILED (-2)"), { code: "ERR_FAILED", errno: -2 });
+      };
+      contents.url = "";
       yield* registerTab(state, "browser:durable", initialUrl);
       yield* attachGuest(state);
-      contents.emit("did-start-navigation", {
-        url: "https://example.com/download",
-        isMainFrame: true,
-        isSameDocument: false,
-      });
       return fixture;
     });
+  const newTab = { url: "about:blank", title: "New tab", hasBrowserPage: false };
 
   for (const controlled of [false, true]) {
-    it.effect(
-      `closes a completed initial download's ${controlled ? "Agent" : "ordinary"} tab`,
-      () =>
-        Effect.gen(function* () {
-          const { contents, events, state } = yield* attach();
-          if (controlled) {
-            state.upsertBrowserUseTab({
-              ...identity,
-              codexSessionId: "thread-1",
-              projectId: "project-1",
-              title: "Browser",
-              url: "https://example.com/download",
-              webContentsId: contents.id,
-              viewport: { width: 1280, height: 720, zoomPercent: 100, presetId: "browser-use" },
-              captureActive: true,
-              released: false,
-              updatedAt: 1,
-            });
-          }
-          state.handleDownloadFinished(contents.id + 1, "completed");
-          assert.isNotNull(state.getTabSnapshot(identity));
-          state.handleDownloadFinished(contents.id, "completed");
-          yield* Effect.yieldNow;
-          assert.isNull(state.getTabSnapshot(identity));
-          assert.isEmpty(state.getBrowserUseStateSnapshot().tabs);
-          expect(events).toContainEqual({
-            kind: "pageClosed",
-            value: { ...identity, reason: "agent" },
+    it.effect(`closes ${controlled ? "an Agent's" : "a"} tab once it has the file`, () =>
+      Effect.gen(function* () {
+        const { contents, events, state } = yield* attach();
+        if (controlled) {
+          state.upsertBrowserUseTab({
+            ...identity,
+            codexSessionId: "thread-1",
+            projectId: "project-1",
+            title: "Browser",
+            url: file,
+            webContentsId: contents.id,
+            viewport: { width: 1280, height: 720, zoomPercent: 100, presetId: "browser-use" },
+            captureActive: true,
+            released: false,
+            updatedAt: 1,
           });
-          expect(events).toContainEqual({
-            kind: "destroyWebview",
-            value: expect.objectContaining({ ...identity, reason: "closed", mountGeneration: 2 }),
-          });
-        }),
+        }
+        state.handleDownloadStarted(contents.id, "download-1");
+        // Coming back to the tab must not fetch the file again.
+        expect(readTab(state)).toMatchObject(newTab);
+        assert.isUndefined(readTab(state).failure);
+        // An Agent follows its download through the guest, which nobody else needs any more.
+        assert.lengthOf(
+          events.filter((event) => event.kind === "destroyWebview"),
+          controlled ? 0 : 1,
+        );
+
+        state.handleDownloadFinished("download-2", "completed");
+        assert.isNotNull(state.getTabSnapshot(identity));
+        state.handleDownloadFinished("download-1", "completed");
+        yield* Effect.yieldNow;
+        assert.isNull(state.getTabSnapshot(identity));
+        assert.isEmpty(state.getBrowserUseStateSnapshot().tabs);
+        expect(events).toContainEqual({
+          kind: "pageClosed",
+          value: { ...identity, reason: "agent" },
+        });
+      }),
     );
   }
 
   for (const status of ["cancelled", "interrupted"] as const) {
-    it.effect(`keeps an initial download tab after it is ${status}`, () =>
+    it.effect(`leaves a New tab after a download is ${status}`, () =>
       Effect.gen(function* () {
         const { contents, events, state } = yield* attach();
-        state.handleDownloadFinished(contents.id, status);
-        // A later completed download must not revive the one-shot observation.
-        state.handleDownloadFinished(contents.id, "completed");
+        state.handleDownloadStarted(contents.id, "download-1");
+        state.handleDownloadFinished("download-1", status);
         yield* Effect.yieldNow;
-        assert.isNotNull(state.getTabSnapshot(identity));
+        expect(readTab(state)).toMatchObject(newTab);
         assert.isEmpty(events.filter((event) => event.kind === "pageClosed"));
       }),
     );
   }
 
-  for (const initialUrl of ["about:blank", "", "   "]) {
-    it.effect(
-      `keeps a tab born blank (${JSON.stringify(initialUrl)}) after a completed download`,
-      () =>
-        Effect.gen(function* () {
-          const { contents, state } = yield* attach(initialUrl);
-          state.handleDownloadFinished(contents.id, "completed");
-          yield* Effect.yieldNow;
-          assert.isNotNull(state.getTabSnapshot(identity));
-        }),
-    );
-  }
-
-  it.effect("keeps a tab that committed a document", () =>
+  it.effect("keeps a tab somebody went elsewhere with, and saves its next page", () =>
     Effect.gen(function* () {
-      const { contents, state } = yield* attach();
-      contents.url = "https://example.com/page";
-      contents.emit("did-navigate", {}, contents.url);
-      state.handleDownloadFinished(contents.id, "completed");
+      const { contents, pages, state } = yield* attach();
+      state.handleDownloadStarted(contents.id, "download-1");
+      const url = "https://example.com/page";
+      yield* state.handleCommand({ type: "navigate", ...identity, url });
+      contents.url = url;
+      contents.historyEntries = [{ title: "Page", url }];
+      contents.emit("did-start-navigation", { url, isMainFrame: true });
+      contents.emit("did-navigate", {}, url);
+      state.handleDownloadFinished("download-1", "completed");
+      yield* Effect.yieldNow;
+      expect(readTab(state)).toMatchObject({ url, hasBrowserPage: true });
+      expect(pages.get("browser:durable")?.navigation.entries).toEqual(contents.historyEntries);
+    }),
+  );
+
+  it.effect("keeps a tab opened without an address", () =>
+    Effect.gen(function* () {
+      const { contents, state } = yield* attach("about:blank");
+      state.handleDownloadStarted(contents.id, "download-1");
+      state.handleDownloadFinished("download-1", "completed");
       yield* Effect.yieldNow;
       assert.isNotNull(state.getTabSnapshot(identity));
     }),
   );
 
-  for (const modern of [false, true]) {
-    it.effect(
-      `keeps a tab after a second main-frame navigation (${modern ? "details" : "positional"} event)`,
-      () =>
-        Effect.gen(function* () {
-          const { contents, state } = yield* attach();
-          if (modern) {
-            contents.emit("did-start-navigation", {
-              url: "https://example.com/another-download",
-              isMainFrame: true,
-              isSameDocument: false,
-            });
-          } else {
-            contents.emit(
-              "did-start-navigation",
-              {},
-              "https://example.com/another-download",
-              false,
-              true,
-            );
-          }
-          state.handleDownloadFinished(contents.id, "completed");
-          yield* Effect.yieldNow;
-          assert.isNotNull(state.getTabSnapshot(identity));
-        }),
-    );
-  }
-
-  it.effect("ignores subframe and same-document starts during an initial download", () =>
-    Effect.gen(function* () {
-      const { contents, state } = yield* attach();
-      contents.emit("did-start-navigation", {
-        url: "https://example.com/frame",
-        isMainFrame: false,
-        isSameDocument: false,
-      });
-      contents.emit(
-        "did-start-navigation",
-        {},
-        "https://example.com/download#fragment",
-        true,
-        true,
-      );
-      state.handleDownloadFinished(contents.id, "completed");
-      yield* Effect.yieldNow;
-      assert.isNull(state.getTabSnapshot(identity));
-    }),
-  );
-
-  it.effect("discards the initial-load observation when its guest is destroyed", () =>
+  it.effect("stays on the page it has when another address is a file", () =>
     Effect.gen(function* () {
       const { contents, events, state } = yield* attach();
-      contents.destroyed = true;
-      contents.emit("destroyed");
-      state.handleDownloadFinished(contents.id, "completed");
+      const page = "https://example.com/page";
+      contents.url = page;
+      contents.emit("did-navigate", {}, page);
+      yield* state.handleCommand({ type: "navigate", ...identity, url: file });
+      contents.emit("did-start-navigation", { url: file, isMainFrame: true });
       yield* Effect.yieldNow;
-      assert.isNotNull(state.getTabSnapshot(identity));
-      assert.isEmpty(events.filter((event) => event.kind === "pageClosed"));
+      expect(readTab(state)).toMatchObject({ url: page, isWaitingForResponse: false });
+      assert.isUndefined(readTab(state).pendingUrl);
+      assert.isUndefined(readTab(state).failure);
+
+      state.handleDownloadStarted(contents.id, "download-1");
+      state.handleDownloadFinished("download-1", "completed");
+      yield* Effect.yieldNow;
+      expect(readTab(state)).toMatchObject({ url: page, hasBrowserPage: true });
+      assert.isEmpty(events.filter((event) => event.kind === "destroyWebview"));
     }),
   );
 });

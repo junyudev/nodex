@@ -182,6 +182,7 @@ export class BrowserApplication extends Context.Service<
     readonly closeConversation: (browserConversationId: string) => Effect.Effect<void>;
     /** Silences and puts away an archived chat's pages, which return when the chat does. */
     readonly setConversationArchived: (browserConversationId: string, archived: boolean) => void;
+    readonly downloadStarted: BrowserState["handleDownloadStarted"];
     readonly downloadFinished: BrowserState["handleDownloadFinished"];
     readonly events: BrowserSidebarEventHubService;
     readonly guest: BrowserGuestHost;
@@ -351,8 +352,9 @@ export const live = (
           state.closeBrowserConversation(browserConversationId),
         setConversationArchived: (browserConversationId, archived) =>
           state.setConversationArchived(browserConversationId, archived),
-        downloadFinished: (webContentsId, status) =>
-          state.handleDownloadFinished(webContentsId, status),
+        downloadStarted: (webContentsId, downloadId) =>
+          state.handleDownloadStarted(webContentsId, downloadId),
+        downloadFinished: (downloadId, status) => state.handleDownloadFinished(downloadId, status),
         events,
         guest,
         history,
