@@ -130,6 +130,17 @@ read-only hints, and stamps calls with the Thread's Desktop session and active
 Run attempt. Main treats those ids as opaque when routing the Browser to its
 owning window.
 
+Threads do not share a REPL process, although `node_repl` supports it: over MCP
+2026-07-28 with the `codex/connection-lease` extension, each lease has its own
+kernel, bindings, working directory and sandbox, a crash stays in its lease, and
+releasing a lease ends only its kernel. Isolation is therefore not the obstacle.
+Execution is: one `node_repl` runs JavaScript for all its leases one call at a
+time, so a chat waiting on a slow page would hold up every other chat's tools.
+Six leases that each waited one second took six seconds together, against one
+second in six processes. Sharing would save the launch chain of each recently
+active chat, about 45 MB, which does not justify serializing parallel Agents.
+Reconsider it if a pinned `node_repl` runs leases concurrently.
+
 On macOS and Linux, a watchdog above the signed launcher leads the REPL process
 group. It ends the group when the Runtime's private IPC channel closes, including
 when the Runtime is killed. The launcher receives only MCP stdio. The Runtime
