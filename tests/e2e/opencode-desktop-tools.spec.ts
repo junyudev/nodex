@@ -134,6 +134,7 @@ for (const scenario of ["browser", "approval", "unavailable"] as const) {
                 expect(output).toContain(title);
                 expect(receivedImage).toBe(true);
               }
+              if (step === "neighbor") expect(output).toContain(`${title} undefined`);
               if (step === "memory") expect(output).toContain("DESKTOP_MEMORY_RETAINED");
               if (step === "grant") expect(output).toContain("DESKTOP_CHAT_GRANT");
               if (step === "origin") {

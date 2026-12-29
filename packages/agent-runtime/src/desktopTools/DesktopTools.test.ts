@@ -140,6 +140,16 @@ async function setup(
   const trace = join(home, "fixture.jsonl");
   const codexHome = join(home, "codex");
   await mkdir(codexHome);
+  // A trusted service is what can ask a person, as the Browser's does.
+  const service = join(home, "service.mjs");
+  await writeFile(
+    service,
+    `export const handleRpc = () => nodeRepl.createElicitation({
+      message: "Allow?",
+      requestedSchema: { type: "object", properties: {} },
+      meta: { codex_approval_kind: "mcp_tool_call", persist: ["session"] },
+    });`,
+  );
   const server = realRoot
     ? nodeReplServerDefinition({
         codexCliPath: join(realRoot, "codex-cli/bin/codex"),
@@ -152,6 +162,9 @@ async function setup(
           ...(process.platform === "darwin" ? { TMPDIR: "" } : {}),
           NODE_REPL_DISABLE_ANALYTICS: "1",
           NODE_REPL_NODE_PATH: join(realRoot, "bin/node"),
+          NODE_REPL_TRUSTED_CODE_PATHS: home,
+          NODE_REPL_TRUSTED_RPC_ENABLED: "1",
+          NODE_REPL_TRUSTED_SERVICES: JSON.stringify({ browser: service }),
         },
       })
     : {
@@ -527,11 +540,16 @@ describe("Desktop Tools", () => {
         expect((await replacement.js("ok")).structuredContent?.pid).toBe(pid);
         const fork = await connect(b);
         const forkResult = await fork.js("ok");
-        expect(forkResult.structuredContent?.pid).not.toBe(pid);
+        expect(forkResult.structuredContent?.kernel).not.toBe(result.structuredContent?.kernel);
         expect(forkResult.structuredContent?.meta).not.toEqual(metadata);
+        // One chat's end leaves another's kernel, whether or not they share a process.
         await context.tools.closeThread(threadA);
-        await vi.waitFor(() => expect(isAlive(pid)).toBe(false));
-        expect(isAlive(Number(forkResult.structuredContent?.pid))).toBe(true);
+        expect((await fork.js("ok")).structuredContent?.kernel).toBe(
+          forkResult.structuredContent?.kernel,
+        );
+        await context.tools.closeThread(threadB);
+        for (const chat of [pid, Number(forkResult.structuredContent?.pid)])
+          expect(isAlive(chat)).toBe(false);
         await Promise.all([replacement.client.close(), fork.client.close()]);
       }),
   );
@@ -627,14 +645,68 @@ describe("Desktop Tools", () => {
       }),
   );
 
-  it.live("cancels an elicitation with reverse request id zero", () =>
-    fixture(async (context) => {
-      context.setMode("auto");
-      context.waitForAnswer();
-      const { client, js } = await connect(await provision(context));
-      expect((await js("elicit-cancel")).structuredContent?.reply).toEqual({ action: "cancel" });
-      await client.close();
-    }),
+  it.live.skipIf(process.platform !== "darwin")(
+    "runs a chat's call in a fresh kernel elsewhere while another chat waits for an answer",
+    () =>
+      fixture(
+        async (context) => {
+          context.setMode("auto");
+          context.setDecision("acceptForSession");
+          const [a, b] = await Promise.all([
+            connect(await provision(context)),
+            connect(await provision(context, threadB)),
+          ]);
+          const before = await b.js("ok");
+          context.waitForAnswer();
+          const asking = a.js("elicit");
+          await vi.waitFor(() => expect(context.approvals.at(-1)?.kind).toBe("mcp-elicitation"));
+          const moved = await b.js("ok");
+          expect(moved.content).toEqual(
+            withFreshSessionNotice("another chat was waiting for an answer from the user"),
+          );
+          expect(moved.structuredContent?.pid).not.toBe(before.structuredContent?.pid);
+          expect((await b.js("ok")).content).toEqual(fixtureContent);
+          context.tools.retire(threadA, () => true, "interrupted");
+          expect((await asking).isError).toBe(true);
+          await Promise.all([a.client.close(), b.client.close()]);
+        },
+        undefined,
+        { questionGraceMs: 50 },
+      ),
+  );
+
+  it.live.skipIf(process.platform !== "darwin")(
+    "changes a chat's permissions while its last turn's hook waits behind another chat's question",
+    () =>
+      fixture(async (context) => {
+        context.manualPolicy();
+        context.setMode("auto");
+        const [a, b] = await Promise.all([
+          connect(await provision(context)),
+          connect(await provision(context, threadB)),
+        ]);
+        const identityB = identity(threadB);
+        context.tools.prepareRun(identity(threadA), "auto", []);
+        context.tools.prepareRun(identityB, "auto", []);
+        await b.js("ok");
+        context.waitForAnswer();
+        const asking = a.js("elicit");
+        await vi.waitFor(() => expect(context.approvals.at(-1)?.kind).toBe("mcp-elicitation"));
+        context.tools.retire(threadB, () => true, "completed");
+        context.setAttempt("attempt:next");
+        const next = { ...identityB, attemptId: RunAttemptId.make("attempt:next") };
+        context.tools.prepareRun(next, "full-access", []);
+        const answer = await b.js("ok");
+        expect(answer.content).toEqual(
+          withFreshSessionNotice("the chat's permission mode changed"),
+        );
+        expect(answer.structuredContent?.meta).toMatchObject({
+          "codex/sandbox-state": { permissionProfile: { type: "disabled" } },
+        });
+        context.tools.retire(threadA, () => true, "interrupted");
+        expect((await asking).isError).toBe(true);
+        await Promise.all([a.client.close(), b.client.close()]);
+      }),
   );
 
   /** Starts a call over a raw request, so the test can stop waiting for it in each way. */
@@ -827,7 +899,7 @@ describe("Desktop Tools", () => {
         cwd,
       });
       const third = await js("ok");
-      expect(third.structuredContent?.cwd).toBe(await realpath(cwd));
+      expect(await realpath(String(third.structuredContent?.cwd))).toBe(await realpath(cwd));
       expect(third.content).toEqual(withFreshSessionNotice("the chat's working directory changed"));
       expect((await js("ok")).content).toEqual(fixtureContent);
       expect(isAlive(Number(second.structuredContent?.pid))).toBe(false);
@@ -1103,4 +1175,58 @@ it.live.skipIf(!realRoot)(
       });
       await Promise.all([client.close(), dropping.close()]);
     }, realRoot),
+);
+
+it.live.skipIf(!realRoot || process.platform !== "darwin")(
+  "shares the signed REPL between chats without one holding up or reaching into another",
+  () =>
+    fixture(
+      async (context) => {
+        const chat = async (threadId: ThreadId, name: string) => {
+          const cwd = await realpath(await mkdtemp(join(context.home, name)));
+          const { client, js } = await connect(await provision(context, threadId, [], cwd));
+          const run = async (code: string) => {
+            const { content, isError } = await js(code);
+            const texts = content.flatMap((item) => (item.type === "text" ? [item.text] : []));
+            expect(isError, texts.join("\n")).not.toBe(true);
+            return texts;
+          };
+          return { cwd, client, run };
+        };
+        const processes = async () => {
+          const receipts = join(context.home, "desktop-repl");
+          return (await readdir(receipts)).filter((name) => name.endsWith(".json")).length;
+        };
+        const [a, b] = [await chat(threadA, "a-"), await chat(threadB, "b-")];
+        const describe = "nodeRepl.write(JSON.stringify([nodeRepl.cwd, typeof globalThis.owner]))";
+        await a.run("globalThis.owner = 'a'");
+        expect(await b.run(describe)).toEqual([JSON.stringify([b.cwd, "undefined"])]);
+        expect(await a.run(describe)).toEqual([JSON.stringify([a.cwd, "string"])]);
+        expect(await processes()).toBe(1);
+
+        const ask =
+          "nodeRepl.write(JSON.stringify(await nodeRepl.rpc('browser', { method: 'ask' })))";
+        context.setMode("auto");
+        context.setDecision("acceptForSession");
+        expect(JSON.parse((await a.run(ask)).at(-1)!)).toMatchObject({
+          action: "accept",
+          _meta: { persist: "session" },
+        });
+
+        // One chat waits for a person: the other moves on in a process of its own.
+        context.waitForAnswer();
+        const asked = context.approvals.length;
+        const asking = a.run(ask).catch(() => "stopped");
+        await vi.waitFor(() => expect(context.approvals.length).toBeGreaterThan(asked));
+        expect((await b.run(describe))[0]).toContain("another chat was waiting for an answer");
+        expect(await processes()).toBe(2);
+        context.tools.retire(threadA, () => true, "interrupted");
+        expect(await asking).toBe("stopped");
+        await Promise.all([a.client.close(), b.client.close()]);
+        await Promise.all([threadA, threadB].map((id) => context.tools.closeThread(id)));
+        expect(await processes()).toBe(0);
+      },
+      realRoot,
+      { questionGraceMs: 200 },
+    ),
 );

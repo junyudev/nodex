@@ -1119,17 +1119,19 @@ provides attribution, and removing it drops Agent authorship.
   each recording asks through the same elicitation as other Computer Use actions.
   REPLs that Agent Runtime hosts for other Agents never receive the capability.
 - For every local provider other than Codex, Agent Runtime launches that same
-  signed chain, one REPL per chat, and serves it from its loopback MCP listener
-  under the chat's existing credential. No provider holds the REPL's trust
-  environment or its host-only lifecycle tool, and a chat's credential cannot
-  reach another chat's REPL. Agent Runtime stamps each call with the chat's
-  Desktop session and the Run attempt that is running; a call with no running
-  Run is refused, and the Browser still rejects any session that does not own
-  its route. Permission is the Runtime's own decision, so it holds for Agents
-  that never ask before calling a tool: running code asks the person unless
-  the chat is in Full access or they allowed JavaScript for the chat, and the
-  REPL's own consent requests follow the app-server rules (strict automatic
-  review fails closed, Full access accepts only forms with no fields,
+  signed chain and serves it from its loopback MCP listener under the chat's
+  existing credential. No provider holds the REPL's trust environment, its
+  host-only lifecycle tool or the lease that names a chat's kernel, and a chat's
+  credential cannot reach another chat's kernel. On macOS chats share the REPL
+  process and its scratch directory, so a chat can read what another leaves in
+  scratch; each call carries its own chat's sandbox. Agent Runtime stamps each
+  call with the chat's Desktop session and the Run attempt that is running; a
+  call with no running Run is refused, and the Browser still rejects any session
+  that does not own its route. Permission is the Runtime's own decision, so it
+  holds for Agents that never ask before calling a tool: running code asks the
+  person unless the chat is in Full access or they allowed JavaScript for the
+  chat, and the REPL's own consent requests follow the app-server rules (strict
+  automatic review fails closed, Full access accepts only forms with no fields,
   everything else reaches a person). Read-only hints on REPL tools are removed
   before any provider sees them, because the REPL runs arbitrary code. The REPL
   cannot outlive Agent Runtime, even when that process is killed.

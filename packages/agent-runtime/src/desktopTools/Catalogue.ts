@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { ListToolsResultSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { HostDesktopTools } from "@nodex/provider-core/server/ExecutionHost";
-import { makeRepl } from "./Repl.ts";
+import { serverKey, type ReplPool } from "./ReplPool.ts";
 
 type Server = HostDesktopTools["server"];
 
@@ -13,31 +12,20 @@ export interface ReplCatalogue {
 }
 
 const maxPages = 32;
-const sessionId = createHash("sha256").update("nodex:desktop-tool-catalogue").digest("hex");
 
 /**
  * Every provider session connects to Desktop Tools and lists them, but few chats run one. What
- * they read depends only on the host's launcher, so one short-lived REPL answers for every chat
- * and a chat owns a process tree only once it runs a tool.
+ * they read depends only on the host's launcher, so one short-lived lease answers for every
+ * chat, and a chat holds one of its own only once it runs a tool.
  */
-export function makeReplCatalogues(home: string, environment: NodeJS.ProcessEnv) {
+export function makeReplCatalogues(pool: ReplPool) {
   const catalogues = new Map<string, Promise<ReplCatalogue>>();
-  const repls = new Set<ReturnType<typeof makeRepl>>();
-  let closed = false;
 
   const launch = async (server: Server): Promise<ReplCatalogue> => {
-    if (closed) throw new Error("Desktop Tool runtime closed");
-    const repl = makeRepl({
-      home,
-      sessionId,
-      server,
-      environment,
-      cwd: null,
-      elicit: async () => ({ action: "decline" }),
-    });
-    repls.add(repl);
+    const lease = pool.lease(server, null);
     try {
-      const client = await repl.get();
+      await lease.ready;
+      const { client } = lease;
       const tools: Tool[] = [];
       let cursor: string | undefined;
       for (let page = 0; page < maxPages; page++) {
@@ -55,18 +43,14 @@ export function makeReplCatalogues(home: string, environment: NodeJS.ProcessEnv)
         tools,
       };
     } finally {
-      void repl.close().finally(() => repls.delete(repl));
+      void lease.release();
     }
   };
 
   return {
     /** Concurrent readers share one launch. A failure is not kept, so the next reader retries. */
     read(server: Server): Promise<ReplCatalogue> {
-      const key = JSON.stringify([
-        server.command,
-        server.args,
-        Object.entries(server.env).sort(([a], [b]) => (a < b ? -1 : 1)),
-      ]);
+      const key = serverKey(server);
       const known = catalogues.get(key);
       if (known) return known;
       const reading = launch(server).catch((error: unknown) => {
@@ -77,10 +61,6 @@ export function makeReplCatalogues(home: string, environment: NodeJS.ProcessEnv)
       reading.catch(() => {});
       catalogues.set(key, reading);
       return reading;
-    },
-    async close() {
-      closed = true;
-      await Promise.all([...repls].map((repl) => repl.close()));
     },
   };
 }

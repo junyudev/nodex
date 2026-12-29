@@ -48,7 +48,7 @@ Every local chat that receives desktop tools gets one JavaScript tool, `js`, and
 
 Nodex installs the Browser skill and its lifecycle hooks in each Codex home it manages, including the homes of API-key connections. A chat whose Codex home belongs to the user, or whose plugin setup failed, still gets `js` and reads the Browser skill from the path its description gives. `get_app_capabilities` tells an Agent whether its chat has desktop tools and, when it doesn't, why.
 
-Local chats receive the desktop tools alongside the user's own MCP servers. Codex chats also receive Desktop features. When desktop tools cannot be prepared, the chat continues without them. The built-in Browser opens in the window that sent the message. A turn that no window sent, such as a queued, scheduled, or Agent-started turn, keeps the Browser window the chat already had. Archiving or deleting a chat releases its Browser pages and closes its Runtime-owned JavaScript session. A chat's JavaScript session keeps the bindings its Agent built while the chat is in use; after 30 minutes with no turn using it, the session and its processes close, and the chat's next JavaScript call starts a fresh session.
+Local chats receive the desktop tools alongside the user's own MCP servers. Codex chats also receive Desktop features. When desktop tools cannot be prepared, the chat continues without them. The built-in Browser opens in the window that sent the message. A turn that no window sent, such as a queued, scheduled, or Agent-started turn, keeps the Browser window the chat already had. Archiving or deleting a chat releases its Browser pages and closes its Runtime-owned JavaScript session. A chat's JavaScript session keeps the bindings its Agent built while the chat is in use; after 30 minutes with no turn using it, the session closes, and the chat's next JavaScript call starts a fresh session.
 
 An Agent's JavaScript session keeps what the Agent has set up in it, such as its connection to the Browser, for as long as the chat's Runtime runs it. A message sent while the Agent is working redirects the Agent at once but does not discard that session: a script already running finishes, and the Agent's next script runs after it with everything still in place. Stopping the reply is what stops a running script, and it starts the session over.
 
@@ -85,12 +85,18 @@ The Profile keeps its recovery receipts at `runtime/agent/chrome-control/windows
 
 ## JavaScript sessions
 
-Outside Codex, each chat has its own JavaScript session. Its processes start with the chat's first
-JavaScript call; a chat that never makes one has none. While its kernel is live, bindings survive
+Outside Codex, each chat has its own JavaScript session, which starts with the chat's first
+JavaScript call; a chat that never makes one has none. On macOS those sessions normally run in
+one shared process, which closes with the last of them. While its kernel is live, bindings survive
 chat turns and provider restarts. A change to the effective execution policy or working directory starts
 a fresh kernel. Stopping a running JavaScript call resets its bindings. Host-managed kernels are
 released after 30 minutes without activity and when their Runtime closes. After a reset, the next
 JavaScript result tells the Agent why its previous bindings are gone. A fork has its own session.
+
+The shared process runs one script at a time, so a chat's script can wait for another chat's to
+finish. It does not wait for a person: when another chat's script has been waiting a few seconds for
+someone to approve a site or an app, the chat continues in a fresh session of its own. Its Agent is
+told why.
 
 On macOS, the effective chat permission mode applies to JavaScript and its child commands:
 
@@ -105,10 +111,10 @@ filesystem writes and direct network by default. Windows retains its existing de
 execution behavior.
 
 `nodeRepl.cwd` reports the working directory. `nodeRepl.tmpDir` reports the temporary directory.
-On macOS, temporary files go to a scratch directory of Nodex's own, not the system's. Codex chats
-share one REPL server, and with it one scratch directory; each still has its own session, working
-directory and permissions. Every other chat has a scratch directory to itself. A scratch directory
-is removed when its process exits, with abandoned directories cleaned up on startup. Other processes
+On macOS, temporary files go to a scratch directory of Nodex's own, not the system's. Chats that
+share a process share its scratch directory; each still has its own session, working directory and
+permissions. Codex chats use a process of their own, apart from other chats. A scratch directory is
+removed when its process exits, with abandoned directories cleaned up on startup. Other processes
 under the same OS account can read scratch files if their read policy permits it. An Agent keeps
 secrets in memory and sends them directly to the intended command.
 
