@@ -363,7 +363,6 @@ export interface BrowserUseTabState extends BrowserSidebarTabIdentity {
   webContentsId: number | null;
   /** The size the Agent holds the page at, while it controls it. */
   viewportSize: BrowserPageSize | null;
-  released: boolean;
   updatedAt: number;
 }
 

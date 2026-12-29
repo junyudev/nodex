@@ -73,8 +73,8 @@ export function BrowserSidebarHiddenWebviewHosts({
   } = useBrowserSidebarRendererState();
 
   const descriptors = useMemo(() => {
-    const liveBrowserUseTabs = browserUseState.tabs.filter(
-      (tab) => tab.browserViewScopeId === browserViewScopeId && !tab.released,
+    const controlledTabs = browserUseState.tabs.filter(
+      (tab) => tab.browserViewScopeId === browserViewScopeId,
     );
     const browserDescriptors = tabs.flatMap((tab): HiddenHostDescriptor[] => {
       if (tab.kind !== "browser") return [];
@@ -86,9 +86,7 @@ export function BrowserSidebarHiddenWebviewHosts({
         browserTabId,
       };
       if (
-        liveBrowserUseTabs.some((runtimeTab) =>
-          matchesBrowserSidebarTabIdentity(runtimeTab, identity),
-        )
+        controlledTabs.some((runtimeTab) => matchesBrowserSidebarTabIdentity(runtimeTab, identity))
       )
         return [];
       const snapshot = snapshots.find((candidate) =>
@@ -185,7 +183,6 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
   const descriptors = useMemo(
     () =>
       browserUseState.tabs.flatMap((tab): HiddenHostDescriptor[] => {
-        if (tab.released) return [];
         const snapshot = snapshots.find((candidate) =>
           matchesBrowserSidebarTabIdentity(candidate, tab),
         );

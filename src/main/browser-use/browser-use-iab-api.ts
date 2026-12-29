@@ -573,7 +573,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       url: snapshot.url,
       webContentsId: snapshot.webContentsId,
       viewportSize: null,
-      released: false,
       updatedAt: Date.now(),
     });
     this.controlledTabs.set(tab.id, tab);

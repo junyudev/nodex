@@ -639,7 +639,6 @@ function makeBrowserUseTab(
     url: "https://www.google.com/",
     webContentsId: 42,
     viewportSize: null,
-    released: false,
     updatedAt: 1,
     ...overrides,
   };

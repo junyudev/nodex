@@ -307,7 +307,6 @@ const takeTab = (state: BrowserState) =>
     ...readTab(state),
     codexSessionId: "session-1",
     viewportSize: null,
-    released: false,
   });
 
 const hostRoute = {
@@ -859,7 +858,6 @@ describe("BrowserState semantic capability", () => {
           url: "https://example.com",
           webContentsId: null,
           viewportSize: null,
-          released: false,
           updatedAt: 1,
         },
       });
@@ -898,7 +896,6 @@ describe("BrowserState semantic capability", () => {
           url: "https://example.com",
           webContentsId: null,
           viewportSize: null,
-          released: false,
           updatedAt: 1,
         },
       });
@@ -955,7 +952,6 @@ describe("BrowserState semantic capability", () => {
           url: "https://example.com",
           webContentsId: 101,
           viewportSize: null,
-          released: false,
           updatedAt: 1,
         },
       });
@@ -1014,7 +1010,6 @@ describe("Browser tabs whose address is a file", () => {
             url: file,
             webContentsId: contents.id,
             viewportSize: null,
-            released: false,
             updatedAt: 1,
           });
         }
@@ -1235,6 +1230,9 @@ describe("Browser entry-point navigation policies", () => {
       expect(blocked).toContainEqual(
         expect.objectContaining({ url: "file:///tmp/private", resourceType: "subFrame" }),
       );
+      // Another Agent of the chat is done with its pages, and this one still has its own.
+      state.setActiveBrowserUseTab(identity, null);
+      assert.isTrue(state.isRestrictedBrowserNavigation(contents.id, "file:///tmp/private"));
       state.releaseBrowserUseTab(identity);
       assert.isFalse(
         state.isRestrictedBrowserNavigation(contents.id, "file:///tmp/private", "subFrame"),
@@ -2372,7 +2370,7 @@ describe("Browser beforeunload policy", () => {
           },
           { ownerWebContentsId: 7 },
         );
-        if (mode === "agent") state.assertBrowserUseNavigationAllowed(identity, contents.url);
+        if (mode === "agent") takeTab(state);
         let leave = false;
         contents.emit("will-prevent-unload", {
           preventDefault: () => {

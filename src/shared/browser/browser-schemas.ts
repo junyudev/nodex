@@ -150,7 +150,6 @@ const BrowserUseTabStateSchema = BrowserSidebarTabIdentitySchema.extend({
   url: BrowserUrlSchema,
   webContentsId: z.number().int().positive().nullable(),
   viewportSize: BrowserPageSizeSchema.nullable(),
-  released: z.boolean(),
   updatedAt: z.number().finite().nonnegative(),
 }).strict();
 

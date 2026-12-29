@@ -379,7 +379,6 @@ function makeBrowserUseTab(overrides: Partial<BrowserUseTabState> = {}): Browser
     url: "about:blank",
     webContentsId: null,
     viewportSize: null,
-    released: false,
     updatedAt: 1,
     ...overrides,
   };
