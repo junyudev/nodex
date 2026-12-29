@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, vi, test } from "vite-plus/test";
-import { act } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import type {
   BrowserSidebarBrowserUseStateSnapshot,
   BrowserSidebarBrowserUseViewportEvent,
@@ -125,6 +125,48 @@ describe("BrowserSidebarPanel chrome", () => {
       .join(",");
     expect(commandTypes.includes("unregister-tab")).toBe(false);
     expect(commandTypes.includes("close-tab")).toBe(false);
+  });
+
+  test("opens only an address that was typed, and only once, wherever the page goes meanwhile", async () => {
+    const view = render(
+      <BrowserSidebarPanel
+        tab={loadedBrowserTab}
+        activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
+        browserViewScopeId="window-session-1"
+        isVisible
+        onRefreshSessions={async () => []}
+      />,
+    );
+    await settleAsyncRender();
+    const input = view.getByPlaceholderText("Search or enter a URL") as HTMLInputElement;
+    const pageGoesTo = (url: string) =>
+      emitApiEvent("browser-sidebar-state", {
+        tabs: [makeBrowserPageFixture({ browserViewScopeId: "window-session-1", url })],
+      });
+    const openedAddresses = () =>
+      readBrowserCommandCalls("navigate").map((command) => (command as { url: string }).url);
+
+    await act(async () => input.focus());
+    await pageGoesTo("https://www.moved.example/by-itself");
+    expect(input.value).toBe("moved.example/by-itself");
+    await act(async () => input.blur());
+    expect(openedAddresses()).toEqual([]);
+
+    await act(async () => {
+      input.focus();
+      fireEvent.change(input, { target: { value: "example.org" } });
+    });
+    await pageGoesTo("https://www.moved.example/again");
+    expect(input.value).toBe("example.org");
+    await act(async () => fireEvent.submit(input.closest("form")!));
+    expect(document.activeElement).not.toBe(input);
+    await pageGoesTo("https://www.example.org/en/welcome");
+    expect(input.value).toBe("example.org/en/welcome");
+    await act(async () => {
+      input.focus();
+      input.blur();
+    });
+    expect(openedAddresses()).toEqual(["https://example.org"]);
   });
 
   test("accepts browser events only for the complete Window Session tab identity", async () => {

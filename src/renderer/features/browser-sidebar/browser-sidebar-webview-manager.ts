@@ -15,6 +15,7 @@ import {
   APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX,
   APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX,
 } from "../../lib/app-shell-layers";
+import { beginWorkbenchFocus, type WorkbenchFocusAttempt } from "../../lib/workbench-focus-landing";
 import { invokeBrowserSidebarCommand } from "./browser-sidebar-commands";
 
 export type BrowserSidebarWebviewElement = HTMLElement & {
@@ -124,6 +125,8 @@ interface ManagedBrowserWebviewHost {
   mountGeneration: number;
   webview: BrowserSidebarWebviewElement;
   dispose(): void;
+  /** Gives the page the keyboard. False while it is not on screen and running yet. */
+  focus(): boolean;
   present(
     hostKind: BrowserSidebarWebviewHostKind,
     presentation: BrowserSidebarHostPresentation,
@@ -155,8 +158,13 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   private readonly disposers: Array<() => void> = [];
   private readonly pendingMessages = new Map<string, unknown[]>();
   private domReady = false;
+  private presented = false;
 
-  constructor(private readonly input: ResolvedSyncWebviewInput) {
+  constructor(
+    private readonly input: ResolvedSyncWebviewInput,
+    /** The page has come on screen or started running, so it may be able to take the keyboard. */
+    private readonly onShown: () => void,
+  ) {
     this.hostKind = input.hostKind;
     this.hostGeneration = input.hostGeneration;
     this.webview = document.createElement("webview") as BrowserSidebarWebviewElement;
@@ -249,6 +257,12 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   resync(): void {
     if (this.disposed) return;
     this.syncContainerStyle();
+  }
+
+  focus(): boolean {
+    if (this.disposed || !this.domReady || !this.presented) return false;
+    this.webview.focus();
+    return true;
   }
 
   send(channel: string, ...args: unknown[]): void {
@@ -356,6 +370,9 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
       "data-browser-sidebar-webview-painting",
       paintsPage ? "true" : "false",
     );
+    const appears = shouldPresent && !this.presented;
+    this.presented = shouldPresent;
+    if (appears) this.onShown();
   }
 
   private ensureLifecycleListeners(): void {
@@ -364,6 +381,7 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     const ready = () => {
       this.domReady = true;
       this.flushPendingMessages();
+      this.onShown();
     };
     const disposed = () => {
       this.disposed = true;
@@ -422,6 +440,8 @@ export class BrowserSidebarRendererWebviewManager {
   private readonly hostClaims = new Map<string, Map<string, BrowserSidebarHostClaim>>();
   private readonly hostReconciliations = new Map<string, BrowserSidebarHostReconciliation>();
   private readonly pendingPresentations = new Set<string>();
+  private pageFocus: { readonly key: string; readonly attempt: WorkbenchFocusAttempt } | null =
+    null;
   private hostClaimEpoch = 0;
   private nextHostClaimSequence = 1;
   private readonly rendererInstanceId = makeRendererInstanceId();
@@ -494,7 +514,7 @@ export class BrowserSidebarRendererWebviewManager {
     const existing = this.hosts.get(key);
     if (existing && !existing.disposed) return existing;
     existing?.dispose();
-    const host = new BrowserSidebarRendererWebviewHost(input);
+    const host = new BrowserSidebarRendererWebviewHost(input, () => this.landPageFocus(key));
     this.hosts.set(key, host);
     this.emitPageOverlayHostsChanged();
     return host;
@@ -837,6 +857,21 @@ export class BrowserSidebarRendererWebviewManager {
     return this.hosts.get(makeHostKey(input))?.pageOverlayHost ?? null;
   }
 
+  /**
+   * Gives a tab's page the keyboard, as opening an address does in any browser. A page that is
+   * still being made or hidden gets it once it shows, unless the person has moved on by then.
+   */
+  focusPage(input: WebviewHostKey): void {
+    const key = makeHostKey(input);
+    this.pageFocus = { key, attempt: beginWorkbenchFocus() };
+    this.landPageFocus(key);
+  }
+
+  private landPageFocus(key: string): void {
+    if (this.pageFocus?.key !== key) return;
+    if (this.pageFocus.attempt.moved() || this.hosts.get(key)?.focus()) this.pageFocus = null;
+  }
+
   resyncAttachedHosts(): void {
     for (const host of this.hosts.values()) host.resync();
   }
@@ -889,6 +924,7 @@ export class BrowserSidebarRendererWebviewManager {
   disposeAll(): void {
     const hadHosts = this.hosts.size > 0;
     this.hostClaimEpoch += 1;
+    this.pageFocus = null;
     for (const host of this.hosts.values()) host.dispose();
     this.hosts.clear();
     this.reservedHostGenerations.clear();

@@ -252,6 +252,41 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     ).toBe("false");
   });
 
+  test("gives a page the keyboard once it shows and runs, unless the person has moved on", async () => {
+    installBrowserCommandHandler(() => ({ ok: true }));
+    const manager = createManager();
+    const composer = document.body.appendChild(document.createElement("textarea"));
+    const makePage = async (browserTabId: string) => {
+      manager.claimHost({
+        ...retainedClaim,
+        browserTabId,
+        hostKind: "panel",
+        presentation: { bounds: visibleBounds, isVisible: true, shouldPaint: true },
+      });
+      await settleHostReconciliation();
+      const page = getManagerRoot(browserTabId)?.querySelector<HTMLElement>("webview");
+      if (!page) throw new Error("Expected a page");
+      page.tabIndex = -1;
+      return page;
+    };
+
+    manager.focusPage({ ...retainedClaim, browserTabId: "wanted" });
+    const wanted = await makePage("wanted");
+    expect(document.activeElement).toBe(document.body);
+    wanted.dispatchEvent(new Event("dom-ready"));
+    expect(document.activeElement).toBe(wanted);
+
+    manager.focusPage({ ...retainedClaim, browserTabId: "left-behind" });
+    const leftBehind = await makePage("left-behind");
+    composer.focus();
+    leftBehind.dispatchEvent(new Event("dom-ready"));
+    expect(document.activeElement).toBe(composer);
+
+    // A page that is already there takes it at once.
+    manager.focusPage({ ...retainedClaim, browserTabId: "wanted" });
+    expect(document.activeElement).toBe(wanted);
+  });
+
   test("partitions equal browser tab ids by window view scope", () => {
     const manager = createManager();
     const browserTabId = "browser:shared";

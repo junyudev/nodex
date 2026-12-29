@@ -97,6 +97,7 @@ describe("New tab address combobox", () => {
       await interact(() => fireEvent.submit(input.closest("form")!));
       expect(navigations()).toEqual([]);
       await interact(() => {
+        input.focus();
         fireEvent.change(input, { target: { value: "" } });
         input.blur();
       });
