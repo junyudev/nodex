@@ -118,6 +118,24 @@ The WASM interface uses half-open UTF-8 byte ranges. The TypeScript facade
 converts these to half-open UTF-16 offsets suitable for `String.slice`. Source
 such as standalone comments and link definitions may have no Block owner.
 
+### Drafts
+
+A Composer reads the message it edits as a draft: the same language, divided by what
+the editor draws. Bold, italic and strikethrough written with `*` and `~`, inline
+code, links, lists, quotes and code Blocks are structure. Everything else, such as a
+heading, a table, a directive or emphasis written with `_`, is text that says its own
+source. Every line is a Block, so a blank line is one too, unless the text could not
+say what follows without it.
+
+A draft is written back with two guarantees, checked by the crate's randomized tests:
+
+- Reading the written draft gives the same draft.
+- A Block nobody changed is written as the source it was read from.
+
+Text that would read as something drawn is escaped by the rule under
+[Escapes](#escapes), against the draft reading. Text that already says what it means,
+such as a typed heading, is not.
+
 ## Writing exact text
 
 ### Layout

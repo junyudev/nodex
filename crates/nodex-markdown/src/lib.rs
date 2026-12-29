@@ -10,6 +10,7 @@
 
 pub mod attributes;
 pub mod code_languages;
+pub mod draft;
 pub mod links;
 pub mod located;
 pub mod model;

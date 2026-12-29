@@ -6,6 +6,7 @@ import {
   linkLiteralAddresses,
   readInlineMarkdown,
   readMarkdown,
+  trimDraftEnd,
   writeInlineMarkdown,
   writePortableMarkdown,
   MarkdownRefusal,
@@ -14,6 +15,30 @@ import {
 import { parseInlineMarkdownTitle, serializeInlineMarkdownTitle } from "./agent-title";
 
 describe("Nodex Markdown facade", () => {
+  test("sends a draft without what was opened and left empty at its end", () => {
+    const unwritten = [
+      ["- gear\n- ", "- gear"],
+      ["- gear\n\n  - \n", "- gear"],
+      ["Fix\n\n1. ", "Fix"],
+      ["- [ ] gear\n- [ ]", "- [ ] gear"],
+      ["> quoted\n> ", "> quoted"],
+      ["Run\n```ts\n\n```", "Run"],
+      ["- ", ""],
+      ["```\n```", ""],
+    ];
+    for (const [draft = "", sent] of unwritten) expect(trimDraftEnd(draft), draft).toBe(sent);
+    // Only an item, a quote or a block can be empty; the same characters can also be words.
+    const written = [
+      "Choose\n1.",
+      "\\-",
+      "```\ncode\n```",
+      "a\n---",
+      "Is it\n- x\n\n\\-",
+      "- [x](u)",
+    ];
+    for (const draft of written) expect(trimDraftEnd(draft), draft).toBe(draft);
+  });
+
   test.each(portableCases)("minimizes portable $name against its written meaning", (fixture) => {
     expect(writePortableMarkdown(fixture.blocks)).toEqual(fixture.portable);
   });

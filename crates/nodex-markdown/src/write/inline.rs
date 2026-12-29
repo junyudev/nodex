@@ -331,7 +331,7 @@ pub(super) fn literal_fence(source: &str, marker: char, minimum: usize) -> Strin
     format!("{fence}{padding}{source}{padding}{fence}")
 }
 
-pub(super) fn destination(url: &str) -> String {
+pub(crate) fn destination(url: &str) -> String {
     let mut balance = 0_i64;
     let mut unbalanced = false;
     for character in url.chars() {

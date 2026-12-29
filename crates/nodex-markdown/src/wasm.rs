@@ -134,3 +134,16 @@ pub fn write_portable(
     let portable = crate::write_portable(&blocks(blocks_json)?, &options);
     Ok(serde_json::json!({ "markdown": portable.markdown, "exact": portable.exact }).to_string())
 }
+
+/// A message as the draft its editor shows, as JSON text (`crate::draft`).
+#[wasm_bindgen(js_name = readDraft)]
+pub fn read_draft(markdown: &str) -> String {
+    crate::draft::read_json(markdown).to_string()
+}
+
+/// The message that a draft given as JSON text says.
+#[wasm_bindgen(js_name = writeDraft)]
+pub fn write_draft(draft_json: &str) -> Result<String, JsValue> {
+    crate::draft::write_json(&json(draft_json)?)
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}

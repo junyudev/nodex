@@ -151,6 +151,87 @@ export function writeMarkdown(blocks: readonly MarkdownBlock[]): string {
   ready();
   return wasm.write(JSON.stringify(blocks));
 }
+
+/** Text of a message being written, with the formatting its editor draws. */
+export interface DraftText {
+  readonly text: string;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly strike?: boolean;
+  readonly code?: boolean;
+  readonly href?: string;
+}
+export interface DraftItem {
+  /** Whether a task is done; an ordinary item has no checkbox. */
+  readonly checked?: boolean;
+  /** Starts with the line that stands beside the item's marker. */
+  readonly blocks: readonly DraftBlock[];
+}
+/** `source` is the exact text a Block was read from; keep it only while the Block is unchanged. */
+export type DraftBlock = { readonly source?: string } & (
+  | { readonly type: "line"; readonly content: readonly DraftText[] }
+  | { readonly type: "code"; readonly info: string; readonly text: string }
+  | { readonly type: "quote"; readonly blocks: readonly DraftBlock[] }
+  | {
+      readonly type: "list";
+      /** The first number; a bulleted list has none. */
+      readonly start?: number;
+      readonly items: readonly DraftItem[];
+    }
+);
+
+/**
+ * Reads a message as its editor shows it: lines, lists, quotes and code with bold, italic,
+ * strikethrough, inline code and links drawn, and everything else as the source it is.
+ */
+export const readDraftMarkdown = (text: string): DraftBlock[] =>
+  readValue(() => wasm.readDraft(text));
+/** Writes such a draft; reading the result shows the same draft. */
+export function writeDraftMarkdown(blocks: readonly DraftBlock[]): string {
+  ready();
+  return wasm.writeDraft(JSON.stringify(blocks));
+}
+/**
+ * Text a writer laid out, as someone would have typed it. The blank line it puts beside a list, a
+ * quote or code only sets them apart, while an editor shows every line of a draft.
+ */
+export function withoutSeparatorLines(text: string): string {
+  const blocks = readDraftMarkdown(text);
+  const isLine = (block: DraftBlock | undefined) => !block || block.type === "line";
+  const kept = blocks.filter(
+    (block, index) =>
+      block.type !== "line" ||
+      block.content.length > 0 ||
+      (isLine(blocks[index - 1]) && isLine(blocks[index + 1])),
+  );
+  return kept.length === blocks.length ? text : writeDraftMarkdown(kept);
+}
+
+/** A line that may hold nothing but the start of an item, a quote or code. */
+const OPENING_LINE =
+  /^[ \t]*(?:(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)+(?:\[[ xX]\])?|(?:`{3,}|~{3,}).*)$/u;
+
+function endsUnwritten(blocks: readonly DraftBlock[]): boolean {
+  const last = blocks.at(-1);
+  if (!last) return true;
+  if (last.type === "line") return last.content.length === 0;
+  if (last.type === "code") return last.text.trim() === "";
+  return endsUnwritten(last.type === "quote" ? last.blocks : (last.items.at(-1)?.blocks ?? []));
+}
+
+/**
+ * What a draft sends: it ends with the last thing written in it, not with a line, an item or a
+ * code block opened and then left empty.
+ */
+export function trimDraftEnd(text: string): string {
+  let sent = text.trimEnd();
+  for (;;) {
+    const line = sent.lastIndexOf("\n") + 1;
+    if (!OPENING_LINE.test(sent.slice(line)) || !endsUnwritten(readDraftMarkdown(sent)))
+      return sent;
+    sent = sent.slice(0, line).trimEnd();
+  }
+}
 export function writeAgentMessageMarkdown(blocks: readonly MarkdownBlock[]): string {
   ready();
   return wasm.writeAgentMessage(JSON.stringify(blocks));

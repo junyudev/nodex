@@ -5,6 +5,7 @@ mod blocks;
 mod columns;
 mod inline;
 mod locations;
+mod source_map;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -82,3 +83,4 @@ fn error(line: usize, message: impl Into<String>) -> ReadError {
 }
 
 pub(crate) use addresses::link_literal_addresses;
+pub(crate) use source_map::{SourceMap, with_source};

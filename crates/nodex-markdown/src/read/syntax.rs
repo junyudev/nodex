@@ -35,7 +35,18 @@ pub(super) struct Syntax {
     pub tokens: Vec<Token>,
     pub prefix: String,
     pub line_numbers: Vec<usize>,
+    /// Where the prepared text stands for longer or shorter source, in order.
+    pub moves: Vec<Move>,
+    /// The lines as they stood before tokens replaced text in them. None when nothing did.
+    pub staged: Option<String>,
     literal_lines: std::collections::HashSet<usize>,
+}
+
+/// One token of the prepared text and the source it stands for.
+#[derive(Clone, Debug)]
+pub(super) struct Move {
+    pub prepared: std::ops::Range<usize>,
+    pub source: std::ops::Range<usize>,
 }
 
 impl Syntax {
@@ -66,6 +77,8 @@ impl Syntax {
             tokens: Vec::new(),
             prefix,
             line_numbers: Vec::new(),
+            moves: Vec::new(),
+            staged: None,
             literal_lines: std::collections::HashSet::new(),
         }
     }
@@ -87,6 +100,29 @@ impl Syntax {
         ))
     }
 
+    /// Text with each token in it as the source it stands for.
+    pub fn materialize(&self, source: &str) -> String {
+        let mut out = String::new();
+        let mut rest = source;
+        while let Some(index) = rest.find(&self.prefix) {
+            out.push_str(&rest[..index]);
+            let Some((id, length)) = self.token(&rest[index..]) else {
+                out.push_str(&rest[index..]);
+                return out;
+            };
+            match self.tokens.get(id) {
+                Some(
+                    Token::Attributes { raw, .. } | Token::Math { raw, .. } | Token::Literal(raw),
+                ) => out.push_str(raw),
+                Some(Token::Directive(d)) => out.push_str(&super::inline::literal(d)),
+                _ => out.push_str(&rest[index..index + length]),
+            }
+            rest = &rest[index + length..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     pub fn leaf_comment(&self, html: &str) -> Option<&Directive> {
         let token = html.trim().strip_prefix("<!--")?.strip_suffix("-->")?;
         let (id, length) = self.token(token)?;
@@ -103,6 +139,16 @@ impl Syntax {
         let id = self.tokens.len();
         self.tokens.push(token);
         format!("{}{id}\u{e001}", self.prefix)
+    }
+
+    /// Writes a token in place of the source range it stands for.
+    fn place(&mut self, out: &mut String, token: Token, source: std::ops::Range<usize>) {
+        let start = out.len();
+        out.push_str(&self.insert(token));
+        self.moves.push(Move {
+            prepared: start..out.len(),
+            source,
+        });
     }
 
     pub fn prepare(&mut self, source: &str) -> Result<String, ReadError> {
@@ -167,7 +213,9 @@ impl Syntax {
         }
         let source = prepared.join("\n");
         let protected = protected_ranges(&source);
-        self.inline_source_protected(&source, 1, 0, &protected, true)
+        let prepared = self.inline_source_protected(&source, 1, 0, &protected, true);
+        self.staged = Some(source);
+        prepared
     }
 
     /// A scope owns its closing fence; a dedent ends an unfinished indented body.
@@ -465,10 +513,11 @@ impl Syntax {
                     } else {
                         raw
                     };
-                    out.push_str(&self.insert(Token::Math {
+                    let token = Token::Math {
                         source: source.to_owned(),
                         raw: rest[..count + end + count].to_owned(),
-                    }));
+                    };
+                    self.place(&mut out, token, i..i + count + end + count);
                     line += rest[..count + end + count]
                         .bytes()
                         .filter(|b| *b == b'\n')
@@ -549,13 +598,16 @@ impl Syntax {
                     Ok(directive) if depth < 128 => {
                         if directive.name == "span" {
                             let label = directive.label.clone().unwrap_or_default();
-                            out.push_str(&self.insert(Token::Directive(directive)));
+                            let opening = i + colons + directive.name.len();
+                            self.place(&mut out, Token::Directive(directive), i..opening);
                             out.push('[');
                             out.push_str(&label);
                             out.push(']');
-                            out.push_str(&self.insert(Token::SpanEnd));
+                            let closing = opening + label.len() + 2;
+                            self.place(&mut out, Token::SpanEnd, closing..i + colons + length);
                         } else {
-                            out.push_str(&self.insert(Token::Directive(directive)));
+                            let source = i..i + colons + length;
+                            self.place(&mut out, Token::Directive(directive), source);
                         }
                     }
                     Err(err) if self.options.exact => return Err(err),
@@ -567,10 +619,11 @@ impl Syntax {
             if rest.starts_with('{')
                 && let Ok((attrs, length)) = read_attribute_list(rest)
             {
-                out.push_str(&self.insert(Token::Attributes {
+                let token = Token::Attributes {
                     attrs,
                     raw: rest[..length].to_owned(),
-                }));
+                };
+                self.place(&mut out, token, i..i + length);
                 i += length;
                 continue;
             }

@@ -7,6 +7,8 @@ mod portable;
 
 use crate::{Block, Inline, Portable, PortableOptions, SourceBlock};
 
+pub(crate) use inline::destination;
+
 pub(crate) fn write_exact(blocks: &[Block]) -> String {
     write_located(blocks).0
 }

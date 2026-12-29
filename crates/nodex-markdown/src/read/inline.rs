@@ -375,25 +375,7 @@ impl Reader<'_> {
     }
 
     fn materialize_text(&self, source: &str) -> String {
-        let mut out = String::new();
-        let mut rest = source;
-        while let Some(index) = rest.find(&self.syntax.prefix) {
-            out.push_str(&rest[..index]);
-            let Some((id, length)) = self.syntax.token(&rest[index..]) else {
-                out.push_str(&rest[index..]);
-                return out;
-            };
-            match self.syntax.tokens.get(id) {
-                Some(
-                    Token::Attributes { raw, .. } | Token::Math { raw, .. } | Token::Literal(raw),
-                ) => out.push_str(raw),
-                Some(Token::Directive(d)) => out.push_str(&literal(d)),
-                _ => out.push_str(&rest[index..index + length]),
-            }
-            rest = &rest[index + length..];
-        }
-        out.push_str(rest);
-        out
+        self.syntax.materialize(source)
     }
 
     pub(super) fn image_description<'a>(&self, node: &'a AstNode<'a>) -> (String, Option<u32>) {
