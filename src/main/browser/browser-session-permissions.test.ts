@@ -1,8 +1,10 @@
 import { describe, expect, test, vi } from "vite-plus/test";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -976,7 +978,6 @@ describe("browser-event-routing", () => {
     url: "https://example.com/",
     webContentsId: null,
     viewportSize: null,
-    captureActive: false,
     released: false,
     updatedAt: 1,
   });
@@ -1057,7 +1058,7 @@ describe("browser-page-emulation", () => {
     let attached = initiallyAttached;
     return {
       commands,
-      target: {
+      target: Object.assign(new EventEmitter(), {
         debugger: {
           attach: vi.fn((_protocolVersion?: string) => {
             attached = true;
@@ -1066,12 +1067,16 @@ describe("browser-page-emulation", () => {
             attached = false;
           }),
           isAttached: () => attached,
-          sendCommand: vi.fn(async (method: string, params?: Record<string, unknown>) => {
-            commands.push([method, params]);
-          }),
+          sendCommand: vi.fn(
+            async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+              commands.push([method, params]);
+              return undefined;
+            },
+          ),
         },
         isDestroyed: () => false,
-      },
+        setImageAnimationPolicy: vi.fn(),
+      }),
     };
   }
 
@@ -1101,40 +1106,37 @@ describe("browser-page-emulation", () => {
       }),
     );
 
-    it.effect("serializes mutations for one guest", () =>
+    it.effect("tries again after a debugger session that could not start", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = target();
+          fixture.target.debugger.attach.mockImplementationOnce(() => {
+            throw new Error("Another debugger is already attached to this target");
+          });
+          const runtime = yield* makeBrowserPageEmulationRuntime;
+          assert.deepEqual(yield* runtime.syncViewport(fixture.target, null), {
+            ok: false,
+            reason: "cdp-failed",
+          });
+          assert.deepEqual(yield* runtime.syncViewport(fixture.target, null), { ok: true });
+        }),
+      ),
+    );
+
+    it.effect("sends a stuck page every change at once and lets nobody wait for it", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const fixture = target({ initiallyAttached: true });
-          let releaseFirstCommand: () => void = () => undefined;
-          let markFirstCommandStarted: () => void = () => undefined;
-          const firstCommandStarted = new Promise<void>((resolve) => {
-            markFirstCommandStarted = resolve;
+          fixture.target.debugger.sendCommand.mockImplementation((method, params) => {
+            fixture.commands.push([method, params]);
+            return new Promise<void>(() => undefined);
           });
-          fixture.target.debugger.sendCommand.mockImplementationOnce(
-            async (method: string, params?: Record<string, unknown>) => {
-              fixture.commands.push([method, params]);
-              markFirstCommandStarted();
-              await new Promise<void>((resolve) => {
-                releaseFirstCommand = resolve;
-              });
-            },
-          );
           const runtime = yield* makeBrowserPageEmulationRuntime;
           const colorScheme = yield* Effect.forkChild(
             runtime.syncColorScheme(fixture.target, "light"),
           );
           const metrics = yield* Effect.forkChild(runtime.syncViewport(fixture.target, null));
-          yield* Effect.promise(() => firstCommandStarted);
-          assert.deepEqual(
-            fixture.commands.map(([method]) => method),
-            ["Emulation.setEmulatedMedia"],
-          );
-
-          releaseFirstCommand();
-          assert.deepEqual(yield* Effect.all([Fiber.join(colorScheme), Fiber.join(metrics)]), [
-            { ok: true },
-            { ok: true },
-          ]);
+          yield* Effect.yieldNow;
           assert.deepEqual(
             fixture.commands.map(([method]) => method),
             [
@@ -1143,11 +1145,19 @@ describe("browser-page-emulation", () => {
               "Emulation.setTouchEmulationEnabled",
             ],
           );
+
+          yield* TestClock.adjust("1 second");
+          assert.deepEqual(yield* Effect.all([Fiber.join(colorScheme), Fiber.join(metrics)]), [
+            { ok: false, reason: "unanswered" },
+            { ok: false, reason: "unanswered" },
+          ]);
+          yield* runtime.release(fixture.target);
+          assert.strictEqual(fixture.target.debugger.detach.mock.calls.length, 1);
         }),
       ),
     );
 
-    it.effect("closes admission, drains the guest lane, and detaches on release", () =>
+    it.effect("ends a released guest's session with its last answer and starts no other", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const fixture = target();
@@ -1165,22 +1175,17 @@ describe("browser-page-emulation", () => {
           const runtime = yield* makeBrowserPageEmulationRuntime;
           const command = yield* Effect.forkChild(runtime.syncColorScheme(fixture.target, "dark"));
           yield* Effect.promise(() => commandStarted);
-          const release = yield* Effect.forkChild(runtime.release(fixture.target));
-          yield* Effect.yieldNow;
+          yield* runtime.release(fixture.target);
           assert.strictEqual(fixture.target.debugger.detach.mock.calls.length, 0);
-          assert.deepEqual(yield* runtime.retainDebugger(fixture.target), {
-            ok: false,
-            reason: "target-destroyed",
-          });
 
           finishCommand();
           assert.deepEqual(yield* Fiber.join(command), { ok: true });
-          yield* Fiber.join(release);
           assert.strictEqual(fixture.target.debugger.detach.mock.calls.length, 1);
-          assert.deepEqual(yield* runtime.retainDebugger(fixture.target), {
+          assert.deepEqual(yield* runtime.syncViewport(fixture.target, null), {
             ok: false,
             reason: "target-destroyed",
           });
+          assert.strictEqual(fixture.target.debugger.attach.mock.calls.length, 1);
         }),
       ),
     );
@@ -1203,9 +1208,12 @@ describe("browser-page-emulation", () => {
               return read(guest);
             },
             isDestroyed: () => destroyed,
+            on: vi.fn(),
+            removeListener: vi.fn(),
+            setImageAnimationPolicy: vi.fn(),
           };
           const runtime = yield* makeBrowserPageEmulationRuntime;
-          assert.deepEqual(yield* runtime.retainDebugger(guest), { ok: true });
+          assert.deepEqual(yield* runtime.syncColorScheme(guest, "dark"), { ok: true });
 
           destroyed = true;
           assert.deepEqual(yield* runtime.syncViewport(guest, null), {
@@ -1213,10 +1221,115 @@ describe("browser-page-emulation", () => {
             reason: "target-destroyed",
           });
           yield* runtime.release(guest);
-          assert.isEmpty(fixture.commands);
+          assert.lengthOf(fixture.commands, 1);
         }),
       ),
     );
+
+    describe("captures", () => {
+      const heldAt = { width: 393, height: 852, mobile: true } as const;
+      /** A page held at a size, which answers a capture when it is told to. */
+      const capturing = Effect.gen(function* () {
+        const { commands, target: page } = target({ initiallyAttached: true });
+        const captures: Array<{
+          readonly resolve: (answer: unknown) => void;
+          readonly reject: (error: Error) => void;
+        }> = [];
+        page.debugger.sendCommand.mockImplementation(async (method, params) => {
+          commands.push([method, params]);
+          if (method !== "Page.captureScreenshot") return undefined;
+          return await new Promise((resolve, reject) => captures.push({ resolve, reject }));
+        });
+        const runtime = yield* makeBrowserPageEmulationRuntime;
+        yield* runtime.syncViewport(page, heldAt);
+        const sent = (count: number) =>
+          Effect.promise(() => vi.waitFor(() => expect(captures).toHaveLength(count)));
+        const start = runtime.capture(page, {}).pipe(Effect.forkChild({ startImmediately: true }));
+        return {
+          captures,
+          page,
+          runtime,
+          sent,
+          start,
+          /** The sizes that the page was given since the last time. */
+          sizes: () =>
+            commands
+              .splice(0)
+              .filter(([method]) => method === "Emulation.setDeviceMetricsOverride")
+              .map(([, params]) => params?.width),
+        };
+      });
+
+      it.effect("leaves the page to Chromium when nothing comes in between", () =>
+        Effect.gen(function* () {
+          const { captures, page, sent, sizes, start } = yield* capturing;
+          sizes();
+          const picture = yield* start;
+          yield* sent(1);
+          captures[0]!.resolve({ data: "picture" });
+          assert.strictEqual(yield* Fiber.join(picture), "picture");
+          assert.deepEqual(sizes(), []);
+          assert.strictEqual(page.setImageAnimationPolicy.mock.calls.length, 0);
+          for (const event of ["did-navigate", "did-fail-load"])
+            assert.strictEqual(page.listenerCount(event), 0);
+        }).pipe(Effect.scoped),
+      );
+
+      it.effect("gives the page back what a capture took that came to no end", () =>
+        Effect.gen(function* () {
+          const { captures, page, runtime, sent, sizes, start } = yield* capturing;
+          sizes();
+          // Chromium does not answer when the page goes somewhere else.
+          const left = yield* start;
+          yield* sent(1);
+          page.emit("did-navigate");
+          assert.strictEqual(yield* Fiber.join(left), null);
+          assert.deepEqual(sizes(), [393]);
+
+          // The page itself does not load, unlike a frame in it before.
+          const failed = yield* start;
+          yield* sent(2);
+          const fail = (isPage: boolean) =>
+            page.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", "", isPage);
+          fail(false);
+          assert.deepEqual(sizes(), []);
+          fail(true);
+          assert.strictEqual(yield* Fiber.join(failed), null);
+          assert.deepEqual(sizes(), [393]);
+
+          const ended = yield* start;
+          yield* sent(3);
+          captures[2]!.reject(new Error("target closed while handling command"));
+          yield* Fiber.join(ended).pipe(Effect.flip);
+          assert.deepEqual(sizes(), [393]);
+          assert.strictEqual(page.setImageAnimationPolicy.mock.calls.length, 3);
+
+          // The end of a capture undoes the size that the page got meanwhile.
+          const resized = yield* start;
+          yield* sent(4);
+          yield* runtime.syncViewport(page, { ...heldAt, width: 500 });
+          captures[3]!.resolve({ data: "picture" });
+          assert.strictEqual(yield* Fiber.join(resized), null);
+          assert.deepEqual(sizes(), [500, 500]);
+        }).pipe(Effect.scoped),
+      );
+
+      it.effect("captures a page that is stuck once at a time, and not for those who gave up", () =>
+        Effect.gen(function* () {
+          const { captures, sent, start } = yield* capturing;
+          const first = yield* start;
+          yield* sent(1);
+          yield* Fiber.interrupt(first);
+          yield* Fiber.interrupt(yield* start);
+          const last = yield* start;
+          captures[0]!.resolve({ data: "too late" });
+          yield* sent(2);
+          captures[1]!.resolve({ data: "picture" });
+          assert.strictEqual(yield* Fiber.join(last), "picture");
+          assert.lengthOf(captures, 2);
+        }).pipe(Effect.scoped),
+      );
+    });
   });
 });
 

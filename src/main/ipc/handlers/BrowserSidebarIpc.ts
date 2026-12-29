@@ -66,9 +66,6 @@ const commandViewScope = (command: BrowserSidebarCommand): string | null => {
   if ("cursor" in command && "browserViewScopeId" in command.cursor) {
     return command.cursor.browserViewScopeId;
   }
-  if ("event" in command && "browserViewScopeId" in command.event) {
-    return command.event.browserViewScopeId;
-  }
   if ("result" in command && "browserViewScopeId" in command.result) {
     return command.result.browserViewScopeId;
   }
@@ -188,14 +185,14 @@ export const live: Layer.Layer<
         }).pipe(Effect.timeout("2 seconds"));
         return yield* Effect.gen(function* () {
           const anchors = yield* ready;
-          return yield* attempt("capture-browser-annotation-evidence", async () => {
+          const image = yield* browser.pictures.take(identity, { area: null, scale: 1 });
+          return yield* attempt("save-browser-annotation-evidence", async () => {
             if (
               contents.isDestroyed() ||
               projection.getWebContents(identity) !== contents ||
               contents.getURL() !== annotation.pageUrl
             )
-              throw new Error("The annotation page changed before capture");
-            const image = await contents.capturePage();
+              throw new Error("The annotation page changed while its picture was taken");
             const crop = computeBrowserAnnotationEvidenceCrop({
               anchors,
               imageSize: image.getSize(),
@@ -518,13 +515,6 @@ export const live: Layer.Layer<
             ),
           );
         if (event.kind === "browserUseState") return sendFilteredBrowserUseState(event.value);
-        if (event.kind === "browserUseCaptureSurface") {
-          return sendToScope(
-            "browser-sidebar-browser-use-capture-surface",
-            event.value.browserViewScopeId,
-            event.value,
-          );
-        }
         if (event.kind === "browserUseCursor") {
           return sendToScope(
             "browser-sidebar-browser-use-cursor-state",

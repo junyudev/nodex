@@ -3,11 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { build } from "esbuild";
-import type { ElectronApplication } from "playwright";
+import type { ElectronApplication, Page } from "playwright";
 import { launchTestElectron } from "../../scripts/testing/launch-electron";
+import type { ElectronPictures } from "./platform/electron/ElectronPictures";
 
 interface BrowserPlatformFixture {
   createGuest(id: string, url: string): Promise<number>;
@@ -35,8 +37,66 @@ async function closeServer(server: Server): Promise<void> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
-async function stopApplication(application: ElectronApplication): Promise<void> {
-  await application.close();
+/** Starts the fixture, bundled with the sources that it runs, in a Profile of its own. */
+async function launchPlatform(): Promise<{
+  readonly application: ElectronApplication;
+  /** The loaded host document, which fixture calls require. */
+  readonly page: Page;
+  readonly userData: string;
+}> {
+  const userData = mkdtempSync(path.join(tmpdir(), "nodex-browser-platform-integration-"));
+  temporaryDirectories.push(userData);
+  const bundledMain = path.join(userData, "main.cjs");
+  await build({
+    bundle: true,
+    define: { __dirname: JSON.stringify(path.dirname(fixtureMain)) },
+    entryPoints: [fixtureMain],
+    external: ["electron"],
+    format: "cjs",
+    outfile: bundledMain,
+    platform: "node",
+    target: "node24",
+  });
+  const childEnvironment = { ...process.env };
+  delete childEnvironment.ELECTRON_RUN_AS_NODE;
+  const application = await launchTestElectron({
+    args: [bundledMain],
+    env: {
+      ...childEnvironment,
+      NODEX_BROWSER_INTEGRATION_USER_DATA: userData,
+    },
+  });
+  try {
+    const page = await application.firstWindow();
+    // Window creation precedes navigation.
+    await page.waitForURL(pathToFileURL(path.join(path.dirname(fixtureMain), "index.html")).href, {
+      waitUntil: "load",
+    });
+    return { application, page, userData };
+  } catch (cause) {
+    await application.close();
+    throw cause;
+  }
+}
+
+/** One color over 2 × 2 pixels. `colors` says which screen its values are for, as cICP codes. */
+function encodePng(rgb: readonly number[], colors?: readonly number[]): Buffer {
+  const chunk = (type: string, data: Uint8Array) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const checksum = Buffer.alloc(4);
+    checksum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, checksum]);
+  };
+  const row = [0, ...rgb, ...rgb];
+  return Buffer.concat([
+    Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
+    chunk("IHDR", Buffer.from([0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0])),
+    ...(colors ? [chunk("cICP", Buffer.from(colors))] : []),
+    chunk("IDAT", deflateSync(Buffer.from([...row, ...row]))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 afterEach(() => {
@@ -62,38 +122,11 @@ describe("Browser Platform Electron substrate", () => {
     });
     const port = await listen(server);
     const origin = `http://127.0.0.1:${port}`;
-    const userData = mkdtempSync(path.join(tmpdir(), "nodex-browser-platform-integration-"));
-    temporaryDirectories.push(userData);
-    const bundledMain = path.join(userData, "main.cjs");
     let application: ElectronApplication | null = null;
     try {
-      await build({
-        bundle: true,
-        define: { __dirname: JSON.stringify(path.dirname(fixtureMain)) },
-        entryPoints: [fixtureMain],
-        external: ["electron"],
-        format: "cjs",
-        outfile: bundledMain,
-        platform: "node",
-        target: "node24",
-      });
-      const childEnvironment = { ...process.env };
-      delete childEnvironment.ELECTRON_RUN_AS_NODE;
-      application = await launchTestElectron({
-        args: [bundledMain],
-        env: {
-          ...childEnvironment,
-          NODEX_BROWSER_INTEGRATION_USER_DATA: userData,
-        },
-      });
-      const page = await application.firstWindow();
-      // Window creation precedes navigation; fixture calls require the loaded host document.
-      await page.waitForURL(
-        pathToFileURL(path.join(path.dirname(fixtureMain), "index.html")).href,
-        {
-          waitUntil: "load",
-        },
-      );
+      const platform = await launchPlatform();
+      const { page, userData } = platform;
+      application = platform.application;
       const firstGuestId = await page.evaluate(
         async ({ url }) =>
           await (
@@ -425,8 +458,58 @@ describe("Browser Platform Electron substrate", () => {
         }, secondGuestId),
       ).resolves.toContain(path.join("Partitions", "nodex-browser-integration"));
     } finally {
-      if (application) await stopApplication(application);
+      await application?.close();
       await closeServer(server);
+    }
+  }, 60_000);
+
+  test("shows a capture from a wide-gamut screen in the colors it had there", async () => {
+    // The colors of a P3 screen, which reaches further than sRGB does.
+    const p3 = [12, 13, 0, 1];
+    const values = [40, 160, 90];
+    const { application, page } = await launchPlatform();
+    try {
+      const { still, ...seen } = await application.evaluate(
+        ({ nativeImage }, { tagged, untagged }) => {
+          const pictures = Reflect.get(globalThis, "browserPlatformPictures") as ElectronPictures;
+          const read = (image: Electron.NativeImage) => {
+            const [blue, green, red] = image.toBitmap();
+            return [red, green, blue];
+          };
+          const captured = nativeImage.createFromBuffer(Buffer.from(tagged, "base64"));
+          const png = Buffer.from(untagged, "base64");
+          const composed = pictures.compose({ width: 2, height: 4 }, captured);
+          for (const y of [0, 2]) composed.add({ x: 0, y, width: 2, height: 2, png });
+          return {
+            captured: read(captured),
+            withoutItsColors: read(nativeImage.createFromBuffer(png)),
+            picture: read(pictures.fromScreen(captured, 1)),
+            composed: read(composed.finish()),
+            still: Buffer.from(pictures.toStill(captured, 1)).toString("base64"),
+          };
+        },
+        {
+          tagged: encodePng(values, p3).toString("base64"),
+          untagged: encodePng(values).toString("base64"),
+        },
+      );
+      expect(seen.withoutItsColors).toEqual(values);
+      expect(seen.captured).not.toEqual(values);
+      expect(seen.picture).toEqual(seen.captured);
+      expect(seen.composed).toEqual(seen.captured);
+
+      // A window shows the still, so a window has to read its colors.
+      const shown = await page.evaluate(async (base64) => {
+        const bytes = Uint8Array.from(atob(base64), (byte) => byte.charCodeAt(0));
+        const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+        context.drawImage(await createImageBitmap(new Blob([bytes])), 0, 0);
+        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      }, still);
+      for (const [index, value] of shown.entries()) {
+        expect(Math.abs(value - seen.captured[index]!)).toBeLessThanOrEqual(3);
+      }
+    } finally {
+      await application.close();
     }
   }, 60_000);
 });

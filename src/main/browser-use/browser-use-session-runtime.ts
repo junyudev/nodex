@@ -256,7 +256,6 @@ const sessionLayer = (
             ),
           ),
         now: () => runPromise(Clock.currentTimeMillis),
-        sleep: (delayMs) => runPromise(Effect.sleep(Duration.millis(delayMs))),
         waitFor,
       };
       const api = yield* platform.createApi(key.route, asyncRuntime);

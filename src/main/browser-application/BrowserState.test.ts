@@ -21,7 +21,7 @@ import {
 import type { BrowserPageRuntime, BrowserSerializedPage } from "../browser/browser-page-store";
 import type { BrowserSidebarEvent } from "../browser/BrowserSidebarEventHub";
 import { makeBrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
-import { makeBrowserPageEmulationRuntimeUnsafe } from "../browser/browser-page-emulation";
+import { makeBrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
 import { makeBrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
 import type {
   BrowserPageFrame,
@@ -53,7 +53,7 @@ class FakeWebContents extends EventEmitter {
     attach: () => undefined,
     detach: () => undefined,
     isAttached: () => true,
-    sendCommand: async (_method: string) => undefined,
+    sendCommand: async (_method: string): Promise<unknown> => undefined,
   });
   readonly loadUrls: string[] = [];
   readonly loadedMuted: boolean[] = [];
@@ -101,8 +101,8 @@ class FakeWebContents extends EventEmitter {
   canGoForward() {
     return false;
   }
-  capturePage() {
-    return Promise.resolve({ toDataURL: () => "data:image/png;base64,test" });
+  async capturePage() {
+    return { isEmpty: () => false };
   }
   executeJavaScript() {
     return Promise.resolve(undefined);
@@ -205,7 +205,11 @@ const makeFixture = (
 ) =>
   Effect.gen(function* () {
     const contents = options.contents ?? new FakeWebContents();
-    const owner = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+    const owner = Object.assign(new EventEmitter(), {
+      id: 7,
+      isDestroyed: () => false,
+      setBackgroundThrottling: () => undefined,
+    });
     const events: BrowserSidebarEvent[] = [];
     const externalUrls: string[] = [];
     const clearedStorage: { partition: string; origin: string | undefined }[] = [];
@@ -231,6 +235,11 @@ const makeFixture = (
         openExternal: async (url) => {
           externalUrls.push(url);
         },
+        pictures: {
+          fromScreen: (captured) => captured,
+          compose: () => assert.fail("Nothing is taken in parts"),
+          toStill: () => assert.fail("Nothing is covered"),
+        },
         presentContextMenu: () => undefined,
         webContentsFromId: (webContentsId) => {
           if (webContentsId === 7) return owner as unknown as BrowserWebContentsLike;
@@ -242,7 +251,7 @@ const makeFixture = (
       events: { publish: (event) => events.push(event) },
       fork: (effect) => void runBackground(effect),
       logger: { debug: () => undefined, info: () => undefined, warn: () => undefined },
-      pageEmulation: makeBrowserPageEmulationRuntimeUnsafe(),
+      pageEmulation: yield* makeBrowserPageEmulationRuntime,
       pageStore: pages.runtime,
       siteZooms: options.siteZooms ?? { get: () => 100, set: () => Effect.void },
       privacy: options.privacy ?? makeTestPrivacy().privacy,
@@ -301,7 +310,6 @@ const takeTab = (state: BrowserState) =>
     ...readTab(state),
     codexSessionId: "session-1",
     viewportSize: null,
-    captureActive: false,
     released: false,
   });
 
@@ -356,7 +364,7 @@ const syncHost = (
       ...route,
       type: "sync-host",
       hostKind: "panel",
-      presented,
+      shownScale: presented ? 1 : null,
       visible: presented,
       themeVariant: "light",
     },
@@ -634,7 +642,7 @@ describe("BrowserState semantic capability", () => {
           hostGeneration: 2,
           mountGeneration: 3,
           hostKind: "retained",
-          presented: false,
+          shownScale: null,
           themeVariant: "dark",
           visible: false,
         },
@@ -681,7 +689,7 @@ describe("BrowserState semantic capability", () => {
               type: "sync-host",
               ...host,
               hostKind,
-              presented: hostKind === "panel",
+              shownScale: hostKind === "panel" ? 1 : null,
               visible: hostKind === "panel",
             },
             context,
@@ -829,7 +837,6 @@ describe("BrowserState semantic capability", () => {
           url: "https://example.com",
           webContentsId: null,
           viewportSize: null,
-          captureActive: true,
           released: false,
           updatedAt: 1,
         },
@@ -869,7 +876,6 @@ describe("BrowserState semantic capability", () => {
           url: "https://example.com",
           webContentsId: null,
           viewportSize: null,
-          captureActive: true,
           released: false,
           updatedAt: 1,
         },
@@ -927,7 +933,6 @@ describe("BrowserState semantic capability", () => {
           url: "https://example.com",
           webContentsId: 101,
           viewportSize: null,
-          captureActive: true,
           released: false,
           updatedAt: 1,
         },
@@ -987,7 +992,6 @@ describe("Browser tabs whose address is a file", () => {
             url: file,
             webContentsId: contents.id,
             viewportSize: null,
-            captureActive: true,
             released: false,
             updatedAt: 1,
           });
@@ -1473,17 +1477,22 @@ describe("Browser entry-point navigation policies", () => {
     }),
   );
 
-  it.effect("keeps a remote guest awake only while Browser Use needs its capture surface", () =>
+  it.effect("keeps a page from the web awake only while a picture is taken of it", () =>
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
       yield* attachGuest(state);
       yield* state.handleCommand({ type: "navigate", ...identity, url: "https://example.com/" });
-      takeTab(state);
       assert.isTrue(contents.backgroundThrottling);
-      state.setBrowserUseCaptureSurface({ ...identity, surfaceSize: { width: 1280, height: 720 } });
-      assert.isFalse(contents.backgroundThrottling);
-      state.setBrowserUseCaptureSurface({ ...identity, surfaceSize: null });
+      contents.debugger.sendCommand = async () => ({ data: "redrawn" });
+      let throttled: boolean | null = null;
+      contents.capturePage = async () => {
+        throttled = contents.backgroundThrottling;
+        return { isEmpty: () => false };
+      };
+      const taken = yield* state.handleCommand({ type: "capture-screenshot", ...identity });
+      assert.isTrue(taken.ok);
+      assert.isFalse(throttled);
       assert.isTrue(contents.backgroundThrottling);
     }),
   );
@@ -2192,7 +2201,7 @@ describe("Browser page dialog lifetime", () => {
           ...route,
           type: "sync-host",
           hostKind: "panel",
-          presented: false,
+          shownScale: null,
           visible: false,
           themeVariant: "light",
         },
@@ -2335,7 +2344,7 @@ describe("Browser beforeunload policy", () => {
             ...route,
             type: "sync-host",
             hostKind: "panel",
-            presented: mode !== "unpresented" && mode !== "agent",
+            shownScale: mode === "unpresented" || mode === "agent" ? null : 1,
             visible: mode !== "hidden" && mode !== "agent",
             themeVariant: "light",
           },

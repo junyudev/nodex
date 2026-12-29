@@ -134,9 +134,15 @@ An Agent can ask for a page size, such as a phone's. The pages it controls then 
 
 If the process running the Agent stops before the Turn ends, because it crashed, was restarted or its configuration changed, control ends at that moment and every page stays open as a tab of the chat. A script that outlives its Turn cannot take a page over.
 
-## Built-in Browser screenshots
+## Pictures of a page in the built-in Browser
 
-Agents can capture a tab while the built-in Browser is opening, hidden, or in the background. Nodex makes a temporary paint surface available when the tab needs one. If the tab still cannot produce a frame, the screenshot error describes what failed and tells the Agent it can retry.
+An Agent can take a picture of what a page shows, of any area of it, or of the whole page. The page may be in front, behind another tab, in a chat nobody is looking at, or still opening. A picture shows the page as it looks at its own size, however small it is drawn on screen, and in sRGB colors, whatever the screen's are. A position in the picture is the same position on the page. The pictures of [annotations](workbench-shell.md#browser-annotations) and **Capture screenshot** follow the same rules.
+
+Taking a picture leaves the page alone: it keeps its size, layout and scroll position, and someone looking at it sees nothing happen.
+
+A picture that reaches beyond the view does not scroll the page there. An embedded page of another site, or an image that loads once it is scrolled to, is therefore missing from it unless it is in view, and an Agent that needs one scrolls to it first. A picture has at most 40 million pixels and 32,767 on a side. A larger one, or one too large to send, is refused with the advice to take a smaller part.
+
+A page that is busy, or waits for an answer in a dialog, may not draw itself in time. The error then says so, and that the Agent can try again.
 
 ## Website tools
 

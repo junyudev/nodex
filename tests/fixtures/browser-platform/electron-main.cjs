@@ -5,6 +5,11 @@ const { BrowserPageDevices } = require("../../../src/main/browser/browser-page-d
 const {
   installBrowserPageDialogAdapter,
 } = require("../../../src/main/platform/electron/BrowserPageDialogAdapter.ts");
+const {
+  electronPictures,
+} = require("../../../src/main/platform/electron/ElectronPictures.ts");
+
+globalThis.browserPlatformPictures = electronPictures;
 
 const pageDialogs = {
   requests: [],

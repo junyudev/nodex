@@ -686,6 +686,7 @@ describe("WorkbenchAgentBridge", () => {
         isDestroyed: () => !state.has(id),
         webContents: {
           id,
+          isDestroyed: () => !state.has(id),
           setBackgroundThrottling: (throttled: boolean) => throttling.push([id, throttled]),
         },
       }),

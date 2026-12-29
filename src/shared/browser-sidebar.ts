@@ -363,7 +363,6 @@ export interface BrowserUseTabState extends BrowserSidebarTabIdentity {
   webContentsId: number | null;
   /** The size the Agent holds the page at, while it controls it. */
   viewportSize: BrowserPageSize | null;
-  captureActive: boolean;
   released: boolean;
   updatedAt: number;
 }
@@ -408,10 +407,21 @@ export interface BrowserSidebarRuntimeSnapshot {
   presentationRequests: BrowserUsePresentationRequest[];
 }
 
-export interface BrowserSidebarBrowserUseCaptureSurfaceEvent extends BrowserSidebarTabIdentity {
-  surfaceSize: BrowserPageSize | null;
-  /** Viewport screenshots use this size only when the host has no usable bounds. */
-  preferExistingBounds?: true;
+/** How a page is drawn while a picture is taken of it, in the page's own pixels. */
+export interface BrowserPageDrawing {
+  readonly pageSize: BrowserPageSize;
+  /** As much of the page as its window draws at once. */
+  readonly drawnSize: BrowserPageSize;
+}
+
+/** A picture is taken of a page, which its window draws in its own size until the picture is done. */
+export interface BrowserSidebarPagePictureEvent extends BrowserSidebarTabIdentity {
+  readonly pictureId: string;
+  /** Null once the picture is done. */
+  readonly hold: {
+    /** JPEG of what the page shows, to cover it with. Null when nobody has the page in front of them. */
+    readonly still: Uint8Array<ArrayBuffer> | null;
+  } | null;
 }
 
 export type BrowserBrowsingDataKind = "cookies" | "cache" | "site-data" | "history" | "downloads";
@@ -487,7 +497,8 @@ export type BrowserSidebarCommand =
       hostGeneration: number;
       mountGeneration: number;
       hostKind: BrowserSidebarWebviewHostKind;
-      presented: boolean;
+      /** How large the page shows on screen, 1 being its own size. Null while it does not show. */
+      shownScale: number | null;
       themeVariant: BrowserSidebarThemeVariant;
       visible: boolean;
     }>
@@ -576,6 +587,9 @@ export type BrowserSidebarCommand =
   | BrowserSidebarTargetedCommand<{ type: "find-next" }>
   | BrowserSidebarTargetedCommand<{ type: "find-previous" }>
   | BrowserSidebarTargetedCommand<{ type: "capture-screenshot" }>
+  | BrowserSidebarTargetedCommand<
+      { type: "page-picture-ready"; pictureId: string } & BrowserPageDrawing
+    >
   | BrowserSidebarTargetedCommand<{ type: "print" }>
   | BrowserSidebarTargetedCommand<{ type: "attach-dragged-image"; dragToken: string }>
   | BrowserSidebarTargetedCommand<{
@@ -603,8 +617,7 @@ export type BrowserSidebarCommand =
       type: "browser-use-set-viewport";
       /** Null gives the page back its usual size. */
       viewportSize: BrowserPageSize | null;
-    }>
-  | { type: "browser-use-set-capture-surface"; event: BrowserSidebarBrowserUseCaptureSurfaceEvent };
+    }>;
 
 export type BrowserSidebarCommandResult =
   | {
