@@ -174,11 +174,7 @@ export const layerMemory = Layer.unwrap(
   Effect.gen(function* () {
     const directory = yield* Effect.acquireRelease(
       Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nodex-store-"))),
-      // A reader that was given up on may still be closing its files, so removal retries.
-      (path) =>
-        Effect.promise(() =>
-          NodeFS.promises.rm(path, { recursive: true, force: true, maxRetries: 5 }),
-        ),
+      (path) => Effect.promise(() => NodeFS.promises.rm(path, { recursive: true, force: true })),
     );
     return layerFromPathWithoutSearch(NodePath.join(directory, "runtime.sqlite"), {
       workerConnections: true,
