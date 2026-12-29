@@ -66,10 +66,16 @@ delete process.env.NODEX_INTERNAL_BROWSER_HOST_MODE;
 const scenarioHome = process.env.NODEX_INTERNAL_SCENARIO_HOME;
 delete process.env.NODEX_INTERNAL_SCENARIO_HOME;
 if (!app.isPackaged && scenarioHome && isAbsolute(scenarioHome)) {
-  const documents = join(scenarioHome, "Documents");
-  mkdirSync(documents, { recursive: true });
   app.setPath("home", scenarioHome);
-  app.setPath("documents", documents);
+  // The system names a person's own folders whatever the home is, so each one moves by name.
+  for (const [name, folder] of [
+    ["documents", "Documents"],
+    ["downloads", "Downloads"],
+  ] as const) {
+    const directory = join(scenarioHome, folder);
+    mkdirSync(directory, { recursive: true });
+    app.setPath(name, directory);
+  }
   process.env.HOME = scenarioHome;
 }
 
