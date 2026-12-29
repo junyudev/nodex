@@ -19,6 +19,7 @@ import { BlockNoteEditor } from "@blocknote/core";
 import { BlockNoteViewRaw } from "@blocknote/react";
 import { nfmSchema } from "@/components/board/editor/nfm-schema";
 import { renderWithAppMaitai } from "@/test/app-maitai";
+import { keydownForChord } from "@/test/workbench-chords";
 import { installRendererThemeFixture } from "@/test/renderer-theme";
 import {
   applyTypographyPreferences,
@@ -315,7 +316,7 @@ describe("collaborative page title", () => {
       await act(async () => {
         editor.focus();
         restoreRichTitleDomSelection(editor, 0, 4);
-        fireEvent.keyDown(editor, { key: "b", metaKey: true });
+        fireEvent.keyDown(editor, keydownForChord("CmdOrCtrl+B"));
         await Promise.resolve();
       });
       expect(readPortableRichTextFromYText(title)[0]).toMatchObject({
