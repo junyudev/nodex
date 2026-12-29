@@ -23,7 +23,9 @@ import {
   SearchIcon,
 } from "@/components/shared/icons";
 import { APP_SHELL_FLOATING_UI_LAYER_CLASS } from "@/lib/app-shell-layers";
+import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
 import { cn } from "@/lib/utils";
+import { matchesKeyboardEventToAccelerator } from "../../../shared/command-keybindings";
 import { NODEX_RAISED_CONTROL_CHROME_CLASS_NAME } from "./control-chrome";
 import { NodexFloatingLayerProvider, useNodexFloatingLayerIndex } from "./floating-layer";
 import { makeNodexFloatingSurfaceBoundaryStyle } from "./floating-surface";
@@ -1302,7 +1304,8 @@ export const NodexDropdownInput = forwardRef<HTMLInputElement, ComponentPropsWit
         autoFocus
         className={cn(dropdownInputClassName, className)}
         onKeyDown={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+          const platform = resolveCodexRendererCommandPlatform();
+          if (matchesKeyboardEventToAccelerator(event.nativeEvent, "CmdOrCtrl+A", platform)) {
             event.stopPropagation();
             event.preventDefault();
             event.currentTarget.select();

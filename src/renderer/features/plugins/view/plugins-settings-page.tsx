@@ -2,7 +2,8 @@ import { cn } from "@/lib/utils";
 import { defineMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import { useOpenSkill } from "@/features/skills/open-skill";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import { createElement, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useFindFocusesSearch } from "@/lib/use-find-focuses-search";
+import { createElement, useRef, useState, type ReactNode } from "react";
 import { ActivitySpinnerIcon, PluginsIcon } from "@/components/shared/icons";
 import { SlashMcpIcon } from "@/components/shared/icons/app-icons";
 import {
@@ -577,24 +578,7 @@ export function PluginsSettingsPage({
       : (TAB_ORDER.find((id): id is SearchableTab => id !== "hooks" && counts[id] > 0) ?? "mcps");
   const tab: ManageTab = hooks.selected && !addingMcpServer ? "hooks" : searchable;
 
-  const focusSearch = useEffectEvent(() => searchRef.current?.focus());
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "f") return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          ["input", "textarea", "select"].includes(target.tagName.toLowerCase()))
-      ) {
-        return;
-      }
-      event.preventDefault();
-      focusSearch();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  useFindFocusesSearch(searchRef);
 
   const addMarketplace = async (params: MarketplaceAddParams) => {
     const result = await management.addMarketplace(params);

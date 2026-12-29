@@ -49,7 +49,7 @@ import {
   type CommandId,
   type CommandKeymapState,
 } from "../../shared/command-keybindings";
-import { matchesKeyboardActionCommand } from "./keyboard-action-runtime";
+import { listenForAppShortcuts, matchesKeyboardActionCommand } from "./keyboard-action-runtime";
 import { copySessionConversationMarkdown } from "./session-conversation-markdown";
 import { resolveSessionMarkdownExport, resolveSessionExecution } from "./session-execution";
 import { resolveCodexRendererCommandPlatform } from "./codex-window-runtime";
@@ -1121,8 +1121,7 @@ export function useWorkbenchSessionCommands({
       }
     };
 
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return listenForAppShortcuts(keymap.platform, onKeyDown);
   }, [
     newChatProjectId,
     activeSession,

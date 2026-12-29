@@ -6,6 +6,7 @@ import { handleContentSearchNavigationShortcut } from "@/features/content-search
 import { resolveCodexRendererCommandPlatform } from "./codex-window-runtime";
 import {
   classifyKeyboardActionSurface,
+  listenForAppShortcuts,
   matchesKeyboardActionCommand,
 } from "./keyboard-action-runtime";
 import {
@@ -828,13 +829,13 @@ export function useWorkbenchPanelCommandRouter({
       event.stopPropagation();
     };
 
-    document.addEventListener("keydown", onKeyDown);
+    const stopListening = listenForAppShortcuts(keymap.platform, onKeyDown);
     document.addEventListener("keydown", onTerminalKeyDown, true);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
+      stopListening();
       document.removeEventListener("keydown", onTerminalKeyDown, true);
     };
-  }, []);
+  }, [keymap.platform]);
 
   /** Browser commands from a focused page act on the group showing that page. */
   const browserCommandScope = (browserTab?: BrowserSidebarTabIdentity) =>

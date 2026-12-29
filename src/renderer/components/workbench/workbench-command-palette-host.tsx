@@ -28,7 +28,7 @@ import {
   type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
-import { matchesKeyboardActionCommand } from "@/lib/keyboard-action-runtime";
+import { listenForAppShortcuts, matchesKeyboardActionCommand } from "@/lib/keyboard-action-runtime";
 import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
 import { copySessionConversationMarkdown } from "@/lib/session-conversation-markdown";
 import type { useWorkbenchPanelCommandRouter } from "@/lib/use-workbench-panel-command-router";
@@ -236,10 +236,13 @@ export function WorkbenchCommandPaletteHost({
     flushSync(() => setOpen(false));
     void openFolder();
   });
-  useEffect(() => {
-    window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
+  useEffect(
+    () =>
+      listenForAppShortcuts(resolveCodexRendererCommandPlatform(), (event) =>
+        handleShortcut(event),
+      ),
+    [],
+  );
   const libraryImport = useLibraryImportLauncher();
   const snoozeOptions = useSnoozeOptions();
   const openCustomSnooze = useOpenCustomSnooze();

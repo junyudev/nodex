@@ -1,3 +1,4 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import { useIntl } from "@/lib/i18n";
 import { useId, useRef } from "react";
 import { DictationMicrophoneIcon, StopIcon } from "@/components/shared/icons";
@@ -87,9 +88,7 @@ export function QuestionDictationButton({
       aria-pressed={dictation.isDictating}
       disabled={disabled || isSecret || dictation.isStarting || dictation.isTranscribing}
       className="flex size-7 shrink-0 items-center justify-center rounded-full text-token-foreground hover:bg-text/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-token-focus-border disabled:opacity-40"
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-      }}
+      onKeyDown={keepActivationKeys}
       onClick={() =>
         dictation.isDictating ? dictation.stopDictation("insert") : void dictation.startDictation()
       }

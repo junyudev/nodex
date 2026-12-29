@@ -1,5 +1,5 @@
+import { nestedEditorEvents } from "@/lib/react-event-ownership";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import type { SyntheticEvent } from "react";
 
 import { OwnedBlockDocumentSurface } from "@/components/block-documents/block-document-surface";
 import { BlockDocumentSyncStatus } from "@/components/block-documents/block-document-sync-status";
@@ -16,10 +16,6 @@ export interface EmbeddedOwnedBlockDocumentProps {
   readonly isActive: boolean;
   readonly hostRuntime: BlockReferenceHostRuntime | null;
 }
-
-const stopNestedEditorEvent = (event: SyntheticEvent): void => {
-  event.stopPropagation();
-};
 
 /**
  * Mounts a body-only owner's independent Y.Doc. Scene Documents deliberately
@@ -110,15 +106,7 @@ export function EmbeddedOwnedBlockDocument({
                   data-embedded-owned-document={ownerBlockId}
                   {...embeddedEditorSelectionContextAttributes}
                   className="min-w-0 py-1"
-                  onBeforeInput={stopNestedEditorEvent}
-                  onClick={stopNestedEditorEvent}
-                  onDoubleClick={stopNestedEditorEvent}
-                  onDragStart={stopNestedEditorEvent}
-                  onDrop={stopNestedEditorEvent}
-                  onInput={stopNestedEditorEvent}
-                  onKeyDown={stopNestedEditorEvent}
-                  onPaste={stopNestedEditorEvent}
-                  onPointerDown={stopNestedEditorEvent}
+                  {...nestedEditorEvents}
                 >
                   <div className="flex min-h-0 justify-end pr-1">
                     <BlockDocumentSyncStatus

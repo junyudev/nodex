@@ -14,7 +14,9 @@ import {
 } from "./use-workbench-shortcuts";
 import { createCommandKeymapState } from "../../shared/command-keybindings";
 import { ComposerPromptEditor } from "../features/local-conversation/view/composer/composer-prompt-editor";
+import { canvasYieldsShortcut } from "./canvas-shortcuts";
 import { yieldBoldAtTextStart } from "./keyboard-action-runtime";
+import { keydownForChord } from "../test/workbench-chords";
 import {
   markContextualKeyboardActionTargetActive,
   registerContextualKeyboardActionTarget,
@@ -942,6 +944,27 @@ describe("handleWorkbenchShortcut", () => {
       surface.remove();
       view.unmount();
     }
+  });
+
+  test("a Canvas gives the app every default chord it has no use for", () => {
+    const keptWith = (selectedShapes: number) =>
+      [
+        ...new Set(
+          createCommandKeymapState({}, "macOS")
+            .entries.flatMap((entry) => entry.keybindings.map((binding) => binding.key ?? ""))
+            .filter((chord) => /^(?:CmdOrCtrl|Ctrl)\+/u.test(chord)),
+        ),
+      ].filter(
+        (chord) => !canvasYieldsShortcut(keydownForChord(chord, "macOS"), "macOS", selectedShapes),
+      );
+
+    expect(keptWith(0)).toEqual(["CmdOrCtrl+F", "CmdOrCtrl+Shift+E"]);
+    expect(keptWith(2)).not.toContain("CmdOrCtrl+K");
+    expect(keptWith(1)).toEqual(expect.arrayContaining(["CmdOrCtrl+K", "CmdOrCtrl+["]));
+    // Plain keys pick drawing tools even where the app has a one-letter command.
+    expect(canvasYieldsShortcut(new KeyboardEvent("keydown", { key: "c" }), "macOS", 0)).toBe(
+      false,
+    );
   });
 
   test("Cmd+F opens the current Workbench content search", () => {

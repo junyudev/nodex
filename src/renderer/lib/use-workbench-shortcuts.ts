@@ -30,7 +30,7 @@ import {
   keyboardActionHasContext,
   keyboardActionMayRun,
   matchesKeyboardActionCommand,
-  surfaceYieldsShortcut,
+  listenForAppShortcuts,
   type KeyboardActionEventLike,
 } from "./keyboard-action-runtime";
 import {
@@ -334,19 +334,6 @@ export function useWorkbenchShortcuts(actions: WorkbenchShortcutActions): void {
       if (!handleWorkbenchShortcut(e, resolvedActions, isMac, runtimeState)) return;
       e.preventDefault();
     };
-    // A surface would act on a chord it yields, so the workbench claims that chord on the way
-    // down. Holding the key repeats neither the command nor what the surface would have done.
-    let yieldedChordClaimed = false;
-    const onYieldedKeyDown = (e: KeyboardEvent) => {
-      if (!e.repeat) yieldedChordClaimed = false;
-      if (!surfaceYieldsShortcut(e, keymap.platform)) return;
-      if (!yieldedChordClaimed) {
-        yieldedChordClaimed = handleWorkbenchShortcut(e, resolvedActions, isMac, runtimeState);
-      }
-      if (!yieldedChordClaimed) return;
-      e.preventDefault();
-      e.stopPropagation();
-    };
     const onKeyUp = (e: KeyboardEvent) => {
       if (!matchesKeyboardActionCommand(e, keymap, "boardPeek")) return;
       if (!executeContextualKeyboardAction("boardPeek", "keyup")) return;
@@ -357,13 +344,11 @@ export function useWorkbenchShortcuts(actions: WorkbenchShortcutActions): void {
       e.preventDefault();
     };
 
-    window.addEventListener("keydown", onYieldedKeyDown, true);
-    window.addEventListener("keydown", onKeyDown);
+    const stopListening = listenForAppShortcuts(keymap.platform, onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     document.addEventListener("mouseup", onMouseUp);
     return () => {
-      window.removeEventListener("keydown", onYieldedKeyDown, true);
-      window.removeEventListener("keydown", onKeyDown);
+      stopListening();
       window.removeEventListener("keyup", onKeyUp);
       document.removeEventListener("mouseup", onMouseUp);
     };

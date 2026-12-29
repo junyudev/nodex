@@ -1,3 +1,4 @@
+import { isModifierKey } from "./keyboard-action-runtime";
 import { SCROLL_SAVE_DEBOUNCE_MS } from "./timing";
 import { findViewportAnchor } from "./viewport-memory";
 import {
@@ -78,7 +79,7 @@ function captureSnapshot(viewport: MountedViewport): PageStageViewportSnapshot {
 }
 
 function isUserIntentKey(event: KeyboardEvent): boolean {
-  return !["Alt", "Control", "Meta", "Shift"].includes(event.key);
+  return !isModifierKey(event.key);
 }
 
 function hasMeasurableLayout(viewport: MountedViewport): boolean {

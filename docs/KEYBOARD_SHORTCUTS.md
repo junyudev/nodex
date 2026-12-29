@@ -20,7 +20,11 @@ command palette, and Terminals keep their own keys. Workbench Find, Back and
 Forward, Settings, the sidebar toggle, and the command-palette launchers also
 work from local surfaces. The Terminal toggle works from inside the Terminal.
 
-Focused controls get the first chance to handle a key. Workbench shortcuts skip
+Focused controls get the first chance to handle a key, and keep only the keys they use. A
+focused button keeps Return and Space. A Canvas keeps its drawing keys, so there `⌘/Ctrl+F`
+searches the Canvas and `⌘/Ctrl+Shift+E` exports an image; `⌘/Ctrl+[` and `⌘/Ctrl+]` reorder
+the selected shapes and `⌘/Ctrl+K` edits the link of a single one. Every other
+shortcut works there as it does elsewhere. Workbench shortcuts skip
 handled events, composition, and auto-repeat. Text input keeps AltGr and
 text-producing Option shortcuts. On Linux, `Ctrl+Shift+U` stays with Unicode
 entry while typing. A Page keeps the chords listed under

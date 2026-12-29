@@ -26,6 +26,13 @@ export interface KeyboardActionEventLike extends KeyboardShortcutEventLike {
   readonly getModifierState?: (modifier: string) => boolean;
 }
 
+const MODIFIER_KEYS = new Set(["Meta", "Control", "Shift", "Alt"]);
+
+/** Whether a key is held for a chord rather than pressed for itself. */
+export function isModifierKey(key: string): boolean {
+  return MODIFIER_KEYS.has(key);
+}
+
 type KeyboardActionTarget = Pick<KeyboardActionEventLike, "target" | "composedPath">;
 
 export type KeyboardActionSurfaceScope = "global" | "editable" | "local" | "terminal";
@@ -212,9 +219,9 @@ type ShortcutYield = (event: KeyboardActionEventLike, platform: RuntimePlatform)
 const shortcutYields = new WeakMap<EventTarget, ShortcutYield>();
 
 /**
- * Some surfaces act on keys before the workbench hears them. One registers here to name the
- * chords it gives up, and the workbench claims those before the surface sees them. The nearest
- * registered surface decides, only when a key asks, so typing never pays for it.
+ * Some surfaces act on keys before the app hears them. One registers here to name the chords it
+ * gives up, and the app claims those before the surface sees them. The nearest registered surface
+ * decides, only when a key asks, so typing never pays for it.
  */
 export function registerShortcutYield(surface: HTMLElement, yields: ShortcutYield): () => void {
   shortcutYields.set(surface, yields);
@@ -232,6 +239,34 @@ export function surfaceYieldsShortcut(
     if (yields) return yields(event, platform);
   }
   return false;
+}
+
+/**
+ * Hears the app's shortcuts wherever the focus is. A surface acts on its keys first and the app
+ * hears what it leaves, except for a chord the surface yields: the app claims that one on the way
+ * down. `onKeyDown` prevents the default of each event it acts on. Holding a claimed chord repeats
+ * it as its command allows and never reaches the surface.
+ */
+export function listenForAppShortcuts(
+  platform: RuntimePlatform,
+  onKeyDown: (event: KeyboardEvent) => void,
+): () => void {
+  let claimed = false;
+  const onYieldedKeyDown = (event: KeyboardEvent) => {
+    if (!event.repeat) claimed = false;
+    if (!surfaceYieldsShortcut(event, platform)) return;
+    onKeyDown(event);
+    claimed ||= event.defaultPrevented;
+    if (!claimed) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener("keydown", onYieldedKeyDown, true);
+  window.addEventListener("keydown", onKeyDown);
+  return () => {
+    window.removeEventListener("keydown", onYieldedKeyDown, true);
+    window.removeEventListener("keydown", onKeyDown);
+  };
 }
 
 /**

@@ -1,3 +1,4 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import {
   forwardRef,
   type ComponentPropsWithoutRef,
@@ -100,9 +101,7 @@ export const ThreadSummaryPanelRow = forwardRef<HTMLDivElement, ThreadSummaryPan
               : "hidden group-focus-within/summary-panel-row:flex group-hover/summary-panel-row:flex",
         )}
         onClick={stopRowPropagation}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-        }}
+        onKeyDown={keepActivationKeys}
       >
         {actions}
       </span>

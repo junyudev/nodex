@@ -1,3 +1,4 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import {
   GearIcon,
@@ -76,7 +77,7 @@ export function InstalledPluginActionsMenu({
       role="presentation"
       className="flex h-token-button-composer shrink-0 items-center justify-end gap-2"
       onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={keepActivationKeys}
     >
       <NodexDropdownMenu
         align="end"

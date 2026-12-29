@@ -1,3 +1,4 @@
+import { isModifierKey } from "./keyboard-action-runtime";
 import type { SurfaceHistoryDirection, SurfaceHistorySnapshot } from "../../shared/surface-history";
 import type { SurfaceHistoryControls } from "./surface-history/controls";
 
@@ -22,15 +23,13 @@ export function historyKeyDirection(event: KeyboardEvent): SurfaceHistoryDirecti
   return null;
 }
 
-const MODIFIER_KEYS = new Set(["Meta", "Control", "Shift", "Alt"]);
-
 /**
  * Undo and Redo input, including a modifier pressed to begin the shortcut, addresses the current
  * history owner. It is never an interaction that moves input ownership elsewhere.
  */
 export function isHistoryInput(event: Event): boolean {
   if (event instanceof KeyboardEvent)
-    return MODIFIER_KEYS.has(event.key) || historyKeyDirection(event) !== null;
+    return isModifierKey(event.key) || historyKeyDirection(event) !== null;
   return (
     event instanceof InputEvent &&
     (event.inputType === "historyUndo" || event.inputType === "historyRedo")

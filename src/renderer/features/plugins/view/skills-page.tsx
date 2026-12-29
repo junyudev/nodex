@@ -1,13 +1,7 @@
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import {
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useFindFocusesSearch } from "@/lib/use-find-focuses-search";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { RecordIcon, SkillCubeIcon } from "@/components/shared/icons/customize-action-icons";
 import { PlusMdIcon } from "@/components/shared/icons/plugin-detail-icons";
@@ -239,24 +233,7 @@ export function SkillsPage({
     );
   };
 
-  const focusSearch = useEffectEvent(() => searchRef.current?.focus());
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "f") return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          ["input", "textarea", "select"].includes(target.tagName.toLowerCase()))
-      ) {
-        return;
-      }
-      event.preventDefault();
-      focusSearch();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  useFindFocusesSearch(searchRef);
 
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (!searching || resultKeys.length === 0) return;

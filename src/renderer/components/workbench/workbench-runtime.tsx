@@ -577,6 +577,7 @@ import {
   type CommandKeymapState,
 } from "../../../shared/command-keybindings";
 import {
+  listenForAppShortcuts,
   matchesKeyboardActionCommand,
   readPageKeyboardSelection,
 } from "@/lib/keyboard-action-runtime";
@@ -2453,8 +2454,7 @@ export function WorkbenchRuntime({
       event.preventDefault();
       captureInbox();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return listenForAppShortcuts(keymap.platform, onKeyDown);
   }, [captureInbox, commandKeymapState]);
 
   const openAutomations = useCallback(

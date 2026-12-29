@@ -1,6 +1,8 @@
+import { keepNestedEditorKeys } from "@/lib/react-event-ownership";
 import { useIntl } from "@/lib/i18n";
-import { registerShortcutYield } from "@/lib/keyboard-action-runtime";
-import { useResolvedCommandKeymapState } from "@/lib/use-command-keymap-state";
+import { registerShortcutYield, surfaceYieldsShortcut } from "@/lib/keyboard-action-runtime";
+import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
+import { canvasYieldsShortcut } from "@/lib/canvas-shortcuts";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { RecoveryEntry } from "@/features/document-recovery/recovery-entry";
@@ -29,8 +31,6 @@ import {
   isCardElement,
 } from "@/lib/canvas-card-elements";
 import type { PortableCanvasScene } from "../../../shared/block-documents";
-import { matchesKeyboardEventToCommand } from "../../../shared/command-keybindings";
-import { TOGGLE_SIDEBAR_COMMAND_ID } from "../../../shared/window-navigation";
 import {
   CanvasBinaryFileResolver,
   createCanvasFileBridge,
@@ -197,14 +197,17 @@ function CanvasEditor({
   const latestElementsRef = useRef<readonly OrderedExcalidrawElement[]>([]);
   const [writeFrozen, setWriteFrozen] = useState(false);
 
-  // Excalidraw keeps every key to itself and would save a copy to disk with one of these.
-  const keymap = useResolvedCommandKeymapState();
-  const yieldSidebarToggle = useCallback(
+  const yieldUnusedShortcuts = useCallback(
     (boundary: HTMLDivElement) =>
-      registerShortcutYield(boundary, (event) =>
-        matchesKeyboardEventToCommand(event, keymap, TOGGLE_SIDEBAR_COMMAND_ID),
-      ),
-    [keymap],
+      registerShortcutYield(boundary, (event, platform) => {
+        const state = excalidrawApiRef.current?.getAppState();
+        // Text under edit is the selected shape, and its editor indents with the bracket chords.
+        const selectedShapes = state?.editingTextElement
+          ? 1
+          : Object.keys(state?.selectedElementIds ?? {}).length;
+        return canvasYieldsShortcut(event, platform, selectedShapes);
+      }),
+    [],
   );
 
   const handleExcalidrawAPI = useCallback((api: ExcalidrawImperativeAPI) => {
@@ -657,14 +660,20 @@ function CanvasEditor({
       >
         {/* Excalidraw's fixed, viewport-sized SVG layer must remain visual-only. */}
         <div
-          ref={yieldSidebarToggle}
+          ref={yieldUnusedShortcuts}
           data-excalidraw-embed-boundary={variant}
           data-canvas-surface-key={surfaceKey}
           className="h-full min-h-0 overflow-hidden rounded-lg border border-(--border) [&_.excalidraw_.SVGLayer]:absolute! [&_.excalidraw_.SVGLayer]:inset-0! [&_.excalidraw_.SVGLayer]:size-full! [&_.excalidraw_.SVGLayer]:pointer-events-none! [&_.excalidraw_.SVGLayer_svg]:pointer-events-none!"
           onClick={(event) => event.stopPropagation()}
           onContextMenu={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
+          onKeyDownCapture={(event) => {
+            // The app had its turn with this chord, and the drawing engine would misread it.
+            if (surfaceYieldsShortcut(event.nativeEvent, resolveCodexRendererCommandPlatform())) {
+              event.stopPropagation();
+            }
+          }}
+          onKeyDown={keepNestedEditorKeys}
           onPointerDown={(event) => event.stopPropagation()}
         >
           <ExcalidrawLazy

@@ -1,3 +1,4 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import {
   createContext,
   useContext,
@@ -801,9 +802,7 @@ function MixSwitch({
         )}
         onPointerDown={stopRowActivation}
         onMouseDown={stopRowActivation}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-        }}
+        onKeyDown={keepActivationKeys}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

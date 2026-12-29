@@ -6,7 +6,7 @@ import { localProjectSourceRoots } from "../../../shared/project-sources";
 import { isHostedChat } from "@/lib/hosted-chat";
 import { useExecutionHold } from "@/lib/execution-holds-runtime";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
+import { isEventWithinCurrentTarget, keepActivationKeys } from "@/lib/react-event-ownership";
 import type {
   ComponentPropsWithoutRef,
   CSSProperties,
@@ -333,11 +333,6 @@ export function stopCodexSidebarRowActionPropagation(event: SidebarRowActionEven
   event.stopPropagation();
 }
 
-function stopCodexSidebarRowActionKeyPropagation(event: KeyboardEvent<HTMLElement>) {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  event.stopPropagation();
-}
-
 /**
  * Keeps a row's actions to themselves. React passes the events of a portaled menu or dialog up
  * the component tree rather than the page, so without this boundary a choice in a row's menu would
@@ -348,7 +343,7 @@ const CODEX_SIDEBAR_ROW_ACTIONS_BOUNDARY = {
   onMouseDown: stopCodexSidebarRowActionPropagation,
   onClick: stopCodexSidebarRowActionPropagation,
   onDoubleClick: stopCodexSidebarRowActionPropagation,
-  onKeyDown: stopCodexSidebarRowActionKeyPropagation,
+  onKeyDown: keepActivationKeys,
 };
 
 function clearCodexSidebarTextSelection(): void {
@@ -1504,7 +1499,7 @@ export function CodexProjectRow({
                   data-app-action-sidebar-project-toggle-chevron=""
                   onPointerDown={stopCodexSidebarRowActionPropagation}
                   onMouseDown={stopCodexSidebarRowActionPropagation}
-                  onKeyDown={stopCodexSidebarRowActionPropagation}
+                  onKeyDown={keepActivationKeys}
                   onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -1958,7 +1953,7 @@ function CodexSidebarThreadHoverCardLinkedPageStatus({
           data-status-option-id={status.optionId}
           onPointerDown={stopCodexSidebarRowActionPropagation}
           onMouseDown={stopCodexSidebarRowActionPropagation}
-          onKeyDown={stopCodexSidebarRowActionPropagation}
+          onKeyDown={keepActivationKeys}
           onClick={stopCodexSidebarRowActionPropagation}
         >
           <StatusIcon statusId={status.optionId} />
@@ -2012,7 +2007,7 @@ function CodexSidebarThreadHoverCardLinkedPage({
             data-app-action-sidebar-thread-hover-card-linked-page={page.pageId}
             onPointerDown={stopCodexSidebarRowActionPropagation}
             onMouseDown={stopCodexSidebarRowActionPropagation}
-            onKeyDown={stopCodexSidebarRowActionPropagation}
+            onKeyDown={keepActivationKeys}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -2073,7 +2068,7 @@ function CodexSidebarThreadHoverCardLinkedPage({
       data-app-action-sidebar-thread-hover-card-linked-page={page.pageId}
       onPointerDown={stopCodexSidebarRowActionPropagation}
       onMouseDown={stopCodexSidebarRowActionPropagation}
-      onKeyDown={stopCodexSidebarRowActionPropagation}
+      onKeyDown={keepActivationKeys}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -2232,7 +2227,7 @@ function CodexSidebarThreadHoverCard({
             })}
             onPointerDown={stopCodexSidebarRowActionPropagation}
             onMouseDown={stopCodexSidebarRowActionPropagation}
-            onKeyDown={stopCodexSidebarRowActionPropagation}
+            onKeyDown={keepActivationKeys}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -2302,7 +2297,7 @@ function CodexSidebarThreadHoverCard({
           )}
           onPointerDown={stopCodexSidebarRowActionPropagation}
           onMouseDown={stopCodexSidebarRowActionPropagation}
-          onKeyDown={stopCodexSidebarRowActionPropagation}
+          onKeyDown={keepActivationKeys}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -2352,7 +2347,7 @@ function CodexSidebarThreadHoverCard({
           data-app-action-sidebar-thread-hover-card-new-page=""
           onPointerDown={stopCodexSidebarRowActionPropagation}
           onMouseDown={stopCodexSidebarRowActionPropagation}
-          onKeyDown={stopCodexSidebarRowActionPropagation}
+          onKeyDown={keepActivationKeys}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -3314,7 +3309,7 @@ export const CodexSidebarActionButton = forwardRef<
           onMouseDown?.(event);
         }}
         onKeyDown={(event) => {
-          stopCodexSidebarRowActionPropagation(event);
+          keepActivationKeys(event);
           onKeyDown?.(event);
         }}
         onClick={(event) => {

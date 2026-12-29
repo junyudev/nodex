@@ -1,3 +1,4 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import { useIntl } from "@/lib/i18n";
 import { useState, type CSSProperties } from "react";
 import { ChevronDownMdIcon } from "@/components/shared/icons/customize-action-icons";
@@ -141,7 +142,7 @@ export function AppEnabledSwitch({
         <span
           className="flex items-center"
           onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
+          onKeyDown={keepActivationKeys}
         >
           {control}
         </span>

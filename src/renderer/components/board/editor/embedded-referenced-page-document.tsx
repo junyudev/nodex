@@ -1,5 +1,5 @@
+import { nestedEditorEvents } from "@/lib/react-event-ownership";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import type { SyntheticEvent } from "react";
 import { BlockDocumentSurface } from "@/components/block-documents/block-document-surface";
 import { BlockDocumentSyncStatus } from "@/components/block-documents/block-document-sync-status";
 import { CollaborativePageTitle } from "@/components/block-documents/collaborative-page-title";
@@ -21,10 +21,6 @@ export interface EmbeddedReferencedPageDocumentProps {
   readonly isActive: boolean;
   readonly hostRuntime: BlockReferenceHostRuntime | null;
 }
-
-const stopNestedEditorEvent = (event: SyntheticEvent): void => {
-  event.stopPropagation();
-};
 
 /**
  * Opens the referenced Page's own Y.Doc. This component is lazy-loaded so a
@@ -81,15 +77,7 @@ export function EmbeddedReferencedPageDocument({
                 data-embedded-page-document={card.id}
                 {...embeddedEditorSelectionContextAttributes}
                 className="min-w-0 py-1"
-                onBeforeInput={stopNestedEditorEvent}
-                onClick={stopNestedEditorEvent}
-                onDoubleClick={stopNestedEditorEvent}
-                onDragStart={stopNestedEditorEvent}
-                onDrop={stopNestedEditorEvent}
-                onInput={stopNestedEditorEvent}
-                onKeyDown={stopNestedEditorEvent}
-                onPaste={stopNestedEditorEvent}
-                onPointerDown={stopNestedEditorEvent}
+                {...nestedEditorEvents}
               >
                 <div className="flex min-w-0 items-start gap-2 pr-1">
                   <CollaborativePageTitle

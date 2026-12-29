@@ -317,9 +317,12 @@ caption-button widths. Viewport portals outside shell CSS zoom convert the same
 logical offset using `--codex-window-zoom`; full-window preview actions use the
 measured vertical caption clearance. See [Windows host behavior](product-specs/windows-host-behavior.md#window-chrome).
 
-- Register application keyboard actions once at the active window in bubble
-  phase. Editors, inputs, dialogs, menus, terminals, and other local scopes get
-  first ownership of the event. Shared menu popups yield typeahead and
+- Listen for application keyboard actions through `listenForAppShortcuts`. Editors,
+  inputs, dialogs, menus, terminals, and other local scopes get first ownership of the
+  event. A surface whose engine takes chords it has no use for gives them up with
+  `registerShortcutYield`. Never stop every key at a nested control or editor: that turns
+  off the app's shortcuts while it has focus, so use `keepActivationKeys` or
+  `keepNestedEditorKeys`. Shared menu popups yield typeahead and
   navigation to embedded text controls; unhandled Escape still dismisses the menu.
   Picker acceptance and navigation must ignore IME composition, including key code 229.
 - Make a menu searchable through `NodexDropdownMenu`'s `search`, never with a text field

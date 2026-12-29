@@ -1,11 +1,6 @@
+import { nestedEditorEvents } from "@/lib/react-event-ownership";
 import { useIntl } from "@/lib/i18n";
-import {
-  useLayoutEffect,
-  useRef,
-  type KeyboardEvent,
-  type ReactNode,
-  type SyntheticEvent,
-} from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import {
   BlockDocumentSurface,
   type BlockDocumentSurfaceValue,
@@ -59,22 +54,6 @@ export interface ActivePageOutlinerDocumentProps {
   readonly onMoveToHostBoundary: (direction: VerticalArrowDirection) => boolean;
   readonly onEscapeToHostShell: () => boolean;
 }
-
-const stopNestedEditorEvent = (event: SyntheticEvent): void => {
-  event.stopPropagation();
-};
-
-const nestedEditorEventProps = {
-  onBeforeInput: stopNestedEditorEvent,
-  onClick: stopNestedEditorEvent,
-  onDoubleClick: stopNestedEditorEvent,
-  onDragStart: stopNestedEditorEvent,
-  onDrop: stopNestedEditorEvent,
-  onInput: stopNestedEditorEvent,
-  onKeyDown: stopNestedEditorEvent,
-  onPaste: stopNestedEditorEvent,
-  onPointerDown: stopNestedEditorEvent,
-} as const;
 
 function ProjectedRow({
   target,
@@ -222,7 +201,7 @@ function ActivePageOutlinerContent({
         </>
       }
       title={
-        <div {...nestedEditorEventProps} data-embedded-surface-input="page-title">
+        <div {...nestedEditorEvents} data-embedded-surface-input="page-title">
           <CollaborativePageTitle
             pageId={surface.descriptor.ownerBlockId}
             ref={titleRef}
@@ -252,7 +231,7 @@ function ActivePageOutlinerContent({
     >
       {rowProps.expanded ? (
         <div
-          {...nestedEditorEventProps}
+          {...nestedEditorEvents}
           data-embedded-page-document={target.page.pageId}
           className="w-full min-w-0"
         >

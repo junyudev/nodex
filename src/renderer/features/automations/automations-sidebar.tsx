@@ -1,3 +1,4 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -503,7 +504,7 @@ function AutomationRow({
             menuOpen && "flex",
           )}
           onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
+          onKeyDown={keepActivationKeys}
         >
           <TaskActionsMenu
             task={row.automation}

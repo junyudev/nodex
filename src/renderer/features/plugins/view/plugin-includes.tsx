@@ -1,3 +1,4 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { useOpenSkill } from "@/features/skills/open-skill";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -206,7 +207,7 @@ function AppConnectedMenu({
     );
   }
   return (
-    <div role="presentation" onClick={stopPropagation} onKeyDown={stopPropagation}>
+    <div role="presentation" onClick={stopPropagation} onKeyDown={keepActivationKeys}>
       <NodexDropdownMenu
         align="end"
         contentWidth="xs"

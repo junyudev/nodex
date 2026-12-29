@@ -1,12 +1,7 @@
+import { keepActivationKeys } from "@/lib/react-event-ownership";
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import {
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactElement,
-  type SyntheticEvent,
-} from "react";
+import { useRef, useState, type ReactElement, type SyntheticEvent } from "react";
 
 import {
   ArchiveIcon,
@@ -51,11 +46,6 @@ type PendingDialog = "open_project" | "archive" | null;
 const EMPTY_LIBRARY_PROJECTS: readonly LibraryProjectOption[] = [];
 
 const stopActionPropagation = (event: SyntheticEvent<HTMLElement>): void => {
-  event.stopPropagation();
-};
-
-const stopActionKeyPropagation = (event: KeyboardEvent<HTMLElement>): void => {
-  if (event.key !== "Enter" && event.key !== " ") return;
   event.stopPropagation();
 };
 
@@ -154,7 +144,7 @@ export function LibraryResourceActions({
       onClick={stopActionPropagation}
       onMouseDown={stopActionPropagation}
       onPointerDown={stopActionPropagation}
-      onKeyDown={stopActionKeyPropagation}
+      onKeyDown={keepActivationKeys}
     >
       <NodexDropdownMenu
         triggerButton={triggerButton ?? defaultTrigger}
