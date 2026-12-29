@@ -1,5 +1,4 @@
 import {
-  BROWSER_SIDEBAR_ZOOM_OPTIONS,
   DEFAULT_BROWSER_LOCAL_SERVER_PREFERENCES,
   type BrowserLocalServerPreferences,
   type BrowserLocalServerShowMode,
@@ -91,18 +90,6 @@ export function resolveVisibleLocalServers(
     hiddenServers,
     hasMore: !expanded && sorted.length > VISIBLE_LOCAL_SERVER_LIMIT,
   };
-}
-
-export function clampBrowserZoomPercent(value: number): number {
-  if (!Number.isFinite(value)) return 100;
-  return Math.min(500, Math.max(25, Math.round(value)));
-}
-
-export function resolveBrowserZoomOptions(current: number): number[] {
-  const clamped = clampBrowserZoomPercent(current);
-  if (BROWSER_SIDEBAR_ZOOM_OPTIONS.some((option) => option === clamped))
-    return [...BROWSER_SIDEBAR_ZOOM_OPTIONS];
-  return [...BROWSER_SIDEBAR_ZOOM_OPTIONS, clamped].sort((a, b) => a - b);
 }
 
 function sortLocalServers(

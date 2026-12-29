@@ -189,10 +189,13 @@ These actions require the current Workbench tab to present a Database View. Boar
 | `Escape`                                                 | Close or revert             | The focused overlay, Find, or address field handles Escape first. In the Browser or its annotation editor, Escape cancels the selection or exits annotation mode. |
 | `MouseBack` / `MouseForward`                             | Browser page back / forward | Mouse buttons pressed inside the remote page navigate that Browser tab; these are distinct from app-window mouse Back/Forward outside the guest                   |
 
-Browser zoom uses the complete options-menu ladder from 25% through 500% and
-Reset zoom. Reload, hard reload, print, screenshot, device emulation, Profile
-data clearing, downloads, and annotation actions use the Browser toolbar/menu
-unless a separately listed app command owns an accelerator.
+**Zoom In**, **Zoom Out** and **Actual Size** in the **View** menu zoom the focused
+web page along the steps of Browser options, from 25% through 500%. With focus
+anywhere else they zoom the app, which leaves web pages as they are.
+
+Reload, hard reload, print, screenshot, device emulation, Profile data
+clearing, downloads, and annotation actions use the Browser toolbar/menu unless
+a separately listed app command owns an accelerator.
 
 ### Workbench Panel Borders
 

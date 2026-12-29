@@ -58,6 +58,10 @@ import {
   type BrowserPageSize,
 } from "../../../shared/browser/browser-page-viewport";
 import {
+  BROWSER_PAGE_ZOOM_STEPS,
+  type BrowserPageZoom,
+} from "../../../shared/browser/browser-page-zoom";
+import {
   DEFAULT_BROWSER_LOCAL_SERVER_PREFERENCES,
   DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
   makeBrowserSidebarTabKey,
@@ -127,7 +131,6 @@ import {
 import {
   readBrowserAddressValue,
   resolveBrowserLocalServerSettings,
-  resolveBrowserZoomOptions,
   resolveVisibleLocalServers,
   shouldCommitBrowserAddressEdit,
   type BrowserLocalServerSettings,
@@ -1378,21 +1381,8 @@ export function BrowserSidebarPanel({
     },
   };
 
-  const setZoom = (zoomPercent: number) => {
-    setSnapshot((current) => ({
-      ...current,
-      zoomPercent,
-      updatedAt: Date.now(),
-    }));
-    void command({ type: "set-zoom-percent", ...browserIdentity, zoomPercent, showBanner: true });
-  };
-
-  const stepZoom = (delta: number) => {
-    void command({ type: "step-zoom", ...browserIdentity, delta, showBanner: true });
-  };
-
-  const resetZoom = () => {
-    void command({ type: "reset-zoom", ...browserIdentity, showBanner: true });
+  const setZoom = (zoom: BrowserPageZoom) => {
+    void command({ type: "set-zoom", ...browserIdentity, zoom });
   };
 
   const setDeviceToolbar = (next: BrowserDeviceToolbar) => {
@@ -1865,8 +1855,6 @@ export function BrowserSidebarPanel({
               deviceToolbarVisible={deviceToolbar.visible}
               onToggleDeviceToolbar={() => showDeviceToolbar(!deviceToolbar.visible)}
               onSetZoom={setZoom}
-              onStepZoom={stepZoom}
-              onResetZoom={resetZoom}
               onClearBrowsingData={clearBrowsingData}
               onOpenDownloads={() => setDownloadsOpen(true)}
               onOpenProfileImport={() => setProfileImportOpen(true)}
@@ -2549,8 +2537,6 @@ function BrowserOverflowMenu({
   onHardReload,
   onToggleDeviceToolbar,
   onSetZoom,
-  onStepZoom,
-  onResetZoom,
   onClearBrowsingData,
   onOpenDownloads,
   onOpenProfileImport,
@@ -2562,9 +2548,7 @@ function BrowserOverflowMenu({
   disabled: boolean;
   onHardReload: () => void;
   onToggleDeviceToolbar: () => void;
-  onSetZoom: (zoomPercent: number) => void;
-  onStepZoom: (delta: number) => void;
-  onResetZoom: () => void;
+  onSetZoom: (zoom: BrowserPageZoom) => void;
   onClearBrowsingData: (kind: BrowserBrowsingDataKind) => void;
   onOpenDownloads: () => void;
   onOpenProfileImport: () => void;
@@ -2572,7 +2556,9 @@ function BrowserOverflowMenu({
   onPrint: () => void;
 }) {
   const intl = useIntl();
-  const zoomOptions = resolveBrowserZoomOptions(snapshot.zoomPercent);
+  const zoomChoices = [...new Set([...BROWSER_PAGE_ZOOM_STEPS, snapshot.zoomPercent])].sort(
+    (a, b) => a - b,
+  );
   return (
     <NodexDropdownMenu
       align="end"
@@ -2638,7 +2624,7 @@ function BrowserOverflowMenu({
           type="button"
           disabled={disabled}
           className="inline-flex size-6 items-center justify-center rounded-md hover:bg-token-list-hover-background disabled:cursor-default disabled:opacity-40"
-          onClick={() => onStepZoom(-25)}
+          onClick={() => onSetZoom("out")}
           aria-label={intl.formatMessage({
             id: "browser.browserSidebarPanel.zoomOut",
             defaultMessage: "Zoom out",
@@ -2656,7 +2642,7 @@ function BrowserOverflowMenu({
           value={snapshot.zoomPercent}
           onChange={(event) => onSetZoom(Number.parseInt(event.target.value, 10))}
         >
-          {zoomOptions.map((zoom) => (
+          {zoomChoices.map((zoom) => (
             <option key={zoom} value={zoom}>
               {intl.formatNumber(zoom / 100, { style: "percent" })}
             </option>
@@ -2666,7 +2652,7 @@ function BrowserOverflowMenu({
           type="button"
           disabled={disabled}
           className="inline-flex size-6 items-center justify-center rounded-md hover:bg-token-list-hover-background disabled:cursor-default disabled:opacity-40"
-          onClick={() => onStepZoom(25)}
+          onClick={() => onSetZoom("in")}
           aria-label={intl.formatMessage({
             id: "browser.browserSidebarPanel.zoomIn",
             defaultMessage: "Zoom in",
@@ -2678,7 +2664,7 @@ function BrowserOverflowMenu({
           type="button"
           disabled={disabled || snapshot.zoomPercent === 100}
           className="inline-flex size-6 items-center justify-center rounded-md hover:bg-token-list-hover-background disabled:cursor-default disabled:opacity-40"
-          onClick={onResetZoom}
+          onClick={() => onSetZoom("reset")}
           aria-label={intl.formatMessage({
             id: "browser.browserSidebarPanel.resetZoom",
             defaultMessage: "Reset zoom",

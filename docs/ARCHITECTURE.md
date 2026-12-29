@@ -646,10 +646,11 @@ What the Browser remembers between launches lives in durable files, which one Mo
 `src/main/durable-file.ts`. An owner loads and validates its bounded file while its runtime is
 acquired and answers reads from memory. A choice that somebody made reaches the disk before it takes
 effect, so a failed write changes nothing and its caller hears why. What happens by itself, such as a
-page's title, a visit or a download's progress, takes effect in memory and reaches the disk within a
-bounded delay, together with whatever else changed meanwhile, and before the owning Scope closes; a
-failed write is retried and never reaches the page that caused it. Files are replaced whole. One that
-cannot be read is set aside under another name and its owner starts empty.
+page's title, a visit or a download's progress, and what has to keep up with a person's hand, such as
+a site's zoom, takes effect in memory and reaches the disk within a bounded delay, together with
+whatever else changed meanwhile, and before the owning Scope closes; a failed write is retried and
+never reaches the page that caused it. Files are replaced whole. One that cannot be read is set aside
+under another name and its owner starts empty.
 
 Browser Use approval policy is owned by the same Browser Profile but remains a distinct typed
 runtime over its own durable file. Browser Use borrows the synchronous policy projection, while

@@ -253,6 +253,7 @@ const applicationMenu = Layer.unwrap(
     const desktop = yield* ElectronDesktop;
     const windows = yield* WindowRuntime;
     return applicationMenuRuntimeLive({
+      browser: browser.guest,
       checkForUpdates: appUpdates.check,
       environmentPath: config.environmentPath ?? undefined,
       initialCommandKeymap: (yield* settings.snapshot().pipe(Effect.orDie)).commandKeymap,

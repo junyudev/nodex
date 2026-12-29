@@ -16,17 +16,14 @@ import {
 import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
 import { isBrowserUseNavigationUrl } from "../../shared/browser-url-policy";
 import type { BrowserAutomationHost } from "../browser-application/BrowserApplication";
+import { readCommittedPageUrl } from "../browser/browser-committed-page";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
 import {
   buildBrowserUseInputTranslationScript,
   isSupportedBrowserUseInputMethod,
   type BrowserUseInputTranslationResult,
 } from "./browser-use-input-translation";
-import {
-  readBrowserPage,
-  readCommittedPageUrl,
-  type BrowserPageReading,
-} from "./browser-use-page-reading";
+import { readBrowserPage, type BrowserPageReading } from "./browser-use-page-reading";
 import type { BrowserUsePolicyReader } from "./browser-use-policy-store";
 
 import {
