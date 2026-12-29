@@ -1,11 +1,7 @@
-import { syncEffectDirectory } from "../platform/node/filesystem-durability";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Ref from "effect/Ref";
+import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import { randomUUID } from "node:crypto";
-import { basename, dirname, join } from "node:path";
+import type * as Scope from "effect/Scope";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
   DEFAULT_BROWSER_USE_POLICY,
@@ -18,8 +14,7 @@ import {
   type BrowserUsePolicyResource,
   type BrowserUsePolicySnapshot,
 } from "../../shared/browser-use-policy";
-
-const MAX_POLICY_FILE_BYTES = 256 * 1024;
+import { makeDurableFile } from "../durable-file";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -128,96 +123,36 @@ interface BrowserUsePolicyState {
   readonly snapshot: BrowserUsePolicySnapshot;
 }
 
-const defaultState = (): BrowserUsePolicyState => ({
-  config: {},
-  snapshot: DEFAULT_BROWSER_USE_POLICY,
+const policyState = (config: UnknownRecord): BrowserUsePolicyState => ({
+  config,
+  snapshot: projectSnapshot(config),
 });
 
 const runtimeError = (operation: string, cause: unknown): BrowserUsePolicyRuntimeError =>
   new BrowserUsePolicyRuntimeError({ operation, cause });
 
-const isNotFound = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "reason" in cause &&
-  typeof cause.reason === "object" &&
-  cause.reason !== null &&
-  "_tag" in cause.reason &&
-  cause.reason._tag === "NotFound";
-
 export const makeBrowserUsePolicyRuntime = (
   filePath: string,
-  now: () => number = Date.now,
-): Effect.Effect<BrowserUsePolicyRuntime, BrowserUsePolicyRuntimeError, FileSystem.FileSystem> =>
+): Effect.Effect<
+  BrowserUsePolicyRuntime,
+  BrowserUsePolicyRuntimeError,
+  FileSystem.FileSystem | Scope.Scope
+> =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const quarantine = fs.rename(filePath, `${filePath}.corrupt-${now()}`).pipe(
-      Effect.catch((cause) => (isNotFound(cause) ? Effect.void : Effect.fail(cause))),
-      Effect.mapError((cause) => runtimeError("quarantine", cause)),
-    );
-
-    const load = Effect.gen(function* () {
-      const exists = yield* fs
-        .exists(filePath)
-        .pipe(Effect.mapError((cause) => runtimeError("check-exists", cause)));
-      if (!exists) return defaultState();
-      return yield* fs.readFileString(filePath).pipe(
-        Effect.mapError((cause) => runtimeError("read", cause)),
-        Effect.flatMap((raw) =>
-          Effect.try({
-            try: () => {
-              if (Buffer.byteLength(raw, "utf8") > MAX_POLICY_FILE_BYTES) {
-                throw new TypeError("Browser Use policy file exceeds its size limit");
-              }
-              const config = parseToml(raw);
-              if (!isRecord(config)) throw new TypeError("Browser Use policy root is invalid");
-              return { config, snapshot: projectSnapshot(config) } satisfies BrowserUsePolicyState;
-            },
-            catch: (cause) => runtimeError("parse", cause),
-          }),
-        ),
-        Effect.catch(() => quarantine.pipe(Effect.as(defaultState()))),
-      );
-    });
-
-    const persist = (config: UnknownRecord): Effect.Effect<void, BrowserUsePolicyRuntimeError> =>
-      Effect.gen(function* () {
-        const payload = yield* Effect.try({
-          try: () => {
-            const value = stringifyToml(config);
-            const normalized = value.endsWith("\n") ? value : `${value}\n`;
-            if (Buffer.byteLength(normalized, "utf8") > MAX_POLICY_FILE_BYTES) {
-              throw new TypeError("Browser Use policy file exceeds its size limit");
-            }
-            return normalized;
-          },
-          catch: (cause) => runtimeError("serialize", cause),
-        });
-        const directoryPath = dirname(filePath);
-        const temporaryPath = join(
-          directoryPath,
-          `.${basename(filePath)}.${now()}.${randomUUID()}.tmp`,
+    const file = yield* makeDurableFile<BrowserUsePolicyState>({
+      filePath,
+      empty: () => ({ config: {}, snapshot: DEFAULT_BROWSER_USE_POLICY }),
+      decode: (contents) => policyState(parseToml(contents)),
+      encode: ({ config }) => `${stringifyToml(config).trimEnd()}\n`,
+    }).pipe(Effect.mapError((cause) => runtimeError("load", cause)));
+    const snapshot = (): BrowserUsePolicySnapshot => copySnapshot(file.current().snapshot);
+    const commit = (update: (config: UnknownRecord) => UnknownRecord) =>
+      file
+        .commit(({ config }) => policyState(update(config)))
+        .pipe(
+          Effect.map((state) => copySnapshot(state.snapshot)),
+          Effect.mapError((cause) => runtimeError("save", cause)),
         );
-        yield* fs
-          .makeDirectory(directoryPath, { recursive: true, mode: 0o700 })
-          .pipe(Effect.mapError((cause) => runtimeError("make-directory", cause)));
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const file = yield* fs.open(temporaryPath, { flag: "wx", mode: 0o600 });
-            yield* file.writeAll(new TextEncoder().encode(payload));
-            yield* file.sync;
-          }),
-        ).pipe(
-          Effect.andThen(fs.rename(temporaryPath, filePath)),
-          Effect.andThen(syncEffectDirectory(fs, directoryPath)),
-          Effect.ensuring(fs.remove(temporaryPath, { force: true }).pipe(Effect.ignore)),
-          Effect.mapError((cause) => runtimeError("persist", cause)),
-        );
-      });
-
-    const state = yield* Ref.make(yield* load);
-    const writes = yield* Semaphore.make(1);
-    const snapshot = (): BrowserUsePolicySnapshot => copySnapshot(Ref.getUnsafe(state).snapshot);
     const isExplicitlyDenied = (
       resource: BrowserUsePolicyResource,
       urlOrOrigin: string,
@@ -228,7 +163,7 @@ export const makeBrowserUsePolicyRuntime = (
       } catch {
         return false;
       }
-      const current = Ref.getUnsafe(state).snapshot;
+      const current = file.current().snapshot;
       const originDenied = current.deniedOrigins.includes(origin);
       if (resource === "origin") return originDenied;
       const denied = {
@@ -248,31 +183,25 @@ export const makeBrowserUsePolicyRuntime = (
           catch: (cause) => runtimeError("validate-modes", cause),
         }).pipe(
           Effect.flatMap((update) =>
-            writes.withPermits(1)(
-              Effect.gen(function* () {
-                const current = yield* Ref.get(state);
-                const config = { ...current.config };
-                if (update.approvalMode !== undefined) {
-                  config.approval_mode = writeApprovalMode(update.approvalMode);
-                }
-                if (update.historyApprovalMode !== undefined) {
-                  config.history_approval_mode = writeApprovalMode(update.historyApprovalMode);
-                }
-                if (update.downloadApprovalMode !== undefined) {
-                  config.download_approval_mode = writeApprovalMode(update.downloadApprovalMode);
-                }
-                if (update.uploadApprovalMode !== undefined) {
-                  config.upload_approval_mode = writeApprovalMode(update.uploadApprovalMode);
-                }
-                if (update.fullCdpAccessEnabled !== undefined) {
-                  config.full_cdp_access_enabled = update.fullCdpAccessEnabled;
-                }
-                const next = { config, snapshot: projectSnapshot(config) };
-                yield* persist(config);
-                yield* Ref.set(state, next);
-                return copySnapshot(next.snapshot);
-              }),
-            ),
+            commit((current) => {
+              const config = { ...current };
+              if (update.approvalMode !== undefined) {
+                config.approval_mode = writeApprovalMode(update.approvalMode);
+              }
+              if (update.historyApprovalMode !== undefined) {
+                config.history_approval_mode = writeApprovalMode(update.historyApprovalMode);
+              }
+              if (update.downloadApprovalMode !== undefined) {
+                config.download_approval_mode = writeApprovalMode(update.downloadApprovalMode);
+              }
+              if (update.uploadApprovalMode !== undefined) {
+                config.upload_approval_mode = writeApprovalMode(update.uploadApprovalMode);
+              }
+              if (update.fullCdpAccessEnabled !== undefined) {
+                config.full_cdp_access_enabled = update.fullCdpAccessEnabled;
+              }
+              return config;
+            }),
           ),
         ),
       updateOriginRule: (rawUpdate) =>
@@ -281,34 +210,24 @@ export const makeBrowserUsePolicyRuntime = (
           catch: (cause) => runtimeError("validate-origin-rule", cause),
         }).pipe(
           Effect.flatMap((update) =>
-            writes.withPermits(1)(
-              Effect.gen(function* () {
-                const current = yield* Ref.get(state);
-                const origin = normalizeBrowserUsePolicyOrigin(update.origin);
-                const tableName = TABLE_BY_RESOURCE[update.resource];
-                const previousTable = isRecord(current.config[tableName])
-                  ? current.config[tableName]
-                  : {};
-                const table = { ...previousTable };
-                const selected = readStringArray(table[update.kind]);
-                if (update.action === "remove") {
-                  table[update.kind] = selected.filter((entry) => entry !== origin);
-                } else {
-                  const oppositeKind = update.kind === "allowed" ? "denied" : "allowed";
-                  table[update.kind] = selected.includes(origin)
-                    ? selected
-                    : [...selected, origin].slice(0, MAX_BROWSER_USE_POLICY_ORIGINS);
-                  table[oppositeKind] = readStringArray(table[oppositeKind]).filter(
-                    (entry) => entry !== origin,
-                  );
-                }
-                const config = { ...current.config, [tableName]: table };
-                const next = { config, snapshot: projectSnapshot(config) };
-                yield* persist(config);
-                yield* Ref.set(state, next);
-                return copySnapshot(next.snapshot);
-              }),
-            ),
+            commit((config) => {
+              const origin = normalizeBrowserUsePolicyOrigin(update.origin);
+              const tableName = TABLE_BY_RESOURCE[update.resource];
+              const table = isRecord(config[tableName]) ? { ...config[tableName] } : {};
+              const selected = readStringArray(table[update.kind]);
+              if (update.action === "remove") {
+                table[update.kind] = selected.filter((entry) => entry !== origin);
+              } else {
+                const oppositeKind = update.kind === "allowed" ? "denied" : "allowed";
+                table[update.kind] = selected.includes(origin)
+                  ? selected
+                  : [...selected, origin].slice(0, MAX_BROWSER_USE_POLICY_ORIGINS);
+                table[oppositeKind] = readStringArray(table[oppositeKind]).filter(
+                  (entry) => entry !== origin,
+                );
+              }
+              return { ...config, [tableName]: table };
+            }),
           ),
         ),
     } satisfies BrowserUsePolicyRuntime;

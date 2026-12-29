@@ -435,7 +435,7 @@ describe("browser-use-policy-store", () => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-browser-policy-" });
       const filePath = path.join(root, "browser", "config.toml");
-      const runtime = yield* makeBrowserUsePolicyRuntime(filePath, () => 1_234);
+      const runtime = yield* makeBrowserUsePolicyRuntime(filePath);
       return { filePath, fs, path, root, runtime };
     });
 
@@ -513,11 +513,11 @@ describe("browser-use-policy-store", () => {
           });
           const filePath = path.join(root, "config.toml");
           yield* fs.writeFileString(filePath, "[origins\n");
-          const runtime = yield* makeBrowserUsePolicyRuntime(filePath, () => 4_321);
+          const runtime = yield* makeBrowserUsePolicyRuntime(filePath);
           assert.isFalse(runtime.snapshot().fullCdpAccessEnabled);
           assert.isFalse(runtime.isExplicitlyDenied("origin", "file:///tmp/private"));
           assert.isFalse(runtime.isExplicitlyDenied("origin", "about:blank"));
-          assert.deepEqual(yield* fs.readDirectory(root), ["config.toml.corrupt-4321"]);
+          assert.deepEqual(yield* fs.readDirectory(root), ["config.toml.corrupt"]);
         }),
     );
   });

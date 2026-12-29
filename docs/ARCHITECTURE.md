@@ -632,12 +632,19 @@ receives only the pure cached decision required to construct a synchronous conte
 Browser presentation coordinator invokes the typed decision Effect directly before admitting
 comment-mode commands. Main Scope close interrupts all pending lookups.
 
+What the Browser remembers between launches lives in durable files, which one Module owns:
+`src/main/durable-file.ts`. An owner loads and validates its bounded file while its runtime is
+acquired and answers reads from memory. A choice that somebody made reaches the disk before it takes
+effect, so a failed write changes nothing and its caller hears why. What happens by itself, such as a
+page's title, a visit or a download's progress, takes effect in memory and reaches the disk within a
+bounded delay, together with whatever else changed meanwhile, and before the owning Scope closes; a
+failed write is retried and never reaches the page that caused it. Files are replaced whole. One that
+cannot be read is set aside under another name and its owner starts empty.
+
 Browser Use approval policy is owned by the same Browser Profile but remains a distinct typed
-runtime. A single semaphore serializes policy mutations; each mutation builds an immutable next
-state, atomically publishes TOML through a synced staging file and directory rename, and only then
-commits the in-memory `Ref`. Browser Use borrows the synchronous policy projection, while renderer
-IPC invokes the mutation Effects directly. Corrupt policy files are quarantined during acquisition;
-there is no Promise write queue or second policy store in the Sidebar graph.
+runtime over its own durable file. Browser Use borrows the synchronous policy projection, while
+renderer IPC invokes the mutation Effects directly; there is no second policy store in the Sidebar
+graph.
 
 Browser downloads are another Browser Profile-scoped runtime. Electron's synchronous
 `will-download` callback performs identity validation, one-shot agent-grant consumption, and save
@@ -670,11 +677,9 @@ failures and cookie-store failures remain in the Effect channel until IPC maps t
 capability checks stay pure, while Electron's Promise APIs are confined to the operation Adapter; no
 Promise provider object or duplicate Profile facade owns these calls.
 
-Browser local-server display preferences are Profile-owned state, not a renderer or IPC cache. Their
-runtime loads and validates one bounded JSON file, quarantines malformed input, and serializes partial
-updates through one semaphore. A mutation atomically publishes and fsyncs the complete next document
-before committing its `Ref`, so concurrent partial updates cannot overwrite one another and a failed
-write cannot advance the visible snapshot. IPC reads and mutates this runtime directly.
+Browser local-server display preferences are Profile-owned state, not a renderer or IPC cache. Partial
+updates commit to one durable file in order, so concurrent ones cannot overwrite one another. IPC
+reads and mutates this runtime directly.
 
 Saved Browser annotations belong to Main-owned tab state. Guest pins and conversation composer
 attachments project that authority; saving a note precedes asynchronous screenshot capture.
@@ -712,13 +717,10 @@ signal, and use an Effect deadline rather than a timer. A PubSub stream is the s
 source, latest-generation fencing rejects stale probe results, and Project lifecycle cleanup deletes the
 same runtime projection. The Sidebar class owns neither discovery maps nor probe work.
 
-Browser history and restorable page snapshots are also Browser Sidebar-owned repositories. They load
-and validate bounded files during runtime acquisition, keep one immutable `HashMap` projection each,
-and serialize durable-first mutations through one semaphore per repository. Malformed or oversized
-documents are quarantined; real filesystem failures fail acquisition or mutation instead of becoming
-an empty history. Renderer history reads and deletes invoke typed Effects directly. Electron navigation
-callbacks temporarily borrow scoped Promise projections, so their writes remain children of the Main
-Scope and cannot outlive the repository owner.
+Browser history, site permissions and restorable pages are Browser Sidebar-owned repositories over
+durable files. Every open page has a file of its own, so a page that changes all the time costs one
+small write however many tabs are open. Renderer history reads and deletes invoke typed Effects
+directly.
 
 The MCP App sandbox runtime Scope owns both the synchronous Electron controller and its protocol
 runtime. A scoped factory installs the sole guest-message/default-session ingress before returning;

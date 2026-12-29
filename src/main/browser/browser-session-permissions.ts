@@ -24,11 +24,8 @@ import {
   type ElectronPrivacy,
   type ElectronPrivacyError,
 } from "../platform/electron/ElectronPrivacy";
-import {
-  permissionOrigin,
-  type BrowserPermissionStore,
-  type BrowserPermissionStoreError,
-} from "./browser-permission-store";
+import type { DurableFileError } from "../durable-file";
+import { permissionOrigin, type BrowserPermissionStore } from "./browser-permission-store";
 
 type RequestHandler = NonNullable<Parameters<Session["setPermissionRequestHandler"]>[0]>;
 type CheckHandler = NonNullable<Parameters<Session["setPermissionCheckHandler"]>[0]>;
@@ -246,11 +243,11 @@ export class BrowserSessionPermissions {
   respond(
     command: Extract<PromptCommand, { type: "respond-permission" }>,
     ownerWebContentsId: number | undefined,
-  ): Effect.Effect<BrowserSidebarCommandResult, BrowserPermissionStoreError> {
+  ): Effect.Effect<BrowserSidebarCommandResult, DurableFileError> {
     return Effect.gen(
       function* (
         this: BrowserSessionPermissions,
-      ): Effect.fn.Return<BrowserSidebarCommandResult, BrowserPermissionStoreError> {
+      ): Effect.fn.Return<BrowserSidebarCommandResult, DurableFileError> {
         const pending = this.current(command, ownerWebContentsId);
         if (!pending || pending.resolving) return rejected();
         if (!pending.prompt.actions.includes(command.action)) return rejected();
@@ -326,7 +323,7 @@ export class BrowserSessionPermissions {
   reset(
     origin: string,
     permission?: BrowserSitePermissionName,
-  ): Effect.Effect<void, BrowserPermissionStoreError> {
+  ): Effect.Effect<void, DurableFileError> {
     return Effect.gen(
       function* (this: BrowserSessionPermissions) {
         if (this.store) yield* this.store.reset(origin, permission);

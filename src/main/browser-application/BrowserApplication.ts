@@ -249,9 +249,9 @@ export const live = (
       const history = yield* makeBrowserHistoryRuntime(`${userDataPath}/browser-history.json`).pipe(
         Effect.mapError((cause) => applicationError("initialize-history", cause)),
       );
-      const pages = yield* makeBrowserPageRuntime(
-        `${userDataPath}/browser-sidebar-page-states.json`,
-      ).pipe(Effect.mapError((cause) => applicationError("initialize-pages", cause)));
+      const pages = yield* makeBrowserPageRuntime(`${userDataPath}/browser-pages`).pipe(
+        Effect.mapError((cause) => applicationError("initialize-pages", cause)),
+      );
       const permissionStore = yield* makeBrowserPermissionStore(
         `${userDataPath}/browser-permissions.json`,
       ).pipe(Effect.mapError((cause) => applicationError("initialize-permissions", cause)));

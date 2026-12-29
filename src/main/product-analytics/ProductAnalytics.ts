@@ -5,13 +5,12 @@ import * as Crypto from "effect/Crypto";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { getLogger } from "../logging/logger";
-import { syncEffectDirectory } from "../platform/node/filesystem-durability";
+import { readDurableFile } from "../durable-file";
+import { replaceFile } from "../platform/node/filesystem-durability";
 import type {
   ProductAnalyticsActivity,
   ProductAnalyticsNotice,
@@ -99,50 +98,17 @@ export interface ProductAnalyticsPorts {
 
 export const make = Effect.fn("ProductAnalytics.make")(function* (ports: ProductAnalyticsPorts) {
   const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const crypto = yield* Crypto.Crypto;
-  const newId = crypto.randomUUIDv4().pipe(Effect.orDie);
-  const directory = path.dirname(ports.statePath);
   const launchVersion = formatAppVersion(ports.context.appVersion, ports.appBuildVersion);
   const readContext = ports.channel.pipe(Effect.map((channel) => ({ ...ports.context, channel })));
 
-  const persist = (state: ProductAnalyticsState) =>
-    Effect.gen(function* () {
-      const unique = yield* newId;
-      const temporaryPath = path.join(
-        directory,
-        `.${path.basename(ports.statePath)}.${unique}.tmp`,
-      );
-      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
-        Effect.andThen(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const file = yield* fs.open(temporaryPath, { flag: "wx", mode: 0o600 });
-              yield* file.writeAll(new TextEncoder().encode(encodeState(state)));
-              yield* file.sync;
-            }),
-          ),
-        ),
-        Effect.andThen(fs.rename(temporaryPath, ports.statePath)),
-        Effect.andThen(syncEffectDirectory(fs, directory)),
-        Effect.ensuring(fs.remove(temporaryPath, { force: true }).pipe(Effect.ignore)),
-      );
-    });
+  const fresh = initialState(yield* crypto.randomUUIDv4().pipe(Effect.orDie));
+  const loaded = yield* readDurableFile(fs, ports.statePath, {
+    empty: () => fresh,
+    decode: decodeState,
+  }).pipe(Effect.orElseSucceed(() => fresh));
 
-  const load = Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    const raw = yield* fs.readFileString(ports.statePath).pipe(Effect.option);
-    if (Option.isNone(raw)) return initialState(yield* newId);
-    return yield* Effect.try(() => decodeState(raw.value)).pipe(
-      Effect.catch(() =>
-        fs
-          .rename(ports.statePath, `${ports.statePath}.corrupt-${now}`)
-          .pipe(Effect.ignore, Effect.andThen(newId), Effect.map(initialState)),
-      ),
-    );
-  });
-
-  const state = yield* Ref.make(yield* load);
+  const state = yield* Ref.make(loaded);
   const active = yield* Ref.make(ports.telemetry.active);
   const sent = yield* Ref.make<readonly OutboxEntry[]>([]);
   const failures = yield* Ref.make(0);
@@ -155,7 +121,7 @@ export const make = Effect.fn("ProductAnalytics.make")(function* (ports: Product
    * document another handle has open, is repeated by the next change, delivery tick, or quit.
    */
   const save = (next: ProductAnalyticsState) =>
-    persist(next).pipe(
+    replaceFile(fs, ports.statePath, encodeState(next)).pipe(
       Effect.matchCauseEffect({
         onSuccess: () => Ref.set(unsaved, false),
         // Local persistence failing must never reach the feature that recorded an event.
