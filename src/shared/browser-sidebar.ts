@@ -543,7 +543,6 @@ export type BrowserSidebarCommand =
       hostGeneration: number;
       mountGeneration: number;
       hostKind: BrowserSidebarWebviewHostKind;
-      pagePersistence: "durable" | "browser-use";
       themeVariant: BrowserSidebarThemeVariant;
     }>
   | BrowserSidebarTargetedCommand<{

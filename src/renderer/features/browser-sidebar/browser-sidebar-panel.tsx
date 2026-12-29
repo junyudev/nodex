@@ -731,7 +731,6 @@ export function BrowserSidebarPanel({
     addressValue.trim() ? 0 : -1,
   );
   const newTabListId = useId();
-  const browserPagePersistence = exactBrowserUseTab ? "browser-use" : "durable";
 
   useEffect(() => {
     if (!isVisible || !showsNewTabPage || !browserRuntimeAvailable) return;
@@ -1251,7 +1250,6 @@ export function BrowserSidebarPanel({
         browserStorageId,
         projectId: tab.projectId,
         hostKind: "panel",
-        pagePersistence: browserPagePersistence,
         // The effect above registers a panel's tab and shows the page Main holds for it.
         registerTab: null,
         presentation: {
@@ -1288,7 +1286,6 @@ export function BrowserSidebarPanel({
   }, [
     browserIdentity,
     browserIdentityKey,
-    browserPagePersistence,
     browserStorageId,
     browserRuntimeAvailable,
     downloadsOpen,

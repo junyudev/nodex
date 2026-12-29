@@ -541,7 +541,6 @@ describe("browser-runtime-registry", () => {
       hostGeneration: 1,
       hostKind: "panel" as const,
       mountGeneration: 1,
-      pagePersistence: "durable" as const,
       rendererInstanceId: "renderer-1",
       ...overrides,
     };

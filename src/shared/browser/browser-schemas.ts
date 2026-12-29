@@ -268,7 +268,6 @@ export const BrowserSidebarCommandSchema = z.union([
     hostGeneration: z.number().int().positive(),
     mountGeneration: z.number().int().positive(),
     hostKind: z.enum(["panel", "background", "retained"]),
-    pagePersistence: z.enum(["durable", "browser-use"]),
     themeVariant: BrowserThemeVariantSchema,
   }),
   TargetedCommandSchema({

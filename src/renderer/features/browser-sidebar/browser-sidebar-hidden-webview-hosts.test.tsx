@@ -184,7 +184,6 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
     expect(registerHostCommands).toHaveLength(1);
     expect(registerHostCommands[0]?.[1]).toMatchObject({
       hostKind: "retained",
-      pagePersistence: "browser-use",
     });
     const host = document.body.querySelector<HTMLElement>(
       '[data-browser-sidebar-webview-host-kind="retained"]',
@@ -315,7 +314,6 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
       ...browserUseTab,
       browserStorageId: `browser:use:${browserUseTab.browserTabId}`,
       hostKind: "panel",
-      pagePersistence: "browser-use",
       registerTab: null,
       presentation: {
         bounds: { height: 600, width: 800, x: 20, y: 30 },

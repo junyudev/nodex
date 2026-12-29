@@ -7,8 +7,6 @@ import {
   type BrowserSidebarWebviewHostKind,
 } from "../../shared/browser-sidebar";
 
-export type BrowserPagePersistence = "durable" | "browser-use";
-
 export interface BrowserRendererSessionRegistration {
   browserViewScopeId: string;
   ownerWebContentsId: number;
@@ -20,7 +18,6 @@ export interface BrowserHostRegistration extends BrowserSidebarTabIdentity {
   hostGeneration: number;
   hostKind: BrowserSidebarWebviewHostKind;
   mountGeneration: number;
-  pagePersistence: BrowserPagePersistence;
   rendererInstanceId: string;
 }
 
