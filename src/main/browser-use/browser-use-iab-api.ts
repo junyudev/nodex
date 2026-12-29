@@ -234,8 +234,12 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private readonly cdpCommandTimeoutMs: number;
   private readonly controlledTabs = new Map<number, ControlledBrowserUseTab>();
   private readonly capturingTabs = new Set<number>();
-  private readonly cdpDisposers = new Map<number, () => void>();
   private readonly cursorArrivalTimeoutMs: number;
+  /** The pages whose debugger session the Agent works in, by tab. */
+  private readonly debuggedPages = new Map<
+    number,
+    { readonly contents: BrowserWebContentsLike; readonly stopListening: () => void }
+  >();
   private readonly debuggerTargetIdsBySessionId = new Map<string, string>();
   private readonly debuggerTargetSessionsByTabId = new Map<number, Map<string, string>>();
   private readonly expressionCache = new Map<string, string>();
@@ -392,22 +396,13 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
 
   releaseSessionControl(): void {
     const failures: unknown[] = [];
-    for (const tabId of [...this.cdpDisposers.keys()]) {
+    for (const tab of [...this.controlledTabs.values()]) {
       try {
-        this.detachTabBestEffort(tabId);
+        this.releaseControlledTab(tab);
       } catch (error) {
         failures.push(error);
       }
     }
-    for (const tab of this.controlledTabs.values()) {
-      try {
-        this.browser.releaseTab(toIdentity(this.route, tab.browserTabId));
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-    this.controlledTabs.clear();
-    this.selectedTabId = null;
     this.clearPendingCapabilityIntents();
     try {
       this.browser.setActiveTab(this.route, null);
@@ -580,19 +575,14 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.requireSession(params);
     this.recordTurn(params);
     const tab = this.requireControlledTab(params.tabId);
-    const contents = await this.waitForLiveTab(tab);
-    const debuggerPort = contents.debugger;
-    if (!debuggerPort) throw new Error("Browser debugger is unavailable");
-    if (!debuggerPort.isAttached()) debuggerPort.attach("1.3");
-    this.registerCdpListener(tab, contents);
+    this.enterDebugger(tab, await this.waitForLiveTab(tab));
   }
 
   private detach(rawParams: unknown): void {
     const params = BrowserUseTabParamsSchema.parse(rawParams);
     this.requireSession(params);
     this.recordTurn(params);
-    this.requireControlledTab(params.tabId);
-    this.detachTabBestEffort(params.tabId);
+    this.leaveDebugger(this.requireControlledTab(params.tabId));
   }
 
   private async attachTarget(rawParams: unknown): Promise<void> {
@@ -714,10 +704,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
           }
         : undefined,
     );
-    const debuggerPort = contents.debugger;
-    if (!debuggerPort) throw new Error("Browser debugger is unavailable");
-    if (!debuggerPort.isAttached()) debuggerPort.attach("1.3");
-    this.registerCdpListener(tab, contents);
+    const debuggerPort = this.enterDebugger(tab, contents);
     if (params.method === "Page.reload") {
       // Chromium answers a guest's Page.reload, from the page or any of its frames, by
       // reloading the outermost page: the whole app window, with every chat and Browser tab
@@ -1086,9 +1073,9 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     turnId: string | null,
   ): Promise<void> {
     for (const tab of [...this.controlledTabs.values()]) {
-      this.detachTabBestEffort(tab.id);
       const status = keep.get(tab.id) ?? (tab.mark?.turnId === turnId ? tab.mark.status : null);
       if (status === "handoff" && tab.origin === "agent") {
+        this.leaveDebugger(tab);
         tab.mark = null;
         continue;
       }
@@ -1223,13 +1210,16 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     );
   }
 
-  private registerCdpListener(
+  /** Lets the Agent work in a page's debugger session, and hands it what the page reports there. */
+  private enterDebugger(
     tab: ControlledBrowserUseTab,
     contents: BrowserWebContentsLike,
-  ): void {
-    if (this.cdpDisposers.has(tab.id)) return;
+  ): NonNullable<BrowserWebContentsLike["debugger"]> {
     const debuggerPort = contents.debugger;
-    if (!debuggerPort?.on || !debuggerPort.removeListener) return;
+    if (!debuggerPort) throw new Error("Browser debugger is unavailable");
+    if (!debuggerPort.isAttached()) debuggerPort.attach("1.3");
+    if (this.debuggedPages.get(tab.id)?.contents === contents) return debuggerPort;
+    this.forgetDebugger(tab);
     const listener = (_event: unknown, method: unknown, params: unknown, sessionId: unknown) => {
       if (typeof method !== "string") return;
       const normalizedSessionId =
@@ -1264,26 +1254,42 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       };
       for (const cdpEventListener of this.cdpEventListeners) cdpEventListener(event);
     };
-    debuggerPort.on("message", listener);
-    this.cdpDisposers.set(tab.id, () => {
-      debuggerPort.removeListener?.("message", listener);
+    debuggerPort.on?.("message", listener);
+    this.debuggedPages.set(tab.id, {
+      contents,
+      stopListening: () => debuggerPort.removeListener?.("message", listener),
     });
+    return debuggerPort;
   }
 
-  private detachTabBestEffort(tabId: number): void {
-    this.cdpDisposers.get(tabId)?.();
-    this.cdpDisposers.delete(tabId);
-    this.forgetDebuggerTargetSessionsForTab(tabId);
-    const tab = this.controlledTabs.get(tabId);
-    if (!tab) return;
-    const contents = this.browser.getWebContents(toIdentity(this.route, tab.browserTabId));
+  private forgetDebugger(tab: ControlledBrowserUseTab): BrowserWebContentsLike | null {
+    const debugged = this.debuggedPages.get(tab.id);
+    if (!debugged) return null;
+    this.debuggedPages.delete(tab.id);
+    this.forgetDebuggerTargetSessionsForTab(tab.id);
+    debugged.stopListening();
+    return debugged.contents;
+  }
+
+  /** Ends the Agent's work in a page's debugger session, and all that it set there. */
+  private leaveDebugger(tab: ControlledBrowserUseTab): void {
+    const contents = this.forgetDebugger(tab);
     if (contents) this.browser.releaseDebugger(contents);
   }
 
-  private releaseControlledTab(tab: ControlledBrowserUseTab): void {
-    this.browser.releaseTab(toIdentity(this.route, tab.browserTabId));
+  private forgetControlledTab(tab: ControlledBrowserUseTab): void {
     this.controlledTabs.delete(tab.id);
     if (this.selectedTabId === tab.id) this.selectedTabId = null;
+  }
+
+  /** Ends control of a page and leaves the page open. */
+  private releaseControlledTab(tab: ControlledBrowserUseTab): void {
+    this.forgetControlledTab(tab);
+    try {
+      this.leaveDebugger(tab);
+    } finally {
+      this.browser.releaseTab(toIdentity(this.route, tab.browserTabId));
+    }
   }
 
   private async applyPendingCapabilityIntents(tab: ControlledBrowserUseTab): Promise<void> {
@@ -1323,8 +1329,8 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const identity = toIdentity(this.route, tab.browserTabId);
     const result = await this.applyCommand({ type: "close-tab", ...identity });
     if (!result.ok) throw new Error(result.message);
-    this.controlledTabs.delete(tab.id);
-    if (this.selectedTabId === tab.id) this.selectedTabId = null;
+    this.forgetControlledTab(tab);
+    this.forgetDebugger(tab);
   }
 
   private topLevelTargetId(tab: ControlledBrowserUseTab): string {
@@ -1373,7 +1379,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const topLevelTargets = [...this.controlledTabs.values()].map((candidate) => {
       const serialized = this.serializeTab(candidate);
       return {
-        attached: this.cdpDisposers.has(candidate.id),
+        attached: this.debuggedPages.has(candidate.id),
         browserContextId: this.route.codexSessionId,
         canAccessOpener: false,
         targetId: this.topLevelTargetId(candidate),

@@ -43,7 +43,12 @@ export interface BrowserPageEmulationRuntime {
   readonly retainDebugger: (
     target: BrowserPageEmulationTarget,
   ) => Effect.Effect<BrowserPageEmulationResult>;
-  readonly isDebuggerRetained: (target: BrowserPageEmulationTarget) => boolean;
+  /**
+   * Ends the page's debugger session and starts the next one. A page has a single session, so an Agent
+   * works in the one that carries this emulation, and what it sets there lasts as long as the session.
+   * The emulation goes with it: sync again what the page should keep.
+   */
+  readonly restartDebugger: (target: BrowserPageEmulationTarget) => void;
   readonly syncDeviceMetrics: (
     target: BrowserPageEmulationTarget,
     viewport: BrowserSidebarViewport,
@@ -96,25 +101,29 @@ function acquireDebugger(
   }
 }
 
+function restartDebugger(target: BrowserPageEmulationTarget): void {
+  if (target.isDestroyed()) return;
+  try {
+    const port = target.debugger;
+    if (!port?.isAttached()) return;
+    port.detach?.();
+    port.attach("1.3");
+  } catch {
+    // WebContents destruction remains the physical lifecycle authority.
+  }
+}
+
 const sessionLayer = (
   target: BrowserPageEmulationTarget,
-  onRetained: () => void,
-  onReleased: () => void,
 ): Layer.Layer<BrowserPageEmulationSession> =>
   Layer.effect(
     BrowserPageEmulationSession,
     Effect.gen(function* () {
       const debuggerSession = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const acquired = acquireDebugger(target);
-          if (acquired.ok) onRetained();
-          return acquired;
-        }),
+        Effect.sync(() => acquireDebugger(target)),
         (acquired) =>
           Effect.sync(() => {
-            if (!acquired.ok) return;
-            onReleased();
-            if (target.isDestroyed()) return;
+            if (!acquired.ok || target.isDestroyed()) return;
             try {
               if (acquired.port.isAttached()) acquired.port.detach?.();
             } catch {
@@ -167,16 +176,9 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
 > = Effect.gen(function* () {
   let accepting = true;
   const registrations = new WeakMap<BrowserPageEmulationTarget, RegisteredTarget>();
-  const retained = new Set<BrowserPageEmulationTarget>();
-  const sessions = yield* LayerMap.make(
-    ({ target }: RegisteredTarget) =>
-      sessionLayer(
-        target,
-        () => retained.add(target),
-        () => retained.delete(target),
-      ),
-    { idleTimeToLive: Duration.infinity },
-  );
+  const sessions = yield* LayerMap.make(({ target }: RegisteredTarget) => sessionLayer(target), {
+    idleTimeToLive: Duration.infinity,
+  });
   const registration = (target: BrowserPageEmulationTarget): RegisteredTarget | null => {
     if (!accepting) return null;
     const current = registrations.get(target);
@@ -241,13 +243,12 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       accepting = false;
-      retained.clear();
     }),
   );
 
   return {
     retainDebugger: (target) => withSession(target, (session) => session.run(() => Effect.void)),
-    isDebuggerRetained: (target) => retained.has(target),
+    restartDebugger,
     syncDeviceMetrics: (target, viewport) =>
       runCommand(target, (debuggerPort) => {
         const mobile = isMobileViewport(viewport);
@@ -302,7 +303,6 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
 
 /** Test-only runtime for synchronous Browser state fixtures. */
 export const makeBrowserPageEmulationRuntimeUnsafe = (): BrowserPageEmulationRuntime => {
-  const retained = new Set<BrowserPageEmulationTarget>();
   const withDebugger = (
     target: BrowserPageEmulationTarget,
     operation?: (debuggerPort: BrowserDebuggerPort) => Effect.Effect<unknown>,
@@ -310,7 +310,6 @@ export const makeBrowserPageEmulationRuntimeUnsafe = (): BrowserPageEmulationRun
     Effect.gen(function* () {
       const acquired = acquireDebugger(target);
       if (!acquired.ok) return acquired;
-      retained.add(target);
       const executed = yield* Effect.exit(operation?.(acquired.port) ?? Effect.void);
       return executed._tag === "Success"
         ? ({ ok: true } as const)
@@ -318,7 +317,7 @@ export const makeBrowserPageEmulationRuntimeUnsafe = (): BrowserPageEmulationRun
     });
   return {
     retainDebugger: (target) => withDebugger(target),
-    isDebuggerRetained: (target) => retained.has(target),
+    restartDebugger,
     syncDeviceMetrics: (target, viewport) =>
       withDebugger(target, (debuggerPort) =>
         Effect.gen(function* () {
@@ -360,6 +359,6 @@ export const makeBrowserPageEmulationRuntimeUnsafe = (): BrowserPageEmulationRun
           }),
         ),
       ),
-    release: (target) => Effect.sync(() => void retained.delete(target)),
+    release: () => Effect.void,
   };
 };
