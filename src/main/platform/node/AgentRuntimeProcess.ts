@@ -460,6 +460,12 @@ export interface AgentRuntimeProcessConnection {
   readonly terminated: Effect.Effect<AgentRuntimeProcessError>;
   /** Current liveness followed by changes; neither lag nor silence ever retires the process. */
   readonly liveness: Stream.Stream<AgentRuntimeLiveness>;
+  /**
+   * Names the reads a window waits to see over its own connection to the process, replacing the
+   * ones it named before. They judge the process as Main's own watched reads do: their answers
+   * never pass through Main, so it would otherwise not know that anyone waits.
+   */
+  readonly watchReads: (windowId: number, reads: readonly string[]) => Effect.Effect<void>;
   readonly request: <M extends AgentRuntimeMethod>(
     method: M,
     input: AgentRuntimeOperations[M]["input"],
@@ -528,14 +534,21 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
     pending: new Map(),
     waiting: new Map(),
   });
+  /** Reads each window waits for over its own connection, with the tick Main first heard of them. */
+  const windowReads = new Map<number, ReadonlyMap<string, number>>();
+  const someoneWaits = (current: ProcessState) =>
+    current.pending.size + current.waiting.size + windowReads.size > 0;
   const reportLiveness = Effect.gen(function* () {
     const current = yield* Ref.get(state);
-    let oldestReadAgeTicks = 0;
-    for (const entry of [...current.pending.values(), ...current.waiting.values()])
-      if (entry.readStartedTick !== null)
-        oldestReadAgeTicks = Math.max(oldestReadAgeTicks, tick - entry.readStartedTick);
+    const readStartedTicks = [
+      ...[...current.pending.values(), ...current.waiting.values()].flatMap(
+        (entry) => entry.readStartedTick ?? [],
+      ),
+      ...[...windowReads.values()].flatMap((reads) => [...reads.values()]),
+    ];
+    const oldestReadAgeTicks = tick - Math.min(tick, ...readStartedTicks);
     const next = classifyAgentRuntimeLiveness({
-      pending: current.pending.size + current.waiting.size > 0,
+      pending: someoneWaits(current),
       silentTicks,
       lagMs: health.lagMs,
       oldestReadAgeTicks,
@@ -555,6 +568,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
         engineWaiting: health.waiting,
         hostPending: current.pending.size,
         hostWaiting: current.waiting.size,
+        windowReads: [...windowReads.values()].reduce((total, reads) => total + reads.size, 0),
       }),
     );
   });
@@ -562,6 +576,13 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
   const recheckLiveness = SubscriptionRef.get(liveness).pipe(
     Effect.flatMap((current) => (current === "ready" ? Effect.void : reportLiveness)),
   );
+  const watchReads: AgentRuntimeProcessConnection["watchReads"] = (windowId, reads) =>
+    Effect.suspend(() => {
+      const known = windowReads.get(windowId);
+      if (reads.length === 0) windowReads.delete(windowId);
+      else windowReads.set(windowId, new Map(reads.map((id) => [id, known?.get(id) ?? tick])));
+      return recheckLiveness;
+    });
   const scope = yield* Effect.scope;
   const ledger = yield* AgentRuntimeWorkLedger;
   // Window work by request, and by observation: an observation is its request's ID, so replay that
@@ -1201,7 +1222,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       tick += 1;
       silentTicks = nextAgentRuntimeSilentTicks(
         silentTicks,
-        current.pending.size + current.waiting.size > 0,
+        someoneWaits(current),
         healthThisTick || !healthReported,
       );
       healthThisTick = false;
@@ -1228,6 +1249,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
     identity,
     terminated: Deferred.await(terminated),
     liveness: SubscriptionRef.changes(liveness),
+    watchReads,
     request,
     notifications: Stream.fromPubSub(notifications),
     subscribeNotifications: PubSub.subscribe(notifications).pipe(

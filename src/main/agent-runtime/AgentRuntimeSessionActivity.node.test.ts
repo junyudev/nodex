@@ -84,6 +84,7 @@ describe("AgentRuntimeSessionActivity", () => {
         notifications: Stream.empty,
         subscribeNotifications: Effect.succeed(Stream.empty),
         liveness: Stream.make("ready" as const),
+        watchReads: () => Effect.void,
         subscribeExecutionNotifications: PubSub.subscribe(notifications).pipe(
           Effect.map(Stream.fromSubscription),
         ),

@@ -1,5 +1,6 @@
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import {
+  isAgentRuntimeWatchedRead,
   READER_CLOSE,
   READER_HELLO_TIMEOUT_MS,
   type ReaderClientFrame,
@@ -69,6 +70,11 @@ interface Connection {
 export interface AgentRuntimeReaderOptions {
   /** The window's grant from its Host, or null when this window has no reader. */
   readonly grant: () => Promise<ReaderGrant | null>;
+  /**
+   * Hears which reads someone has been waiting for, longest first, each time that changes. The
+   * Host sees neither these reads nor their answers, and judges the Runtime by who waits for it.
+   */
+  readonly waiting: (reads: readonly string[]) => void;
   readonly socket?: (url: string) => ReaderSocket;
   readonly helloTimeoutMs?: number;
   readonly idleMs?: number;
@@ -82,6 +88,8 @@ const UNAVAILABLE_RETRY_MS = 30_000;
  * keeps an otherwise idle Runtime from stopping; the next read connects again.
  */
 export const READER_IDLE_MS = 60_000;
+/** A read answered sooner than this kept nobody waiting. */
+const WAITING_READ_MS = 1_000;
 
 /**
  * A window's direct connection to the Agent Runtime for reading chats. It connects on first use
@@ -103,6 +111,31 @@ export function createAgentRuntimeReader(options: AgentRuntimeReaderOptions): Ag
   let expectedGeneration: string | null = null;
   /** A window refused a reader does not ask again until this time or a new Runtime process. */
   let unavailableUntil = 0;
+  /** The reads someone waits for, in the order they were asked for. */
+  const waiting = new Set<string>();
+  let reporting = false;
+
+  /** Reports once for all that changes together, as when a connection ends with every read. */
+  const reportWaiting = () => {
+    if (reporting) return;
+    reporting = true;
+    queueMicrotask(() => {
+      reporting = false;
+      options.waiting([...waiting]);
+    });
+  };
+
+  /** Counts a read among those waited for once it takes long; the returned function ends that. */
+  const watch = (id: string) => {
+    const timer = setTimeout(() => {
+      waiting.add(id);
+      reportWaiting();
+    }, WAITING_READ_MS);
+    return () => {
+      clearTimeout(timer);
+      if (waiting.delete(id)) reportWaiting();
+    };
+  };
 
   const end = (connection: Connection, reason: string) => {
     if (connection.closed) return;
@@ -250,8 +283,8 @@ export function createAgentRuntimeReader(options: AgentRuntimeReaderOptions): Ag
     connection.socket.close(1000);
   };
 
-  const send = <T>(connection: Connection, frame: ReaderClientFrame & { type: "request" }) =>
-    new Promise<T>((resolve, reject) => {
+  const send = <T>(connection: Connection, frame: ReaderClientFrame & { type: "request" }) => {
+    const answer = new Promise<T>((resolve, reject) => {
       if (connection.closed)
         return reject(new AgentRuntimeReaderError("The Runtime connection ended", "closed", true));
       connection.pending.set(frame.id, { resolve: resolve as (output: unknown) => void, reject });
@@ -264,6 +297,10 @@ export function createAgentRuntimeReader(options: AgentRuntimeReaderOptions): Ag
         reject(cause);
       }
     });
+    return isAgentRuntimeWatchedRead(frame.method, frame.class ?? "interactive")
+      ? answer.finally(watch(frame.id))
+      : answer;
+  };
 
   return {
     async request(method, input, requestOptions) {

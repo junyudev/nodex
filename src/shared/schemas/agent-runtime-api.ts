@@ -14,7 +14,10 @@ import type {
   AgentRuntimeLaunch,
   AgentRuntimeMessage,
 } from "../agent-runtime-api";
-import { AGENT_RUNTIME_CONTROL_EVENT_TYPES } from "../agent-runtime-api";
+import {
+  AGENT_RUNTIME_CONTROL_EVENT_TYPES,
+  AGENT_RUNTIME_READER_WAITING_LIMIT,
+} from "../agent-runtime-api";
 import { WorktreeStartingStateSchema } from "./worktree-starting-state";
 
 const id = z
@@ -455,6 +458,9 @@ export const AgentRuntimeObserveSchema = AgentRuntimeTargetSchema.extend({
 });
 export const AgentRuntimeUnobserveSchema = z.object({ subscriptionId: id }).strict();
 export const AgentRuntimeRestartSchema = z.object({ generation: id }).strict();
+export const AgentRuntimeReaderWaitingSchema = z
+  .object({ reads: z.array(id).max(AGENT_RUNTIME_READER_WAITING_LIMIT) })
+  .strict();
 export const AgentRuntimeComposerSkillsSchema = z
   .object({ instanceId: z.string().min(1), cwd: z.string().min(1).nullable() })
   .strict();

@@ -66,11 +66,18 @@ describe("AgentRuntimeIpc", () => {
       acknowledge: Effect.void as Effect.Effect<void>,
     };
     const readerCalls = yield* PubSub.unbounded<{ method: string; input: unknown }>();
+    /** What each window waits for, as the current process hears it. */
+    const windowReads = new Map<number, readonly string[]>();
     const connection = {
       identity: { runtimeId: "engine", runtimeGeneration: "first" },
       notifications: Stream.fromPubSub(bus),
       subscribeNotifications: PubSub.subscribe(bus).pipe(Effect.map(Stream.fromSubscription)),
       liveness: Stream.make("ready" as const),
+      watchReads: (windowId: number, reads: readonly string[]) =>
+        Effect.sync(() => {
+          if (reads.length === 0) windowReads.delete(windowId);
+          else windowReads.set(windowId, reads);
+        }),
       subscribeExecutionNotifications: PubSub.subscribe(bus).pipe(
         Effect.map(Stream.fromSubscription),
       ),
@@ -240,6 +247,7 @@ describe("AgentRuntimeIpc", () => {
       backend: () => backendId,
       readerCalls,
       readerWindow,
+      windowReads,
       nextGeneration,
     };
   });
@@ -309,6 +317,29 @@ describe("AgentRuntimeIpc", () => {
           senderFrame: { url: "https://example.com" },
         } as unknown as IpcMainInvokeEvent).pipe(Effect.flip);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("judges the Runtime by the reads a window waits for until its document ends", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const calls = yield* PubSub.subscribe(fixture.readerCalls);
+      const window = fixture.event(1);
+      const waiting = fixture.handlers.get("agent-runtime:reader:waiting")!;
+      // Without a grant the window has no connection of its own to wait on.
+      yield* waiting(window, { reads: ["early"] });
+      assert.equal(fixture.windowReads.size, 0);
+
+      yield* fixture.handlers.get("agent-runtime:reader:grant")!(window, undefined);
+      yield* waiting(window, { reads: ["snapshot", "history"] });
+      yield* waiting(window, { reads: ["history"] });
+      assert.deepEqual([...fixture.windowReads], [[1, ["history"]]]);
+      assert.equal((yield* PubSub.take(calls)).method, "readers.grant");
+
+      // The document that waited is gone, so nobody is told that its reads never came.
+      window.sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      assert.equal((yield* PubSub.take(calls)).method, "readers.revoke");
+      assert.equal(fixture.windowReads.size, 0);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("retires an unacknowledged grant when closing its window interrupts the query", () =>

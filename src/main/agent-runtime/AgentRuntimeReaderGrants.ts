@@ -16,6 +16,7 @@ export class AgentRuntimeReaderGrantError extends Schema.TaggedError<AgentRuntim
 ) {}
 
 interface WindowReader {
+  readonly id: number;
   /** Serializes this window's grants with their revocation. */
   readonly permit: Semaphore.Semaphore;
   current: {
@@ -33,6 +34,9 @@ interface WindowReader {
  * window or replacing its document, as switching Space or reloading does, revokes the grant.
  * A new generation never knew the old grant, so the window asks again. Main keeps only the
  * token it hands to the window; the Runtime keeps only its hash.
+ *
+ * Main never sees those reads or their answers, so the window names the ones it is still waiting
+ * for, and the Runtime is judged by them for as long as the grant lasts.
  */
 export const make = Effect.gen(function* () {
   const ownerScope = yield* Effect.scope;
@@ -49,8 +53,13 @@ export const make = Effect.gen(function* () {
       return current === null
         ? Effect.void
         : current.connection
-            .request("readers.revoke", { grantId: current.grantId })
-            .pipe(Effect.ignore);
+            .watchReads(reader.id, [])
+            .pipe(
+              Effect.andThen(
+                current.connection.request("readers.revoke", { grantId: current.grantId }),
+              ),
+              Effect.ignore,
+            );
     });
 
   const end = (id: number) => {
@@ -73,6 +82,7 @@ export const make = Effect.gen(function* () {
     sender.on("render-process-gone", gone);
     const releaseDestruction = destruction.subscribe(sender, gone);
     const reader: WindowReader = {
+      id,
       permit,
       current: null,
       detach: () => {
@@ -139,5 +149,11 @@ export const make = Effect.gen(function* () {
         );
     });
 
-  return { grant };
+  /** Takes the window's word for which of its reads it waits for, longest waiting first. */
+  const waiting = (sender: WebContents, reads: readonly string[]) =>
+    Effect.suspend(
+      () => windows.get(sender.id)?.current?.connection.watchReads(sender.id, reads) ?? Effect.void,
+    );
+
+  return { grant, waiting };
 });

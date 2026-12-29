@@ -685,11 +685,13 @@ as stopping the process or releasing the microphone, and does not report a false
 work itself. Being unresponsive is what the person sees, and it never makes a request wait: a
 process with one stuck read still serves everything else. Reads that open a chat or the Subagents panel retry temporary failures in Main, where
 their types are still known, because the failures that remain, such as Core's own deadline, are
-real but brief. Starting is the one transport
-phase with a budget, because nothing depends on a process that has not started. Liveness is a
-separate state with two levels. A busy computer slows the process without stopping it, so busy
-is explained only where something waits; unresponsive is reserved for a process that has made no
-progress for a minute, measured by its own watchdog thread while its control loop is blocked.
+real but brief. Starting is the one transport phase with a budget, because nothing depends on a
+process that has not started. Liveness is a separate state with two levels, judged by whatever
+waits for the process: Main's own requests, and the reads each window reports as waiting on its
+own connection. Any path to the process has to say who waits on it, or a stuck read there is a
+silent wait. A busy computer slows the process without stopping it, so busy is explained only
+where something waits; unresponsive is reserved for a process that has made no progress for a
+minute, measured by its own watchdog thread while its control loop is blocked.
 The process keeps that loop free of storage I/O, so commits, checkpoints and cold reads cost
 throughput rather than responsiveness. Silence is counted in scheduler ticks, so a stall of Main
 or a sleeping computer counts once, and neither lag nor silence ever ends a process on its own.

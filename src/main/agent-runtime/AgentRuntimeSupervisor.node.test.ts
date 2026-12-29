@@ -58,6 +58,7 @@ const fixture = Effect.gen(function* () {
       notifications: Stream.empty,
       subscribeNotifications: Effect.succeed(Stream.empty),
       liveness: SubscriptionRef.changes(liveness),
+      watchReads: () => Effect.void,
       subscribeExecutionNotifications: Effect.succeed(Stream.empty),
       request: (method) =>
         Effect.sync(() => requests.push(method)).pipe(

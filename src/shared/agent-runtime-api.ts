@@ -158,6 +158,9 @@ export interface AgentRuntimeConversation {
   readonly snapshot: AgentSnapshot;
 }
 
+/** The longest waiting reads say how long someone has waited; more of them add nothing. */
+export const AGENT_RUNTIME_READER_WAITING_LIMIT = 64;
+
 export const AGENT_RUNTIME_CONTROL_EVENT_TYPES = [
   "run.created",
   "run.updated",
@@ -571,6 +574,15 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:reader:grant": {
     args: [];
     result: import("@nodex/agent-runtime/reader-protocol").ReaderGrant;
+  };
+  /**
+   * The reads this window's document still waits for over its reader, longest waiting first and
+   * at most `AGENT_RUNTIME_READER_WAITING_LIMIT`; each call replaces the one before. The
+   * connection state follows from them as it does from the Host's own requests.
+   */
+  "agent-runtime:reader:waiting": {
+    args: [input: { readonly reads: readonly string[] }];
+    result: void;
   };
   "agent-runtime:session:launch": {
     args: [input: AgentRuntimeLaunch];

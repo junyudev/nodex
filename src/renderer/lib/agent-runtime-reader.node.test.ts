@@ -68,8 +68,11 @@ const grantFor = (generation: string, token = `token-${generation}`): ReaderGran
 
 function readerWithSockets(grants: () => Promise<ReaderGrant | null>) {
   const sockets: FakeSocket[] = [];
+  /** Each report of the reads someone waits for, as the Host hears it. */
+  const waits: (readonly string[])[] = [];
   let generation = "one";
   const reader = createAgentRuntimeReader({
+    waiting: (reads) => waits.push(reads),
     grant: async () => {
       const grant = await grants();
       if (grant) generation = grant.runtimeGeneration;
@@ -81,7 +84,7 @@ function readerWithSockets(grants: () => Promise<ReaderGrant | null>) {
       return socket;
     },
   });
-  return { reader, sockets };
+  return { reader, sockets, waits };
 }
 
 const event = (sequence: number): AgentEvent =>
@@ -133,6 +136,7 @@ describe("Agent Runtime reader", () => {
   test("a different Runtime cannot accept a pending chat read, even on the granted port", async () => {
     const reader = createAgentRuntimeReader({
       grant: async () => grantFor("one"),
+      waiting: () => {},
       socket: (url) => new FakeSocket(url, "other"),
     });
     await expect(reader.request("thread.snapshot", { threadId: "thread" })).rejects.toMatchObject({
@@ -220,6 +224,42 @@ test("a connection with nothing to read or observe lets the Runtime go idle", as
     expect(sockets[0]!.closed).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sockets[0]!.closed).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("tells the Host which reads someone waits for, for as long as they do", async () => {
+  vi.useFakeTimers();
+  try {
+    const { reader, sockets, waits } = readerWithSockets(async () => grantFor("one"));
+    const quick = reader.request("thread.queue", { threadId: "thread" });
+    await vi.waitFor(() => expect(sockets[0]?.requests("thread.queue")).toHaveLength(1));
+    const socket = sockets[0]!;
+    socket.answer("thread.queue", { entries: [] });
+    await quick;
+
+    const ends: Promise<unknown>[] = [
+      reader.request("thread.snapshot", { threadId: "thread" }),
+      reader.request("thread.queue", { threadId: "other" }, { background: true }),
+    ];
+    await vi.advanceTimersByTimeAsync(500);
+    ends.push(reader.observe({ threadId: "thread" }, () => {}));
+    const settled = Promise.allSettled(ends);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const snapshot = socket.requests("thread.snapshot")[0]!.id;
+    const observe = socket.requests("events.observe")[0]!.id;
+    expect(waits).toEqual([[snapshot], [snapshot, observe]]);
+
+    // An answer leaves the others waiting as before; a lost connection leaves nobody waiting.
+    socket.answer("thread.snapshot", {});
+    await ends[0];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(waits.slice(2)).toEqual([[observe]]);
+    socket.close(1006);
+    await settled;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(waits.slice(3)).toEqual([[]]);
   } finally {
     vi.useRealTimers();
   }

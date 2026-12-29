@@ -1,3 +1,4 @@
+import { AGENT_RUNTIME_READER_WAITING_LIMIT } from "../../shared/agent-runtime-api";
 import type {
   AgentRuntimeConversation,
   AgentRuntimeControlInput,
@@ -480,6 +481,10 @@ function agentRuntimeReader(): AgentRuntimeReader | null {
   const transport = resolveRendererTransport();
   const reader = createAgentRuntimeReader({
     grant: () => invokeRendererQuery("agent-runtime:reader:grant"),
+    waiting: (reads) =>
+      void invokeRendererControl("agent-runtime:reader:waiting", {
+        reads: reads.slice(0, AGENT_RUNTIME_READER_WAITING_LIMIT),
+      }).catch(() => {}),
   });
   // A Runtime process that ends takes its connection with it; the next read follows the new one.
   transport.subscribeAgentRuntimeConnectionChanges?.((state) =>
