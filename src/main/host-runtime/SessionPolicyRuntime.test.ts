@@ -17,7 +17,7 @@ const permissions = () =>
     {
       findPage: () => null,
       publish: () => undefined,
-      admitDevice: (_id, _origin, allow) => allow(),
+      admitDevices: (_id, _origin, _devices, answer) => answer(true),
     },
     { deviceAccess: () => "unknown", openDeviceSettings: () => Effect.void },
   );

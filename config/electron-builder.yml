@@ -100,6 +100,11 @@ mac:
       filter: [rg, LICENSE]
     - from: resources/nodex-notification.aiff
       to: nodex-notification.aiff
+    # Nodex reads every Chinese system in its one Chinese translation.
+    - from: resources/macos/zh-CN.lproj
+      to: zh_CN.lproj
+    - from: resources/macos/zh-CN.lproj
+      to: zh_TW.lproj
     - from: .generated/codex-runtime/bin
       to: bin
       filter:
@@ -158,7 +163,8 @@ mac:
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.inherit.plist
   extendInfo:
-    NSMicrophoneUsageDescription: Nodex uses your microphone for dictation.
+    NSCameraUsageDescription: Nodex uses your camera on web pages you allow.
+    NSMicrophoneUsageDescription: Nodex uses your microphone for dictation, voice chats and web pages you allow.
     SUPublicEDKey: YNySLZ74gjVAOpEdMo9OOEPvuTEMZf8fMnI+oQD7Ifs=
     SURequireSignedFeed: true
     SUVerifyUpdateBeforeExtraction: true

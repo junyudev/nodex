@@ -77,7 +77,7 @@ describe("browser-session-permissions", () => {
           publish: (_identity, values) => {
             prompts = values;
           },
-          admitDevice: (_id, _origin, allow) => allow(),
+          admitDevices: (_id, _origin, _devices, answer) => answer(true),
         },
         {
           deviceAccess: (device) => (osDenied.has(device) ? "denied" : "granted"),

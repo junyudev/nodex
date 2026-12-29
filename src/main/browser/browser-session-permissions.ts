@@ -131,8 +131,13 @@ export interface BrowserPermissionHost {
     identity: BrowserSidebarTabIdentity,
     prompts: BrowserPermissionPrompt[],
   ) => void;
-  /** Hands a page the camera or microphone it was allowed, once its use of it can be seen. */
-  readonly admitDevice: (webContentsId: number, origin: string, allow: () => void) => void;
+  /** Hands a page the devices its person allowed it, if the system allows them as well. */
+  readonly admitDevices: (
+    webContentsId: number,
+    origin: string,
+    devices: readonly BrowserPageDevice[],
+    answer: (allowed: boolean) => void,
+  ) => void;
 }
 
 /** Electron callback adapter. BrowserState owns its lifetime and identity evidence. */
@@ -183,14 +188,14 @@ export class BrowserSessionPermissions {
     if (!page || policy === "deny") return answer(false);
     if (policy === "allow") return answer(true);
     const origin = requestOrigin(details);
-    if (!origin) return answer(false);
+    const permissions = descriptors(permission, details);
+    if (!origin || permissions.length === 0) return answer(false);
+    const devices = devicesIn(permissions);
     const callback = (allowed: boolean) => {
-      if (allowed && permission === "media")
-        this.host.admitDevice(webContentsId, origin, () => answer(true));
+      if (allowed && devices.length > 0)
+        this.host.admitDevices(webContentsId, origin, devices, answer);
       else answer(allowed);
     };
-    const permissions = descriptors(permission, details);
-    if (permissions.length === 0) return callback(false);
     const states = permissions.map(({ name }) => this.state(page.webContentsId, origin, name));
     if (states.includes("block")) return callback(false);
     const osBlocked = this.blockedBySystem(permissions) !== undefined;

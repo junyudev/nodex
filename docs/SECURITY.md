@@ -1427,14 +1427,22 @@ provides attribution, and removing it drops Agent authorship.
 - A web page and Nodex's own voice features each need two answers before they get a
   device: Nodex's, by the rules of that feature, and the operating system's.
   `ElectronPrivacy` in Main alone speaks to the system. Electron never has macOS ask,
-  so Main asks before a voice feature opens the microphone. macOS asks its person once
-  for each device, and Nodex goes by what macOS holds afterwards, not by what the request
-  returned. A refusal is not asked about again, and only the system's settings change it.
+  so Main asks before it hands anyone a device. macOS asks its person once for each
+  device, and Nodex goes by what macOS holds afterwards, not by what the request
+  returned. A refusal is not asked about again, and only the system's settings change
+  it. A page that wants both devices gets both or neither.
 - Only macOS decides this for each app. Elsewhere the device answers when it is opened.
+- macOS lets an app ask only when its signature carries the device's entitlement and its
+  bundle says what the device is for. The signed main app carries both for every device
+  a page can use, with the purpose in each language of Nodex. `scripts/macos-device-rights.ts`
+  lists them, and a new device or language fails the type check until it is there. Nested
+  Electron code uses a separate inherit entitlement set with its required runtime
+  allowances and no device; native helpers are signed without the Electron runtime
+  entitlements. The staged and final app are both checked; source plist presence is not
+  release evidence.
 
 ### Dictation and microphone controls
 
-- The final signed macOS app carries a microphone usage description and the `com.apple.security.device.audio-input` entitlement. Nested Electron code uses a separate inherit entitlement set with its required runtime allowances but does not inherit microphone authority; native helpers are signed without the Electron runtime entitlements. The staged and final app are both checked; source plist presence is not release evidence.
 - The app's own Electron Session grants only `mediaType=audio`, to an owned top-level renderer at the exact app origin. Camera, guest, subframe, cross-origin, and unowned requests fail closed.
 - Dictation IPC requires a trusted owned renderer and validates request identity, audio MIME, payload bounds, history identity, and operation shape. A dedicated streaming RPC port is admitted synchronously only for a trusted main frame of an owned app or global capture window and is bound to that surface. One port grants one Main-owned socket; the renderer cannot supply an endpoint, credentials, request headers, or another surface. Frames and RPC envelopes are bounded, redirects are rejected, and production endpoints require TLS. Shared backend request preparation enforces the primary host's application network requirements against the final routed destination; an enabled policy permits only explicitly allowed exact domains. Invalid or unavailable modern requirements fail closed. Authentication and account-routing headers never leave Main; production renderer CSP grants no external WebSocket origins. Port loss, renderer navigation/teardown, account changes, and application Scope closure revoke pending work and live sockets. Only selected header presence, desktop metadata, HTTP status, and categorical network evidence may enter diagnostics; credentials, account values, routing URLs, raw errors, and response bodies are excluded.
 - The global dictation window has a dedicated preload allowlist containing only capture, settings-read, history-write, transcription, a surface-bound streaming-port transfer, Accessibility-settings, and global-session messages. It has no general `window.api`, Core, filesystem, shell, or Workbench capability.
