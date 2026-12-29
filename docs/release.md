@@ -115,11 +115,11 @@ to `verify-native-runtime.ts` for a local package staged with updates disabled.
 Add `--verify-desktop-tools-install` to also wait for Desktop Tools activation.
 Runtime-probe teardown uses bounded filesystem retries because a stopped macOS
 Browser helper can briefly race recursive removal of its temporary Profile.
-The in-process clipboard bridge is built for Apple silicon,
-sealed in package provenance, and checked for the required Mach-O architecture,
-minimum macOS version, signature and entitlements. Full Main readiness also
-requires loading the packaged bridge; a source-only or cross-compiled probe does
-not replace these packaged checks.
+Every in-process native bridge is built for Apple silicon, sealed in package
+provenance, and checked for the required Mach-O architecture, minimum macOS version,
+signature and entitlements. Full Main readiness also requires loading the packaged
+clipboard bridge; a source-only or cross-compiled probe does not replace these
+packaged checks.
 On arm64 macOS 15 or later, that probe must also complete a real Computer Use
 tool call through the vendor-signed `Node -> Codex -> node_repl` ancestry, plus
 the materialized plugin, private host-services socket, `sky.node`, and canonical

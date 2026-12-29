@@ -7,7 +7,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type { NativeImage } from "electron";
-import { loadNativeClipboardBridge, type NativeClipboardBridge } from "./native-clipboard";
+import { loadNativeBridge } from "./native-bridge";
+import type { NativeClipboardBridge } from "./native-clipboard";
 import { readClipboardPastePayload } from "../../clipboard-paste-inspector";
 import {
   decodeNodexStructuralClipboardDescriptor,
@@ -150,12 +151,7 @@ export const live: Layer.Layer<ElectronClipboard, never, MainConfig> = Layer.eff
     return ElectronClipboard.of(
       makeElectronClipboardPort({
         native: config.capabilities.nativeClipboard
-          ? loadNativeClipboardBridge({
-              packaged: config.isPackaged,
-              appPath: config.projectRootPath,
-              resourcesPath: config.resourcesPath,
-              architecture: config.arch,
-            })
+          ? loadNativeBridge<NativeClipboardBridge>("clipboard", config)
           : makeElectronClipboardFallback(
               electron.clipboard,
               (formats) => new electron.ClipboardItem(formats),

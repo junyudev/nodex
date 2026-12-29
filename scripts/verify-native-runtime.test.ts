@@ -24,6 +24,7 @@ import {
 import { NATIVE_RUNTIME_BINARY_PATHS, parseNativeRuntimeManifest } from "./native-runtime-manifest";
 import { MAC_DICTATION_HELPER_PROTOCOL_VERSION } from "../src/main/dictation/mac-dictation-native-helper-client";
 import { isPreservedNodeRuntimeVendorCode } from "./sign-macos-runtime.mjs";
+import { NATIVE_BRIDGES } from "../src/shared/native-bridges.mjs";
 import {
   acquireIsolatedRunLease,
   markIsolatedRunClaimReady,
@@ -119,19 +120,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       })),
     });
     const codeObjects = resolveNodexNativeCodeObjects(appPath, manifest);
-    expect(codeObjects).toHaveLength(manifest.binaries.length + 4);
-    expect(codeObjects).toContain(
-      path.join(appPath, "Contents/Resources/native/nodex-browser-peer.node"),
-    );
-    expect(codeObjects).toContain(
-      path.join(appPath, "Contents/Resources/native/nodex-clipboard.node"),
-    );
-    expect(codeObjects).toContain(
-      path.join(appPath, "Contents/Resources/native/nodex-devicecheck.node"),
-    );
-    expect(codeObjects).toContain(
-      path.join(appPath, "Contents/Resources/native/nodex-notifications.node"),
-    );
+    expect(codeObjects).toHaveLength(manifest.binaries.length + NATIVE_BRIDGES.length);
     for (const artifactPath of codeObjects) {
       expect(isPreservedNodeRuntimeVendorCode(appPath, artifactPath)).toBe(false);
     }

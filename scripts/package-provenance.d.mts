@@ -1,6 +1,6 @@
 import type { TestedBrowserAppServerPair } from "../src/shared/browser-app-server-compatibility.mjs";
 
-export const PACKAGED_BUILD_PROVENANCE_SCHEMA_VERSION: 12;
+export const PACKAGED_BUILD_PROVENANCE_SCHEMA_VERSION: 13;
 
 export interface PackagedCodexIdentity {
   readonly url: string;

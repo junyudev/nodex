@@ -90,7 +90,6 @@ function fixture(name: "clipboard" | "devicecheck" | "notifications" = "clipboar
     JSON.stringify({ devDependencies: { electron: "44.4.4" } }),
   );
   writeFileSync(path.join(root, "pnpm-lock.yaml"), "locked toolchain");
-  writeFileSync(path.join(root, "builder.ts"), "builder");
   const output = path.join(root, ".generated", `${name}-runtime`, "arm64", `nodex-${name}.node`);
   return {
     root,
@@ -101,7 +100,6 @@ function fixture(name: "clipboard" | "devicecheck" | "notifications" = "clipboar
         repositoryRoot: root,
         architecture: "arm64",
         name,
-        script: "builder.ts",
       }),
   };
 }
@@ -124,7 +122,7 @@ test
 
 test
   .skipIf(process.platform === "win32")
-  .each(["source", "binding", "builder", "lock", "electron", "toolchain", "environment"])(
+  .each(["source", "binding", "lock", "electron", "toolchain", "environment"])(
   "rebuilds after the %s input changes",
   (change) => {
     const instance = fixture();
@@ -136,7 +134,6 @@ test
         path.join(instance.source, "binding.gyp"),
         '{"targets":[{"target_name":"nodex_clipboard","defines":["CHANGED"]}]}',
       );
-    if (change === "builder") writeFileSync(path.join(instance.root, "builder.ts"), "changed");
     if (change === "lock") writeFileSync(path.join(instance.root, "pnpm-lock.yaml"), "changed");
     if (change === "electron")
       writeFileSync(

@@ -1,8 +1,8 @@
-import { createRequire } from "node:module";
 import path from "node:path";
 import { readSocketFileDescriptor } from "../../browser-use/browser-use-peer-authorizer";
 import type { MacChromePipeTransportOptions } from "../../browser-use/chrome/MacChromePipeTransport";
 import type { ChromeNativeHostPeerIdentity } from "../../browser-use/chrome/ChromeExtensionPipeTransport";
+import { loadNativeBridge, nativeBridgePath, type NativeBridgeHost } from "./native-bridge";
 
 export interface MacBrowserPeerPlatform {
   readonly addonPath: string;
@@ -17,26 +17,13 @@ interface NativeMacBrowserPeerAddon {
   readPeerIdentity(fd: number): ChromeNativeHostPeerIdentity | null;
 }
 
-export function loadMacBrowserPeer(options: {
-  readonly isPackaged: boolean;
-  readonly projectRootPath: string;
-  readonly resourcesPath: string;
-}): MacBrowserPeerPlatform | undefined {
+export function loadMacBrowserPeer(host: NativeBridgeHost): MacBrowserPeerPlatform | undefined {
   if (process.platform !== "darwin") return undefined;
-  const addonPath = options.isPackaged
-    ? path.join(options.resourcesPath, "native", "nodex-browser-peer.node")
-    : path.join(
-        options.projectRootPath,
-        ".generated",
-        "browser-peer-runtime",
-        process.arch,
-        "nodex-browser-peer.node",
-      );
-  const bridgeScriptPath = options.isPackaged
-    ? path.join(options.resourcesPath, "browser-peer-bridge.cjs")
-    : path.join(options.projectRootPath, "resources", "browser-peer-bridge.cjs");
+  const bridgeScriptPath = host.isPackaged
+    ? path.join(host.resourcesPath, "browser-peer-bridge.cjs")
+    : path.join(host.projectRootPath, "resources", "browser-peer-bridge.cjs");
   try {
-    const addon = createRequire(import.meta.url)(addonPath) as NativeMacBrowserPeerAddon;
+    const addon = loadNativeBridge<NativeMacBrowserPeerAddon>("browser-peer", host);
     if (
       typeof addon.isBrowserRunning !== "function" ||
       typeof addon.matchesPeerIdentity !== "function" ||
@@ -45,7 +32,7 @@ export function loadMacBrowserPeer(options: {
       return undefined;
     }
     return {
-      addonPath,
+      addonPath: nativeBridgePath("browser-peer", host),
       bridgeScriptPath,
       isBrowserRunning: (bundleId) => addon.isBrowserRunning(bundleId),
       matchesHostPeer: (socket, expected) => {

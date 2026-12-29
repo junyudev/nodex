@@ -1,6 +1,3 @@
-import { createRequire } from "node:module";
-import path from "node:path";
-
 /** A bounded, materialized observation. Generation never crosses the renderer bridge. */
 export interface NativeClipboardSnapshot {
   readonly generation: number;
@@ -29,24 +26,4 @@ export interface NativeMiniPanelBridge {
   readonly orderMiniPanelOut: (handle: Buffer) => void;
   /** Gives the keyboard back while the panel stays on screen; false if it still holds it. */
   readonly releaseMiniPanelKey: (handle: Buffer) => boolean;
-}
-
-const require = createRequire(import.meta.url);
-
-export function loadNativeClipboardBridge(options: {
-  readonly packaged: boolean;
-  readonly resourcesPath: string;
-  readonly appPath: string;
-  readonly architecture: string;
-}): NativeClipboardBridge & NativeMiniPanelBridge {
-  const bindingPath = options.packaged
-    ? path.join(options.resourcesPath, "native", "nodex-clipboard.node")
-    : path.join(
-        options.appPath,
-        ".generated",
-        "clipboard-runtime",
-        options.architecture,
-        "nodex-clipboard.node",
-      );
-  return require(bindingPath) as NativeClipboardBridge & NativeMiniPanelBridge;
 }
