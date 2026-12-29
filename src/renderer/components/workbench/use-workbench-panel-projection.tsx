@@ -479,7 +479,7 @@ export function useWorkbenchPanelProjection({
         ? isSideChatPanelTab(tab)
           ? presentSessionTitle(snapshot, intl)
           : snapshot
-        : presentWorkbenchPanelTabTitle(tab, snapshot, intl, { browserPage: browserTabSnapshot });
+        : presentWorkbenchPanelTabTitle(tab, snapshot, intl);
       const pageStageLibraryId = currentLibraryId;
       const pageStageTitleSource =
         !transientPanelTab && tab.kind === "page_stage" && pageStageLibraryId

@@ -725,10 +725,10 @@ describe("workbench scene tab presentation", () => {
         state: null,
       } satisfies WorkbenchSurfaceDescriptor;
       expect(resolveWorkbenchSceneTabPresentation(browser, zh).title).toBe("新标签页");
-      const livePage = { url: "https://example.com", title: "New tab" };
-      expect(
-        resolveWorkbenchSceneTabPresentation(browser, zh, { browserPage: livePage }).title,
-      ).toBe("New tab");
+      const website = { browserTabId: "tab", url: "https://example.com", title: "New tab" };
+      expect(resolveWorkbenchSceneTabPresentation({ ...browser, config: website }, zh).title).toBe(
+        "New tab",
+      );
     });
 
     test("localizes a missing Page title and leaves a Page actually titled Page alone", () => {

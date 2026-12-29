@@ -3,6 +3,7 @@ import { getWorkbenchSceneReturnLocation } from "../../../shared/workbench-layou
 import { getIntl, useIntl } from "@/lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useApplicationReady } from "@/bootstrap/application-surface";
+import { useWorkbenchBrowserPages } from "./workbench-browser-pages";
 import { WorkbenchRuntime } from "./workbench-runtime";
 import { useProjects } from "@/lib/use-projects";
 import { beginWorkbenchFocus } from "@/lib/workbench-focus-landing";
@@ -189,6 +190,7 @@ export function WorkbenchShell({
   }, [projects, setDbProjectState]);
 
   useSessionOpenUsage(workbenchWindow.owner);
+  useWorkbenchBrowserPages(workbenchWindow.owner);
 
   const { flush: flushWindowSessionLayout } = useWindowSessionLayoutPersistence({
     sessionId: windowSessionBootstrap.session.id,

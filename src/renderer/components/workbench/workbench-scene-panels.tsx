@@ -146,10 +146,7 @@ function makePanelItems(
       const presentation = resolveWorkbenchSceneTabPresentation(
         surface,
         intl,
-        {
-          browserPage: browserTabSnapshot,
-          standardDatabaseTitle: scene.owner.kind === "project",
-        },
+        { standardDatabaseTitle: scene.owner.kind === "project" },
         customizeHomePage,
       );
       const { title } = presentation;

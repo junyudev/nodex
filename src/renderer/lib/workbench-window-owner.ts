@@ -4,6 +4,7 @@ import type { WorkspaceRelocation } from "../../shared/execution-workspace-path"
 import type { ChatSearchReveal } from "./chat-search-reveal";
 import type { WorkbenchPendingSurfaceReveal } from "./workbench-surface-reveal";
 import { resolveAutomationsRouteState } from "./workbench-automations-routes";
+import type { BrowserSidebarTabSnapshot } from "../../shared/browser-sidebar";
 import type { PanelId } from "../../shared/types";
 import {
   createDefaultWorkbenchLayoutSnapshot,
@@ -53,13 +54,13 @@ import {
   updateWorkbenchSceneAndNavigate,
   type WorkbenchSessionCatalogEntry,
   type WorkbenchWindowState,
-  type WorkbenchWindowNavigationSnapshot,
 } from "./workbench-window-state";
 
 import {
   findWorkbenchPanelLeaf,
   getWorkbenchPanelActiveLeaf,
 } from "../../shared/workbench-panel-layout";
+import { followBrowserPages } from "./workbench-browser-tabs";
 import { projectWorkbenchScenePreviews } from "./workbench-scene-preview";
 import { inheritForkedWorkbenchScene } from "./workbench-scene-fork";
 import {
@@ -79,6 +80,10 @@ export interface WorkbenchFocusedPanelGroup {
 }
 
 export interface WorkbenchWindowPresentationState {
+  /**
+   * Counts what people and Agents do to the window. A page that renames its own tab changes the
+   * window without counting, so what an Agent just read of the window stays current.
+   */
   readonly presentationRevision: number;
   readonly windowState: WorkbenchWindowState;
   readonly ephemeralPanels: WorkbenchEphemeralPanelState;
@@ -162,7 +167,6 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
   >();
   const read = () => scope.get(presentationStateAtom) ?? initialState;
   const focusLanding = createWorkbenchFocusLanding(() => read().windowState.location);
-  const historyFocus = new WeakMap<WorkbenchWindowNavigationSnapshot, WorkbenchFocusTarget>();
   let settingsFocus: WorkbenchFocusTarget | null = null;
   const readCurrentFocus = () =>
     typeof document === "undefined" ? null : readWorkbenchHistoryFocus(read().windowState.location);
@@ -193,21 +197,33 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
         (inbox?.primary?.kind === "inbox" && activeLeaf.activeTabId === inbox.primary.id));
     focusLanding.request(resolveWorkbenchLanding(policy, location, inboxHomeActive), attempt);
   };
-  const rememberHistoryFocus = (
+  /** The place the window has just left remembers what had focus there. */
+  const rememberFocus = (
     previous: WorkbenchWindowState,
     next: WorkbenchWindowState,
-    focus: WorkbenchFocusTarget | null,
-  ) => {
-    if (previous.history === next.history || !focus) return;
-    const outgoing =
-      next.history.forwardStack.length > previous.history.forwardStack.length
-        ? next.history.forwardStack[0]
-        : next.history.backStack.at(-1);
-    if (
-      outgoing?.location === previous.location &&
-      outgoing.scenesByOwnerKey === previous.scenesByOwnerKey
-    )
-      historyFocus.set(outgoing, focus);
+  ): WorkbenchWindowState => {
+    const focus = previous.history === next.history ? null : readCurrentFocus();
+    if (!focus) return next;
+    const wentBack = next.history.forwardStack.length > previous.history.forwardStack.length;
+    const stack = wentBack ? next.history.forwardStack : next.history.backStack;
+    const index = wentBack ? 0 : stack.length - 1;
+    const left = stack[index];
+    if (left?.location !== previous.location || left.scenesByOwnerKey !== previous.scenesByOwnerKey)
+      return next;
+    return {
+      ...next,
+      history: {
+        ...next.history,
+        [wentBack ? "forwardStack" : "backStack"]: stack.with(index, { ...left, focus }),
+      },
+    };
+  };
+  let browserPages: readonly BrowserSidebarTabSnapshot[] = [];
+  const withBrowserPages = (
+    state: WorkbenchWindowPresentationState,
+  ): WorkbenchWindowPresentationState => {
+    const windowState = followBrowserPages(state.windowState, browserPages);
+    return windowState === state.windowState ? state : { ...state, windowState };
   };
   const initialize = () => {
     if (typeof document !== "undefined") beginWorkbenchFocus();
@@ -230,10 +246,13 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
         );
       }
       const next = update(current);
-      if (current.windowState.history !== next.windowState.history)
-        rememberHistoryFocus(current.windowState, next.windowState, readCurrentFocus());
       if (next === current) return current;
-      return { ...next, presentationRevision: current.presentationRevision + 1 };
+      // Back brings older Scenes, and a new tab can show a page that is already open.
+      return withBrowserPages({
+        ...next,
+        windowState: rememberFocus(current.windowState, next.windowState),
+        presentationRevision: current.presentationRevision + 1,
+      });
     });
     const next = read();
     if (!sameWorkbenchLocation(next.windowState.location, previousLocation)) {
@@ -299,12 +318,7 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       direction === "back" ? navigateBackInWorkbenchWindow : navigateForwardInWorkbenchWindow,
     );
     focusLanding.request(
-      resolveWorkbenchLanding(
-        "restore",
-        next.windowState.location,
-        false,
-        historyFocus.get(entry) ?? null,
-      ),
+      resolveWorkbenchLanding("restore", next.windowState.location, false, entry.focus ?? null),
       attempt,
     );
     return next;
@@ -380,6 +394,18 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       return registration.read();
     },
     subscribe: (listener: () => void) => scope.sub(presentationStateAtom, listener),
+    /**
+     * Keeps every Browser tab of the window reading as its page does, shown or not. This is the
+     * one writer of a tab's name, address, icon and device toolbar.
+     */
+    followBrowserPages: (pages: readonly BrowserSidebarTabSnapshot[]): void => {
+      browserPages = pages;
+      scope.set(presentationStateAtom, (stored) => {
+        const current = stored ?? initialState;
+        const next = withBrowserPages(current);
+        return next === current ? stored : next;
+      });
+    },
     snapshotForPersistence,
     capturePersistenceSnapshot,
     setFocusedPanelGroup,

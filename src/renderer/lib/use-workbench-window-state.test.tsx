@@ -7,6 +7,7 @@ import {
   getWorkbenchPrimaryDestination,
 } from "../../shared/workbench-layout";
 import {
+  createWorkbenchSceneSurface,
   materializeInitialWorkbenchScene,
   type WorkbenchSceneOwner,
 } from "../../shared/workbench-scene";
@@ -14,10 +15,11 @@ import type {
   WindowSessionBootstrap,
   WindowSessionSaveLayoutInput,
 } from "../../shared/window-session";
+import { makeBrowserPageFixture } from "../test/browser-page-fixture";
 import { createMaitaiStore, MaitaiProvider } from "./maitai";
 import { useWorkbenchWindowOwner, useWorkbenchWindowState } from "./use-workbench-window-state";
 import { useWorkbenchPanelController } from "./use-workbench-panel-controller";
-import { WorkbenchPresentationConflict } from "./workbench-window-owner";
+import { WorkbenchPresentationConflict, type WorkbenchWindowOwner } from "./workbench-window-owner";
 import {
   useWindowSessionLayoutPersistence,
   windowSessionLayoutPersistenceTiming,
@@ -47,6 +49,32 @@ function accept(input: WindowSessionSaveLayoutInput): WindowSessionBootstrap {
     },
   };
 }
+
+const chat: WorkbenchSceneOwner = { kind: "session", sessionId: "session-1" };
+
+function openChatWithPage(owner: WorkbenchWindowOwner) {
+  owner.selectSession({ id: "session-1", projectId: null });
+  owner.setScene(chat, (scene) =>
+    createWorkbenchSceneSurface(scene ?? materializeInitialWorkbenchScene(chat), {
+      panelId: "right",
+      surface: {
+        id: "tab",
+        kind: "browser",
+        titleSnapshot: "New tab",
+        config: { browserTabId: "tab-browser" },
+        stateKey: 0,
+        state: null,
+      },
+    }),
+  );
+}
+
+const renamePage = (owner: WorkbenchWindowOwner, title: string) =>
+  owner.followBrowserPages([makeBrowserPageFixture({ title })]);
+
+const readPageName = (owner: WorkbenchWindowOwner) =>
+  owner.snapshotForPersistence().scenesByOwnerKey["session:session-1"]?.panelSurfacesById["tab"]
+    ?.titleSnapshot;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -233,6 +261,45 @@ describe("Workbench synchronous Window owner", () => {
     expect(view.result.current.state.history.backStack).toHaveLength(3);
     expect(seen).toEqual([1, 2, 3]);
     unsubscribe();
+  });
+
+  test("a page that renames its tab is not something the person or an Agent did", async () => {
+    const view = renderHook(() => useWorkbenchWindowState(), { wrapper: wrapper() });
+    const { owner } = view.result.current;
+    await act(async () => {
+      openChatWithPage(owner);
+      owner.selectLibrary();
+      owner.selectSession({ id: "session-1", projectId: null });
+      owner.navigateBack();
+    });
+    const { presentationRevision, windowState } = owner.read();
+
+    await act(async () => {
+      // The Library is in view; the page plays on in the chat behind it.
+      for (const title of ["1:01", "1:02", "1:03"]) renamePage(owner, title);
+    });
+    expect(readPageName(owner)).toBe("1:03");
+    expect(owner.read().presentationRevision).toBe(presentationRevision);
+    expect(owner.read().windowState.history.backStack).toHaveLength(
+      windowState.history.backStack.length,
+    );
+
+    await act(async () => {
+      owner.navigateForward();
+    });
+    expect(owner.read().windowState.location).toMatchObject(chat);
+    expect(readPageName(owner)).toBe("1:03");
+
+    // Settings closes to where it opened, even though the page moved on in between.
+    const { backStack } = owner.read().windowState.history;
+    await act(async () => {
+      owner.openRoute({ kind: "settings", path: "/settings" });
+      renamePage(owner, "1:04");
+      owner.closeRoute();
+    });
+    expect(owner.read().windowState.location).toMatchObject(chat);
+    expect(owner.read().windowState.history.backStack).toHaveLength(backStack.length);
+    expect(readPageName(owner)).toBe("1:04");
   });
 
   test("a submit reader mounted before the shell does not replace its bootstrap layout", () => {
@@ -422,5 +489,59 @@ describe("Workbench synchronous Window owner", () => {
     });
     view.unmount();
     await expect(owner.commitCurrent()).rejects.toThrow("persistence is unavailable");
+  });
+
+  test("saves a page's name soon, a page that keeps renaming itself once a minute, and a person's move at once", async () => {
+    vi.useFakeTimers();
+    vi.mocked(saveWindowSessionLayout).mockImplementation(async (input) => accept(input));
+    const { saveDebounceMs, pageSaveIntervalMs } = windowSessionLayoutPersistenceTiming;
+    const initialLayout = createDefaultWorkbenchLayoutSnapshot();
+    const view = renderHook(
+      () => {
+        const window = useWorkbenchWindowState(initialLayout);
+        useWindowSessionLayoutPersistence({
+          sessionId: "window-a",
+          initialRevision: 0,
+          initialLayout,
+          owner: window.owner,
+        });
+        return window;
+      },
+      { wrapper: wrapper() },
+    );
+    const { owner } = view.result.current;
+    const elapse = async (ms: number) =>
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    const saves = () => vi.mocked(saveWindowSessionLayout).mock.calls.length;
+    await act(async () => openChatWithPage(owner));
+    await elapse(saveDebounceMs);
+    const opened = saves();
+
+    await act(async () => renamePage(owner, "0:00"));
+    await elapse(saveDebounceMs);
+    expect(saves()).toBe(opened + 1);
+
+    for (let second = 1; second < 30; second += 1) {
+      await act(async () => renamePage(owner, `0:${second}`));
+      await elapse(1_000);
+    }
+    expect(saves()).toBe(opened + 1);
+
+    // What the person does is saved as soon as ever, and takes the page's name along.
+    await act(async () => owner.selectLibrary());
+    await elapse(saveDebounceMs);
+    expect(saves()).toBe(opened + 2);
+    expect(
+      vi.mocked(saveWindowSessionLayout).mock.lastCall?.[0].layout.scenesByOwnerKey[
+        "session:session-1"
+      ]?.panelSurfacesById["tab"],
+    ).toMatchObject({ titleSnapshot: "0:29" });
+
+    await act(async () => renamePage(owner, "0:30"));
+    await elapse(pageSaveIntervalMs);
+    expect(saves()).toBe(opened + 3);
+    view.unmount();
   });
 });

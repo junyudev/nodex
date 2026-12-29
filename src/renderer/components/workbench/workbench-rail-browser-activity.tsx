@@ -22,6 +22,7 @@ import { useIntl } from "@/lib/i18n";
 import { projectDetailQueryOptions, projectSessionDetailQueryOptions } from "@/lib/query-options";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { cn } from "@/lib/utils";
+import { browserTabFromPage } from "@/lib/workbench-browser-tabs";
 import { presentWorkbenchPanelTabTitle } from "@/lib/workbench-panel-tab-title";
 import {
   isBrowserPageOnAir,
@@ -156,6 +157,7 @@ function BackgroundPageRow({
   const devices = describeBrowserPageDevices(page, intl);
   const ownerName = useBrowserPageOwnerName(page.browserConversationId);
   const mute = browserPageMuteAction(page, intl);
+  const { titleSnapshot, config } = browserTabFromPage(page);
   return (
     <li
       data-background-page={page.browserTabId}
@@ -195,10 +197,9 @@ function BackgroundPageRow({
         >
           <span className="block truncate">
             {presentWorkbenchPanelTabTitle(
-              { kind: "browser", config: { browserTabId: page.browserTabId } },
-              "",
+              { kind: "browser", config: { browserTabId: page.browserTabId, ...config } },
+              titleSnapshot,
               intl,
-              { browserPage: page },
             )}
           </span>
           <span className="block min-h-lh truncate text-xs text-token-description-foreground">

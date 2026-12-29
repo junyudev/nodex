@@ -2,25 +2,15 @@ import type {
   BrowserSidebarTabSnapshot,
   BrowserUsePresentationRequest,
 } from "../../shared/browser-sidebar";
+import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
 import type { WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
+import { browserTabFromPage } from "./workbench-browser-tabs";
 
 export function findWorkbenchBrowserTabByRuntimeId(
   tabs: readonly WorkbenchTabProjection[],
   browserTabId: string,
 ): WorkbenchTabProjection | null {
   return tabs.find((tab) => tab.kind === "browser" && tab.browserTabId === browserTabId) ?? null;
-}
-
-/** What a Browser tab stores of its live page, so it can open that page again. */
-export function browserTabConfigFromPage(page: BrowserSidebarTabSnapshot) {
-  return {
-    ...(page.browserStorageId ? { browserStorageId: page.browserStorageId } : {}),
-    ...(page.url ? { url: page.url } : {}),
-    ...(page.title ? { title: page.title } : {}),
-    ...(page.faviconUrl ? { faviconUrl: page.faviconUrl } : {}),
-    deviceToolbarVisible: page.deviceToolbarVisible,
-    deviceToolbarState: page.deviceToolbarState,
-  };
 }
 
 export function buildBrowserUseWorkbenchTabCreateInput({
@@ -34,8 +24,7 @@ export function buildBrowserUseWorkbenchTabCreateInput({
   snapshot: BrowserSidebarTabSnapshot | null;
   targetLeafId?: string;
 }): WorkbenchTabCreateInput {
-  const title =
-    snapshot?.title.trim() || request.browserTabId.replace(/^browser-use:/u, "") || "Browser";
+  const tab = snapshot ? browserTabFromPage(snapshot) : null;
   return {
     sessionId,
     panelId: "right",
@@ -43,14 +32,14 @@ export function buildBrowserUseWorkbenchTabCreateInput({
     clientTabId: `tab:browser-use:${encodeURIComponent(request.browserTabId)}`,
     kind: "browser",
     browserTabId: request.browserTabId,
-    title,
+    title: tab?.titleSnapshot ?? BROWSER_NEW_TAB_TITLE,
     config: {
       projectId: request.projectId,
       browserUseSource: {
         codexSessionId: request.codexSessionId,
       },
       browserStorageId: `browser:use:${request.browserTabId}`,
-      ...(snapshot ? browserTabConfigFromPage(snapshot) : {}),
+      ...tab?.config,
     },
   };
 }

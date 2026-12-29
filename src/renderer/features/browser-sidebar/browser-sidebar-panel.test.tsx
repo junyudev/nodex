@@ -3,12 +3,12 @@ import { act } from "@testing-library/react";
 import type {
   BrowserSidebarBrowserUseStateSnapshot,
   BrowserSidebarBrowserUseViewportEvent,
-  BrowserSidebarTabSnapshot,
   BrowserUseCursorState,
   BrowserUseTabState,
 } from "../../../shared/browser-sidebar";
 import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
+import { makeBrowserPageFixture } from "../../test/browser-page-fixture";
 import { render, settleAsyncRender } from "../../test/dom";
 import { browserSidebarRendererWebviewManager } from "./browser-sidebar-webview-manager";
 import { openLink } from "@/lib/link-opening";
@@ -147,7 +147,8 @@ describe("BrowserSidebarPanel chrome", () => {
 
     await emitApiEvent("browser-sidebar-state", {
       tabs: [
-        makeBrowserSnapshot("window-session-2", {
+        makeBrowserPageFixture({
+          browserViewScopeId: "window-session-2",
           url: "https://wrong-window.example/",
           isLoading: true,
         }),
@@ -159,7 +160,8 @@ describe("BrowserSidebarPanel chrome", () => {
 
     await emitApiEvent("browser-sidebar-state", {
       tabs: [
-        makeBrowserSnapshot("window-session-1", {
+        makeBrowserPageFixture({
+          browserViewScopeId: "window-session-1",
           url: "https://exact-window.example/",
           isLoading: true,
         }),
@@ -294,6 +296,41 @@ describe("BrowserSidebarPanel chrome", () => {
       browserViewScopeId: "window-session-1",
     });
     expect(registerCommand).not.toHaveProperty("codexSessionId");
+    view.unmount();
+  });
+
+  test("a page that renames its tab does not make the tab open it again", async () => {
+    const renderTab = (page: { title: string; url: string; faviconUrl?: string }) => {
+      const tab = {
+        ...loadedBrowserTab,
+        title: page.title,
+        config: { ...loadedBrowserTab.config, ...page, deviceToolbarVisible: true },
+      };
+      return (
+        <BrowserSidebarPanel
+          tab={tab}
+          activeSession={{ ...activeSession, tabs: [tab] }}
+          browserViewScopeId="window-session-1"
+          isVisible
+          onRefreshSessions={async () => []}
+        />
+      );
+    };
+    const view = render(renderTab({ title: "Inbox", url: "https://mail.example/" }));
+    await settleAsyncRender();
+    const opened = () =>
+      ["register-tab", "register-host"].map((type) => readBrowserCommandCalls(type).length);
+    expect(opened()).toEqual([1, 1]);
+
+    view.rerender(
+      renderTab({
+        title: "Inbox (1)",
+        url: "https://mail.example/#unread",
+        faviconUrl: "https://mail.example/unread.png",
+      }),
+    );
+    await settleAsyncRender();
+    expect(opened()).toEqual([1, 1]);
     view.unmount();
   });
 
@@ -477,55 +514,6 @@ const loadedBrowserTab = {
   createdAt: browserTab.createdAt,
   updatedAt: browserTab.updatedAt,
 } satisfies WorkbenchTabProjection;
-
-function makeBrowserSnapshot(
-  browserViewScopeId: string,
-  overrides: Partial<BrowserSidebarTabSnapshot> = {},
-): BrowserSidebarTabSnapshot {
-  return {
-    browserConversationId: "session-1",
-    browserViewScopeId,
-    browserTabId: "tab-browser",
-    projectId: "alpha",
-    webContentsId: 42,
-    mountGeneration: 1,
-    url: "https://www.google.com/",
-    title: "Google",
-    isLoading: false,
-    isWaitingForResponse: false,
-    canGoBack: false,
-    canGoForward: false,
-    zoomPercent: 100,
-    deviceToolbarVisible: false,
-    viewport: {
-      width: 390,
-      height: 844,
-      zoomPercent: 100,
-      presetId: "responsive",
-    },
-    deviceToolbarState: {
-      responsiveViewportSize: null,
-      toolbarState: {
-        isEnabled: false,
-        presetId: "responsive",
-        width: 390,
-        height: 844,
-      },
-    },
-    interactionMode: "browse",
-    findState: {
-      open: false,
-      query: "",
-      activeMatchOrdinal: null,
-      matchCount: null,
-      caseSensitive: false,
-    },
-    hasBrowserPage: true,
-    pageActionsDisabled: false,
-    updatedAt: 1,
-    ...overrides,
-  };
-}
 
 function makeBrowserUseStateSnapshot({
   scopeId,

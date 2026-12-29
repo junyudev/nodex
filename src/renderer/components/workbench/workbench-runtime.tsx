@@ -6032,38 +6032,6 @@ export function WorkbenchRuntime({
           }}
           browserViewScopeId={windowSessionId}
           onRefreshSessions={refreshProjectSessions}
-          onUpdateTab={(_surfaceId, patch) => {
-            const patchConfig = patch.config;
-            const nextConfig = {
-              ...surface.config,
-              ...(patchConfig && "url" in patchConfig ? { url: patchConfig.url } : {}),
-              ...(patchConfig && "title" in patchConfig ? { title: patchConfig.title } : {}),
-              ...(patchConfig && "faviconUrl" in patchConfig
-                ? { faviconUrl: patchConfig.faviconUrl }
-                : {}),
-              ...(patchConfig && "deviceToolbarVisible" in patchConfig
-                ? { deviceToolbarVisible: patchConfig.deviceToolbarVisible }
-                : {}),
-              ...(patchConfig && "deviceToolbarState" in patchConfig
-                ? { deviceToolbarState: patchConfig.deviceToolbarState }
-                : {}),
-            };
-            if (projectSceneOwner) {
-              panelController.sceneDurable?.updateSurface(projectSceneOwner, surface.id, {
-                ...(patch.title === undefined ? {} : { titleSnapshot: patch.title }),
-                ...(!("state" in patch) ? {} : { state: patch.state }),
-                config: nextConfig,
-              });
-            }
-            return {
-              ...tab,
-              ...(patch.title === undefined ? {} : { title: patch.title }),
-              config: {
-                projectId: activeProject.id,
-                ...nextConfig,
-              },
-            };
-          }}
           onOpenBrowserSettings={openBrowserSettings}
           activeForContentSearch={context.active}
           isVisible={context.active}

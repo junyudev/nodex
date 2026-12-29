@@ -35,9 +35,8 @@ const retainedClaim = {
   browserStorageId: "browser:use:browser-use:runtime-page",
   projectId: "alpha",
   hostKind: "retained" as const,
-  initialUrl: "https://example.com",
   pagePersistence: "browser-use" as const,
-  tabRegistration: "ensure" as const,
+  registerTab: { initialUrl: "https://example.com" },
   presentation: {
     bounds: { height: 720, width: 1_280, x: -10_000, y: 0 },
     isVisible: false,
@@ -162,7 +161,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     );
     expect(getManagerRoot(retainedClaim.browserTabId)).toBeNull();
 
-    lease.update({ ...retainedClaim, title: "Navigated again" });
+    lease.update({
+      ...retainedClaim,
+      registerTab: { ...retainedClaim.registerTab, title: "Navigated again" },
+    });
     await settleHostReconciliation();
 
     const registrations = commands.filter((command) => command.type === "register-host");

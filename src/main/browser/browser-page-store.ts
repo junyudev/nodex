@@ -259,8 +259,15 @@ const decodePages = (raw: string): PageState => {
   );
 };
 
+/** A page chooses how long its titles and its own state are; neither keeps it from being saved. */
 const normalizePage = (page: BrowserSerializedPage, now: number): BrowserSerializedPage => {
-  const entries = page.navigation.entries.slice(-MAX_NAVIGATION_ENTRIES);
+  const entries = page.navigation.entries
+    .slice(-MAX_NAVIGATION_ENTRIES)
+    .map(({ title, url, pageState }) => ({
+      title: title.slice(0, MAX_TITLE_LENGTH),
+      url,
+      ...(pageState === undefined || pageState.length > MAX_PAGE_STATE_LENGTH ? {} : { pageState }),
+    }));
   const droppedCount = page.navigation.entries.length - entries.length;
   const currentIndex = Math.max(
     0,
@@ -268,6 +275,7 @@ const normalizePage = (page: BrowserSerializedPage, now: number): BrowserSeriali
   );
   return BrowserSerializedPageSchema.parse({
     ...page,
+    title: page.title.slice(0, MAX_TITLE_LENGTH),
     updatedAt: Number.isFinite(page.updatedAt) ? page.updatedAt : now,
     navigation: { currentIndex, entries },
   });

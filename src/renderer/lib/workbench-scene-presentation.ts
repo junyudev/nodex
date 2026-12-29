@@ -181,35 +181,8 @@ export function applyWorkbenchSurfacePatch(
     ...(patch.stateKey === undefined ? {} : { stateKey: patch.stateKey }),
     ...(!("state" in patch) ? {} : { state: patch.state }),
   };
-  if (patch.config === undefined) return common;
-  if (surface.kind === "browser") {
-    const config = patch.config;
-    return {
-      ...common,
-      kind: "browser",
-      config: {
-        browserTabId: surface.config.browserTabId,
-        ...("browserUseSource" in config && config.browserUseSource
-          ? { browserUseSource: config.browserUseSource }
-          : surface.config.browserUseSource
-            ? { browserUseSource: surface.config.browserUseSource }
-            : {}),
-        browserStorageId:
-          ("browserStorageId" in config && config.browserStorageId) ||
-          surface.config.browserStorageId ||
-          makeRuntimeId("browser"),
-        ...("url" in config && config.url ? { url: config.url } : {}),
-        ...("title" in config && config.title ? { title: config.title } : {}),
-        ...("faviconUrl" in config && config.faviconUrl ? { faviconUrl: config.faviconUrl } : {}),
-        ...("deviceToolbarVisible" in config && config.deviceToolbarVisible !== undefined
-          ? { deviceToolbarVisible: config.deviceToolbarVisible }
-          : {}),
-        ...("deviceToolbarState" in config && config.deviceToolbarState !== undefined
-          ? { deviceToolbarState: config.deviceToolbarState }
-          : {}),
-      },
-    };
-  }
+  // A Browser tab's config is what its page reads as, and the window alone follows the page.
+  if (patch.config === undefined || surface.kind === "browser") return common;
   if (surface.kind === "db_view") {
     if (!("target" in patch.config) || !("routingContext" in patch.config)) {
       return common;

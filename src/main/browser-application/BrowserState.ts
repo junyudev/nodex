@@ -1624,6 +1624,14 @@ export class BrowserState {
           const key = browserTabKey(command);
           const existing = this.tabs.get(key);
           if (existing) {
+            // An open page names itself; only a tab without one goes by what its window kept.
+            const readAs = (tab: BrowserSidebarTabSnapshot) =>
+              tab.hasBrowserPage
+                ? {}
+                : {
+                    title: command.title?.trim() || tab.title,
+                    faviconUrl: command.faviconUrl ?? tab.faviconUrl,
+                  };
             const requestedBrowserStorageId = command.browserStorageId?.trim();
             if (
               requestedBrowserStorageId &&
@@ -1642,19 +1650,13 @@ export class BrowserState {
               );
               const snapshot = this.updateTab(key, {
                 projectId: command.projectId,
-                title: migrated.hasBrowserPage
-                  ? migrated.title
-                  : command.title?.trim() || migrated.title,
-                faviconUrl: command.faviconUrl ?? migrated.faviconUrl,
+                ...readAs(migrated),
               });
               return { ok: true, snapshot };
             }
             const snapshot = this.updateTab(key, {
               projectId: command.projectId,
-              title: existing.hasBrowserPage
-                ? existing.title
-                : command.title?.trim() || existing.title,
-              faviconUrl: command.faviconUrl ?? existing.faviconUrl,
+              ...readAs(existing),
             });
             return { ok: true, snapshot };
           }
