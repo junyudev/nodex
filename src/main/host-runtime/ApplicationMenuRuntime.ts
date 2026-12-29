@@ -71,6 +71,7 @@ import { getLogger } from "../logging/logger";
 import { ScopedCallbackRuntime } from "../app/ScopedCallbackRuntime";
 import type { AppUpdateRuntimeError } from "./AppUpdateRuntime";
 import type { WindowRuntimeService } from "../window-runtime/WindowRuntime";
+import type { BrowserGuestHost } from "../browser-application/BrowserApplication";
 import { syncWindowNavigationChrome, type WindowZoomCommand } from "../window-navigation-chrome";
 import { getMainIntl, onMainLocaleChange } from "../i18n/main-intl";
 import { getFocusedFrameOwner } from "../platform/electron/FocusedWebContents";
@@ -96,6 +97,7 @@ export interface ApplicationMenuNativePort {
 }
 
 export interface ApplicationMenuRuntimeOptions {
+  readonly browser: Pick<BrowserGuestHost, "restorePageZooms" | "zoomPage">;
   readonly checkForUpdates: Effect.Effect<unknown, AppUpdateRuntimeError>;
   readonly environmentPath?: string;
   readonly initialCommandKeymap: CommandKeymapState;
@@ -212,10 +214,13 @@ export const live = (
         const window = targetWindow();
         const focused = focusedContents() ?? window?.webContents;
         if (!focused || focused.isDestroyed()) return;
+        if (options.browser.zoomPage(focused.id, command)) return;
         focused.setZoomLevel(
           command === "reset" ? 0 : focused.getZoomLevel() + (command === "in" ? 0.5 : -0.5),
         );
         if (focused.id !== window?.webContents.id) return;
+        // Electron zooms everything embedded in a window along with it.
+        options.browser.restorePageZooms();
         // Chromium shares normal page zoom by origin, including other app windows.
         for (const candidate of options.windows.all()) {
           syncWindowNavigationChrome(candidate, options.platform, native.shouldUseDarkColors());

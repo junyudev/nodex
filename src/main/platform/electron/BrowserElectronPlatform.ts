@@ -23,6 +23,7 @@ export type BrowserWebContentsLike = Pick<
   | "executeJavaScript"
   | "getTitle"
   | "getURL"
+  | "getZoomFactor"
   | "goBack"
   | "goForward"
   | "isDestroyed"
@@ -56,7 +57,6 @@ export type BrowserWebContentsLike = Pick<
   navigationHistory?: {
     clear?(): void;
     getActiveIndex(): number;
-    getEntryAtIndex(index: number): { title: string; url: string } | null;
     getAllEntries(): Array<{
       pageState?: string;
       title: string;

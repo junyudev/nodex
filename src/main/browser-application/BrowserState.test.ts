@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
+import * as FileSystem from "effect/FileSystem";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, vi } from "vite-plus/test";
@@ -31,6 +33,10 @@ import { BrowserState } from "./BrowserState";
 import { BROWSER_PAGE_DIALOG_MESSAGE_LIMIT } from "../browser/BrowserPageDialogs";
 import { makeWebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import type { BrowserPermissionStore } from "../browser/browser-permission-store";
+import {
+  makeBrowserSiteZoomStore,
+  type BrowserSiteZooms,
+} from "../browser/browser-site-zoom-store";
 
 const identity = {
   browserConversationId: "conversation-1",
@@ -148,7 +154,13 @@ class FakeWebContents extends EventEmitter {
   setBackgroundThrottling(enabled: boolean) {
     this.backgroundThrottling = enabled;
   }
-  setZoomFactor() {}
+  zoomFactor = 1;
+  getZoomFactor() {
+    return this.zoomFactor;
+  }
+  setZoomFactor(factor: number) {
+    this.zoomFactor = factor;
+  }
   stop() {}
 }
 
@@ -186,6 +198,7 @@ const makeFixture = (
     readonly replacement?: FakeWebContents;
     readonly page?: BrowserSerializedPage;
     readonly permissionStore?: BrowserPermissionStore;
+    readonly siteZooms?: BrowserSiteZooms;
     readonly privacy?: ElectronPrivacy["Service"];
     readonly saveBrowserImage?: ConstructorParameters<typeof BrowserState>[0]["saveBrowserImage"];
   } = {},
@@ -231,6 +244,7 @@ const makeFixture = (
       logger: { debug: () => undefined, info: () => undefined, warn: () => undefined },
       pageEmulation: makeBrowserPageEmulationRuntimeUnsafe(),
       pageStore: pages.runtime,
+      siteZooms: options.siteZooms ?? { get: () => 100, set: () => Effect.void },
       privacy: options.privacy ?? makeTestPrivacy().privacy,
       runtimeRegistry,
       saveBrowserImage:
@@ -2357,3 +2371,93 @@ it.effect("dismisses a pending dialog when its exact webview detaches", () =>
     assert.deepEqual(open(), [[false, ""]]);
   }),
 );
+
+describe("Browser site zoom", () => {
+  it.effect("shows every page of a site as its person zoomed it, whatever the app's zoom", () =>
+    Effect.gen(function* () {
+      const files = yield* FileSystem.FileSystem;
+      const filePath = `${yield* files.makeTempDirectoryScoped()}/browser-site-zoom.json`;
+      const besideIdentity = { ...identity, browserTabId: "tab-2" };
+      const docs = "https://docs.example/start";
+      const news = "https://news.example/";
+      const commit = (contents: FakeWebContents, url: string) => {
+        contents.url = url;
+        contents.historyEntries = [{ title: "Page", url }];
+        contents.emit("did-navigate", {}, url);
+      };
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const beside = new FakeWebContents(102);
+          const { contents, state } = yield* makeFixture({
+            replacement: beside,
+            siteZooms: yield* makeBrowserSiteZoomStore(filePath),
+          });
+          const zooms = () => [
+            [readTab(state).zoomPercent, contents.zoomFactor],
+            [readTab(state, besideIdentity).zoomPercent, beside.zoomFactor],
+          ];
+          yield* registerTab(state, "browser:durable", docs);
+          yield* attachGuest(state);
+          commit(contents, docs);
+          yield* state.handleCommand({
+            type: "register-tab",
+            ...besideIdentity,
+            browserStorageId: "browser:beside",
+            projectId: "project-1",
+            initialUrl: docs,
+          });
+          yield* attachGuest(state, beside.id, {
+            ...hostRoute,
+            ...besideIdentity,
+            browserStorageId: "browser:beside",
+          });
+          commit(beside, "http://docs.example.:8080/");
+
+          yield* state.handleCommand({ type: "set-zoom", ...identity, zoom: 150 });
+          assert.deepEqual(zooms(), [
+            [150, 1.5],
+            [150, 1.5],
+          ]);
+
+          // Electron takes the pages along when the app is zoomed.
+          contents.zoomFactor = 1.25;
+          beside.zoomFactor = 1.25;
+          state.syncPageZooms();
+          assert.deepEqual(zooms(), [
+            [150, 1.5],
+            [150, 1.5],
+          ]);
+
+          // It also opens the next site at the app's zoom.
+          contents.zoomFactor = 1.25;
+          commit(contents, news);
+          assert.deepEqual(zooms()[0], [100, 1]);
+
+          // A page on its way changes neither what is shown nor which site is zoomed.
+          contents.emit("did-start-navigation", { isMainFrame: true }, docs);
+          assert.isTrue(state.zoomGuest(contents.id, "in"));
+          yield* Effect.yieldNow;
+          assert.deepEqual(zooms(), [
+            [110, 1.1],
+            [150, 1.5],
+          ]);
+          commit(contents, docs);
+          assert.deepEqual(zooms()[0], [150, 1.5]);
+          assert.isFalse(state.zoomGuest(999, "in"));
+        }),
+      );
+
+      const { contents, state } = yield* makeFixture({
+        siteZooms: yield* makeBrowserSiteZoomStore(filePath),
+      });
+      yield* registerTab(state, "browser:durable", docs);
+      assert.strictEqual(readTab(state).zoomPercent, 150);
+      yield* attachGuest(state);
+      commit(contents, news);
+      assert.strictEqual(contents.zoomFactor, 1.1);
+      commit(contents, docs);
+      assert.strictEqual(contents.zoomFactor, 1.5);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

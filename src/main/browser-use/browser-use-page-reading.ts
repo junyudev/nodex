@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { BrowserSidebarTabSnapshot } from "../../shared/browser-sidebar";
 import { isBlankBrowserUrl, resolveBrowserTabTitle } from "../../shared/browser-url";
+import { readCommittedPageUrl } from "../browser/browser-committed-page";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
 
 const MAX_TEXT_LENGTH = 50_000;
@@ -26,16 +27,6 @@ const READ_PAGE_SCRIPT = `(() => {
     url: location.href,
   };
 })()`;
-
-/** The page a tab is on, whatever address it is on its way to. */
-export function readCommittedPageUrl(
-  tab: BrowserSidebarTabSnapshot | null,
-  contents: BrowserWebContentsLike | null,
-): string {
-  const history = contents?.navigationHistory;
-  const entry = history?.getEntryAtIndex(history.getActiveIndex());
-  return entry?.url || tab?.url || "about:blank";
-}
 
 /**
  * What an open tab shows now, as its person sees it. Reading leaves the page alone: it takes no

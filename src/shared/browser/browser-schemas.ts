@@ -35,7 +35,7 @@ const BrowserTitleSchema = z.string().max(MAX_TITLE_LENGTH);
 const BrowserTextSchema = z.string().max(MAX_TEXT_LENGTH);
 const FiniteNumberSchema = z.number().finite();
 const BrowserDimensionSchema = z.number().int().max(BROWSER_PAGE_MAX_DIMENSION);
-const BrowserZoomSchema = z.number().finite().min(25).max(500);
+export const BrowserZoomPercentSchema = z.number().int().min(25).max(500);
 const BrowserThemeVariantSchema = z.enum(["light", "dark"]);
 
 export const BrowserSidebarTabIdentitySchema = z
@@ -315,18 +315,8 @@ export const BrowserSidebarCommandSchema = z.union([
     faviconUrl: BrowserUrlSchema.optional(),
   }),
   TargetedCommandSchema({
-    type: z.literal("step-zoom"),
-    delta: FiniteNumberSchema.min(-300).max(300),
-    showBanner: z.boolean().optional(),
-  }),
-  TargetedCommandSchema({
-    type: z.literal("set-zoom-percent"),
-    zoomPercent: BrowserZoomSchema,
-    showBanner: z.boolean().optional(),
-  }),
-  TargetedCommandSchema({
-    type: z.literal("reset-zoom"),
-    showBanner: z.boolean().optional(),
+    type: z.literal("set-zoom"),
+    zoom: z.union([z.enum(["in", "out", "reset"]), BrowserZoomPercentSchema]),
   }),
   TargetedCommandSchema({
     type: z.literal("set-device-toolbar"),

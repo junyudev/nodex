@@ -123,7 +123,10 @@ export interface DurableFile<A> {
   readonly commit: (update: (current: A) => A) => Effect.Effect<A, DurableFileError>;
   /** Commits a removal that must leave no trace, so a copy that was set aside goes as well. */
   readonly erase: (update: (current: A) => A) => Effect.Effect<A, DurableFileError>;
-  /** Makes a change at once and saves it within `delay`, for something that happened by itself. */
+  /**
+   * Makes a change at once and saves it within `delay`, for something that happened by itself or
+   * has to keep up with a person's hand.
+   */
   readonly change: (update: (current: A) => A, delay: Duration.Input) => Effect.Effect<void>;
 }
 

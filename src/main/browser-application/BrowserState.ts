@@ -36,7 +36,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   BROWSER_SIDEBAR_PARTITION,
-  BROWSER_SIDEBAR_ZOOM_OPTIONS,
   DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
   isBrowserPageOnAir,
   makeBrowserSidebarConversationScopeKey,
@@ -68,6 +67,11 @@ import {
   effectiveBrowserDeviceToolbar,
   resolveBrowserPageViewport,
 } from "../../shared/browser/browser-page-viewport";
+import {
+  DEFAULT_BROWSER_PAGE_ZOOM,
+  resolveBrowserPageZoom,
+  type BrowserPageZoom,
+} from "../../shared/browser/browser-page-zoom";
 import { isBlankBrowserUrl } from "../../shared/browser-url";
 import type { BrowserDownloadDoneStatus } from "../browser/browser-download-service";
 import {
@@ -78,12 +82,14 @@ import {
   isLocalUrl,
   isBrowserUseNavigationUrl,
 } from "../../shared/browser-url-policy";
+import { readCommittedPageUrl } from "../browser/browser-committed-page";
 import { type BrowserPageRuntime, type BrowserSerializedPage } from "../browser/browser-page-store";
 import { type BrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
 import type { BrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
 import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
 import { BrowserPageDevices } from "../browser/browser-page-devices";
 import { BrowserPageSounds } from "../browser/browser-page-sounds";
+import type { BrowserSiteZooms } from "../browser/browser-site-zoom-store";
 import { type BrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
 import type { BrowserHistoryRuntime } from "../browser/browser-history-store";
 import { getLogger, type BackendLogger } from "../logging/logger";
@@ -129,6 +135,7 @@ interface BrowserStateDeps {
   logger?: Pick<BackendLogger, "debug" | "info" | "warn">;
   pageStore?: BrowserPageRuntime;
   historyStore?: Pick<BrowserHistoryRuntime, "clear" | "record">;
+  siteZooms: BrowserSiteZooms;
   pageEmulation: BrowserPageEmulationRuntime;
   fork: (effect: Effect.Effect<void>) => void;
   siteStatus: Pick<SiteStatusPolicyRuntime, "cachedCommentModeBlocked">;
@@ -350,6 +357,7 @@ export class BrowserState {
   private readonly siteStatus: Pick<SiteStatusPolicyRuntime, "cachedCommentModeBlocked">;
   private pageStore: BrowserPageRuntime | null;
   private historyStore: Pick<BrowserHistoryRuntime, "clear" | "record"> | null;
+  private readonly siteZooms: BrowserSiteZooms;
   private readonly fork: (effect: Effect.Effect<void>) => void;
   private teardownSequence = 0;
 
@@ -364,6 +372,7 @@ export class BrowserState {
     this.pageEmulation = deps.pageEmulation;
     this.fork = deps.fork;
     this.historyStore = deps.historyStore ?? null;
+    this.siteZooms = deps.siteZooms;
     this.runtimeRegistry = deps.runtimeRegistry;
     this.webContentsListeners = deps.webContentsListeners;
     this.saveBrowserImage = deps.saveBrowserImage;
@@ -1604,7 +1613,7 @@ export class BrowserState {
             isWaitingForResponse: false,
             canGoBack: false,
             canGoForward: false,
-            zoomPercent: 100,
+            zoomPercent: this.siteZooms.get(initialUrl),
             deviceToolbar: command.deviceToolbar ?? DEFAULT_BROWSER_DEVICE_TOOLBAR,
             interactionMode: "browse",
             findState: DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
@@ -1860,27 +1869,9 @@ export class BrowserState {
           return { ok: true, snapshot };
         }
 
-        if (command.type === "step-zoom") {
-          const zoomPercent = stepZoomPercent(tab.zoomPercent, command.delta);
-          const contents = this.getAttachedWebContents(tab);
-          if (contents && !contents.isDestroyed()) contents.setZoomFactor(zoomPercent / 100);
-          const snapshot = this.updateTab(key, { zoomPercent });
-          return { ok: true, snapshot };
-        }
-
-        if (command.type === "set-zoom-percent") {
-          const zoomPercent = clampZoomPercent(command.zoomPercent);
-          const contents = this.getAttachedWebContents(tab);
-          if (contents && !contents.isDestroyed()) contents.setZoomFactor(zoomPercent / 100);
-          const snapshot = this.updateTab(key, { zoomPercent });
-          return { ok: true, snapshot };
-        }
-
-        if (command.type === "reset-zoom") {
-          const contents = this.getAttachedWebContents(tab);
-          if (contents && !contents.isDestroyed()) contents.setZoomFactor(1);
-          const snapshot = this.updateTab(key, { zoomPercent: 100 });
-          return { ok: true, snapshot };
+        if (command.type === "set-zoom") {
+          yield* this.zoomSite(key, command.zoom);
+          return { ok: true, snapshot: this.tabs.get(key) };
         }
 
         if (command.type === "set-device-toolbar") {
@@ -2313,6 +2304,7 @@ export class BrowserState {
       isWaitingForResponse: false,
       canGoBack: false,
       canGoForward: false,
+      zoomPercent: DEFAULT_BROWSER_PAGE_ZOOM,
       errorMessage: undefined,
       failure: undefined,
     });
@@ -2671,6 +2663,8 @@ export class BrowserState {
           isWaitingForResponse: false,
           pendingUrl: undefined,
         });
+        // Chromium picks a zoom from records of its own, which the app's zoom gets into as well.
+        this.syncPageZoom(tabId);
         this.fork(this.persistPageSnapshotForWebContents(webContentsId, contents));
       });
       add("did-navigate-in-page", (...args) => {
@@ -2892,6 +2886,43 @@ export class BrowserState {
     });
   }
 
+  /** Zooms the site of the page a tab is on, in every tab that shows it. */
+  private zoomSite(key: string, zoom: BrowserPageZoom): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const tab = this.tabs.get(key);
+      if (!tab) return Effect.void;
+      return this.siteZooms
+        .set(
+          readCommittedPageUrl(tab, this.getAttachedWebContents(tab)),
+          resolveBrowserPageZoom(tab.zoomPercent, zoom),
+        )
+        .pipe(Effect.andThen(Effect.sync(() => this.syncPageZooms())));
+    });
+  }
+
+  /** Zooms the site of a guest's page. Returns false when the guest shows no tab. */
+  zoomGuest(guestWebContentsId: number, zoom: BrowserPageZoom): boolean {
+    const key = this.webContentsTabIds.get(guestWebContentsId);
+    if (!key) return false;
+    this.fork(this.zoomSite(key, zoom));
+    return true;
+  }
+
+  /** Shows every page at the zoom of its site. */
+  syncPageZooms(): void {
+    for (const key of this.tabs.keys()) this.syncPageZoom(key);
+  }
+
+  private syncPageZoom(key: string): void {
+    const tab = this.tabs.get(key);
+    if (!tab) return;
+    const contents = this.getAttachedWebContents(tab);
+    const zoomPercent = this.siteZooms.get(readCommittedPageUrl(tab, contents));
+    if (contents && Math.round(contents.getZoomFactor() * 100) !== zoomPercent)
+      contents.setZoomFactor(zoomPercent / 100);
+    this.updateTab(key, { zoomPercent });
+  }
+
   private syncPageColorScheme(
     identity: BrowserSidebarTabIdentity,
     contents: BrowserWebContentsLike,
@@ -2997,6 +3028,7 @@ export class BrowserState {
                 pendingUrl: undefined,
                 title: savedPage.title,
                 url: savedPage.url,
+                zoomPercent: this.siteZooms.get(savedPage.url),
               }
             : {}),
         });
@@ -3417,28 +3449,6 @@ export class BrowserState {
     this.browserUseTabs.set(key, { ...tab, viewportSize, updatedAt: Date.now() });
     this.emitBrowserUseState();
   }
-}
-
-function clampZoomPercent(value: number): number {
-  if (!Number.isFinite(value)) return 100;
-  return Math.min(500, Math.max(25, Math.round(value)));
-}
-
-function stepZoomPercent(current: number, delta: number): number {
-  const clamped = clampZoomPercent(current);
-  if (delta === 0) return clamped;
-  if (delta > 0) {
-    return (
-      BROWSER_SIDEBAR_ZOOM_OPTIONS.find((option) => option > clamped) ??
-      BROWSER_SIDEBAR_ZOOM_OPTIONS.at(-1) ??
-      clamped
-    );
-  }
-  return (
-    [...BROWSER_SIDEBAR_ZOOM_OPTIONS].reverse().find((option) => option < clamped) ??
-    BROWSER_SIDEBAR_ZOOM_OPTIONS[0] ??
-    clamped
-  );
 }
 
 function deriveBrowserSnapshot(snapshot: BrowserSidebarTabSnapshot): BrowserSidebarTabSnapshot {

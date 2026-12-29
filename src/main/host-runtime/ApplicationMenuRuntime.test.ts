@@ -24,6 +24,9 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     let newWindowCount = 0;
     let closeCount = 0;
     let zoomLevel = 0;
+    const browserPageId = 98;
+    const pageZooms: string[] = [];
+    let pagesRestored = 0;
     const nativeButtonPositions: Array<{ x: number; y: number }> = [];
     let focused: ReturnType<ApplicationMenuNativePort["getFocusedWebContents"]> = null;
     let notifyFocus = () => {};
@@ -86,6 +89,16 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     const scope = yield* Scope.make();
     const context = yield* Layer.buildWithScope(
       live({
+        browser: {
+          zoomPage: (webContentsId, zoom) => {
+            if (webContentsId !== browserPageId) return false;
+            pageZooms.push(String(zoom));
+            return true;
+          },
+          restorePageZooms: () => {
+            pagesRestored += 1;
+          },
+        },
         checkForUpdates: Effect.void,
         initialCommandKeymap: createCommandKeymapState({}, "macOS"),
         isPackaged: true,
@@ -132,6 +145,7 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
       { x: 16, y: 18 },
       { x: 16, y: 16 },
     ]);
+    assert.strictEqual(pagesRestored, 4);
     let guestZoomLevel = 0;
     focused = {
       id: 99,
@@ -144,6 +158,10 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
       },
     };
     zoomCommand("view.zoomIn");
+    assert.strictEqual(guestZoomLevel, 0.5);
+    focused = { ...focused, id: browserPageId };
+    zoomCommand("view.zoomIn");
+    assert.deepEqual(pageZooms, ["in"]);
     assert.strictEqual(guestZoomLevel, 0.5);
     assert.strictEqual(zoomLevel, 0);
     assert.strictEqual(nativeButtonPositions.length, 4);
@@ -304,6 +322,7 @@ it.effect("routes renderer menu commands to their requesting window and focused 
     const scope = yield* Scope.make();
     const context = yield* Layer.buildWithScope(
       live({
+        browser: { zoomPage: () => false, restorePageZooms: () => {} },
         platform: "win32",
         initialCommandKeymap: createCommandKeymapState({}, "windows"),
         checkForUpdates: Effect.void,

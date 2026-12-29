@@ -44,6 +44,7 @@ import {
   type BrowserLocalServerThumbnailRuntime,
 } from "../browser/browser-local-server-thumbnail";
 import { makeBrowserPageRuntime } from "../browser/browser-page-store";
+import { makeBrowserSiteZoomStore } from "../browser/browser-site-zoom-store";
 import {
   make as makeBrowserSidebarEventHub,
   type BrowserSidebarEventHubService,
@@ -113,6 +114,10 @@ export interface BrowserGuestHost {
     sourceUrl: string,
     dragToken: string,
   ) => boolean;
+  /** Zooms the site of a guest's page, or returns false when the guest shows no Browser page. */
+  readonly zoomPage: BrowserState["zoomGuest"];
+  /** Shows every page at the zoom of its site again after something else zoomed it. */
+  readonly restorePageZooms: () => void;
 }
 
 /** Browser state projection consumed by profile and presentation capabilities. */
@@ -257,6 +262,9 @@ export const live = (
       const permissionStore = yield* makeBrowserPermissionStore(
         `${userDataPath}/browser-permissions.json`,
       ).pipe(Effect.mapError((cause) => applicationError("initialize-permissions", cause)));
+      const siteZooms = yield* makeBrowserSiteZoomStore(
+        `${userDataPath}/browser-site-zoom.json`,
+      ).pipe(Effect.mapError((cause) => applicationError("initialize-site-zooms", cause)));
       const state = new BrowserState({
         rendererDestruction,
         permissionStore,
@@ -270,6 +278,7 @@ export const live = (
         privacy,
         runtimeRegistry,
         siteStatus,
+        siteZooms,
         saveBrowserImage: assets.saveUploadedImage,
         webContentsListeners,
       });
@@ -321,6 +330,8 @@ export const live = (
         revokeAttachment: (attachToken) => state.revokeAuthorizedWebviewAttachment(attachToken),
         startImageDrag: (guestWebContentsId, sourceUrl, dragToken) =>
           state.startBrowserImageDrag(guestWebContentsId, sourceUrl, dragToken),
+        zoomPage: (guestWebContentsId, zoom) => state.zoomGuest(guestWebContentsId, zoom),
+        restorePageZooms: () => state.syncPageZooms(),
       };
       const automation: BrowserAutomationHost = {
         assertNavigationAllowed: (identity, url) =>

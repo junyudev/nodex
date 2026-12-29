@@ -8,13 +8,10 @@ import type {
 } from "./browser/browser-permissions";
 import type { BrowserPageDialog } from "./browser/browser-page-dialogs";
 import type { BrowserDeviceToolbar, BrowserPageSize } from "./browser/browser-page-viewport";
+import type { BrowserPageZoom } from "./browser/browser-page-zoom";
 
 export const BROWSER_SIDEBAR_PARTITION = "persist:codex-browser-app";
 export const BROWSER_SIDEBAR_ROUTE_PARTITION_PREFIX = "persist:codex-browser-app-route:";
-
-export const BROWSER_SIDEBAR_ZOOM_OPTIONS = [
-  25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
-] as const;
 
 export interface BrowserSidebarTabIdentity {
   browserConversationId: string;
@@ -254,6 +251,7 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
   isWaitingForResponse: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** What the page is shown at, which every page of its site shares. */
   zoomPercent: number;
   deviceToolbar: BrowserDeviceToolbar;
   interactionMode: BrowserSidebarInteractionMode;
@@ -550,13 +548,7 @@ export type BrowserSidebarCommand =
   | BrowserSidebarTargetedCommand<{ type: "clear-site-data"; origin: string }>
   | BrowserSidebarTargetedCommand<{ type: "set-title"; title: string }>
   | BrowserSidebarTargetedCommand<{ type: "set-favicon"; faviconUrl?: string }>
-  | BrowserSidebarTargetedCommand<{ type: "step-zoom"; delta: number; showBanner?: boolean }>
-  | BrowserSidebarTargetedCommand<{
-      type: "set-zoom-percent";
-      zoomPercent: number;
-      showBanner?: boolean;
-    }>
-  | BrowserSidebarTargetedCommand<{ type: "reset-zoom"; showBanner?: boolean }>
+  | BrowserSidebarTargetedCommand<{ type: "set-zoom"; zoom: BrowserPageZoom }>
   | BrowserSidebarTargetedCommand<{
       type: "set-device-toolbar";
       deviceToolbar: BrowserDeviceToolbar;
