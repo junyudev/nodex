@@ -339,7 +339,10 @@ export function BrowserSidebarPanel({
   const [snapshot, setSnapshot] = useState<BrowserSidebarTabSnapshot>(() =>
     makeInitialSnapshot(tab, browserConversationId, browserViewScopeId),
   );
-  const [addressValue, setAddressValue] = useState(readBrowserAddressValue(snapshot.url));
+  // What the person typed and has not opened. Without it the field shows the page's own address,
+  // wherever the page goes meanwhile, so leaving an untouched field never takes a page back.
+  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const addressValue = addressDraft ?? readBrowserAddressValue(snapshot.url);
   const [addressFocused, setAddressFocused] = useState(false);
   const [addressSuggestionsDismissed, setAddressSuggestionsDismissed] = useState(false);
   const [highlightedAddressSuggestionId, setHighlightedAddressSuggestionId] = useState<
@@ -1300,25 +1303,13 @@ export function BrowserSidebarPanel({
     syncWebviewPresentationRef.current?.({ isVisible, themeVariant });
   }, [isVisible, themeVariant]);
 
-  const [addressInput, setAddressInput] = useState({
-    focused: addressFocused,
-    showsNewTabPage,
-    url: snapshot.url,
-  });
-  const addressFieldMoved = addressInput.showsNewTabPage !== showsNewTabPage;
-  if (
-    addressFieldMoved ||
-    addressInput.focused !== addressFocused ||
-    addressInput.url !== snapshot.url
-  ) {
-    const focused = addressFocused && !addressFieldMoved;
-    setAddressInput({ focused, showsNewTabPage, url: snapshot.url });
-    // Replacing the input can remove focus without a blur event.
-    if (addressFieldMoved) setAddressFocused(false);
-    // A New tab keeps its typed draft when focus leaves; a page's address shows its URL again.
-    if (!focused && (!showsNewTabPage || addressInput.url !== snapshot.url)) {
-      setAddressValue(readBrowserAddressValue(snapshot.url));
-    }
+  // The toolbar's field and a New tab's search replace each other, and neither takes over the
+  // other's draft. Replacing the input can remove focus without a blur event.
+  const [addressOnNewTabPage, setAddressOnNewTabPage] = useState(showsNewTabPage);
+  if (addressOnNewTabPage !== showsNewTabPage) {
+    setAddressOnNewTabPage(showsNewTabPage);
+    setAddressFocused(false);
+    setAddressDraft(null);
   }
 
   const navigateTo = useCallback(
@@ -1335,7 +1326,6 @@ export function BrowserSidebarPanel({
         isLoading: hasBrowserPage,
         updatedAt: Date.now(),
       }));
-      setAddressValue(readBrowserAddressValue(url));
       void command({
         type: "navigate",
         ...browserIdentity,
@@ -1348,12 +1338,19 @@ export function BrowserSidebarPanel({
     [browserIdentity, command],
   );
 
-  const commitAddress = () => {
-    if (!shouldCommitBrowserAddressEdit(snapshot.url, addressValue)) {
-      setAddressValue(readBrowserAddressValue(snapshot.url));
-      return;
+  const focusPage = () => browserSidebarRendererWebviewManager.focusPage(browserIdentity);
+
+  const commitAddress = (): boolean => {
+    setAddressDraft(null);
+    if (addressDraft === null || !shouldCommitBrowserAddressEdit(snapshot.url, addressDraft)) {
+      return false;
     }
-    navigateTo(normalizeBrowserAddressInput(addressValue), addressValue);
+    navigateTo(normalizeBrowserAddressInput(addressDraft), addressDraft);
+    return true;
+  };
+
+  const submitAddress = () => {
+    if (commitAddress() || shouldMountWebview) focusPage();
   };
 
   const acceptAddressSuggestion = (
@@ -1361,10 +1358,10 @@ export function BrowserSidebarPanel({
   ) => {
     setAddressSuggestionsDismissed(true);
     if (row.kind !== "workspace") {
-      commitAddress();
+      submitAddress();
       return;
     }
-    setAddressValue(readBrowserAddressValue(snapshot.url));
+    setAddressDraft(null);
     row.candidate.onSelect();
   };
 
@@ -1385,15 +1382,21 @@ export function BrowserSidebarPanel({
     isCombobox: !shouldMountWebview,
     suggestions: addressSuggestionRows,
     onChange: (value: string) => {
-      setAddressValue(value);
+      setAddressDraft(value);
       resetAddressSuggestions();
     },
     onFocusChange: (focused: boolean) => {
       if (focused) resetAddressSuggestions();
+      // A New tab keeps its typed search when focus leaves; a page's address shows its URL again.
+      else if (!showsNewTabPage) setAddressDraft(null);
       setAddressFocused(focused);
     },
+    onSubmit: submitAddress,
     onCommit: commitAddress,
-    onReset: () => setAddressValue(readBrowserAddressValue(snapshot.url)),
+    onReset: () => {
+      setAddressDraft(null);
+      if (shouldMountWebview) focusPage();
+    },
   };
 
   const setZoom = (zoomPercent: number) => {
@@ -1993,7 +1996,10 @@ export function BrowserSidebarPanel({
                   void command({ type: "local-servers-refresh", projectId: tab.projectId });
                 }
               }}
-              onOpen={navigateTo}
+              onOpen={(url) => {
+                navigateTo(url);
+                focusPage();
+              }}
               onRequestThumbnail={async (url) => {
                 if (tab.projectId === null) {
                   return {

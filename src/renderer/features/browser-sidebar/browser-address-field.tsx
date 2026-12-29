@@ -38,6 +38,9 @@ type BrowserAddressFieldProps = {
   };
   readonly onChange: (value: string) => void;
   readonly onFocusChange: (focused: boolean) => void;
+  /** Opens the typed address when the person asks for it. */
+  readonly onSubmit: () => void;
+  /** Opens the typed address when the person leaves a page's address changed. */
   readonly onCommit: () => void;
   readonly onReset: () => void;
 } & (
@@ -57,8 +60,7 @@ type BrowserAddressFieldProps = {
 );
 
 export function BrowserAddressField(props: BrowserAddressFieldProps) {
-  const { value, focused, isCombobox, suggestions, onChange, onFocusChange, onCommit, onReset } =
-    props;
+  const { value, focused, isCombobox, suggestions, onChange, onFocusChange } = props;
   const intl = useIntl();
   const dropdownId = useId();
   const addressBarRef = useRef<HTMLDivElement>(null);
@@ -86,8 +88,16 @@ export function BrowserAddressField(props: BrowserAddressFieldProps) {
     ? browserAddressOptionId(listId, suggestions.highlightedIndex)
     : undefined;
 
+  /** Leaves the field without its blur opening what it holds. */
+  const leaveField = () => {
+    skipCommitRef.current = true;
+    inputRef.current?.blur();
+  };
+
+  // Asking for an address is done with the toolbar's field. A New tab's stays until a page
+  // takes its place.
   const selectSuggestion = (row: BrowserAddressRow) => {
-    if (row.kind === "workspace") skipCommitRef.current = true;
+    if (!isNewTab) leaveField();
     suggestions.onSelect(row);
   };
 
@@ -96,7 +106,8 @@ export function BrowserAddressField(props: BrowserAddressFieldProps) {
       selectSuggestion(highlightedRow);
       return;
     }
-    onCommit();
+    if (!isNewTab) leaveField();
+    props.onSubmit();
   };
 
   // Arrow keys wrap through a query's rows. Before typing, the list starts unselected and
@@ -164,7 +175,7 @@ export function BrowserAddressField(props: BrowserAddressFieldProps) {
           return;
         }
         if (shouldSkipBrowserAddressCommit(event.relatedTarget)) return;
-        onCommit();
+        props.onCommit();
       }}
       onChange={(event) => {
         skipCommitRef.current = false;
@@ -200,9 +211,8 @@ export function BrowserAddressField(props: BrowserAddressFieldProps) {
           props.dropdown.onDismiss();
           return;
         }
-        skipCommitRef.current = true;
-        event.currentTarget.blur();
-        onReset();
+        leaveField();
+        props.onReset();
       }}
     />
   );
