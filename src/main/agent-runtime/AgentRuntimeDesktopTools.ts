@@ -21,6 +21,8 @@ export type AgentRuntimeNativeTurn = {
       readonly projectId: string | null;
     }
   | { readonly phase: "ended" }
+  /** The process running it is gone before it ended; its reply may go on in another Turn. */
+  | { readonly phase: "lost" }
 );
 
 export interface AgentRuntimeDesktopTools {
@@ -54,7 +56,12 @@ export const make = (ports: {
   >;
   readonly browserUse: Pick<
     BrowserUseRuntime["Service"],
-    "captureRoute" | "turnStarted" | "turnEnded" | "endSessionActivity" | "releaseSession"
+    | "captureRoute"
+    | "turnStarted"
+    | "turnEnded"
+    | "turnLost"
+    | "endSessionActivity"
+    | "releaseSession"
   >;
   readonly windows: Pick<WindowRuntime["Service"], "snapshot">;
   readonly presentation: Pick<CodexTurnPresentation["Service"], "read">;
@@ -80,28 +87,32 @@ export const make = (ports: {
         .threadConfig(cwd, home, audioModels)
         .pipe(Effect.map((tools) => ({ ...CODEX_DESKTOP_THREAD_FEATURE_CONFIG, ...tools }))),
     observeNativeTurn: (turn) => {
-      const computerUse = ports.computerUse?.observeTurn(turn) ?? Effect.void;
+      const { browserUse, computerUse } = ports;
       const browserTurn = { sessionId: turn.nativeThreadId, turnId: turn.nativeTurnId };
-      if (turn.phase === "ended")
+      if (turn.phase !== "started") {
+        const browser =
+          turn.phase === "lost"
+            ? browserUse.turnLost(browserTurn)
+            : browserUse.turnEnded(browserTurn).pipe(
+                // Control ends with the Turn, whether or not its pages could be settled.
+                warn("Browser could not settle the pages of an Agent Turn", turn),
+                Effect.andThen(browserUse.endSessionActivity(turn.nativeThreadId)),
+              );
         return Effect.all(
           [
-            computerUse,
-            ports.browserUse
-              .turnEnded(browserTurn)
-              .pipe(
-                Effect.andThen(ports.browserUse.endSessionActivity(turn.nativeThreadId)),
-                warn("Browser could not end an Agent Turn", turn),
-              ),
+            computerUse?.observeTurn({ ...turn, phase: "ended" }) ?? Effect.void,
+            browser.pipe(warn("Browser could not end an Agent Turn", turn)),
           ],
           { concurrency: "unbounded", discard: true },
         );
+      }
       return Effect.gen(function* () {
-        yield* computerUse;
+        yield* computerUse?.observeTurn(turn) ?? Effect.void;
         // A Turn nobody submitted from a window keeps the route its conversation already has.
         const anchor = ports.presentation.read(turn.threadId, turn.runId);
         const owner = anchor ? ownerOf(anchor.windowSessionId) : undefined;
         if (anchor && owner !== undefined) {
-          yield* ports.browserUse.captureRoute({
+          yield* browserUse.captureRoute({
             browserConversationId: turn.sessionId,
             browserViewScopeId: anchor.windowSessionId,
             codexSessionId: turn.nativeThreadId,
@@ -111,7 +122,7 @@ export const make = (ports: {
           const nativeThreads = routed.get(turn.sessionId) ?? new Set<string>();
           routed.set(turn.sessionId, nativeThreads.add(turn.nativeThreadId));
         }
-        yield* ports.browserUse.turnStarted(browserTurn);
+        yield* browserUse.turnStarted(browserTurn);
       }).pipe(warn("Browser could not follow an Agent Turn", turn));
     },
     releaseSession: (sessionId) =>

@@ -22,7 +22,10 @@ import type {
 } from "./browser-use-native-pipe-server";
 
 const MAX_DEBUG_EVENTS = 200;
+const MAX_ENDED_TURNS = 64;
 const SESSION_ACTIVITY_PERMITS = Number.MAX_SAFE_INTEGER;
+/** The commands that put a page under the Agent's control; the others need one that already is. */
+const CONTROL_COMMANDS: ReadonlySet<string> = new Set(["createTab", "claimUserTab"]);
 /**
  * The longest string an oversized CDP event keeps. Page-sized values such as data: URLs, console
  * arguments and WebSocket messages are what push an event past one native-pipe frame; shortening
@@ -48,6 +51,14 @@ const truncateLongStrings = (value: unknown): unknown => {
   }
   return value;
 };
+
+const requestTurnId = (params: unknown): string | null =>
+  typeof params === "object" &&
+  params !== null &&
+  "turn_id" in params &&
+  typeof params.turn_id === "string"
+    ? params.turn_id
+    : null;
 
 export interface BrowserUseRouteCapture extends BrowserUseRoute {
   readonly disposeAfterSessionActivity?: boolean;
@@ -131,7 +142,15 @@ export interface BrowserUseSessionRuntime {
   readonly endSessionActivity: (
     sessionId: string,
   ) => Effect.Effect<void, BrowserUseSessionRuntimeError>;
+  /** Settles the Turn's pages: closes those the Agent opened only for itself, hands over the rest. */
   readonly turnEnded: (
+    input: BrowserUseTurnLifecycleInput,
+  ) => Effect.Effect<void, BrowserUseSessionRuntimeError>;
+  /**
+   * The process that ran the Turn is gone, while its reply may go on in another Turn. Control ends
+   * at once, without waiting for commands nobody reads the answer of, and every page stays open.
+   */
+  readonly turnLost: (
     input: BrowserUseTurnLifecycleInput,
   ) => Effect.Effect<void, BrowserUseSessionRuntimeError>;
   readonly turnStarted: (
@@ -167,6 +186,9 @@ interface BrowserUseSessionService {
     readonly disposeAfterSessionActivity: boolean;
   }>;
   readonly turnEnded: (
+    input: BrowserUseTurnLifecycleInput,
+  ) => Effect.Effect<boolean, BrowserUseSessionRuntimeError>;
+  readonly turnLost: (
     input: BrowserUseTurnLifecycleInput,
   ) => Effect.Effect<boolean, BrowserUseSessionRuntimeError>;
   readonly turnStarted: (input: BrowserUseTurnLifecycleInput) => Effect.Effect<void>;
@@ -244,14 +266,35 @@ const sessionLayer = (
       // activity leases, while turn teardown takes the whole semaphore and waits for the session
       // to become quiescent before releasing tabs and debugger state.
       const sessionActivity = yield* Semaphore.make(SESSION_ACTIVITY_PERMITS);
+      const currentTurnId = yield* Ref.make<string | null>(null);
+      const endedTurnIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+      // A script can outlive its Turn. Whatever it still does, it takes no page over: nothing
+      // would end that control again.
+      const admit = Effect.fnUntraced(function* (request: { method: string; params?: unknown }) {
+        const turnId = CONTROL_COMMANDS.has(request.method) ? requestTurnId(request.params) : null;
+        if (turnId === null || !(yield* Ref.get(endedTurnIds)).has(turnId)) return;
+        yield* runtimeError("dispatch", sessionId, new Error("This Agent Turn has ended"));
+      });
+      const endTurn = (turnId: string) =>
+        Ref.update(
+          endedTurnIds,
+          (latest) => new Set([...latest, turnId].slice(-MAX_ENDED_TURNS)),
+        ).pipe(
+          Effect.andThen(
+            Ref.update(currentTurnId, (latest) => (latest === turnId ? null : latest)),
+          ),
+        );
       const server = yield* platform
         .createServer((request) =>
           runPromise(
-            sessionActivity.withPermit(
-              Effect.tryPromise({
-                try: () => api.dispatch(request.method, request.params),
-                catch: (cause) => runtimeError("dispatch", sessionId, cause),
-              }),
+            admit(request).pipe(
+              Effect.andThen(
+                Effect.tryPromise({
+                  try: () => api.dispatch(request.method, request.params),
+                  catch: (cause) => runtimeError("dispatch", sessionId, cause),
+                }),
+              ),
+              sessionActivity.withPermit,
             ),
           ),
         )
@@ -283,8 +326,6 @@ const sessionLayer = (
         catch: (cause) => runtimeError("listen-cdp", sessionId, cause),
       });
       yield* Effect.addFinalizer(() => Effect.sync(disposeCdpListener));
-      const currentTurnId = yield* Ref.make<string | null>(null);
-      const completedTurnIds = yield* Ref.make<ReadonlySet<string>>(new Set());
       const disposeAfterSessionActivity = yield* Ref.make(key.initialDisposeAfterSessionActivity);
       const turnLock = yield* Semaphore.make(1);
       yield* record("backend-ready", sessionId);
@@ -293,8 +334,7 @@ const sessionLayer = (
         (input: BrowserUseTurnLifecycleInput) =>
           turnLock.withPermits(1)(
             Effect.gen(function* () {
-              const completed = yield* Ref.get(completedTurnIds);
-              if (completed.has(input.turnId)) {
+              if ((yield* Ref.get(endedTurnIds)).has(input.turnId)) {
                 return yield* Ref.get(disposeAfterSessionActivity);
               }
               const current = yield* Ref.get(currentTurnId);
@@ -305,6 +345,7 @@ const sessionLayer = (
                 });
                 return false;
               }
+              yield* endTurn(input.turnId);
               yield* sessionActivity.withPermits(SESSION_ACTIVITY_PERMITS)(
                 Effect.tryPromise({
                   try: () =>
@@ -315,24 +356,19 @@ const sessionLayer = (
                   catch: (cause) => runtimeError("turn-ended", sessionId, cause),
                 }),
               );
-              yield* Ref.update(completedTurnIds, (latest) => {
-                const next = new Set(latest);
-                next.add(input.turnId);
-                while (next.size > 64) {
-                  const oldest = next.values().next().value;
-                  if (oldest === undefined) break;
-                  next.delete(oldest);
-                }
-                return next;
-              });
-              yield* Ref.update(currentTurnId, (latest) =>
-                latest === input.turnId ? null : latest,
-              );
               yield* record("turn-ended", sessionId, { turnId: input.turnId });
               return yield* Ref.get(disposeAfterSessionActivity);
             }),
           ),
       );
+      const releaseControl = (operation: string) =>
+        Effect.try({
+          try: () => api.releaseSessionControl(),
+          catch: (cause) => runtimeError(operation, sessionId, cause),
+        }).pipe(
+          Effect.catch((cause) => Effect.logWarning("Browser control release failed", cause)),
+          Effect.andThen(Ref.get(disposeAfterSessionActivity)),
+        );
 
       return BrowserUseSession.of({
         focusPresentation: (tabId) =>
@@ -340,18 +376,7 @@ const sessionLayer = (
             try: () => api.focusControlledTab(tabId),
             catch: (cause) => runtimeError("focus-presentation", sessionId, cause),
           }),
-        endSessionActivity: Effect.sync(() => {
-          // Control release may await CDP. Temporary route retirement must not wait for it.
-          const release = api.releaseSessionControl();
-          runActivity(
-            Effect.tryPromise({
-              try: () => release,
-              catch: (cause) => runtimeError("session-activity-ended", sessionId, cause),
-            }).pipe(
-              Effect.catch((cause) => Effect.logWarning("Browser control release failed", cause)),
-            ),
-          );
-        }).pipe(Effect.andThen(Ref.get(disposeAfterSessionActivity))),
+        endSessionActivity: releaseControl("session-activity-ended"),
         hasActiveControl: Effect.sync(() => api.hasActiveControl()),
         markDisposeAfterSessionActivity: Ref.set(disposeAfterSessionActivity, true),
         notifyCursorArrived: (moveSequence) =>
@@ -363,14 +388,18 @@ const sessionLayer = (
           disposeAfterSessionActivity: Ref.get(disposeAfterSessionActivity),
         }),
         turnEnded,
+        turnLost: (input) =>
+          endTurn(input.turnId).pipe(
+            Effect.andThen(record("turn-lost", sessionId, { turnId: input.turnId })),
+            Effect.andThen(releaseControl("turn-lost")),
+          ),
         turnStarted: (input) =>
           Ref.set(currentTurnId, input.turnId).pipe(
             Effect.andThen(
-              Ref.update(completedTurnIds, (completed) => {
-                const next = new Set(completed);
-                next.delete(input.turnId);
-                return next;
-              }),
+              Ref.update(
+                endedTurnIds,
+                (latest) => new Set([...latest].filter((turnId) => turnId !== input.turnId)),
+              ),
             ),
             Effect.andThen(record("turn-started", sessionId, { turnId: input.turnId })),
           ),
@@ -596,41 +625,41 @@ export const makeBrowserUseSessionRuntime = (
       );
     });
 
+    /** Ends activity in a session. A route captured for that activity alone goes with it. */
+    const finishActivity = (
+      sessionId: string,
+      finish: (
+        session: BrowserUseSessionService,
+      ) => Effect.Effect<boolean, BrowserUseSessionRuntimeError>,
+    ): Effect.Effect<void, BrowserUseSessionRuntimeError> =>
+      useSessionWithKey(sessionId, finish).pipe(
+        Effect.flatMap((entry) => {
+          if (entry?.value !== true) return Effect.void;
+          return mutationLock.withPermits(1)(
+            Ref.get(state).pipe(
+              Effect.flatMap((current) => {
+                if (current.active.get(sessionId) !== entry.key) return Effect.void;
+                return removeKey(entry.key).pipe(
+                  Effect.andThen(record("session-released", sessionId)),
+                );
+              }),
+            ),
+          );
+        }),
+      );
     const turnEnded = Effect.fn("BrowserUseSessionRuntime.turnEnded")(
       (input: BrowserUseTurnLifecycleInput) =>
-        useSessionWithKey(input.sessionId, (session) => session.turnEnded(input)).pipe(
-          Effect.flatMap((entry) => {
-            if (entry?.value !== true) return Effect.void;
-            return mutationLock.withPermits(1)(
-              Ref.get(state).pipe(
-                Effect.flatMap((current) => {
-                  if (current.active.get(input.sessionId) !== entry.key) return Effect.void;
-                  return removeKey(entry.key).pipe(
-                    Effect.andThen(record("session-released", input.sessionId)),
-                  );
-                }),
-              ),
-            );
-          }),
-        ),
+        finishActivity(input.sessionId, (session) => session.turnEnded(input)),
+    );
+    const turnLost = Effect.fn("BrowserUseSessionRuntime.turnLost")(
+      (input: BrowserUseTurnLifecycleInput) =>
+        finishActivity(input.sessionId, (session) => session.turnLost(input)),
     );
 
     return {
       endSessionActivity: (sessionId) =>
-        useSessionWithKey(sessionId, (session) => session.endSessionActivity).pipe(
-          Effect.flatMap((entry) => {
-            if (entry?.value !== true) return record("session-activity-ended", sessionId);
-            return mutationLock.withPermits(1)(
-              Ref.get(state).pipe(
-                Effect.flatMap((current) => {
-                  if (current.active.get(sessionId) !== entry.key) return Effect.void;
-                  return removeKey(entry.key).pipe(
-                    Effect.andThen(record("session-activity-ended", sessionId)),
-                  );
-                }),
-              ),
-            );
-          }),
+        finishActivity(sessionId, (session) => session.endSessionActivity).pipe(
+          Effect.andThen(record("session-activity-ended", sessionId)),
         ),
       availableBackends: () => (isEnabled() ? ["iab"] : []),
       captureRoute,
@@ -708,6 +737,7 @@ export const makeBrowserUseSessionRuntime = (
         ),
       releaseSession,
       turnEnded,
+      turnLost,
       turnStarted: (input) =>
         useSession(input.sessionId, (session) => session.turnStarted(input)).pipe(Effect.asVoid),
     };

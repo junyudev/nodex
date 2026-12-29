@@ -800,6 +800,7 @@ describe("BrowserUseRuntime", () => {
         releaseSession: (sessionId: string) =>
           Effect.sync(() => void events.push(`release-session:${sessionId}`)),
         endSessionActivity: () => Effect.void,
+        turnLost: () => Effect.void,
         turnEnded: ({ turnId }: { turnId: string }) =>
           Effect.sync(() => void events.push(`turn-ended:${turnId}`)),
         turnStarted: ({ turnId }: { turnId: string }) =>
@@ -949,6 +950,7 @@ describe("BrowserPresentationRuntime", () => {
                       promoteRoute: () => Effect.void,
                       releaseSession: () => Effect.void,
                       endSessionActivity: () => Effect.void,
+                      turnLost: () => Effect.void,
                       turnEnded: () => Effect.void,
                       turnStarted: () => Effect.void,
                     }),

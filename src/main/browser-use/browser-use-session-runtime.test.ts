@@ -14,6 +14,7 @@ import {
 import {
   makeBrowserUseSessionRuntime,
   type BrowserUseRouteCapture,
+  type BrowserUseSessionRuntimeError,
 } from "./browser-use-session-runtime";
 import { Duplex, PassThrough } from "node:stream";
 import * as Queue from "effect/Queue";
@@ -129,10 +130,8 @@ describe("browser-use-session-runtime", () => {
       return "pong";
     }
 
-    controlRelease: Promise<void> | null = null;
-    async releaseSessionControl(): Promise<void> {
+    releaseSessionControl(): void {
       this.activeControl = false;
-      if (this.controlRelease) await this.controlRelease;
     }
 
     async turnEnded(params: unknown): Promise<void> {
@@ -168,10 +167,10 @@ describe("browser-use-session-runtime", () => {
       private readonly handler: BrowserUseNativePipeRequestHandler,
     ) {}
 
-    handle(method: string): Promise<unknown> {
+    handle(method: string, params?: unknown): Promise<unknown> {
       return Promise.resolve(
         this.handler(
-          { jsonrpc: "2.0", method },
+          { jsonrpc: "2.0", method, params },
           { connectionId: "test-connection", notification: false },
         ),
       );
@@ -510,18 +509,57 @@ describe("browser-use-session-runtime", () => {
     }),
   );
 
-  it.effect("temporary activity retirement does not wait for a pending control release", () =>
+  it.effect("a lost Turn gives up control at once and leaves its pages open", () =>
     Effect.gen(function* () {
-      const { apis, runtime, scope } = yield* makeTestRuntime;
-      yield* runtime.captureRoute(capture({ disposeAfterSessionActivity: true }));
-      let release: () => void = () => {};
-      apis[0]!.controlRelease = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      yield* runtime.endSessionActivity("thread-1");
-      assert.isTrue(apis[0]!.disposed);
-      assert.lengthOf((yield* runtime.debugSnapshot).sessions, 0);
-      release();
+      const { apis, runtime, scope, servers } = yield* makeTestRuntime;
+      const turn = { sessionId: "thread-1", turnId: "turn-1" };
+      yield* runtime.captureRoute(capture());
+      yield* runtime.turnStarted(turn);
+      apis[0]!.activeControl = true;
+      const unanswered = servers[0]!.handle("wait-for-release", { turn_id: "turn-1" });
+
+      yield* runtime.turnLost(turn);
+      assert.isFalse(apis[0]!.activeControl);
+      assert.deepEqual(apis[0]!.endedTurns, []);
+
+      // The chat's next message may come from another window.
+      yield* runtime.captureRoute(
+        capture({ browserViewScopeId: "window-session-2", ownerWebContentsId: 202 }),
+      );
+      assert.strictEqual((yield* runtime.debugSnapshot).sessions[0]?.ownerWebContentsId, 202);
+      yield* Effect.promise(() => Promise.allSettled([unanswered]));
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("a script that outlives its Turn cannot take a page over", () =>
+    Effect.gen(function* () {
+      const { runtime, scope, servers } = yield* makeTestRuntime;
+      const answer = (method: string, turnId: string) =>
+        Effect.promise(() =>
+          servers[0]!.handle(method, { session_id: "thread-1", turn_id: turnId }).then(
+            () => "answered",
+            (error: BrowserUseSessionRuntimeError) => String(error.cause),
+          ),
+        );
+      yield* runtime.captureRoute(capture());
+      for (const [turnId, finish] of [
+        ["turn-1", runtime.turnEnded],
+        ["turn-2", runtime.turnLost],
+      ] as const) {
+        const turn = { sessionId: "thread-1", turnId };
+        yield* runtime.turnStarted(turn);
+        assert.strictEqual(yield* answer("createTab", turn.turnId), "answered");
+        yield* finish(turn);
+        for (const method of ["createTab", "claimUserTab"])
+          assert.include(yield* answer(method, turn.turnId), "This Agent Turn has ended");
+        // What it already held it may still let go of.
+        for (const method of ["detach", "turnEnded"])
+          assert.strictEqual(yield* answer(method, turn.turnId), "answered");
+        // One attempt can start its tools again.
+        yield* runtime.turnStarted(turn);
+        assert.strictEqual(yield* answer("createTab", turn.turnId), "answered");
+      }
       yield* Scope.close(scope, Exit.void);
     }),
   );

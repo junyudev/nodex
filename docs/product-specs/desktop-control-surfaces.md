@@ -124,6 +124,12 @@ consent is separate and can offer approval once or for the chat. Full access acc
 consent requests without asking and declines a request that needs a typed answer. A request that
 requires automatic review is declined in every mode.
 
+## Pages an Agent controls
+
+While an Agent controls a page in the built-in Browser, **Annotate** is paused for it and the chat's pages stay with the window they are in. Control ends with the Turn. A page the Agent opened then closes unless the Agent kept it, and a page the user opened stays.
+
+If the process running the Agent stops before the Turn ends, because it crashed, was restarted or its configuration changed, control ends at that moment and every page stays open as a tab of the chat. A script that outlives its Turn cannot take a page over.
+
 ## Built-in Browser screenshots
 
 Agents can capture a tab while the built-in Browser is opening, hidden, or in the background. Nodex makes a temporary paint surface available when the tab needs one. If the tab still cannot produce a frame, the screenshot error describes what failed and tells the Agent it can retry.

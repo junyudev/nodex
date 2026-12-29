@@ -147,7 +147,8 @@ export interface BrowserUseIabApi {
   readonly hasActiveControl: () => boolean;
   readonly notifyCursorArrived: (moveSequence: number) => void;
   readonly ping: () => string;
-  readonly releaseSessionControl: () => Promise<void>;
+  /** Ends control of every page at once and leaves the pages open. */
+  readonly releaseSessionControl: () => void;
   readonly turnEnded: (rawParams: unknown) => Promise<void>;
 }
 
@@ -362,7 +363,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     if (method === "focusTab") return this.focusTabRequest(rawParams);
     if (method === "nameSession") return this.nameSession(rawParams);
     if (method === "attach") return await this.attach(rawParams);
-    if (method === "detach") return await this.detach(rawParams);
+    if (method === "detach") return this.detach(rawParams);
     if (method === "attachTarget") return await this.attachTarget(rawParams);
     if (method === "detachTarget") return await this.detachTarget(rawParams);
     if (method === "executeCdp") return await this.executeCdp(rawParams);
@@ -389,11 +390,11 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     return this.controlledTabs.size > 0;
   }
 
-  async releaseSessionControl(): Promise<void> {
+  releaseSessionControl(): void {
     const failures: unknown[] = [];
     for (const tabId of [...this.cdpDisposers.keys()]) {
       try {
-        await this.detachTabBestEffort(tabId);
+        this.detachTabBestEffort(tabId);
       } catch (error) {
         failures.push(error);
       }
@@ -418,7 +419,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     }
   }
 
-  async release(): Promise<void> {
+  release(): void {
     if (this.disposed) return;
     this.disposed = true;
     const failures: unknown[] = [];
@@ -431,7 +432,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     }
     this.cursorArrivalWaiters.clear();
     try {
-      await this.releaseSessionControl();
+      this.releaseSessionControl();
     } catch (error) {
       failures.push(error);
     } finally {
@@ -586,12 +587,12 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.registerCdpListener(tab, contents);
   }
 
-  private async detach(rawParams: unknown): Promise<void> {
+  private detach(rawParams: unknown): void {
     const params = BrowserUseTabParamsSchema.parse(rawParams);
     this.requireSession(params);
     this.recordTurn(params);
     this.requireControlledTab(params.tabId);
-    await this.detachTabBestEffort(params.tabId);
+    this.detachTabBestEffort(params.tabId);
   }
 
   private async attachTarget(rawParams: unknown): Promise<void> {
@@ -624,7 +625,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.requireSession(params);
     const tab = this.requireControlledTab(params.tabId);
     if (params.targetId === this.topLevelTargetId(tab)) {
-      await this.detach(params);
+      this.detach(params);
       return;
     }
     const sessionId = this.debuggerSessionIdForTarget(tab, params.targetId);
@@ -1085,7 +1086,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     turnId: string | null,
   ): Promise<void> {
     for (const tab of [...this.controlledTabs.values()]) {
-      await this.detachTabBestEffort(tab.id);
+      this.detachTabBestEffort(tab.id);
       const status = keep.get(tab.id) ?? (tab.mark?.turnId === turnId ? tab.mark.status : null);
       if (status === "handoff" && tab.origin === "agent") {
         tab.mark = null;
@@ -1164,6 +1165,18 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   }
 
   private async waitForLiveTab(
+    tab: ControlledBrowserUseTab,
+    wait?: { error: string; timeoutMs: number },
+  ): Promise<BrowserWebContentsLike> {
+    const contents = await this.awaitLiveContents(tab, wait);
+    // Control can end while a command waits, and the command must not take the page back.
+    if (this.controlledTabs.get(tab.id) !== tab) {
+      throw new Error("The Agent no longer controls this Browser tab");
+    }
+    return contents;
+  }
+
+  private async awaitLiveContents(
     tab: ControlledBrowserUseTab,
     wait?: { error: string; timeoutMs: number },
   ): Promise<BrowserWebContentsLike> {
@@ -1257,7 +1270,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     });
   }
 
-  private async detachTabBestEffort(tabId: number): Promise<void> {
+  private detachTabBestEffort(tabId: number): void {
     this.cdpDisposers.get(tabId)?.();
     this.cdpDisposers.delete(tabId);
     this.forgetDebuggerTargetSessionsForTab(tabId);
@@ -1425,7 +1438,7 @@ export const makeBrowserUseIabApi = (
   Effect.acquireRelease(
     Effect.sync(() => new BrowserUseIabApiState(options)),
     (api) =>
-      Effect.promise(() => api.release()).pipe(
+      Effect.sync(() => api.release()).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Browser Use IAB release failed").pipe(Effect.annotateLogs({ cause })),
         ),
