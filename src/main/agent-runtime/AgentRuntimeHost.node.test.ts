@@ -45,6 +45,7 @@ import {
 } from "../app-tools/AppToolCaller";
 import { resolveAppToolCallingSession } from "../app-tools/AppToolCallingSession";
 import { toCoreAgentTurnProvenance } from "../core-client/core-agent-execution-authorization";
+import type { AgentRuntimeNativeTurn } from "./AgentRuntimeDesktopTools";
 import { make } from "./AgentRuntimeHost";
 import { makeMessageWithdrawals } from "./MessageWithdrawals";
 import { renderPersonalInstructions } from "@nodex/agent-runtime/instructions";
@@ -123,6 +124,7 @@ const makeFixture = Effect.fnUntraced(function* ({
   checkClaudeCode,
   instructionProviders,
   sideChatRootThreadId,
+  startingTurn,
   withdrawals,
 }: {
   readonly readThread?: (
@@ -134,6 +136,8 @@ const makeFixture = Effect.fnUntraced(function* ({
     instanceIds: readonly string[],
   ) => Effect.Effect<readonly InstructionTargetProvider[]>;
   readonly sideChatRootThreadId?: string;
+  /** What the desktop waits for before it follows a Turn that starts. */
+  readonly startingTurn?: Effect.Effect<void>;
   readonly withdrawals?: ReturnType<typeof makeMessageWithdrawals>;
 } = {}) {
   const events = yield* PubSub.unbounded<AgentRuntimeProcessDelivery>();
@@ -161,7 +165,7 @@ const makeFixture = Effect.fnUntraced(function* ({
   const projectSources = new Map<string, readonly string[]>([
     ["current-project", ["/project/frontend", "/project/backend"]],
   ]);
-  const desktopCalls: unknown[] = [];
+  const desktopCalls: AgentRuntimeNativeTurn[] = [];
   const pipReports: unknown[] = [];
   const retiredLeases: unknown[] = [];
   let desktopToolsFailure = false;
@@ -343,9 +347,13 @@ const makeFixture = Effect.fnUntraced(function* ({
           "mcp_servers.node_repl": { cwd, ...(home === undefined ? {} : { home }) },
         }),
       observeNativeTurn: (turn) =>
-        Effect.sync(() => {
-          desktopCalls.push(turn);
-        }),
+        (turn.phase === "started" && startingTurn ? startingTurn : Effect.void).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              desktopCalls.push(turn);
+            }),
+          ),
+        ),
     },
     execute: (captured) => {
       caller = captured;
@@ -1003,6 +1011,52 @@ it.effect("a starting Codex Turn names its live Run and Session; ending needs on
       },
       { nativeThreadId: "codex-thread", nativeTurnId: "native-turn", phase: "ended" },
     ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a Turn still running when its Runtime lease ends is lost with it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const report = (runId: string, phase: "started" | "ended", nativeTurnId = runId) => ({
+      ...nativeTurn(codexTurn(runId), phase),
+      nativeTurnId,
+      turnKey: runId,
+    });
+    for (const runId of ["run:finished", "run:running"]) {
+      f.bind(codexTurn(runId));
+      yield* f.execute(report(runId, "started"));
+    }
+    // Codex can carry a Turn on under another id. Its end is still that Turn's end.
+    yield* f.execute(report("run:finished", "ended", "run:finished-continued"));
+    yield* f.close;
+    assert.deepEqual(f.desktopCalls.slice(2), [
+      {
+        nativeThreadId: "codex-thread",
+        nativeTurnId: "run:finished-continued",
+        phase: "ended",
+      },
+      { nativeThreadId: "codex-thread", nativeTurnId: "run:running", phase: "lost" },
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a Turn that is starting when its Runtime lease ends does not stay behind", () =>
+  Effect.gen(function* () {
+    const starting = yield* Deferred.make<void>();
+    const follow = yield* Deferred.make<void>();
+    const f = yield* makeFixture({
+      startingTurn: Deferred.succeed(starting, undefined).pipe(
+        Effect.andThen(Deferred.await(follow)),
+      ),
+    });
+    const identity = codexTurn("run:starting");
+    f.bind(identity);
+    const start = yield* f.execute(nativeTurn(identity, "started")).pipe(Effect.forkChild);
+    yield* Deferred.await(starting);
+    yield* f.close;
+    yield* Deferred.succeed(follow, undefined);
+    yield* Fiber.join(start);
+    assert.strictEqual(f.desktopCalls.at(-1)?.phase, "lost");
   }).pipe(Effect.scoped),
 );
 

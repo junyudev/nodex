@@ -206,11 +206,19 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       })
     : null;
   let open = true;
+  /** The native Turns this lease started and has not ended. Whatever they hold goes with it. */
+  const liveTurns = new Map<string, { nativeThreadId: string; nativeTurnId: string }>();
+  const loseTurn = (turn: { nativeThreadId: string; nativeTurnId: string }) =>
+    options.desktop?.observeNativeTurn({ ...turn, phase: "lost" }) ?? Effect.void;
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
       open = false;
       options.presentation?.finishRuntimeLease(runtimeId, leaseId);
       yield* options.desktop?.pip?.retireRuntimeLease(runtimeId, leaseId) ?? Effect.void;
+      yield* Effect.forEach(liveTurns.values(), loseTurn, {
+        concurrency: "unbounded",
+        discard: true,
+      });
     }),
   );
   const shellTaskId = (threadId: string) =>
@@ -842,6 +850,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         };
         const isCurrent = () => isCurrentLease(identity);
         const pip = options.desktop.pip;
+        const liveKey = JSON.stringify([nativeThreadId, target.turnKey]);
         // Ending only lets go of what the Turn held, so it needs the lease, not a live Run.
         if (request.phase === "ended") {
           if (!isCurrentLease(identity)) return yield* unavailable("turn.native");
@@ -856,6 +865,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
             ) ?? Effect.void
           );
           yield* options.desktop.observeNativeTurn({ ...turn, phase: "ended" });
+          liveTurns.delete(liveKey);
           return {};
         }
         const { proof, sessionId, context } = yield* authorize(identity);
@@ -887,6 +897,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
             isCurrent,
           ) ?? Effect.void
         );
+        liveTurns.set(liveKey, turn);
         yield* options.desktop.observeNativeTurn({
           ...turn,
           threadId: proof.threadId,
@@ -895,6 +906,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
           projectId: context.actorProjectId,
           phase: "started",
         });
+        // The lease can end while its Turn is still starting, and the Turn goes with it.
+        if (!open) yield* loseTurn(turn);
         return {};
       }
       const callId =

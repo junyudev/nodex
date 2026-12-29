@@ -455,6 +455,27 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
+  it.effect("a command waiting for its page gives up once control ends", () =>
+    withApi(async ({ api, service }) => {
+      const tab = (await api.dispatch("createTab", {
+        session_id: "thread-1",
+        turn_id: "turn-1",
+      })) as { id: number };
+      const [[key, snapshot] = []] = [...service.snapshots];
+      if (!key || !snapshot) throw new Error("Expected Browser Use snapshot");
+      service.snapshots.set(key, { ...snapshot, lifecycleState: "restoring" });
+      const attaching = api.dispatch("attach", { session_id: "thread-1", tabId: tab.id });
+
+      api.releaseSessionControl();
+      service.snapshots.set(key, snapshot);
+      service.emit("webviewAttached", snapshot);
+
+      await expect(attaching).rejects.toThrow("no longer controls");
+      expect(service.contents.debugger.isAttached()).toBe(false);
+      expect(api.hasActiveControl()).toBe(false);
+    }),
+  );
+
   it.effect("checks session ownership before reporting cached-expression state", () =>
     withApi(async ({ api }) => {
       await expect(
@@ -1065,7 +1086,7 @@ describe("BrowserUseIabApi", () => {
           },
         });
         service.contents.url = "https://example.com";
-        await api.releaseSessionControl();
+        api.releaseSessionControl();
         const count = events.length;
         service.emit("navigationBlocked", {
           browserConversationId: "conversation-1",

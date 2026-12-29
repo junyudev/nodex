@@ -35,6 +35,7 @@ import {
   type BrowserUseCursorArrivalInput,
   type BrowserUseRouteCapture,
   type BrowserUseSessionRuntime,
+  type BrowserUseTurnLifecycleInput,
 } from "../browser-use/browser-use-session-runtime";
 import type { BrowserRuntimeAvailability } from "../codex/browser-runtime-bundle";
 import { getLogger } from "../logging/logger";
@@ -67,14 +68,15 @@ export class BrowserUseRuntime extends Context.Service<
     }) => Effect.Effect<void, BrowserUseRuntimeError>;
     readonly releaseSession: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
     readonly endSessionActivity: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
-    readonly turnEnded: (input: {
-      readonly sessionId: string;
-      readonly turnId: string;
-    }) => Effect.Effect<void, BrowserUseRuntimeError>;
-    readonly turnStarted: (input: {
-      readonly sessionId: string;
-      readonly turnId: string;
-    }) => Effect.Effect<void, BrowserUseRuntimeError>;
+    readonly turnEnded: (
+      input: BrowserUseTurnLifecycleInput,
+    ) => Effect.Effect<void, BrowserUseRuntimeError>;
+    readonly turnLost: (
+      input: BrowserUseTurnLifecycleInput,
+    ) => Effect.Effect<void, BrowserUseRuntimeError>;
+    readonly turnStarted: (
+      input: BrowserUseTurnLifecycleInput,
+    ) => Effect.Effect<void, BrowserUseRuntimeError>;
   }
 >()("nodex/main/host-runtime/BrowserUseRuntime") {}
 
@@ -95,14 +97,15 @@ interface BrowserUseRegistryPort {
   ) => Effect.Effect<void, BrowserUseRuntimeError>;
   readonly releaseSession: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
   readonly endSessionActivity: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
-  readonly turnEnded: (input: {
-    sessionId: string;
-    turnId: string;
-  }) => Effect.Effect<void, BrowserUseRuntimeError>;
-  readonly turnStarted: (input: {
-    sessionId: string;
-    turnId: string;
-  }) => Effect.Effect<void, BrowserUseRuntimeError>;
+  readonly turnEnded: (
+    input: BrowserUseTurnLifecycleInput,
+  ) => Effect.Effect<void, BrowserUseRuntimeError>;
+  readonly turnLost: (
+    input: BrowserUseTurnLifecycleInput,
+  ) => Effect.Effect<void, BrowserUseRuntimeError>;
+  readonly turnStarted: (
+    input: BrowserUseTurnLifecycleInput,
+  ) => Effect.Effect<void, BrowserUseRuntimeError>;
 }
 
 export interface BrowserUseRuntimePorts {
@@ -128,6 +131,7 @@ const adaptSessionRuntime = (runtime: BrowserUseSessionRuntime): BrowserUseRegis
     releaseSession: (sessionId) => adapt(runtime.releaseSession(sessionId)),
     endSessionActivity: (sessionId) => adapt(runtime.endSessionActivity(sessionId)),
     turnEnded: (input) => adapt(runtime.turnEnded(input)),
+    turnLost: (input) => adapt(runtime.turnLost(input)),
     turnStarted: (input) => adapt(runtime.turnStarted(input)),
   };
 };
@@ -235,6 +239,7 @@ const make = (
       releaseSession: registry.releaseSession,
       endSessionActivity: registry.endSessionActivity,
       turnEnded: registry.turnEnded,
+      turnLost: registry.turnLost,
       turnStarted: registry.turnStarted,
     });
   });

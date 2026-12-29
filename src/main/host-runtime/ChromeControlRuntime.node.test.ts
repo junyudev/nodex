@@ -507,6 +507,7 @@ describe("RemoteHostedPipIntegration", () => {
           promoteRoute: () => Effect.void,
           releaseSession: () => Effect.void,
           endSessionActivity: () => Effect.void,
+          turnLost: () => Effect.void,
           turnEnded: () => Effect.void,
           turnStarted: () => Effect.void,
         });

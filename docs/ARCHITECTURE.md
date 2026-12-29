@@ -585,7 +585,12 @@ Browser Use sessions are a process-scoped keyed resource family. An infinite-idl
 `LayerMap` owns one IAB API, native pipe server, CDP listener, and turn sequencer per
 captured route generation; session release, renderer-owner release, provisional-route
 replacement, and Main shutdown invalidate that exact generation. Route mutation is
-single-writer and every turn completes through the session's own semaphore. Browser
+single-writer. A Turn that ends completes through the session's own semaphore, which
+lets its commands finish and then settles its pages. A Turn whose process is gone
+cannot end that way: the Agent Runtime host remembers the native Turns each lease
+started and reports the unfinished ones lost when the lease ends, whatever ended it.
+A lost Turn releases control at once, waits for no command and settles no page. No Turn
+takes control again after it ended. Browser
 Use application Modules exchange typed Effects; Promise exists only at the sidebar
 route callback and native pipe/API adapters, where callback fibers belong to the
 session or installation Scope. The native-pipe factory registers its finalizer before
