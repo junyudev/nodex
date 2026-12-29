@@ -941,14 +941,10 @@ describe("workbench session view", () => {
             browserTabId: "browser-runtime",
             browserStorageId: "browser:storage-source",
             url: "https://example.com",
-            deviceToolbarState: {
-              responsiveViewportSize: { width: 430, height: 932 },
-              toolbarState: {
-                isEnabled: true,
-                presetId: "iphone-15-pro-max",
-                width: 430,
-                height: 932,
-              },
+            deviceToolbar: {
+              visible: true,
+              presetId: "iphone-15-pro-max",
+              size: { width: 430, height: 932 },
             },
           },
           stateKey: 0,
@@ -981,12 +977,7 @@ describe("workbench session view", () => {
       });
       expect(clonedTabs.find((tab) => tab.kind === "browser")?.config).toMatchObject({
         url: "https://example.com",
-        deviceToolbarState: {
-          toolbarState: {
-            isEnabled: true,
-            presetId: "iphone-15-pro-max",
-          },
-        },
+        deviceToolbar: { visible: true, presetId: "iphone-15-pro-max" },
       });
       expect(clonedTabs.find((tab) => tab.kind === "browser")?.config).not.toMatchObject({
         browserTabId: "browser-runtime",

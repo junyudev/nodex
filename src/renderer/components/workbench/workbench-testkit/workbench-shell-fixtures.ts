@@ -586,9 +586,8 @@ export function makeSessionViewFixture(session: ProjectSession): WorkbenchSessio
                 ...("faviconUrl" in tab.config && tab.config.faviconUrl
                   ? { faviconUrl: tab.config.faviconUrl }
                   : {}),
-                ...("deviceToolbarVisible" in tab.config &&
-                tab.config.deviceToolbarVisible !== undefined
-                  ? { deviceToolbarVisible: tab.config.deviceToolbarVisible }
+                ...("deviceToolbar" in tab.config && tab.config.deviceToolbar
+                  ? { deviceToolbar: tab.config.deviceToolbar }
                   : {}),
               },
             }

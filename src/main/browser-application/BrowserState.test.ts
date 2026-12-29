@@ -5,13 +5,17 @@ import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, vi } from "vite-plus/test";
 import {
   BROWSER_SIDEBAR_PARTITION,
   type BrowserSidebarDestroyWebviewRequest,
   type BrowserSidebarTabIdentity,
   type BrowserUsePresentationRequest,
 } from "../../shared/browser-sidebar";
+import {
+  DEFAULT_BROWSER_DEVICE_TOOLBAR,
+  type BrowserPageSize,
+} from "../../shared/browser/browser-page-viewport";
 import type { BrowserPageRuntime, BrowserSerializedPage } from "../browser/browser-page-store";
 import type { BrowserSidebarEvent } from "../browser/BrowserSidebarEventHub";
 import { makeBrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
@@ -276,6 +280,16 @@ function readTab(state: BrowserState, tabIdentity: BrowserSidebarTabIdentity = i
   if (!tab) throw new Error("Missing Browser tab");
   return tab;
 }
+
+/** An Agent starts to work in the tab. */
+const takeTab = (state: BrowserState) =>
+  state.upsertBrowserUseTab({
+    ...readTab(state),
+    codexSessionId: "session-1",
+    viewportSize: null,
+    captureActive: false,
+    released: false,
+  });
 
 const hostRoute = {
   ...identity,
@@ -800,7 +814,7 @@ describe("BrowserState semantic capability", () => {
           title: "Browser",
           url: "https://example.com",
           webContentsId: null,
-          viewport: { width: 1280, height: 720, zoomPercent: 100, presetId: "browser-use" },
+          viewportSize: null,
           captureActive: true,
           released: false,
           updatedAt: 1,
@@ -840,7 +854,7 @@ describe("BrowserState semantic capability", () => {
           title: "Browser",
           url: "https://example.com",
           webContentsId: null,
-          viewport: { width: 1280, height: 720, zoomPercent: 100, presetId: "browser-use" },
+          viewportSize: null,
           captureActive: true,
           released: false,
           updatedAt: 1,
@@ -898,7 +912,7 @@ describe("BrowserState semantic capability", () => {
           title: "Browser",
           url: "https://example.com",
           webContentsId: 101,
-          viewport: { width: 1280, height: 720, zoomPercent: 100, presetId: "browser-use" },
+          viewportSize: null,
           captureActive: true,
           released: false,
           updatedAt: 1,
@@ -958,7 +972,7 @@ describe("Browser tabs whose address is a file", () => {
             title: "Browser",
             url: file,
             webContentsId: contents.id,
-            viewport: { width: 1280, height: 720, zoomPercent: 100, presetId: "browser-use" },
+            viewportSize: null,
             captureActive: true,
             released: false,
             updatedAt: 1,
@@ -1127,13 +1141,7 @@ describe("Browser entry-point navigation policies", () => {
       const { events, state } = yield* makeFixture();
       yield* registerTab(state);
       const released = () => events.filter((event) => event.kind === "pageReleased").length;
-      const take = () =>
-        state.upsertBrowserUseTab({
-          ...readTab(state),
-          codexSessionId: "session-1",
-          captureActive: false,
-          released: false,
-        });
+      const take = () => takeTab(state);
       state.releaseBrowserUseTab(identity);
       assert.strictEqual(released(), 0);
       take();
@@ -1154,12 +1162,7 @@ describe("Browser entry-point navigation policies", () => {
       yield* attachGuest(state);
       const blocked: Array<{ url: string; resourceType: string }> = [];
       const unsubscribe = state.subscribeNavigationBlocked((event) => blocked.push(event));
-      state.upsertBrowserUseTab({
-        ...readTab(state),
-        codexSessionId: "session-1",
-        captureActive: false,
-        released: false,
-      });
+      takeTab(state);
       for (const name of ["will-navigate", "will-redirect", "will-frame-navigate"]) {
         let prevented = false;
         contents.emit(name, {
@@ -1227,9 +1230,9 @@ describe("Browser entry-point navigation policies", () => {
       const { state } = yield* makeFixture({ contents });
       yield* registerTab(state);
       yield* state.handleCommand({
-        type: "set-device-toolbar-visible",
+        type: "set-device-toolbar",
         ...identity,
-        visible: true,
+        deviceToolbar: { ...DEFAULT_BROWSER_DEVICE_TOOLBAR, visible: true },
       });
       yield* attachGuest(state);
       const emulation = [
@@ -1247,16 +1250,59 @@ describe("Browser entry-point navigation policies", () => {
     }),
   );
 
+  it.effect("holds a page at its Agent's size until the Agent or the page's person ends that", () =>
+    Effect.gen(function* () {
+      const contents = new FakeWebContents();
+      let held: string | null = null;
+      Object.assign(contents.debugger, {
+        sendCommand: async (method: string, size?: BrowserPageSize) => {
+          await Promise.resolve();
+          if (method === "Emulation.setDeviceMetricsOverride")
+            held = `${size?.width}×${size?.height}`;
+          if (method === "Emulation.clearDeviceMetricsOverride") held = null;
+        },
+      });
+      const { state } = yield* makeFixture({ contents });
+      const setOwn = (visible: boolean) =>
+        state.handleCommand({
+          type: "set-device-toolbar",
+          ...identity,
+          deviceToolbar: { visible, presetId: "responsive", size: { width: 500, height: 600 } },
+        });
+      const ask = (viewportSize: BrowserPageSize | null) =>
+        state.handleCommand({ type: "browser-use-set-viewport", ...identity, viewportSize });
+      const settled = (size: string | null) =>
+        Effect.promise(() => vi.waitFor(() => assert.strictEqual(held, size)));
+
+      yield* registerTab(state);
+      yield* setOwn(true);
+      takeTab(state);
+      yield* ask({ width: 1024, height: 700 });
+      yield* attachGuest(state);
+      yield* settled("1024×700");
+
+      // An Agent goes on at once, so the page has its size by the time the command is done.
+      yield* ask({ width: 800, height: 650 });
+      assert.strictEqual(held, "800×650");
+      yield* ask(null);
+      assert.strictEqual(held, "500×600");
+
+      yield* ask({ width: 800, height: 650 });
+      state.releaseBrowserUseTab(identity);
+      yield* settled("500×600");
+
+      takeTab(state);
+      yield* ask({ width: 800, height: 650 });
+      yield* setOwn(false);
+      yield* settled(null);
+    }),
+  );
+
   it.effect("enforces Agent policy from the moment the guest attaches", () =>
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
       yield* registerTab(state);
-      state.upsertBrowserUseTab({
-        ...readTab(state),
-        codexSessionId: "session-1",
-        captureActive: false,
-        released: false,
-      });
+      takeTab(state);
       yield* claimHost(state);
       assert.isTrue(state.attachGuest(admitGuest(state), 7, contents.id));
       assert.isTrue(
@@ -1336,14 +1382,7 @@ describe("Browser entry-point navigation policies", () => {
       yield* registerTab(state);
       yield* attachGuest(state);
       contents.url = "file:///tmp/index.html";
-      expect(() =>
-        state.upsertBrowserUseTab({
-          ...readTab(state),
-          codexSessionId: "session-1",
-          captureActive: false,
-          released: false,
-        }),
-      ).toThrow("Browser Use URL policy");
+      expect(() => takeTab(state)).toThrow("Browser Use URL policy");
       assert.isFalse(state.isRestrictedBrowserNavigation(contents.id, "file:///tmp/index.html"));
     }),
   );
@@ -1389,12 +1428,7 @@ describe("Browser entry-point navigation policies", () => {
       ]);
       expect(externalUrls).toEqual([]);
       contents.url = "https://example.com/";
-      state.upsertBrowserUseTab({
-        ...readTab(state),
-        codexSessionId: "session-1",
-        captureActive: false,
-        released: false,
-      });
+      takeTab(state);
       events.length = 0;
       contents.windowOpenHandler?.({
         url: "file:///tmp/popup.html",
@@ -1431,12 +1465,7 @@ describe("Browser entry-point navigation policies", () => {
       yield* registerTab(state);
       yield* attachGuest(state);
       yield* state.handleCommand({ type: "navigate", ...identity, url: "https://example.com/" });
-      state.upsertBrowserUseTab({
-        ...readTab(state),
-        codexSessionId: "session-1",
-        captureActive: false,
-        released: false,
-      });
+      takeTab(state);
       assert.isTrue(contents.backgroundThrottling);
       state.setBrowserUseCaptureSurface({ ...identity, surfaceSize: { width: 1280, height: 720 } });
       assert.isFalse(contents.backgroundThrottling);

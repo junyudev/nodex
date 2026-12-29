@@ -58,14 +58,6 @@ test("App surfaces that overlap a Browser page sit above its content @automatic"
         await expectAboveWebContent(annotationMode, "the annotation composer");
         await page.getByRole("button", { name: "Exit comment mode", exact: true }).click();
 
-        await page.getByRole("button", { name: "Browser options", exact: true }).click();
-        await page.getByRole("menuitem", { name: "Show device toolbar", exact: true }).click();
-        const resizeHandle = page.getByRole("button", { name: "Widen viewport", exact: true });
-        await expect(resizeHandle).toBeAttached();
-        await expectAboveWebContent(resizeHandle, "the viewport resize handle");
-        await page.getByRole("button", { name: "Browser options", exact: true }).click();
-        await page.getByRole("menuitem", { name: "Hide device toolbar", exact: true }).click();
-
         const { spaceId } = (await readWindowBinding(page)).space;
         const sessionId = "background-session";
         const threadId = "background-thread";

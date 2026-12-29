@@ -6,6 +6,7 @@ import type {
   BrowserUsePresentationRequest,
   BrowserUseTabState,
 } from "../../shared/browser-sidebar";
+import { DEFAULT_BROWSER_DEVICE_TOOLBAR } from "../../shared/browser/browser-page-viewport";
 import type { WorkbenchSessionRenderProjection } from "./workbench-session-presentation";
 import type { WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
 import { useBrowserUsePresentationCoordinator } from "./use-browser-use-presentation-coordinator";
@@ -547,22 +548,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
         canGoBack: false,
         canGoForward: false,
         zoomPercent: 100,
-        deviceToolbarVisible: false,
-        viewport: {
-          width: 390,
-          height: 844,
-          presetId: "responsive",
-          zoomPercent: 100,
-        },
-        deviceToolbarState: {
-          responsiveViewportSize: null,
-          toolbarState: {
-            isEnabled: false,
-            presetId: "responsive",
-            width: 390,
-            height: 844,
-          },
-        },
+        deviceToolbar: DEFAULT_BROWSER_DEVICE_TOOLBAR,
         interactionMode: "browse",
         findState: {
           open: false,

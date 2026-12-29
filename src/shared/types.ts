@@ -80,7 +80,7 @@ import type {
   WorkbenchSideChatSurfaceConfig,
 } from "./workbench-scene";
 import type { WorkbenchImageEditorSurfaceConfig } from "./workbench-image-editor";
-import type { BrowserSidebarDeviceToolbarState } from "./browser-sidebar";
+import type { BrowserDeviceToolbar } from "./browser/browser-page-viewport";
 import type {
   CollaborationMode as CodexAppServerCollaborationMode,
   ModeKind as CodexAppServerModeKind,
@@ -869,8 +869,7 @@ export interface WorkbenchProjectionBrowserTabConfig {
   url?: string;
   title?: string;
   faviconUrl?: string;
-  deviceToolbarVisible?: boolean;
-  deviceToolbarState?: BrowserSidebarDeviceToolbarState;
+  deviceToolbar?: BrowserDeviceToolbar;
 }
 
 export interface WorkbenchProjectionTabConfigByKind {

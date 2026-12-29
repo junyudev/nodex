@@ -57,12 +57,7 @@ function projectionConfig(
     ...(surface.config.url ? { url: surface.config.url } : {}),
     ...(surface.config.title ? { title: surface.config.title } : {}),
     ...(surface.config.faviconUrl ? { faviconUrl: surface.config.faviconUrl } : {}),
-    ...(surface.config.deviceToolbarVisible === undefined
-      ? {}
-      : { deviceToolbarVisible: surface.config.deviceToolbarVisible }),
-    ...(surface.config.deviceToolbarState === undefined
-      ? {}
-      : { deviceToolbarState: surface.config.deviceToolbarState }),
+    ...(surface.config.deviceToolbar ? { deviceToolbar: surface.config.deviceToolbar } : {}),
   };
 }
 
@@ -155,12 +150,7 @@ export function workbenchSurfaceFromCreateInput(
         ...(input.config.url ? { url: input.config.url } : {}),
         ...(input.config.title ? { title: input.config.title } : {}),
         ...(input.config.faviconUrl ? { faviconUrl: input.config.faviconUrl } : {}),
-        ...(input.config.deviceToolbarVisible === undefined
-          ? {}
-          : { deviceToolbarVisible: input.config.deviceToolbarVisible }),
-        ...("deviceToolbarState" in input.config && input.config.deviceToolbarState !== undefined
-          ? { deviceToolbarState: input.config.deviceToolbarState }
-          : {}),
+        ...(input.config.deviceToolbar ? { deviceToolbar: input.config.deviceToolbar } : {}),
       },
     };
   }

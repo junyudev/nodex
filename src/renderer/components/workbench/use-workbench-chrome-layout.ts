@@ -4,6 +4,7 @@ import {
   synchronizeWindowAppearance,
 } from "@/lib/application-menu";
 import { readThemePreference } from "@/lib/theme-preferences";
+import { readWindowZoomFactor } from "@/lib/window-zoom-factor";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import {
   resolveWindowContentCaptionClearance,
@@ -230,7 +231,7 @@ export function useWorkbenchChromeLayout({
     const overlay = readWindowControlsOverlay();
     let lastAppearance = "";
     const measure = () => {
-      const pageZoomFactor = normalizeWorkbenchWindowZoom(window.api?.getWindowZoomFactor?.() ?? 1);
+      const pageZoomFactor = readWindowZoomFactor();
       rootFontSize.set(readRootFontSize());
       const shellZoom = readWindowZoom(rootRef.current);
       setWindowZoom(shellZoom * pageZoomFactor);

@@ -40,8 +40,7 @@ export function browserTabFromPage(page: BrowserSidebarTabSnapshot): {
       ...(url ? { url } : {}),
       ...(title ? { title } : {}),
       ...(faviconUrl ? { faviconUrl } : {}),
-      deviceToolbarVisible: page.deviceToolbarVisible,
-      deviceToolbarState: page.deviceToolbarState,
+      deviceToolbar: page.deviceToolbar,
     },
   };
 }

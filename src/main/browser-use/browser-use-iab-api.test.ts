@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { describe, expect, vi } from "vite-plus/test";
 import type {
+  BrowserSidebarCommand,
   BrowserSidebarTabIdentity,
   BrowserSidebarTabSnapshot,
   BrowserUseTabState,
@@ -179,13 +180,12 @@ class FakeBrowserService extends EventEmitter {
   readonly activeTabs: Array<string | null> = [];
   readonly captures: Array<{ surfaceSize: { height: number; width: number } | null }> = [];
   readonly closed: BrowserSidebarTabIdentity[] = [];
-  readonly commands: unknown[] = [];
+  readonly commands: BrowserSidebarCommand[] = [];
   readonly cursors: unknown[] = [];
   readonly released: BrowserSidebarTabIdentity[] = [];
   debuggerReleases = 0;
   readonly snapshots = new Map<string, BrowserSidebarTabSnapshot>();
   readonly tabs = new Map<string, BrowserUseTabState>();
-  readonly viewports: unknown[] = [];
   readonly visibilityChanges: Array<{
     browserTabId: string;
     visible: boolean;
@@ -207,7 +207,6 @@ class FakeBrowserService extends EventEmitter {
       browserTabId,
       title: `Title of ${browserTabId}`,
       url,
-      viewport: { height: 720, presetId: "responsive", width: 1_280, zoomPercent: 100 },
       lifecycleState: "live-attached",
       webContentsId: 11,
       ...tab,
@@ -276,14 +275,6 @@ class FakeBrowserService extends EventEmitter {
       ...tab,
       browserStorageId: `storage:${tab.browserTabId}`,
       codexSessionId: "thread-1",
-      deviceToolbarState: {
-        orientation: "portrait",
-        presetId: "responsive",
-        responsiveHeight: 720,
-        responsiveWidth: 1_280,
-        zoomPercent: 100,
-      },
-      deviceToolbarVisible: false,
       failure: undefined,
       faviconUrl: undefined,
       findState: {
@@ -330,11 +321,7 @@ class FakeBrowserService extends EventEmitter {
     return this.visible;
   }
 
-  setViewport(viewport: unknown): void {
-    this.viewports.push(viewport);
-  }
-
-  applyCommand(command?: unknown): void {
+  applyCommand(command: BrowserSidebarCommand): void {
     this.commands.push(command);
   }
 
@@ -1077,21 +1064,62 @@ describe("BrowserUseIabApi", () => {
       }),
   );
 
-  it.effect("applies visibility and viewport intents issued before the first tab exists", () =>
+  it.effect("gives every page the size its Agent asked for, until that ends", () =>
+    withApi(async ({ api, service }) => {
+      const turn = { session_id: "thread-1", turn_id: "turn-1" };
+      const ask = (type: string, size = {}) =>
+        api.dispatch("executeUnhandledCommand", { session_id: "thread-1", type, ...size });
+      const openTab = async () => {
+        const tab = (await api.dispatch("createTab", turn)) as BrowserUseIabTabInfo;
+        return tab.providerTabId;
+      };
+      const sizesSet = () =>
+        service.commands
+          .splice(0)
+          .flatMap((command) =>
+            command.type === "browser-use-set-viewport"
+              ? [[command.browserTabId, command.viewportSize]]
+              : [],
+          );
+
+      await ask("browser_viewport_set", { width: 100, height: 5_000 });
+      const first = await openTab();
+      const second = await openTab();
+      const clamped = { width: 240, height: 4_096 };
+      expect(sizesSet()).toEqual([
+        [first, clamped],
+        [second, clamped],
+      ]);
+
+      const next = { width: 1_024, height: 700 };
+      await ask("browser_viewport_set", next);
+      expect(sizesSet()).toEqual([
+        [first, next],
+        [second, next],
+      ]);
+
+      await ask("browser_viewport_reset");
+      expect(sizesSet()).toEqual([
+        [first, null],
+        [second, null],
+      ]);
+
+      await ask("browser_viewport_set", next);
+      await api.turnEnded(turn);
+      sizesSet();
+      await openTab();
+      expect(sizesSet()).toEqual([]);
+    }),
+  );
+
+  it.effect("shows the first page it opens when it asked for that before", () =>
     withApi(async ({ api, service }) => {
       await api.dispatch("executeUnhandledCommand", {
         session_id: "thread-1",
         type: "browser_visibility_set",
         visible: true,
       });
-      await api.dispatch("executeUnhandledCommand", {
-        session_id: "thread-1",
-        type: "browser_viewport_set",
-        width: 100,
-        height: 5_000,
-      });
       expect(service.visibilityChanges).toEqual([]);
-      expect(service.viewports).toEqual([]);
 
       await api.dispatch("createTab", {
         session_id: "thread-1",
@@ -1105,22 +1133,6 @@ describe("BrowserUseIabApi", () => {
           browserTabId,
           visible: true,
         },
-      ]);
-      expect(service.viewports).toEqual([
-        expect.objectContaining({
-          browserTabId,
-          viewportSize: { height: 4_096, width: 240 },
-        }),
-      ]);
-      expect(service.commands).toEqual([
-        expect.objectContaining({
-          browserTabId,
-          type: "set-viewport",
-          viewport: expect.objectContaining({
-            height: 4_096,
-            width: 240,
-          }),
-        }),
       ]);
     }),
   );

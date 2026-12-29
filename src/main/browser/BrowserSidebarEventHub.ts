@@ -5,7 +5,6 @@ import * as Stream from "effect/Stream";
 import type {
   BrowserSidebarBrowserUseCaptureSurfaceEvent,
   BrowserSidebarBrowserUseStateSnapshot,
-  BrowserSidebarBrowserUseViewportEvent,
   BrowserSidebarContextMenuActionEvent,
   BrowserSidebarDestroyWebviewRequest,
   BrowserSidebarImageDragStateEvent,
@@ -22,7 +21,6 @@ import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
 export type BrowserSidebarEvent =
   | { readonly kind: "state"; readonly value: BrowserSidebarStateSnapshot }
   | { readonly kind: "browserUseState"; readonly value: BrowserSidebarBrowserUseStateSnapshot }
-  | { readonly kind: "browserUseViewport"; readonly value: BrowserSidebarBrowserUseViewportEvent }
   | {
       readonly kind: "browserUseCaptureSurface";
       readonly value: BrowserSidebarBrowserUseCaptureSurfaceEvent;

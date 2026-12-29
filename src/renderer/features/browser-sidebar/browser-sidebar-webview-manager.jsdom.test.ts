@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   BrowserSidebarRendererWebviewManager,
+  type BrowserSidebarHostPresentation,
   type BrowserSidebarWebviewElement,
 } from "./browser-sidebar-webview-manager";
 import type { BrowserSidebarWebviewDestroyed } from "../../../shared/browser-sidebar";
@@ -27,6 +28,8 @@ function createManager() {
 }
 
 const visibleBounds = { x: 10, y: 20, width: 320, height: 240 };
+const shown = { bounds: visibleBounds, isVisible: true, shouldPaint: true, size: null };
+const behind = { bounds: null, isVisible: false, shouldPaint: false, size: null };
 
 const retainedClaim = {
   browserConversationId: "session-1",
@@ -36,11 +39,7 @@ const retainedClaim = {
   projectId: "alpha",
   hostKind: "retained" as const,
   registerTab: { initialUrl: "https://example.com" },
-  presentation: {
-    bounds: { height: 720, width: 1_280, x: -10_000, y: 0 },
-    isVisible: false,
-    shouldPaint: true,
-  },
+  presentation: { ...behind, shouldPaint: true },
   themeVariant: "dark" as const,
 };
 
@@ -190,7 +189,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       ...retainedClaim,
       browserTabId: "tab-browser",
       hostKind: "panel" as const,
-      presentation: { bounds: visibleBounds, isVisible: true, shouldPaint: true },
+      presentation: shown,
     };
     const lease = manager.claimHost(claim);
     await settleHostReconciliation();
@@ -237,7 +236,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     const lease = manager.claimHost({
       ...retainedClaim,
       hostKind: "panel",
-      presentation: { bounds: visibleBounds, isVisible: true, shouldPaint: true },
+      presentation: shown,
     });
     await settleHostReconciliation();
     lease.release();
@@ -260,7 +259,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
         ...retainedClaim,
         browserTabId,
         hostKind: "panel",
-        presentation: { bounds: visibleBounds, isVisible: true, shouldPaint: true },
+        presentation: shown,
       });
       await settleHostReconciliation();
       const page = getManagerRoot(browserTabId)?.querySelector<HTMLElement>("webview");
@@ -304,16 +303,14 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     const secondGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...firstIdentity,
-      projectId: "alpha",
       hostKind: "background",
-      bounds: null,
+      presentation: behind,
       mountGeneration: firstGeneration,
     });
     manager.syncWebview({
       ...secondIdentity,
-      projectId: null,
       hostKind: "background",
-      bounds: null,
+      presentation: behind,
       mountGeneration: secondGeneration,
     });
 
@@ -350,12 +347,9 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     const retainedGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...identity,
-      projectId: "alpha",
       hostKind: "retained",
-      bounds: { height: 720, width: 1_280, x: -10_000, y: 0 },
+      presentation: { ...behind, shouldPaint: true },
       mountGeneration: retainedGeneration,
-      isVisible: false,
-      shouldPaint: true,
     });
 
     const retainedRoot = getManagerRoot(identity.browserTabId);
@@ -368,12 +362,9 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     const panelGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...identity,
-      projectId: "alpha",
       hostKind: "panel",
-      bounds: visibleBounds,
+      presentation: shown,
       mountGeneration: panelGeneration,
-      isVisible: true,
-      shouldPaint: true,
     });
 
     const panelRoot = getManagerRoot(identity.browserTabId);
@@ -389,6 +380,38 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     expect(panelRoot?.style.zIndex).toBe(String(APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX));
   });
 
+  test("keeps a page's size when it goes behind, and scales a set size to the page's place", () => {
+    const manager = createManager();
+    const sync = (presentation: BrowserSidebarHostPresentation) =>
+      manager.syncWebview({
+        ...retainedClaim,
+        browserTabId: "tab-browser",
+        hostKind: "panel",
+        mountGeneration: manager.claimMountGeneration(),
+        presentation,
+      });
+    sync(shown);
+    const root = getManagerRoot();
+    const webview = root?.querySelector<HTMLElement>("webview");
+    if (!root || !webview) throw new Error("Expected a page");
+    const place = () => [root.style.left, root.style.width, root.style.height];
+    const page = () => [webview.style.width, webview.style.height, webview.style.transform];
+    expect(page()).toEqual(["100%", "100%", ""]);
+
+    // Laid out at any other size, it would come back scrolled to another place.
+    sync(behind);
+    expect(place()).toEqual(["-10000px", "320px", "240px"]);
+
+    const size = { width: 1_280, height: 960 };
+    sync({ ...shown, size });
+    expect(place()).toEqual(["10px", "320px", "240px"]);
+    expect(page()).toEqual(["1280px", "960px", "scale(0.25)"]);
+
+    sync({ ...behind, size });
+    expect(place()).toEqual(["-10000px", "1280px", "960px"]);
+    expect(page()).toEqual(["100%", "100%", ""]);
+  });
+
   test("keeps the visible guest in place for viewport screenshots and resizes it for larger captures", () => {
     const manager = createManager();
     const identity = {
@@ -401,7 +424,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       ...identity,
       projectId: null,
       hostKind: "panel",
-      bounds: visibleBounds,
+      presentation: shown,
       mountGeneration,
     });
     const root = getManagerRoot();
@@ -456,20 +479,18 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
-      projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      bounds: visibleBounds,
+      presentation: shown,
       mountGeneration: firstGeneration,
     });
     const secondGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
-      projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      bounds: visibleBounds,
+      presentation: shown,
       mountGeneration: secondGeneration,
     });
 
@@ -497,13 +518,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
-      projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      bounds: visibleBounds,
+      presentation: shown,
       mountGeneration: firstGeneration,
-      isVisible: true,
-      shouldPaint: true,
     });
     const root = getManagerRoot();
     const webview = root?.querySelector("webview");
@@ -515,13 +533,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
-      projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "background",
-      bounds: null,
+      presentation: behind,
       mountGeneration: secondGeneration,
-      isVisible: false,
-      shouldPaint: false,
     });
 
     expect(getManagerRoot() === root).toBe(true);
@@ -531,13 +546,10 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
-      projectId: "alpha",
       browserTabId: "tab-browser",
       hostKind: "panel",
-      bounds: visibleBounds,
+      presentation: shown,
       mountGeneration: thirdGeneration,
-      isVisible: true,
-      shouldPaint: true,
     });
 
     expect(getManagerRoot() === root).toBe(true);
@@ -557,9 +569,8 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     const mountGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...identity,
-      projectId: "alpha",
       hostKind: "panel",
-      bounds: visibleBounds,
+      presentation: shown,
       mountGeneration,
     });
     const root = getManagerRoot();

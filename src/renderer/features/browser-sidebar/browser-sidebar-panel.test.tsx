@@ -1,17 +1,19 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, vi, test } from "vite-plus/test";
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import type {
   BrowserSidebarBrowserUseStateSnapshot,
-  BrowserSidebarBrowserUseViewportEvent,
   BrowserUseCursorState,
   BrowserUseTabState,
 } from "../../../shared/browser-sidebar";
+import { DEFAULT_BROWSER_DEVICE_TOOLBAR } from "../../../shared/browser/browser-page-viewport";
 import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 import { makeBrowserPageFixture } from "../../test/browser-page-fixture";
 import { render, settleAsyncRender } from "../../test/dom";
 import { browserSidebarRendererWebviewManager } from "./browser-sidebar-webview-manager";
 import { openLink } from "@/lib/link-opening";
+import { workbenchPanelContainsFocus } from "@/lib/workbench-focus-landing";
+import { resolveFocusedPanelTabCycleScope } from "@/lib/workbench-panel-shortcut-scope";
 
 let BrowserSidebarPanel: (typeof import("./browser-sidebar-panel"))["BrowserSidebarPanel"];
 let invokeCalls: unknown[][] = [];
@@ -186,6 +188,8 @@ describe("BrowserSidebarPanel chrome", () => {
     );
     if (!addressInput) throw new Error("Expected Browser address input");
     const initialAddress = addressInput.value;
+    const showsAgentCursor = () =>
+      Number(view.getByTestId("browser-agent-cursor").style.opacity) > 0;
 
     await emitApiEvent("browser-sidebar-state", {
       tabs: [
@@ -226,16 +230,8 @@ describe("BrowserSidebarPanel chrome", () => {
       "browser-sidebar-browser-use-cursor-state",
       makeBrowserUseCursor("window-session-2", { visible: true }),
     );
-    await emitApiEvent(
-      "browser-sidebar-browser-use-viewport",
-      makeBrowserUseViewport("window-session-2", {
-        viewportSize: { width: 777, height: 333 },
-      }),
-    );
-
-    expect(view.queryByTestId("browser-agent-cursor-overlay") === null).toBe(true);
+    expect(showsAgentCursor()).toBe(false);
     expect(view.queryByText("Wrong window agent") === null).toBe(true);
-    expect(view.queryByText("777x333") === null).toBe(true);
 
     await emitApiEvent(
       "browser-sidebar-browser-use-state",
@@ -247,8 +243,7 @@ describe("BrowserSidebarPanel chrome", () => {
       }),
     );
 
-    expect(view.queryByTestId("browser-agent-cursor-overlay") === null).toBe(false);
-    expect(view.queryByTestId("browser-agent-cursor-asset") === null).toBe(false);
+    expect(showsAgentCursor()).toBe(true);
     expect(view.queryByText("Exact window agent") === null).toBe(true);
 
     await emitApiEvent("browser-sidebar-browser-use-state", {
@@ -259,25 +254,14 @@ describe("BrowserSidebarPanel chrome", () => {
       cursors: [],
     } satisfies BrowserSidebarBrowserUseStateSnapshot);
 
-    expect(view.queryByTestId("browser-agent-cursor-overlay") === null).toBe(true);
+    await waitFor(() => expect(showsAgentCursor()).toBe(false));
 
     await emitApiEvent(
       "browser-sidebar-browser-use-cursor-state",
       makeBrowserUseCursor("window-session-1", { visible: true }),
     );
 
-    expect(view.queryByTestId("browser-agent-cursor-overlay") === null).toBe(true);
-    expect(view.queryByText("777x333") === null).toBe(true);
-
-    await emitApiEvent(
-      "browser-sidebar-browser-use-viewport",
-      makeBrowserUseViewport("window-session-1", {
-        viewportSize: { width: 800, height: 600 },
-      }),
-    );
-
-    expect(view.queryByTestId("browser-agent-cursor-overlay") === null).toBe(false);
-    expect(view.queryByText("800x600") === null).toBe(true);
+    expect(showsAgentCursor()).toBe(false);
   });
 
   test("remounts the visible panel without recreating or reparenting the webview", async () => {
@@ -317,6 +301,69 @@ describe("BrowserSidebarPanel chrome", () => {
     second.unmount();
   });
 
+  test("a page that has the keyboard is in the panel group that shows it", async () => {
+    const view = render(
+      <section data-app-shell-focus-area="right-panel">
+        <div data-panel-group-leaf-id="second">
+          <BrowserSidebarPanel
+            tab={loadedBrowserTab}
+            activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
+            browserViewScopeId="window-session-1"
+            isVisible
+            onRefreshSessions={async () => []}
+          />
+        </div>
+      </section>,
+    );
+    await settleAsyncRender();
+
+    const page = document.querySelector("webview") as HTMLElement;
+    expect(view.container.contains(page)).toBe(false);
+    expect(resolveFocusedPanelTabCycleScope(page)).toEqual({ panelId: "right", leafId: "second" });
+    expect(workbenchPanelContainsFocus("right", page)).toBe(true);
+    expect(workbenchPanelContainsFocus("bottom", page)).toBe(false);
+    view.unmount();
+  });
+
+  test("typing the size a page has from its panel holds the page at it", async () => {
+    const room = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 640, 480));
+    const deviceToolbar = { ...DEFAULT_BROWSER_DEVICE_TOOLBAR, visible: true, size: null };
+    const tab = { ...loadedBrowserTab, config: { ...loadedBrowserTab.config, deviceToolbar } };
+    const view = render(
+      <BrowserSidebarPanel
+        tab={tab}
+        activeSession={{ ...activeSession, tabs: [tab] }}
+        browserViewScopeId="window-session-1"
+        isVisible
+        onRefreshSessions={async () => []}
+      />,
+    );
+    try {
+      await settleAsyncRender();
+      const width = view.getByLabelText("Page width") as HTMLInputElement;
+      const type = (value: string) =>
+        act(async () => {
+          fireEvent.change(width, { target: { value } });
+          fireEvent.keyDown(width, { key: "Enter" });
+        });
+      expect([width.value, width.placeholder]).toEqual(["", "640"]);
+
+      await type("640");
+      expect(width.value).toBe("640");
+      await type("640");
+      expect(readBrowserCommandCalls("set-device-toolbar")).toEqual([
+        expect.objectContaining({
+          deviceToolbar: expect.objectContaining({ size: { width: 640, height: 480 } }),
+        }),
+      ]);
+    } finally {
+      room.mockRestore();
+      view.unmount();
+    }
+  });
+
   test("registers a Project Scene Browser without inventing a Codex Session", async () => {
     const view = render(
       <BrowserSidebarPanel
@@ -342,11 +389,12 @@ describe("BrowserSidebarPanel chrome", () => {
   });
 
   test("a page that renames its tab does not make the tab open it again", async () => {
+    const deviceToolbar = { ...DEFAULT_BROWSER_DEVICE_TOOLBAR, visible: true };
     const renderTab = (page: { title: string; url: string; faviconUrl?: string }) => {
       const tab = {
         ...loadedBrowserTab,
         title: page.title,
-        config: { ...loadedBrowserTab.config, ...page, deviceToolbarVisible: true },
+        config: { ...loadedBrowserTab.config, ...page, deviceToolbar },
       };
       return (
         <BrowserSidebarPanel
@@ -590,12 +638,7 @@ function makeBrowserUseTab(
     title: "Browser agent",
     url: "https://www.google.com/",
     webContentsId: 42,
-    viewport: {
-      width: 390,
-      height: 844,
-      zoomPercent: 100,
-      presetId: "responsive",
-    },
+    viewportSize: null,
     captureActive: true,
     released: false,
     updatedAt: 1,
@@ -616,19 +659,6 @@ function makeBrowserUseCursor(
     y: 30,
     visible: false,
     updatedAt: 1,
-    ...overrides,
-  };
-}
-
-function makeBrowserUseViewport(
-  browserViewScopeId: string,
-  overrides: Partial<BrowserSidebarBrowserUseViewportEvent> = {},
-): BrowserSidebarBrowserUseViewportEvent {
-  return {
-    browserConversationId: "session-1",
-    browserViewScopeId,
-    browserTabId: "tab-browser",
-    viewportSize: null,
     ...overrides,
   };
 }

@@ -79,7 +79,7 @@ export async function clickInBrowserPage(
     );
     return { bounds, target };
   };
-  // A page shown again after sitting in the background is still growing back to its panel.
+  // A page that just came to the front may still be taking the size of its panel.
   await expect
     .poll(async () => {
       const { bounds, target } = await measure();

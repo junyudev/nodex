@@ -214,12 +214,7 @@ describe("buildThreadSummaryPanelBrowserRows", () => {
       codexSessionId: "thread-1",
       projectId: "project-1",
       webContentsId: null,
-      viewport: {
-        width: 1_280,
-        height: 720,
-        presetId: "browser-use",
-        zoomPercent: 100,
-      },
+      viewportSize: null,
       captureActive: true,
       released: false,
       updatedAt: 1,

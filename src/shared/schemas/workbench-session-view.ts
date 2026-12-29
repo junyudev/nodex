@@ -28,7 +28,7 @@ import { WorkbenchReviewConfigSchema } from "./workbench-review";
 import { WorkbenchImageEditorSurfaceConfigSchema } from "./workbench-image-editor";
 import { WorkbenchSideChatSurfaceConfigSchema } from "./workbench-side-chat";
 import { WorkbenchAgentsSurfaceConfigSchema } from "./workbench-agents";
-import { BrowserSidebarDeviceToolbarStateSchema } from "../browser/browser-schemas";
+import { storedBrowserTabConfigSchema } from "./workbench-browser-tab";
 import { primaryCanvasBlockId } from "../block-documents/canvas-document-identity";
 
 export const MAX_WORKBENCH_SESSION_VIEW_JSON_BYTES = 2 * 1024 * 1024;
@@ -156,17 +156,13 @@ const WorkbenchTerminalTabConfigSchema = z
   })
   .strict();
 
-const WorkbenchBrowserTabConfigSchema = z
-  .object({
-    browserTabId: z.string().min(1),
-    browserStorageId: z.string().min(1).optional(),
-    url: z.string().optional(),
-    title: z.string().optional(),
-    faviconUrl: z.string().optional(),
-    deviceToolbarVisible: z.boolean().optional(),
-    deviceToolbarState: BrowserSidebarDeviceToolbarStateSchema.optional(),
-  })
-  .strict();
+const WorkbenchBrowserTabConfigSchema = storedBrowserTabConfigSchema({
+  browserTabId: z.string().min(1),
+  browserStorageId: z.string().min(1).optional(),
+  url: z.string().optional(),
+  title: z.string().optional(),
+  faviconUrl: z.string().optional(),
+});
 
 const WorkbenchReviewTabConfigSchema = WorkbenchReviewConfigSchema;
 

@@ -1,6 +1,13 @@
 import { BROWSER_IMAGE_DRAG_TOKEN_PATTERN } from "./browser-image-drag";
 import { z } from "zod";
 import { BrowserAnnotationSaveSchema } from "../browser-annotation";
+import {
+  BROWSER_PAGE_MAX_DIMENSION,
+  BROWSER_PAGE_MIN_HEIGHT,
+  BROWSER_PAGE_MIN_WIDTH,
+  type BrowserDeviceToolbar,
+  type BrowserPageSize,
+} from "./browser-page-viewport";
 import { BROWSER_SITE_PERMISSION_NAMES } from "./browser-permissions";
 import { parseAssetSource } from "../assets";
 import type {
@@ -27,7 +34,7 @@ const BrowserManagedAssetSourceSchema = BrowserUrlSchema.refine(
 const BrowserTitleSchema = z.string().max(MAX_TITLE_LENGTH);
 const BrowserTextSchema = z.string().max(MAX_TEXT_LENGTH);
 const FiniteNumberSchema = z.number().finite();
-const BrowserDimensionSchema = z.number().int().min(1).max(4_096);
+const BrowserDimensionSchema = z.number().int().max(BROWSER_PAGE_MAX_DIMENSION);
 const BrowserZoomSchema = z.number().finite().min(25).max(500);
 const BrowserThemeVariantSchema = z.enum(["light", "dark"]);
 
@@ -97,35 +104,20 @@ export const BrowserLocalServerPreferencesUpdateSchema = z
   })
   .strict() satisfies z.ZodType<BrowserLocalServerPreferencesUpdate>;
 
-const BrowserSidebarViewportSchema = z
+const BrowserPageSizeSchema = z
   .object({
-    width: BrowserDimensionSchema,
-    height: BrowserDimensionSchema,
-    zoomPercent: BrowserZoomSchema,
+    width: BrowserDimensionSchema.min(BROWSER_PAGE_MIN_WIDTH),
+    height: BrowserDimensionSchema.min(BROWSER_PAGE_MIN_HEIGHT),
+  })
+  .strict() satisfies z.ZodType<BrowserPageSize>;
+
+export const BrowserDeviceToolbarSchema = z
+  .object({
+    visible: z.boolean(),
     presetId: BrowserIdSchema,
+    size: BrowserPageSizeSchema.nullable(),
   })
-  .strict();
-
-const BrowserSidebarSizeSchema = z
-  .object({
-    width: BrowserDimensionSchema,
-    height: BrowserDimensionSchema,
-  })
-  .strict();
-
-export const BrowserSidebarDeviceToolbarStateSchema = z
-  .object({
-    responsiveViewportSize: BrowserSidebarSizeSchema.nullable(),
-    toolbarState: z
-      .object({
-        isEnabled: z.boolean(),
-        presetId: BrowserIdSchema,
-        width: BrowserDimensionSchema,
-        height: BrowserDimensionSchema,
-      })
-      .strict(),
-  })
-  .strict();
+  .strict() satisfies z.ZodType<BrowserDeviceToolbar>;
 
 const BrowserSidebarLocalServerRouteSchema = z
   .object({
@@ -157,7 +149,7 @@ const BrowserUseTabStateSchema = BrowserSidebarTabIdentitySchema.extend({
   title: BrowserTitleSchema,
   url: BrowserUrlSchema,
   webContentsId: z.number().int().positive().nullable(),
-  viewport: BrowserSidebarViewportSchema,
+  viewportSize: BrowserPageSizeSchema.nullable(),
   captureActive: z.boolean(),
   released: z.boolean(),
   updatedAt: z.number().finite().nonnegative(),
@@ -172,12 +164,8 @@ const BrowserUseCursorStateSchema = BrowserSidebarTabIdentitySchema.extend({
   updatedAt: z.number().finite().nonnegative(),
 }).strict();
 
-const BrowserUseViewportEventSchema = BrowserSidebarTabIdentitySchema.extend({
-  viewportSize: BrowserSidebarSizeSchema.nullable(),
-}).strict();
-
 const BrowserUseCaptureSurfaceEventSchema = BrowserSidebarTabIdentitySchema.extend({
-  surfaceSize: BrowserSidebarSizeSchema.nullable(),
+  surfaceSize: z.object({ width: z.number().positive(), height: z.number().positive() }).nullable(),
 }).strict();
 
 const BrowserUsePresentationResultSchema = BrowserSidebarTabIdentitySchema.extend({
@@ -286,8 +274,7 @@ export const BrowserSidebarCommandSchema = z.union([
     initialUrl: BrowserUrlSchema.optional(),
     title: BrowserTitleSchema.optional(),
     faviconUrl: BrowserUrlSchema.optional(),
-    deviceToolbarVisible: z.boolean().optional(),
-    deviceToolbarState: BrowserSidebarDeviceToolbarStateSchema.optional(),
+    deviceToolbar: BrowserDeviceToolbarSchema.optional(),
     browserStorageId: BrowserIdSchema.optional(),
   }),
   TargetedCommandSchema({
@@ -342,12 +329,8 @@ export const BrowserSidebarCommandSchema = z.union([
     showBanner: z.boolean().optional(),
   }),
   TargetedCommandSchema({
-    type: z.literal("set-device-toolbar-visible"),
-    visible: z.boolean(),
-  }),
-  TargetedCommandSchema({
-    type: z.literal("set-viewport"),
-    viewport: BrowserSidebarViewportSchema,
+    type: z.literal("set-device-toolbar"),
+    deviceToolbar: BrowserDeviceToolbarSchema,
   }),
   TargetedCommandSchema({
     type: z.literal("set-interaction-mode"),
@@ -433,12 +416,10 @@ export const BrowserSidebarCommandSchema = z.union([
       cursor: BrowserUseCursorStateSchema,
     })
     .strict(),
-  z
-    .object({
-      type: z.literal("browser-use-set-viewport"),
-      event: BrowserUseViewportEventSchema,
-    })
-    .strict(),
+  TargetedCommandSchema({
+    type: z.literal("browser-use-set-viewport"),
+    viewportSize: BrowserPageSizeSchema.nullable(),
+  }),
   z
     .object({
       type: z.literal("browser-use-set-capture-surface"),

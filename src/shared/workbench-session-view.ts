@@ -36,7 +36,7 @@ import {
   type WorkbenchPanelSplitLeaf,
   type WorkbenchPanelSplitSide,
 } from "./workbench-panel-layout";
-import type { BrowserSidebarDeviceToolbarState } from "./browser-sidebar";
+import type { BrowserDeviceToolbar } from "./browser/browser-page-viewport";
 import { createSecureRuntimeId } from "./secure-runtime-id";
 import type { WorkbenchReviewConfig } from "./workbench-review";
 import type { WorkbenchImageEditorSurfaceConfig } from "./workbench-image-editor";
@@ -116,8 +116,7 @@ export interface WorkbenchBrowserTabConfig {
   url?: string;
   title?: string;
   faviconUrl?: string;
-  deviceToolbarVisible?: boolean;
-  deviceToolbarState?: BrowserSidebarDeviceToolbarState;
+  deviceToolbar?: BrowserDeviceToolbar;
 }
 
 export type WorkbenchReviewTabConfig = WorkbenchReviewConfig;

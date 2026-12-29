@@ -1,15 +1,19 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   BrowserSidebarBrowserUseCaptureSurfaceEvent,
-  BrowserSidebarBrowserUseViewportEvent,
   BrowserSidebarDestroyWebviewRequest,
-  BrowserSidebarTabSnapshot,
   BrowserSidebarThemeVariant,
   BrowserSidebarWebviewHostKind,
 } from "../../../shared/browser-sidebar";
 import {
+  DEFAULT_BROWSER_DEVICE_TOOLBAR,
+  effectiveBrowserDeviceToolbar,
+  resolveBrowserPageViewport,
+  type BrowserDeviceToolbar,
+  type BrowserPageSize,
+} from "../../../shared/browser/browser-page-viewport";
+import {
   makeBrowserSidebarConversationScopeKey,
-  makeBrowserSidebarTabKey,
   matchesBrowserSidebarTabIdentity,
   requireWorkbenchBrowserTabProjectionId,
 } from "../../../shared/browser-sidebar";
@@ -25,8 +29,7 @@ import {
 } from "./browser-sidebar-webview-manager";
 import { useBrowserSidebarRendererState } from "./browser-sidebar-renderer-state-store";
 import {
-  readBrowserConfigDeviceToolbarState,
-  readBrowserConfigDeviceToolbarVisible,
+  readBrowserConfigDeviceToolbar,
   readBrowserConfigFavicon,
   readBrowserConfigStorageId,
   readBrowserConfigTitle,
@@ -51,10 +54,9 @@ interface HiddenHostDescriptor {
   initialUrl: string;
   title?: string;
   faviconUrl?: string;
-  deviceToolbarVisible?: boolean;
-  deviceToolbarState?: BrowserSidebarTabSnapshot["deviceToolbarState"];
-  paintSize?: { height: number; width: number };
-  shouldPaint?: boolean;
+  deviceToolbar?: BrowserDeviceToolbar;
+  pageSize: BrowserPageSize | null;
+  shouldPaint: boolean;
 }
 
 export function BrowserSidebarHiddenWebviewHosts({
@@ -97,6 +99,10 @@ export function BrowserSidebarHiddenWebviewHosts({
       const initialUrl = snapshotUrl ?? configUrl;
       if (isBlankBrowserUrl(initialUrl)) return [];
       if (snapshot && !snapshot.hasBrowserPage) return [];
+      const deviceToolbar =
+        snapshot?.deviceToolbar ??
+        readBrowserConfigDeviceToolbar(tab) ??
+        DEFAULT_BROWSER_DEVICE_TOOLBAR;
       return [
         {
           browserConversationId: durableBrowserConversationId,
@@ -111,10 +117,9 @@ export function BrowserSidebarHiddenWebviewHosts({
           initialUrl,
           title: snapshot?.title ?? readBrowserConfigTitle(tab) ?? tab.title,
           faviconUrl: snapshot?.faviconUrl ?? readBrowserConfigFavicon(tab),
-          deviceToolbarVisible:
-            snapshot?.deviceToolbarVisible ?? readBrowserConfigDeviceToolbarVisible(tab),
-          deviceToolbarState:
-            snapshot?.deviceToolbarState ?? readBrowserConfigDeviceToolbarState(tab),
+          deviceToolbar,
+          pageSize: resolveBrowserPageViewport(deviceToolbar),
+          shouldPaint: false,
         },
       ];
     });
@@ -154,23 +159,8 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
     state: { tabs: snapshots },
     browserUseState,
   } = useBrowserSidebarRendererState();
-  const [browserUseViewports, setBrowserUseViewports] = useState<
-    ReadonlyMap<string, BrowserSidebarBrowserUseViewportEvent>
-  >(() => new Map());
 
   useEffect(() => {
-    const unsubscribeBrowserUseViewport = window.api?.on(
-      "browser-sidebar-browser-use-viewport",
-      (payload) => {
-        const event = payload as BrowserSidebarBrowserUseViewportEvent;
-        setBrowserUseViewports((current) => {
-          const next = new Map(current);
-          if (event.viewportSize) next.set(makeBrowserSidebarTabKey(event), event);
-          else next.delete(makeBrowserSidebarTabKey(event));
-          return next;
-        });
-      },
-    );
     const unsubscribeBrowserUseCaptureSurface = window.api?.on(
       "browser-sidebar-browser-use-capture-surface",
       (payload) => {
@@ -190,31 +180,15 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
       },
     );
     return () => {
-      unsubscribeBrowserUseViewport?.();
       unsubscribeBrowserUseCaptureSurface?.();
       unsubscribeDestroyWebview?.();
     };
   }, []);
 
-  const [previousTabs, setPreviousTabs] = useState(browserUseState.tabs);
-  if (previousTabs !== browserUseState.tabs) {
-    setPreviousTabs(browserUseState.tabs);
-    const liveTabKeys = new Set(
-      browserUseState.tabs
-        .filter((tab) => !tab.released)
-        .map((tab) => makeBrowserSidebarTabKey(tab)),
-    );
-    setBrowserUseViewports((current) => {
-      if ([...current.keys()].every((key) => liveTabKeys.has(key))) return current;
-      return new Map([...current].filter(([key]) => liveTabKeys.has(key)));
-    });
-  }
-
   const descriptors = useMemo(
     () =>
       browserUseState.tabs.flatMap((tab): HiddenHostDescriptor[] => {
         if (tab.released) return [];
-        const viewport = browserUseViewports.get(makeBrowserSidebarTabKey(tab))?.viewportSize;
         const snapshot = snapshots.find((candidate) =>
           matchesBrowserSidebarTabIdentity(candidate, tab),
         );
@@ -228,10 +202,12 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
             hostKind: "retained",
             initialUrl: tab.url,
             title: tab.title,
-            paintSize: viewport ?? {
-              height: tab.viewport.height,
-              width: tab.viewport.width,
-            },
+            pageSize: resolveBrowserPageViewport(
+              effectiveBrowserDeviceToolbar(
+                snapshot?.deviceToolbar ?? DEFAULT_BROWSER_DEVICE_TOOLBAR,
+                tab.viewportSize,
+              ),
+            ),
             shouldPaint:
               browserUseState.activeBrowserTabIdsByConversationScope[
                 makeBrowserSidebarConversationScopeKey(tab)
@@ -239,12 +215,7 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
           },
         ];
       }),
-    [
-      browserUseState.activeBrowserTabIdsByConversationScope,
-      browserUseState.tabs,
-      browserUseViewports,
-      snapshots,
-    ],
+    [browserUseState.activeBrowserTabIdsByConversationScope, browserUseState.tabs, snapshots],
   );
 
   return (
@@ -284,23 +255,15 @@ function HiddenBrowserWebviewHost({
         initialUrl,
         title: descriptor.title,
         faviconUrl: descriptor.faviconUrl,
-        deviceToolbarVisible: descriptor.deviceToolbarVisible,
-        deviceToolbarState: descriptor.deviceToolbarState,
+        deviceToolbar: descriptor.deviceToolbar,
       },
       presentation: {
-        bounds:
-          descriptor.hostKind === "retained"
-            ? {
-                height: descriptor.paintSize?.height ?? 720,
-                width: descriptor.paintSize?.width ?? 1_280,
-                x: -10_000,
-                y: 0,
-              }
-            : null,
+        bounds: null,
         isVisible: false,
         // Bootstrap and paint are separate leases. Only the actively controlled Browser Use page
         // paints while hidden; capture can temporarily supply a paint surface for any retained tab.
-        shouldPaint: descriptor.shouldPaint === true,
+        shouldPaint: descriptor.shouldPaint,
+        size: descriptor.pageSize,
       },
       themeVariant,
     }),

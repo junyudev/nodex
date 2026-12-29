@@ -1,4 +1,6 @@
 import type { PanelId } from "@/lib/types";
+import type { BrowserSidebarTabIdentity } from "../../shared/browser-sidebar";
+import { findBrowserPagePlace, placeInLayout } from "./browser-page-place";
 
 const PANEL_FOCUS_AREA_SELECTOR =
   '[data-app-shell-focus-area="right-panel"], [data-app-shell-focus-area="bottom-panel"]';
@@ -44,9 +46,9 @@ export function isWorkbenchPanelTabShortcutTargetBlocked(target: EventTarget | n
 export function resolveFocusedPanelTabCycleScope(
   target: EventTarget | null,
 ): PanelTabCycleScope | null {
-  const element = target as ShortcutTargetLike | null;
-  if (!element?.closest) return null;
+  if (!(target as ShortcutTargetLike | null)?.closest) return null;
 
+  const element = placeInLayout(target as Element);
   const focusArea = element.closest(PANEL_FOCUS_AREA_SELECTOR);
   const focusAreaId = focusArea?.getAttribute("data-app-shell-focus-area");
   const panelId =
@@ -66,48 +68,12 @@ export function isDocumentLevelShortcutTarget(target: EventTarget | null): boole
 
 const BROWSER_ADDRESS_SELECTOR = "[data-browser-sidebar-address-input='true']";
 
-/** The focused guest lives outside the panel tree. Its in-panel host carries the same identity. */
-function resolveFocusedBrowserLeaf(document: Document, target: Element | null): Element | null {
-  const leaf = target?.closest(PANEL_GROUP_LEAF_SELECTOR);
-  if (leaf) return leaf;
-  const guest = target?.closest(
-    '[data-browser-sidebar-webview-manager-root][data-browser-sidebar-webview-host-kind="panel"]',
-  );
-  const tabId = guest?.getAttribute("data-browser-sidebar-browser-tab-id");
-  const conversationId = guest?.getAttribute("data-browser-sidebar-conversation-id");
-  if (!tabId || !conversationId) return null;
-  return (
-    findBrowserTabHost(document, {
-      browserTabId: tabId,
-      browserConversationId: conversationId,
-    })?.closest(PANEL_GROUP_LEAF_SELECTOR) ?? null
-  );
-}
-
-interface BrowserTabHostIdentity {
-  readonly browserConversationId: string;
-  readonly browserTabId: string;
-}
-
-function findBrowserTabHost(document: Document, identity: BrowserTabHostIdentity): Element | null {
-  for (const host of document.querySelectorAll("div[data-browser-sidebar-webview-host-root]")) {
-    if (host.getAttribute("data-browser-sidebar-browser-tab-id") !== identity.browserTabId)
-      continue;
-    if (
-      host.getAttribute("data-browser-sidebar-conversation-id") !== identity.browserConversationId
-    )
-      continue;
-    if (host.closest(PANEL_GROUP_LEAF_SELECTOR)) return host;
-  }
-  return null;
-}
-
-/** The panel group showing a Browser page, found through that page's in-panel host. */
+/** The panel group that shows a tab's page. */
 export function resolveBrowserTabPanelScope(
   document: Document,
-  identity: BrowserTabHostIdentity,
+  tab: BrowserSidebarTabIdentity,
 ): PanelTabCycleScope | null {
-  return resolveFocusedPanelTabCycleScope(findBrowserTabHost(document, identity));
+  return resolveFocusedPanelTabCycleScope(findBrowserPagePlace(document, tab));
 }
 
 /** Prefer the focused Browser group, then the remembered group, then active groups. */
@@ -116,7 +82,7 @@ export function focusBrowserAddressBar(
   rememberedScope: PanelTabCycleScope | null,
 ): boolean {
   const target = document.activeElement;
-  const focusedLeaf = resolveFocusedBrowserLeaf(document, target);
+  const focusedLeaf = target && placeInLayout(target).closest(PANEL_GROUP_LEAF_SELECTOR);
   const addresses = Array.from(
     document.querySelectorAll<HTMLInputElement>(BROWSER_ADDRESS_SELECTOR),
   ).filter(

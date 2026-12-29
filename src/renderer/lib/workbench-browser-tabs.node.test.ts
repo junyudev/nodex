@@ -53,15 +53,14 @@ describe("Browser tabs follow their pages", () => {
       title: " Breaking news ",
       url: "https://news.example/today",
       faviconUrl: "https://news.example/icon.png",
-      deviceToolbarVisible: true,
+      deviceToolbar: { visible: true, presetId: "iphone-se", size: { width: 375, height: 667 } },
     };
     const kept = {
       browserTabId: "tab-browser",
       title: "Breaking news",
       url: page.url,
       faviconUrl: page.faviconUrl,
-      deviceToolbarVisible: true,
-      deviceToolbarState: makeBrowserPageFixture().deviceToolbarState,
+      deviceToolbar: page.deviceToolbar,
     };
     const before = windowWithTab();
     const inChat = follow(before, page);

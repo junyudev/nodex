@@ -81,13 +81,12 @@ describe("browser schemas", () => {
     test("rejects unknown fields and invalid dimensions", () => {
       expect(() =>
         parseBrowserSidebarCommand({
-          type: "set-viewport",
+          type: "set-device-toolbar",
           ...identity,
-          viewport: {
-            width: Number.POSITIVE_INFINITY,
-            height: 844,
-            zoomPercent: 100,
+          deviceToolbar: {
+            visible: true,
             presetId: "responsive",
+            size: { width: Number.POSITIVE_INFINITY, height: 844 },
           },
         }),
       ).toThrow();

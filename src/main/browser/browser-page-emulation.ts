@@ -6,10 +6,8 @@ import * as Layer from "effect/Layer";
 import * as LayerMap from "effect/LayerMap";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type {
-  BrowserSidebarThemeVariant,
-  BrowserSidebarViewport,
-} from "../../shared/browser-sidebar";
+import type { BrowserSidebarThemeVariant } from "../../shared/browser-sidebar";
+import type { BrowserPageViewport } from "../../shared/browser/browser-page-viewport";
 
 interface BrowserDebuggerPort {
   attach(protocolVersion?: string): void;
@@ -49,12 +47,10 @@ export interface BrowserPageEmulationRuntime {
    * The emulation goes with it: sync again what the page should keep.
    */
   readonly restartDebugger: (target: BrowserPageEmulationTarget) => void;
-  readonly syncDeviceMetrics: (
+  /** Holds the page at a size, or with null lets it take the size of its element. */
+  readonly syncViewport: (
     target: BrowserPageEmulationTarget,
-    viewport: BrowserSidebarViewport,
-  ) => Effect.Effect<BrowserPageEmulationResult>;
-  readonly clearDeviceMetrics: (
-    target: BrowserPageEmulationTarget,
+    viewport: BrowserPageViewport | null,
   ) => Effect.Effect<BrowserPageEmulationResult>;
   readonly syncColorScheme: (
     target: BrowserPageEmulationTarget,
@@ -63,11 +59,43 @@ export interface BrowserPageEmulationRuntime {
   readonly release: (target: BrowserPageEmulationTarget) => Effect.Effect<void>;
 }
 
-const MOBILE_PRESET_PATTERN = /(iphone|pixel|samsung|ipad|surface-duo|surface-pro)/i;
 const COLOR_SCHEME_SYNC_TIMEOUT = Duration.seconds(1);
 
-function isMobileViewport(viewport: BrowserSidebarViewport): boolean {
-  return MOBILE_PRESET_PATTERN.test(viewport.presetId);
+type DebuggerCommand = readonly [method: string, params?: Record<string, unknown>];
+
+function viewportCommands(viewport: BrowserPageViewport | null): readonly DebuggerCommand[] {
+  if (!viewport) {
+    return [
+      ["Emulation.clearDeviceMetricsOverride"],
+      ["Emulation.setTouchEmulationEnabled", { enabled: false }],
+    ];
+  }
+  const { width, height, mobile } = viewport;
+  return [
+    [
+      "Emulation.setDeviceMetricsOverride",
+      {
+        width,
+        height,
+        // Zero keeps the density of the screen, so text stays as sharp as on any other page.
+        deviceScaleFactor: 0,
+        mobile,
+        screenWidth: width,
+        screenHeight: height,
+      },
+    ],
+    [
+      "Emulation.setTouchEmulationEnabled",
+      { enabled: mobile, ...(mobile ? { maxTouchPoints: 5 } : {}) },
+    ],
+  ];
+}
+
+function colorSchemeCommand(themeVariant: BrowserSidebarThemeVariant): DebuggerCommand {
+  return [
+    "Emulation.setEmulatedMedia",
+    { features: [{ name: "prefers-color-scheme", value: themeVariant }] },
+  ];
 }
 
 class BrowserPageEmulationSession extends Context.Service<
@@ -232,8 +260,7 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
 
   const sendCommand = (
     debuggerPort: BrowserDebuggerPort,
-    method: string,
-    params?: Record<string, unknown>,
+    [method, params]: DebuggerCommand,
   ): Effect.Effect<unknown, BrowserPageEmulationCommandError> =>
     Effect.tryPromise({
       try: () => debuggerPort.sendCommand(method, params),
@@ -249,42 +276,19 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
   return {
     retainDebugger: (target) => withSession(target, (session) => session.run(() => Effect.void)),
     restartDebugger,
-    syncDeviceMetrics: (target, viewport) =>
-      runCommand(target, (debuggerPort) => {
-        const mobile = isMobileViewport(viewport);
-        return sendCommand(debuggerPort, "Emulation.setDeviceMetricsOverride", {
-          width: viewport.width,
-          height: viewport.height,
-          deviceScaleFactor: 1,
-          mobile,
-          screenWidth: viewport.width,
-          screenHeight: viewport.height,
-        }).pipe(
-          Effect.andThen(
-            sendCommand(debuggerPort, "Emulation.setTouchEmulationEnabled", {
-              enabled: mobile,
-              maxTouchPoints: mobile ? 5 : 1,
-            }),
-          ),
-          Effect.asVoid,
-        );
-      }),
-    clearDeviceMetrics: (target) =>
+    syncViewport: (target, viewport) =>
       runCommand(target, (debuggerPort) =>
-        sendCommand(debuggerPort, "Emulation.clearDeviceMetricsOverride").pipe(
-          Effect.andThen(
-            sendCommand(debuggerPort, "Emulation.setTouchEmulationEnabled", {
-              enabled: false,
-            }),
-          ),
-          Effect.asVoid,
+        Effect.forEach(
+          viewportCommands(viewport),
+          (command) => sendCommand(debuggerPort, command),
+          {
+            discard: true,
+          },
         ),
       ),
     syncColorScheme: (target, themeVariant) =>
       runCommand(target, (debuggerPort) =>
-        sendCommand(debuggerPort, "Emulation.setEmulatedMedia", {
-          features: [{ name: "prefers-color-scheme", value: themeVariant }],
-        }).pipe(
+        sendCommand(debuggerPort, colorSchemeCommand(themeVariant)).pipe(
           Effect.timeoutOrElse({
             duration: COLOR_SCHEME_SYNC_TIMEOUT,
             orElse: () =>
@@ -303,62 +307,29 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
 
 /** Test-only runtime for synchronous Browser state fixtures. */
 export const makeBrowserPageEmulationRuntimeUnsafe = (): BrowserPageEmulationRuntime => {
-  const withDebugger = (
+  const send = (
     target: BrowserPageEmulationTarget,
-    operation?: (debuggerPort: BrowserDebuggerPort) => Effect.Effect<unknown>,
+    commands: readonly DebuggerCommand[],
   ): Effect.Effect<BrowserPageEmulationResult> =>
     Effect.gen(function* () {
       const acquired = acquireDebugger(target);
       if (!acquired.ok) return acquired;
-      const executed = yield* Effect.exit(operation?.(acquired.port) ?? Effect.void);
+      const executed = yield* Effect.exit(
+        Effect.forEach(
+          commands,
+          ([method, params]) => Effect.promise(() => acquired.port.sendCommand(method, params)),
+          { discard: true },
+        ),
+      );
       return executed._tag === "Success"
         ? ({ ok: true } as const)
         : ({ ok: false, reason: "cdp-failed" } as const);
     });
   return {
-    retainDebugger: (target) => withDebugger(target),
+    retainDebugger: (target) => send(target, []),
     restartDebugger,
-    syncDeviceMetrics: (target, viewport) =>
-      withDebugger(target, (debuggerPort) =>
-        Effect.gen(function* () {
-          const mobile = isMobileViewport(viewport);
-          yield* Effect.promise(() =>
-            debuggerPort.sendCommand("Emulation.setDeviceMetricsOverride", {
-              width: viewport.width,
-              height: viewport.height,
-              deviceScaleFactor: 1,
-              mobile,
-              screenWidth: viewport.width,
-              screenHeight: viewport.height,
-            }),
-          );
-          yield* Effect.promise(() =>
-            debuggerPort.sendCommand("Emulation.setTouchEmulationEnabled", {
-              enabled: mobile,
-              maxTouchPoints: mobile ? 5 : 1,
-            }),
-          );
-        }),
-      ),
-    clearDeviceMetrics: (target) =>
-      withDebugger(target, (debuggerPort) =>
-        Effect.gen(function* () {
-          yield* Effect.promise(() =>
-            debuggerPort.sendCommand("Emulation.clearDeviceMetricsOverride"),
-          );
-          yield* Effect.promise(() =>
-            debuggerPort.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false }),
-          );
-        }),
-      ),
-    syncColorScheme: (target, themeVariant) =>
-      withDebugger(target, (debuggerPort) =>
-        Effect.promise(() =>
-          debuggerPort.sendCommand("Emulation.setEmulatedMedia", {
-            features: [{ name: "prefers-color-scheme", value: themeVariant }],
-          }),
-        ),
-      ),
+    syncViewport: (target, viewport) => send(target, viewportCommands(viewport)),
+    syncColorScheme: (target, themeVariant) => send(target, [colorSchemeCommand(themeVariant)]),
     release: () => Effect.void,
   };
 };

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, vi, test } from "vite-plus/test";
-import { act } from "react";
 import type {
   BrowserSidebarTabSnapshot,
   BrowserUsePresentationRequest,
@@ -127,7 +126,7 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
     expect(host?.style.position).toBe("fixed");
     expect(host?.style.left).toBe("-10000px");
     expect(webview === null).toBe(false);
-    expect(webview?.getAttribute("data-browser-sidebar-webview-host-kind")).toBe("background");
+    expect(host?.dataset.browserSidebarWebviewHostKind).toBe("background");
     expect(registerCommand !== undefined).toBe(true);
   });
 
@@ -221,12 +220,7 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
         ...rendererState.browserUseState.tabs[0]!,
         title: "Navigated page",
         url: "https://example.test/navigated",
-        viewport: {
-          height: 800,
-          width: 1_400,
-          zoomPercent: 100,
-          presetId: "browser-use",
-        },
+        viewportSize: { height: 800, width: 1_400 },
       },
     ];
     view.rerender(<BrowserSidebarBrowserUseWebviewHosts />);
@@ -242,38 +236,22 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
     ).toHaveLength(1);
   });
 
-  test("forgets an ephemeral viewport when a Browser Use tab is released", async () => {
+  test("gives a page nobody has shown yet a laptop's size, or the one its Agent asks for", async () => {
     const tab = makeBrowserUseTab();
     rendererState.browserUseState.tabs = [tab];
-    rendererState.browserUseState.activeBrowserTabIdsByConversationScope = {
-      [`${tab.browserConversationId}\0${tab.browserViewScopeId}`]: tab.browserTabId,
-    };
     const view = render(<BrowserSidebarBrowserUseWebviewHosts />);
-    await settleAsyncRender();
+    const settledSize = async () => {
+      await settleAsyncRender();
+      const style = document.body.querySelector<HTMLElement>(
+        "[data-browser-sidebar-webview-manager-root]",
+      )?.style;
+      return [style?.width, style?.height];
+    };
+    expect(await settledSize()).toEqual(["1280px", "720px"]);
 
-    await act(async () => {
-      apiHandlers.get("browser-sidebar-browser-use-viewport")?.({
-        ...tab,
-        viewportSize: { height: 444, width: 333 },
-      });
-    });
-    await settleAsyncRender();
-    expect(
-      document.body.querySelector<HTMLElement>("[data-browser-sidebar-webview-manager-root]")?.style
-        .width,
-    ).toBe("333px");
-
-    rendererState.browserUseState.tabs = [{ ...tab, released: true }];
+    rendererState.browserUseState.tabs = [{ ...tab, viewportSize: { width: 333, height: 444 } }];
     view.rerender(<BrowserSidebarBrowserUseWebviewHosts />);
-    await settleAsyncRender();
-    rendererState.browserUseState.tabs = [tab];
-    view.rerender(<BrowserSidebarBrowserUseWebviewHosts />);
-    await settleAsyncRender();
-
-    expect(
-      document.body.querySelector<HTMLElement>("[data-browser-sidebar-webview-manager-root]")?.style
-        .width,
-    ).toBe("1280px");
+    expect(await settledSize()).toEqual(["333px", "444px"]);
   });
 
   test("retains live Browser Use tabs by exact conversation identity without an active scene", async () => {
@@ -291,7 +269,6 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
     const host = document.body.querySelector<HTMLElement>(
       "[data-browser-sidebar-webview-manager-root][data-browser-sidebar-browser-tab-id='browser-use:agent-dock']",
     );
-    const webview = host?.querySelector("webview");
     const registerCommand = invokeCalls.find(
       (call) =>
         call[0] === "browser-sidebar-command" &&
@@ -299,7 +276,7 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
     );
 
     expect(host?.dataset.browserSidebarConversationId).toBe("agent-dock-session");
-    expect(webview?.getAttribute("data-browser-sidebar-webview-host-kind")).toBe("retained");
+    expect(host?.dataset.browserSidebarWebviewHostKind).toBe("retained");
     expect(registerCommand?.[1]).toMatchObject({
       type: "register-tab",
       browserConversationId: "agent-dock-session",
@@ -325,21 +302,21 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
         bounds: { height: 600, width: 800, x: 20, y: 30 },
         isVisible: true,
         shouldPaint: true,
+        size: null,
       },
       themeVariant: "dark",
     });
     await settleAsyncRender();
 
     expect(document.body.querySelector("webview")).toBe(originalWebview);
-    expect(originalWebview?.getAttribute("data-browser-sidebar-webview-host-kind")).toBe("panel");
+    const host = originalWebview?.parentElement;
+    expect(host?.dataset.browserSidebarWebviewHostKind).toBe("panel");
 
     panelLease.release();
     await settleAsyncRender();
 
     expect(document.body.querySelector("webview")).toBe(originalWebview);
-    expect(originalWebview?.getAttribute("data-browser-sidebar-webview-host-kind")).toBe(
-      "retained",
-    );
+    expect(host?.dataset.browserSidebarWebviewHostKind).toBe("retained");
     const mountGenerations = invokeCalls
       .filter(
         (call) =>
@@ -385,12 +362,7 @@ function makeBrowserUseTab(overrides: Partial<BrowserUseTabState> = {}): Browser
     title: "New tab",
     url: "about:blank",
     webContentsId: null,
-    viewport: {
-      height: 720,
-      width: 1280,
-      zoomPercent: 100,
-      presetId: "browser-use",
-    },
+    viewportSize: null,
     captureActive: false,
     released: false,
     updatedAt: 1,

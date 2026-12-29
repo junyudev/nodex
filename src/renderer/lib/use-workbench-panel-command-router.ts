@@ -263,9 +263,8 @@ export function useWorkbenchPanelCommandRouter({
               ...("faviconUrl" in sourceConfig && typeof sourceConfig.faviconUrl === "string"
                 ? { faviconUrl: sourceConfig.faviconUrl }
                 : {}),
-              ...("deviceToolbarVisible" in sourceConfig &&
-              typeof sourceConfig.deviceToolbarVisible === "boolean"
-                ? { deviceToolbarVisible: sourceConfig.deviceToolbarVisible }
+              ...("deviceToolbar" in sourceConfig && sourceConfig.deviceToolbar
+                ? { deviceToolbar: sourceConfig.deviceToolbar }
                 : {}),
             }
           : { projectId: sessionProjectId },

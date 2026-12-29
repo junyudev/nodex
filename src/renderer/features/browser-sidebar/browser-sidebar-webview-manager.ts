@@ -4,17 +4,23 @@ import {
   type BrowserSidebarBrowserUseCaptureSurfaceEvent,
   type BrowserSidebarDestroyWebviewRequest,
   type BrowserSidebarTabIdentity,
-  type BrowserSidebarTabSnapshot,
   type BrowserSidebarThemeVariant,
   type BrowserSidebarWebviewDestroyed,
   type BrowserSidebarWebviewHostKind,
 } from "../../../shared/browser-sidebar";
 import type { BrowserAnnotationDesignChange } from "../../../shared/browser-annotation";
+import {
+  DEFAULT_BROWSER_PAGE_SIZE,
+  type BrowserDeviceToolbar,
+  type BrowserPageSize,
+} from "../../../shared/browser/browser-page-viewport";
 import { createSecureUuid } from "../../../shared/secure-runtime-id";
 import {
   APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX,
   APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX,
 } from "../../lib/app-shell-layers";
+import { markBrowserPageLayer } from "../../lib/browser-page-place";
+import { readWindowZoomFactor } from "../../lib/window-zoom-factor";
 import { beginWorkbenchFocus, type WorkbenchFocusAttempt } from "../../lib/workbench-focus-landing";
 import { invokeBrowserSidebarCommand } from "./browser-sidebar-commands";
 
@@ -38,22 +44,14 @@ type CaptureSurface = Pick<
   "surfaceSize" | "preferExistingBounds"
 >;
 
-interface ManagedWebviewInput extends WebviewHostKey {
-  browserStorageId?: string;
-  projectId: string | null;
+interface SyncWebviewInput extends WebviewHostKey {
   hostKind: BrowserSidebarWebviewHostKind;
-}
-
-interface SyncWebviewInput extends ManagedWebviewInput {
-  bounds: BrowserSidebarWebviewBounds | null;
   mountGeneration: number;
-  clip?: BrowserSidebarWebviewBounds | null;
-  isVisible?: boolean;
-  opacity?: number;
-  shouldPaint?: boolean;
+  presentation: BrowserSidebarHostPresentation;
 }
 
 export interface BrowserSidebarHostPresentation {
+  /** Where the page shows in the window, or null while nothing shows it. */
   readonly bounds: BrowserSidebarWebviewBounds | null;
   /** The part of `bounds` its pane leaves visible; omitted when nothing clips the page. */
   readonly clip?: BrowserSidebarWebviewBounds | null;
@@ -61,19 +59,22 @@ export interface BrowserSidebarHostPresentation {
   /** The opacity its pane gives the page, such as while a panel closes. */
   readonly opacity?: number;
   readonly shouldPaint: boolean;
+  /** The size the page is held at, scaled to fit `bounds`. Null gives it the size of `bounds`. */
+  readonly size: BrowserPageSize | null;
 }
 
 /** What a tab opens with when Main holds no page for it. */
 export interface BrowserSidebarTabStart {
-  readonly deviceToolbarState?: BrowserSidebarTabSnapshot["deviceToolbarState"];
-  readonly deviceToolbarVisible?: boolean;
+  readonly deviceToolbar?: BrowserDeviceToolbar;
   readonly faviconUrl?: string;
   readonly initialUrl: string;
   readonly title?: string;
 }
 
-export interface BrowserSidebarHostClaimInput extends ManagedWebviewInput {
+export interface BrowserSidebarHostClaimInput extends WebviewHostKey {
   readonly browserStorageId: string;
+  readonly hostKind: BrowserSidebarWebviewHostKind;
+  readonly projectId: string | null;
   readonly presentation: BrowserSidebarHostPresentation;
   /** Registers the tab with Main before its host; null when its panel has registered it. */
   readonly registerTab: BrowserSidebarTabStart | null;
@@ -141,6 +142,7 @@ const HIDDEN_PRESENTATION: BrowserSidebarHostPresentation = {
   bounds: null,
   isVisible: false,
   shouldPaint: false,
+  size: null,
 };
 
 class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
@@ -153,6 +155,8 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   isVisible = false;
   mountGeneration = 0;
   private presentation: BrowserSidebarHostPresentation = HIDDEN_PRESENTATION;
+  /** The size the page last filled its place at. It keeps that one while it is behind another. */
+  private filledSize: BrowserPageSize | null = null;
   private captureSurface: CaptureSurface | null = null;
   private readonly disposers: Array<() => void> = [];
   private readonly pendingMessages = new Map<string, unknown[]>();
@@ -167,30 +171,13 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     this.hostKind = input.hostKind;
     this.hostGeneration = input.hostGeneration;
     this.webview = document.createElement("webview") as BrowserSidebarWebviewElement;
-    this.container.setAttribute("data-browser-sidebar-webview-manager-root", "");
-    this.container.setAttribute(
-      "data-browser-sidebar-conversation-id",
-      input.browserConversationId,
-    );
-    this.container.setAttribute("data-browser-sidebar-view-scope-id", input.browserViewScopeId);
-    this.container.setAttribute("data-browser-sidebar-browser-tab-id", input.browserTabId);
+    markBrowserPageLayer(this.container, input);
     this.container.setAttribute("data-browser-sidebar-webview-host-kind", input.hostKind);
-    this.webview.className = "h-full w-full";
     this.webview.style.display = "flex";
-    this.webview.style.width = "100%";
-    this.webview.style.height = "100%";
+    this.webview.style.transformOrigin = "0 0";
     this.webview.setAttribute("partition", makeBrowserSidebarRoutePartition(input, input));
     // Electron needs a nonempty src to create the guest. Main chooses its first navigation.
     this.webview.setAttribute("src", "about:blank");
-    this.webview.setAttribute("data-browser-sidebar-conversation-id", input.browserConversationId);
-    this.webview.setAttribute("data-browser-sidebar-view-scope-id", input.browserViewScopeId);
-    this.webview.setAttribute("data-browser-sidebar-browser-tab-id", input.browserTabId);
-    this.webview.setAttribute(
-      "data-browser-sidebar-page-storage-id",
-      resolveBrowserStorageId(input),
-    );
-    this.webview.setAttribute("data-browser-sidebar-webview-host-root", "");
-    this.webview.setAttribute("data-browser-sidebar-webview-host-kind", input.hostKind);
 
     this.pageOverlayHost.className = "pointer-events-none absolute inset-0";
     this.pageOverlayHost.setAttribute("data-browser-sidebar-page-overlay-host", "");
@@ -203,28 +190,7 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   sync(input: ResolvedSyncWebviewInput): void {
     if (this.disposed) return;
     this.mountGeneration = input.mountGeneration;
-    this.container.setAttribute(
-      "data-browser-sidebar-conversation-id",
-      input.browserConversationId,
-    );
-    this.container.setAttribute("data-browser-sidebar-view-scope-id", input.browserViewScopeId);
-    this.container.setAttribute("data-browser-sidebar-browser-tab-id", input.browserTabId);
-    this.webview.setAttribute(
-      "data-browser-sidebar-mount-generation",
-      String(input.mountGeneration),
-    );
-    if (input.projectId === null) {
-      this.webview.removeAttribute("data-browser-sidebar-project-id");
-    } else {
-      this.webview.setAttribute("data-browser-sidebar-project-id", input.projectId);
-    }
-    this.present(input.hostKind, {
-      bounds: input.bounds,
-      clip: input.clip,
-      isVisible: input.isVisible !== false,
-      opacity: input.opacity,
-      shouldPaint: input.shouldPaint !== false,
-    });
+    this.present(input.hostKind, input.presentation);
   }
 
   present(
@@ -234,7 +200,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     if (this.disposed) return;
     this.hostKind = hostKind;
     this.container.setAttribute("data-browser-sidebar-webview-host-kind", hostKind);
-    this.webview.setAttribute("data-browser-sidebar-webview-host-kind", hostKind);
     this.presentation = presentation;
     this.isVisible = presentation.isVisible;
     this.syncContainerStyle();
@@ -285,92 +250,63 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   }
 
   private syncContainerStyle(): void {
-    const { bounds: pageBounds, clip, opacity = 1 } = this.presentation;
-    const captureSize = this.captureSurface?.surfaceSize;
-    const hasCaptureSurface = Boolean(
-      captureSize && captureSize.width > 0 && captureSize.height > 0,
-    );
-    const useExistingBounds =
-      this.captureSurface?.preferExistingBounds === true &&
-      pageBounds !== null &&
-      pageBounds.width > 1 &&
-      pageBounds.height > 1;
-    const captureBounds =
-      captureSize && hasCaptureSurface && !useExistingBounds
-        ? { ...captureSize, x: 0, y: 0 }
-        : null;
-    const bounds = captureBounds ?? pageBounds;
-    const shouldPaint =
-      (this.presentation.shouldPaint || hasCaptureSurface) &&
-      bounds !== null &&
-      bounds.width > 0 &&
-      bounds.height > 0;
-    const shouldPresent =
-      this.presentation.shouldPaint && shouldPaint && this.isVisible && captureBounds === null;
-    const shouldPaintHidden =
-      shouldPaint && !shouldPresent && (hasCaptureSurface || this.hostKind === "retained");
-    if ((shouldPresent || shouldPaintHidden) && bounds) {
-      Object.assign(this.container.style, {
-        position: "fixed",
-        left: `${shouldPaintHidden ? 0 : bounds.x}px`,
-        top: `${shouldPaintHidden ? 0 : bounds.y}px`,
-        width: `${bounds.width}px`,
-        height: `${bounds.height}px`,
-        visibility: "visible",
-        opacity: shouldPaintHidden ? "0.001" : String(opacity),
-        clipPath: shouldPaintHidden || !clip ? "" : makeInsetClipPath(bounds, clip),
-        pointerEvents: shouldPaintHidden ? "none" : "auto",
-        overflow: "hidden",
-        // A presented page is web content whichever claim owns it; only the hidden paint surface
-        // leaves the app-shell order.
-        zIndex: String(
-          shouldPaintHidden
-            ? APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX
-            : APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX,
-        ),
-        contain: shouldPaintHidden ? "layout paint size style" : "layout style paint",
-        transform: shouldPaintHidden ? "translate3d(0, 0, 0)" : "",
-      });
-    } else {
-      Object.assign(this.container.style, {
-        position: "fixed",
-        left: "-10000px",
-        top: "0px",
-        width: "1px",
-        height: "1px",
-        visibility: "hidden",
-        opacity: "0",
-        clipPath: "",
-        pointerEvents: "none",
-        overflow: "hidden",
-        zIndex: "",
-        contain: "",
-        transform: "",
-      });
+    const { bounds, clip, isVisible, opacity = 1, shouldPaint, size } = this.presentation;
+    const windowZoom = readWindowZoomFactor();
+    const captureSize = this.captureSurface?.surfaceSize ?? null;
+    const capturesElsewhere =
+      captureSize !== null &&
+      (this.captureSurface?.preferExistingBounds !== true || !hasArea(bounds));
+    const frame = shouldPaint && isVisible && hasArea(bounds) && !capturesElsewhere ? bounds : null;
+    if (frame && !size) {
+      this.filledSize = { width: frame.width * windowZoom, height: frame.height * windowZoom };
     }
-    const paintsPage = shouldPresent || shouldPaintHidden;
-    const size = paintsPage ? "100%" : "1px";
-    this.webview.className = paintsPage ? "h-full w-full" : "";
-    this.webview.style.display = "flex";
-    this.webview.style.width = size;
-    this.webview.style.height = size;
-    this.webview.style.visibility = paintsPage ? "" : "hidden";
-    this.webview.style.opacity = paintsPage ? "" : "0";
-    this.webview.style.pointerEvents = shouldPresent ? "" : "none";
-    this.webview.style.backgroundColor = "";
-    this.pageOverlayHost.className = shouldPresent
+    // A page nobody shows keeps the size it has, so it is laid out only once and comes back as it
+    // was left. One an Agent works in goes on painting, where nobody sees it.
+    const paints =
+      frame !== null || captureSize !== null || (shouldPaint && this.hostKind === "retained");
+    const hiddenSize =
+      (capturesElsewhere && !this.captureSurface?.preferExistingBounds ? captureSize : null) ??
+      size ??
+      this.filledSize ??
+      DEFAULT_BROWSER_PAGE_SIZE;
+    const box = frame ?? {
+      x: paints ? 0 : -10_000,
+      y: 0,
+      width: hiddenSize.width / windowZoom,
+      height: hiddenSize.height / windowZoom,
+    };
+    Object.assign(this.container.style, {
+      position: "fixed",
+      left: `${box.x}px`,
+      top: `${box.y}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+      // Focus scrolls whatever can scroll, which would push the page out of its own place.
+      overflow: "clip",
+      contain: "strict",
+      visibility: paints ? "visible" : "hidden",
+      opacity: String(frame ? opacity : 0.001),
+      clipPath: frame && clip ? makeInsetClipPath(frame, clip) : "",
+      pointerEvents: frame ? "auto" : "none",
+      // A presented page is web content whichever claim owns it; only a page that paints where
+      // nobody sees it leaves the app-shell order.
+      zIndex: String(
+        frame ? APP_SHELL_BROWSER_WEBVIEW_LAYER_INDEX : APP_SHELL_BROWSER_PAINT_SURFACE_LAYER_INDEX,
+      ),
+    });
+    const heldSize = frame ? size : null;
+    Object.assign(this.webview.style, {
+      width: heldSize ? `${heldSize.width / windowZoom}px` : "100%",
+      height: heldSize ? `${heldSize.height / windowZoom}px` : "100%",
+      transform: frame && heldSize ? `scale(${(frame.width * windowZoom) / heldSize.width})` : "",
+    });
+    this.pageOverlayHost.className = frame
       ? "pointer-events-none absolute inset-0"
       : "pointer-events-none";
-    this.container.setAttribute(
-      "data-browser-sidebar-webview-visible",
-      shouldPresent ? "true" : "false",
-    );
-    this.container.setAttribute(
-      "data-browser-sidebar-webview-painting",
-      paintsPage ? "true" : "false",
-    );
-    const appears = shouldPresent && !this.presented;
-    this.presented = shouldPresent;
+    this.container.setAttribute("data-browser-sidebar-webview-visible", String(frame !== null));
+    this.container.setAttribute("data-browser-sidebar-webview-painting", String(paints));
+    const appears = frame !== null && !this.presented;
+    this.presented = frame !== null;
     if (appears) this.onShown();
   }
 
@@ -718,12 +654,10 @@ export class BrowserSidebarRendererWebviewManager {
     // Claims may have moved on while Main registered this one; show what they ask for now.
     const shown = selectBrowserSidebarHostClaim(this.hostClaims.get(makeHostKey(input)))?.input;
     this.syncWebview({
-      ...(shown?.presentation ?? HIDDEN_PRESENTATION),
+      presentation: shown?.presentation ?? HIDDEN_PRESENTATION,
       browserConversationId: input.browserConversationId,
       browserViewScopeId: input.browserViewScopeId,
       browserTabId: input.browserTabId,
-      browserStorageId: input.browserStorageId,
-      projectId: input.projectId,
       hostKind: shown?.hostKind ?? input.hostKind,
       mountGeneration,
     });
@@ -959,6 +893,12 @@ function hostClaimPriority(input: BrowserSidebarHostClaimInput): number {
   return 1;
 }
 
+function hasArea(
+  bounds: BrowserSidebarWebviewBounds | null,
+): bounds is BrowserSidebarWebviewBounds {
+  return bounds !== null && bounds.width > 0 && bounds.height > 0;
+}
+
 /** Empty when nothing is cut off, so a settled page carries no clip for the compositor to apply. */
 function makeInsetClipPath(
   bounds: BrowserSidebarWebviewBounds,
@@ -972,14 +912,6 @@ function makeInsetClipPath(
   ].map((inset) => Math.max(0, inset));
   if (insets.every((inset) => inset < 0.01)) return "";
   return `inset(${insets.map((inset) => `${inset}px`).join(" ")})`;
-}
-
-function resolveBrowserStorageId(
-  input: WebviewHostKey & {
-    browserStorageId?: string;
-  },
-): string {
-  return input.browserStorageId ?? `browser:legacy:${input.browserTabId}`;
 }
 
 function makeHostKey(input: WebviewHostKey): string {

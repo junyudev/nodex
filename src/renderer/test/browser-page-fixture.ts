@@ -2,6 +2,7 @@ import {
   DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
   type BrowserSidebarTabSnapshot,
 } from "../../shared/browser-sidebar";
+import { DEFAULT_BROWSER_DEVICE_TOOLBAR } from "../../shared/browser/browser-page-viewport";
 
 /** A live page as its window hears of it. */
 export function makeBrowserPageFixture(
@@ -21,12 +22,7 @@ export function makeBrowserPageFixture(
     canGoBack: false,
     canGoForward: false,
     zoomPercent: 100,
-    deviceToolbarVisible: false,
-    viewport: { width: 390, height: 844, zoomPercent: 100, presetId: "responsive" },
-    deviceToolbarState: {
-      responsiveViewportSize: null,
-      toolbarState: { isEnabled: false, presetId: "responsive", width: 390, height: 844 },
-    },
+    deviceToolbar: DEFAULT_BROWSER_DEVICE_TOOLBAR,
     interactionMode: "browse",
     findState: DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
     hasBrowserPage: true,
