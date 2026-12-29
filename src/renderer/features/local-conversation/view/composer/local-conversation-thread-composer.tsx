@@ -165,6 +165,7 @@ import {
   useComposerDictation,
   useComposerDictationHold,
 } from "./use-composer-dictation";
+import { useComposerDictationDraft } from "./use-composer-dictation-draft";
 import { resolveComposerGlobalDictationAdmission } from "./composer-global-dictation-admission";
 import {
   ContextWindowIndicator,
@@ -182,16 +183,16 @@ import { ComposerPastedTextCards } from "./composer-pasted-text-cards";
 import { useComposerPastedTexts } from "./use-composer-pasted-texts";
 import {
   ComposerPromptEditor,
-  appendComposerDictationText,
-  buildPromptDoc,
-  composerMentionLinkPattern,
-  parseComposerPromptMentionLink,
-  serializeComposerPromptMentionLink,
-  type ComposerPromptMentionInput,
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorKeyboardEvent,
   type ComposerSuggestionAction,
 } from "./composer-prompt-editor";
+import {
+  composerMentionLinkPattern,
+  parseComposerPromptMentionLink,
+  serializeComposerPromptMentionLink,
+  type ComposerPromptMentionInput,
+} from "./composer-prompt-mentions";
 import { CLAUDE_PROMPT_KEYWORDS } from "./composer-prompt-keywords";
 import { projectMessageText } from "../../../../../shared/message-agent-input";
 import { materializeWrittenImages } from "@/lib/prompt-file-images";
@@ -369,6 +370,7 @@ import {
 } from "./composer-app-model-context";
 import { ComposerAppModelContextAttachments } from "./composer-app-model-context-attachments";
 import { isCodexAppModelContextVisible } from "../../../../../shared/codex-untrusted-app-input";
+import { trimDraftEnd } from "../../../../../shared/nodex-markdown";
 import { beginOptimisticGeneratedImageEdit } from "@/features/user-attachment-image-editor";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -1700,7 +1702,6 @@ function HydratedThreadComposer({
       if (transfer) captureUnmountedPromptFocus(transfer);
     };
   }, [captureUnmountedPromptFocus]);
-  const dictationEditorRef = useRef<ComposerPromptEditorHandle | null>(null);
   const addContextMenuRef = useRef<ComposerAddContextMenuHandle>(null);
   const appendPromptToHistoryRef = useRef<(text: string) => void>(() => {});
   const resetPromptHistorySelectionRef = useRef<() => void>(() => {});
@@ -2531,7 +2532,7 @@ function HydratedThreadComposer({
       : (input.imageEditIntent?.promptRaw ??
         compileImageEditComposerPrompt({
           draft: imageEditDraft,
-          generalInstructions: input.prompt,
+          generalInstructions: trimDraftEnd(input.prompt),
         }));
     const isImageEditFollowUp =
       !preserveDraft && (Boolean(input.imageEditIntent) || imageEditDraft.mode !== null);
@@ -3135,7 +3136,7 @@ function HydratedThreadComposer({
               if (imageSource === "uploaded" && commentCount === 0) continue;
               trackImageEditSubmit({
                 commentCount: commentCount > 0 ? commentCount : undefined,
-                hasGeneralInstruction: input.prompt.trim().length > 0,
+                hasGeneralInstruction: trimDraftEnd(input.prompt).length > 0,
                 imageSource,
                 mode: commentCount > 0 ? "comment" : "select",
                 selectedImageCount: attachments.length,
@@ -3206,33 +3207,6 @@ function HydratedThreadComposer({
   const isRealtimeVoiceActive =
     model.dictation.capabilities.microphoneOwner === "realtime-voice" ||
     realtimeVoice.phase !== "inactive";
-
-  const insertDictationTranscript = async (transcript: string): Promise<string | null> => {
-    const editor = dictationEditorRef.current ?? promptEditorRef.current;
-    const dictation = editor?.readDictation();
-    const result =
-      editor && dictation
-        ? await dictation.finish(transcript, () => {
-            const currentDraft = readPrompt();
-            return currentDraft === editor.getPersistedText()
-              ? dictation.document
-              : buildPromptDoc(currentDraft);
-          })
-        : undefined;
-    if (result === "cancelled") return null;
-    if (result === "finished" && editor) {
-      const text = editor.getText();
-      if (!editor.getElement()?.isConnected) setPrompt(editor.getPersistedText());
-      else editor.focus();
-      return text;
-    }
-    if (!transcript.trim()) return editor?.getText() ?? readPrompt();
-    if (editor?.getElement()?.isConnected) return editor.insertDictationText(transcript);
-    const draft = readPrompt();
-    const next = appendComposerDictationText(draft, transcript);
-    setPrompt(next);
-    return next;
-  };
 
   const handleInsertPromptMention = useCallback((mention: ComposerPromptMentionInput) => {
     promptEditorRef.current?.insertMention(mention);
@@ -3455,6 +3429,11 @@ function HydratedThreadComposer({
     setFileAttachments((current) => [...current, file]);
   };
   const dictationNotifications = useComposerDictationNotifications();
+  const dictationDraft = useComposerDictationDraft({
+    editorRef: promptEditorRef,
+    readDraft: readPrompt,
+    writeDraft: setPrompt,
+  });
   const dictation = useComposerDictation({
     enabled: isDictationSupported,
     microphoneBusy: isRealtimeVoiceActive,
@@ -3469,40 +3448,17 @@ function HydratedThreadComposer({
           editor: promptEditorRef.current?.getElement() ?? null,
         }),
     },
-    transcript: {
-      start: (split) => {
-        dictationEditorRef.current = promptEditorRef.current;
-        dictationEditorRef.current?.readDictation()?.start(split);
-      },
-      update: (text, segment) => dictationEditorRef.current?.readDictation()?.update(text, segment),
-      preserve: () => dictationEditorRef.current?.readDictation()?.preserve(),
-      cancel: () => {
-        const editor = dictationEditorRef.current;
-        if (!editor) return;
-        const previous = editor.getPersistedText();
-        editor.readDictation()?.cancel();
-        if (!editor.getElement()?.isConnected && readPrompt() === previous) {
-          setPrompt(editor.getPersistedText());
-        }
-        dictationEditorRef.current = null;
-      },
-    },
+    transcript: dictationDraft.transcript,
     onTranscriptAppend: async (transcript, signal, recording) => {
-      const editor = promptEditorRef.current;
-      const current = editor?.getText() ?? readPrompt();
-      const text = appendComposerDictationText(current, transcript);
-      if (editor?.getElement()?.isConnected) {
-        editor.focusAtEnd();
-        editor.insertDictationText(transcript);
-      } else setPrompt(text);
+      dictationDraft.append(transcript);
       await attachDictationRecording(recording, signal);
     },
     onTranscriptInsert: async (transcript, signal, recording) => {
-      if ((await insertDictationTranscript(transcript)) === null) return;
+      if ((await dictationDraft.insert(transcript)) === null) return;
       await attachDictationRecording(recording, signal);
     },
     onTranscriptSend: async (transcript, signal, recording) => {
-      const nextPrompt = await insertDictationTranscript(transcript);
+      const nextPrompt = await dictationDraft.insert(transcript);
       if (nextPrompt === null) return;
       await attachDictationRecording(recording, signal);
       if (signal?.aborted) return;
@@ -3511,7 +3467,7 @@ function HydratedThreadComposer({
         isThreadRunning: model.isThreadRunning,
         busyAction,
         hasDraftContent:
-          nextPrompt.trim().length > 0 || hasSubmittableAttachments || goalModeActive,
+          trimDraftEnd(nextPrompt).length > 0 || hasSubmittableAttachments || goalModeActive,
         hasThreadGoal: goalModeActive || Boolean(model.conversation?.threadGoal),
         isQueueingEnabled: model.isQueueingEnabled,
         canSteerFollowUp: canSteerDraft(nextPrompt),
@@ -4029,11 +3985,10 @@ function HydratedThreadComposer({
     return true;
   };
 
-  const hasDraftContent = prompt.trim().length > 0 || hasSubmittableAttachments || goalModeActive;
+  const hasPromptText = trimDraftEnd(prompt).length > 0;
+  const hasDraftContent = hasPromptText || hasSubmittableAttachments || goalModeActive;
   const hasDraftToProtect =
-    prompt.trim().length > 0 ||
-    hasSubmittableComposerAttachmentState(attachmentState) ||
-    goalModeActive;
+    hasPromptText || hasSubmittableComposerAttachmentState(attachmentState) || goalModeActive;
   useLayoutEffect(() => {
     hasDraftContentRef.current = hasDraftToProtect;
   }, [hasDraftToProtect]);

@@ -33,7 +33,7 @@ export interface MiniFlight {
 /** The surface and field of the composer, the moment before its message is sent. */
 export function measureMiniFlightSource(composer: Element | null): MiniFlightSource | null {
   const surface = composer?.querySelector("[data-inbox-composer]");
-  const field = surface?.querySelector("textarea");
+  const field = surface?.querySelector("[data-message-editor]");
   if (!surface || !field) return null;
   const box = surface.getBoundingClientRect();
   const fieldBox = field.getBoundingClientRect();

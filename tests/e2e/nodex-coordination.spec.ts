@@ -214,10 +214,11 @@ test("shows Nodex's Inbox, managed work and the work graph", async ({}, testInfo
       await page.keyboard.press("Escape");
       await result.getByRole("button", { name: "Reply", exact: true }).click();
       await expect(page.getByTestId("inbox-composer-reply")).toContainText("Replying to");
-      await expect(page.getByRole("textbox", { name: "Message your Inbox" })).toHaveAttribute(
-        "placeholder",
-        "Reply to chat…",
-      );
+      await expect(
+        page
+          .getByRole("textbox", { name: "Message your Inbox" })
+          .locator('[data-placeholder="Reply to chat…"]'),
+      ).toBeVisible();
       await screenshot("06-reply-to-result");
       await page.getByRole("textbox", { name: "Message your Inbox" }).press("Escape");
       await expect(page.getByTestId("inbox-composer-reply")).toHaveCount(0);

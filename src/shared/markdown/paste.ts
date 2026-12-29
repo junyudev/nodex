@@ -1,6 +1,7 @@
 import type { Element, Root, RootContent } from "hast";
 import { fromHtml } from "hast-util-from-html";
 import {
+  hasNodexMessageFragment,
   NODEX_CLIPBOARD_FRAGMENT_ATTRIBUTE,
   NODEX_STRUCTURAL_CLIPBOARD_MIME,
 } from "../clipboard-paste";
@@ -9,6 +10,7 @@ import type { MarkdownBlock, MarkdownInline } from "../nodex-markdown";
 import {
   linkLiteralAddresses,
   readMarkdown,
+  withoutSeparatorLines,
   writeMarkdown,
   writePortableMarkdown,
 } from "../nodex-markdown";
@@ -22,9 +24,9 @@ export interface ClipboardPayload {
 
 /**
  * What pasting into a place that holds Markdown text, such as a Composer, inserts: the Markdown
- * source of what was copied, with every line it shows. A copy that is already Markdown, Nodex's
- * own, or code stays as written; rich text from other apps becomes its Markdown, unless that
- * would lose words the copy's plain text has. Images in rich text are left out: a Composer
+ * source of what was copied, with every line it shows and no other. A copy that is already
+ * Markdown, a message or code stays as written; Pages and rich text from other apps become their
+ * Markdown, unless that would lose words the copy's plain text has. Images in rich text are left out: a Composer
  * takes images as attachments, from the files a copy carries. Null when the copy holds no text.
  */
 export function readMarkdownPaste(clipboard: ClipboardPayload): string | null {
@@ -32,8 +34,11 @@ export function readMarkdownPaste(clipboard: ClipboardPayload): string | null {
   const markdown = clipboard.getData("text/markdown");
   if (markdown) return markdown;
   const html = clipboard.getData("text/html");
-  if (!html || isNodexCopy(clipboard, html) || isCodeCopy(clipboard, html)) return plain || null;
-  const converted = writePortableMarkdown(withoutImages(htmlToBlocks(html))).markdown;
+  if (!html || hasNodexMessageFragment(html) || isCodeCopy(clipboard, html)) return plain || null;
+  if (isNodexCopy(clipboard, html)) return withoutSeparatorLines(plain) || null;
+  const converted = withoutSeparatorLines(
+    writePortableMarkdown(withoutImages(htmlToBlocks(html))).markdown,
+  );
   if (!converted.trim()) return plain || null;
   return !plain || keepsWords(plain, converted) ? converted : plain;
 }
@@ -67,7 +72,7 @@ export function readComposerPaste(clipboard: ClipboardPayload): {
     return fileId !== null;
   });
   if (index !== copied.length || images.length === 0) return { text: plain, images: [] };
-  return { text: writeMarkdown(text).trim() || null, images };
+  return { text: withoutSeparatorLines(writeMarkdown(text)).trim() || null, images };
 }
 
 function htmlImageSources(node: Root | Element): string[] {
@@ -93,6 +98,9 @@ export function readPageTextPaste(clipboard: ClipboardPayload): MarkdownBlock[] 
   if (markdown) return readMarkdown(markdown, "boundary");
   const plain = types.includes("text/plain") ? clipboard.getData("text/plain") : "";
   if (!types.includes("text/html")) return readPlainTextBlocks(plain);
+  // A message shows some of its Markdown as source, so its text says more than its rich form.
+  if (hasNodexMessageFragment(clipboard.getData("text/html")))
+    return readMarkdown(plain, "boundary");
   const blocks = readMarkdown(plain, "boundary");
   return blocks.some((block) => block.type === "table") ? blocks : [];
 }
@@ -231,11 +239,43 @@ function isNodexCopy(clipboard: ClipboardPayload, html: string): boolean {
   return (
     clipboard.types.includes("blocknote/html") ||
     clipboard.types.includes(NODEX_STRUCTURAL_CLIPBOARD_MIME) ||
-    html.includes(NODEX_CLIPBOARD_FRAGMENT_ATTRIBUTE)
+    html.includes(NODEX_CLIPBOARD_FRAGMENT_ATTRIBUTE) ||
+    hasNodexMessageFragment(html)
   );
 }
 
 const MONOSPACE = /font-family:[^;"]*(?:mono|menlo|consolas|courier|sf mono|fira code)/iu;
+
+/** Code copied from an editor or a code block, with its language where the copy names one. */
+export interface CopiedCode {
+  readonly text: string;
+  readonly language: string;
+}
+
+/** The languages in which an editor holds writing rather than code. */
+const WRITING = new Set(["", "plaintext", "markdown", "mdx"]);
+
+/** The code a copy holds; null for any other copy, writing in a code editor included. */
+export function readCodePaste(clipboard: ClipboardPayload): CopiedCode | null {
+  const html = clipboard.getData("text/html");
+  const text = clipboard.getData("text/plain").replace(/\r\n?/gu, "\n").replace(/\n$/u, "");
+  if (!text || clipboard.getData("text/markdown")) return null;
+  if (clipboard.types.includes("vscode-editor-data")) {
+    const language = editorLanguage(clipboard.getData("vscode-editor-data"));
+    return WRITING.has(language) ? null : { text, language };
+  }
+  if (!html || isNodexCopy(clipboard, html) || !isCodeCopy(clipboard, html)) return null;
+  return { text, language: /\blanguage-([\w+#.-]+)/u.exec(html)?.[1] ?? "" };
+}
+
+function editorLanguage(data: string): string {
+  try {
+    const { mode } = JSON.parse(data) as { readonly mode?: unknown };
+    return typeof mode === "string" ? mode : "";
+  } catch {
+    return "";
+  }
+}
 
 /**
  * Code copied from an editor or a code block keeps its exact text: the editor says so, or the

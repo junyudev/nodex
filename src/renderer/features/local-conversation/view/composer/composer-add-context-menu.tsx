@@ -75,7 +75,7 @@ import {
 import {
   normalizeComposerAppMentionName,
   type ComposerPromptMentionInput,
-} from "./composer-prompt-editor";
+} from "./composer-prompt-mentions";
 import type { ComposerSuggestionState } from "./composer-suggestion-state";
 import { ComposerSuggestionRow, ComposerSuggestionSurface } from "./composer-suggestion-surface";
 import {

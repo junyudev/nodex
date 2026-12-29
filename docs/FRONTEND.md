@@ -448,6 +448,10 @@ measured vertical caption clearance. See [Windows host behavior](product-specs/w
   permission. Renderer-local scope IDs
   and arbitrary routable Projects are presentation or navigation state, never
   substitutes for content authority.
+- Write and rewrite messages in `ComposerPromptEditor`, never in a text area: it owns formatting,
+  copying, pasting and what a draft says, as
+  [Message Content Behavior](product-specs/message-content-behavior.md#composers) specifies. Pass
+  `chatComposer={false}` where the text is not a chat's draft, and send `trimDraftEnd(text)`.
 - Keep each editor source explicit and discriminated. Legacy serialized content,
   collaborative Documents, templates, and read-only projections have different
   hydration, replacement, and save rules.

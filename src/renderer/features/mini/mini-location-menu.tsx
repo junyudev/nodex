@@ -71,7 +71,7 @@ export function useChooseMiniLocation() {
 }
 
 const focusComposerText = (): HTMLElement | null =>
-  document.querySelector<HTMLElement>("[data-inbox-composer] textarea");
+  document.querySelector<HTMLElement>("[data-inbox-composer] [data-message-editor]");
 
 /**
  * The composer's chip naming where a new chat works, opening the Projects it can work in and, for

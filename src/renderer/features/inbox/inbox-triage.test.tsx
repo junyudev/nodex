@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 
 import { renderWithAppMaitai } from "@/test/app-maitai";
+import { writeMessage } from "@/test/message-editor";
 import { TestQueryProvider } from "@/test/query";
 import type { InboxItem, InboxProposal } from "../../../shared/inbox";
 import type { Project } from "../../../shared/types";
@@ -192,11 +193,7 @@ describe("InboxTriage", () => {
       <TestQueryProvider>{view(item({ body: "A" }))}</TestQueryProvider>,
     );
     await click("Edit");
-    await act(async () => {
-      fireEvent.change(screen.getByRole("textbox", { name: "Edit message" }), {
-        target: { value: "B" },
-      });
-    });
+    await writeMessage(screen.getByRole("textbox", { name: "Edit message" }), "B");
     rendered.rerender(
       <TestQueryProvider>
         {view(
@@ -211,9 +208,7 @@ describe("InboxTriage", () => {
     await waitFor(() =>
       expect(commands.edit).toHaveBeenCalledWith("page:1", "A", "B", item().basis),
     );
-    expect(
-      (screen.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement).value,
-    ).toBe("B");
+    expect(screen.getByRole("textbox", { name: "Edit message" }).textContent).toBe("B");
     expect(screen.getByText("C")).toBeTruthy();
   });
 
@@ -441,14 +436,11 @@ describe("InboxTriage", () => {
     const commands = renderTriage();
     await click("Edit");
     const editor = await screen.findByRole("textbox", { name: "Edit message" });
-    expect((editor as HTMLTextAreaElement).value).toBe("Homepage feels like a dev tool");
+    expect(editor.textContent).toBe("Homepage feels like a dev tool");
     // What Nodex made of the old text steps aside while it is rewritten.
     expect(screen.queryByText("Compare both positions.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Start chat" })).toBeNull();
-    await act(async () => {
-      fireEvent.change(editor, { target: { value: "Homepage should read like an assistant" } });
-      await Promise.resolve();
-    });
+    await writeMessage(editor, "Homepage should read like an assistant");
     await act(async () => {
       fireEvent.keyDown(editor, { key: "Enter" });
       await Promise.resolve();
@@ -473,10 +465,7 @@ describe("InboxTriage", () => {
     const editor = await screen.findByRole("textbox", { name: "Edit message" });
     // Unchanged text has nothing to save.
     expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
-    await act(async () => {
-      fireEvent.change(editor, { target: { value: "A different thought" } });
-      await Promise.resolve();
-    });
+    await writeMessage(editor, "A different thought");
     await click("Save");
     await waitFor(() => expect(commands.edit).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("textbox", { name: "Edit message" })).toBeTruthy();

@@ -204,10 +204,9 @@ describe("Inbox capture ownership", () => {
         });
         await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
         expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-        expect(
-          (screen.getByRole("textbox", { name: "Message your Inbox" }) as HTMLTextAreaElement)
-            .value,
-        ).toBe("Cedar");
+        expect(screen.getByRole("textbox", { name: "Message your Inbox" }).textContent).toBe(
+          "Cedar",
+        );
         expect(
           (screen.getByRole("button", { name: "Send to Inbox" }) as HTMLButtonElement).disabled,
         ).toBe(true);
@@ -231,10 +230,7 @@ describe("Inbox capture ownership", () => {
         }
         await act(async () => finish({ pageId: savedCapture.intent.pageId, state: "saved" }));
         await waitFor(() =>
-          expect(
-            (screen.getByRole("textbox", { name: "Message your Inbox" }) as HTMLTextAreaElement)
-              .value,
-          ).toBe(""),
+          expect(screen.getByRole("textbox", { name: "Message your Inbox" }).textContent).toBe(""),
         );
         expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
       } finally {

@@ -30,7 +30,8 @@ const composer = (draft: Partial<InboxDraft>, titleOpen = false) => (
 
 const parts = () => ({
   surface: screen.getByTestId("inbox-composer"),
-  text: screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message your Inbox" }),
+  // The message is its own scroller, in its own row.
+  text: screen.getByRole("textbox", { name: "Message your Inbox" }).parentElement!,
   add: screen.getByRole("button", { name: "Add photos" }),
   send: screen.getByRole("button", { name: "Send to Inbox" }),
 });

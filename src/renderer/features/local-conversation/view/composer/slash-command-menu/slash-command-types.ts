@@ -1,6 +1,6 @@
 import type { MessageDescriptor } from "@/lib/i18n";
 import type { ReactNode } from "react";
-import type { ComposerPromptMentionInput } from "../composer-prompt-editor";
+import type { ComposerPromptMentionInput } from "../composer-prompt-mentions";
 
 export type ComposerSlashCommandTrigger = "/" | "@";
 

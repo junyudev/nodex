@@ -1,12 +1,5 @@
 import { useIntl } from "@/lib/i18n";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ClipboardEvent,
-  type DragEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
   FileReadBoundary,
   useFilePlacementRuntime,
@@ -19,17 +12,14 @@ import { NodexTooltip } from "@/components/ui/tooltip";
 import {
   classifyComposerDataTransfer,
   ComposerImageAttachmentThumbnail,
-  handleComposerFilePaste,
   isSupportedComposerImageFile,
   resolveComposerImageAttachmentSize,
-  takeComposerLibraryImagePaste,
   type ComposerPastedFiles,
 } from "@/features/local-conversation/view/composer/image-attachments";
 import { ComposerAttachmentStrip } from "@/components/composer/composer-attachments";
 import { COMPOSER_FOOTER_GHOST_ICON_BUTTON_CLASS_NAME } from "@/components/composer/composer-footer-controls";
 import { useDragDepth } from "@/lib/use-drag-depth";
 import type { FileReadAuthority } from "@/lib/library-file-resources";
-import { insertTyped, pasteMarkdownSource } from "@/lib/text-field-paste";
 import {
   COMPOSER_IMAGE_MIME_TYPES,
   isSupportedComposerImageMimeType,
@@ -78,24 +68,6 @@ const dragMayHoldImage = (transfer: DataTransfer): boolean =>
         item.type === "application/octet-stream" ||
         isSupportedComposerImageMimeType(item.type)),
   );
-
-/**
- * A Composer's paste into its text field: images go to `take`, and text arrives as its Markdown
- * source. What an image copied from Nodex was copied with stays in the field.
- */
-export function pasteIntoMessageField(
-  event: ClipboardEvent<HTMLTextAreaElement>,
-  take: (pasted: ComposerPastedFiles) => boolean,
-): void {
-  if (handleComposerFilePaste(event.nativeEvent, take)) return;
-  const library = takeComposerLibraryImagePaste(event.nativeEvent, take);
-  if (!library) {
-    pasteMarkdownSource(event);
-    return;
-  }
-  event.preventDefault();
-  if (library.text) insertTyped(event.currentTarget, library.text);
-}
 
 /** The drop target of a Composer that takes image files; `onFiles` says whether it took any. */
 export function useMessageImageDrop({
@@ -219,16 +191,14 @@ export function useMessageImageInput({
     /** The local preview of an image imported here, shown until its File is read. */
     previewUrl: (fileId: string) => previews.current.get(fileId) ?? null,
     /**
-     * The Composer's paste: images become attachments, text arrives as its Markdown source. An
-     * image copied from Nodex is already a Library File, so the draft uses that File itself.
+     * Takes the images of a paste. One copied from Nodex is already a Library File, so the draft
+     * uses that File itself.
      */
-    onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
-      pasteIntoMessageField(event, ({ imageFiles, libraryImages }) => {
-        if (!access) return false;
-        if (libraryImages.length === 0) return add(imageFiles, true);
-        onImported(libraryImages.map(({ fileId, caption }) => ({ fileId, name: caption })));
-        return true;
-      });
+    onPasteFiles: ({ imageFiles, libraryImages }: ComposerPastedFiles): boolean => {
+      if (!access) return false;
+      if (libraryImages.length === 0) return add(imageFiles, true);
+      onImported(libraryImages.map(({ fileId, caption }) => ({ fileId, name: caption })));
+      return true;
     },
     dropActive: drop.active,
     dropTarget: drop.target,

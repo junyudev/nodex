@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { readMessage, writeMessage } from "@/test/message-editor";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import type { AgentTurnItem } from "@nodex/agent-runtime/contracts";
@@ -435,13 +436,10 @@ describe("UserMessageBubble collapse", () => {
       fireEvent.click(getByRole("button", { name: "Edit message" }));
     });
     expect(editingTurnIds.at(-1)).toEqual(["turn-1"]);
-    const input = getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+    const input = getByRole("textbox", { name: "Edit message" });
+    await writeMessage(input, "  Revised request  ");
     await act(async () => {
-      fireEvent.change(input, { target: { value: "  Revised request  " } });
-      await Promise.resolve();
-    });
-    await act(async () => {
-      fireEvent.submit(input.form!);
+      fireEvent.submit(input.closest("form")!);
       await Promise.resolve();
     });
     expect(onEditUserTurn).toHaveBeenCalledExactlyOnceWith({
@@ -460,12 +458,10 @@ describe("UserMessageBubble collapse", () => {
     await waitFor(() =>
       expect((getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
     );
-    expect((getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement).value).toBe(
-      "  Revised request  ",
-    );
+    expect(getByRole("textbox", { name: "Edit message" }).textContent).toBe("  Revised request  ");
     expect(editingTurnIds.at(-1)).toEqual(["turn-1"]);
     await act(async () => {
-      fireEvent.submit(input.form!);
+      fireEvent.submit(input.closest("form")!);
       await Promise.resolve();
     });
     expect(onEditUserTurn).toHaveBeenCalledTimes(2);
@@ -497,16 +493,16 @@ describe("UserMessageBubble collapse", () => {
       </TooltipProvider>
     );
     const { getByRole, queryByRole, rerender } = render(bubble(true));
-    const editor = () => getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+    const editor = () => getByRole("textbox", { name: "Edit message" });
 
     await act(async () => {
       fireEvent.click(getByRole("button", { name: "Edit message" }));
       await Promise.resolve();
     });
     expect(document.activeElement).toBe(editor());
-    expect(editor().selectionStart).toBe("Original request".length);
+    expect(document.getSelection()!.anchorOffset).toBe("Original request".length);
+    await writeMessage(editor(), "Rewritten request");
     await act(async () => {
-      fireEvent.change(editor(), { target: { value: "Rewritten request" } });
       fireEvent.keyDown(editor(), { key: "Enter", shiftKey: true });
       await Promise.resolve();
     });
@@ -514,7 +510,7 @@ describe("UserMessageBubble collapse", () => {
 
     rerender(bubble(false));
     rerender(bubble(true));
-    expect(editor().value).toBe("Rewritten request");
+    expect(readMessage(editor())).toBe("Rewritten request\n");
 
     await act(async () => {
       fireEvent.keyDown(editor(), { key: "Escape" });
@@ -526,10 +522,10 @@ describe("UserMessageBubble collapse", () => {
       fireEvent.click(getByRole("button", { name: "Edit message" }));
       await Promise.resolve();
     });
-    expect(editor().value).toBe("Original request");
+    expect(editor().textContent).toBe("Original request");
 
+    await writeMessage(editor(), "Rewritten request");
     await act(async () => {
-      fireEvent.change(editor(), { target: { value: "Rewritten request" } });
       fireEvent.keyDown(editor(), { key: "Enter" });
       await Promise.resolve();
     });
@@ -587,12 +583,12 @@ describe("UserMessageBubble collapse", () => {
         fireEvent.click(view.getByRole("button", { name: "Edit message" }));
         await Promise.resolve();
       });
-      const editor = view.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+      const editor = view.getByRole("textbox", { name: "Edit message" });
       return { view, editor, onEditUserTurn };
     };
-    const send = (editor: HTMLTextAreaElement) =>
+    const send = (editor: HTMLElement) =>
       act(async () => {
-        fireEvent.submit(editor.form!);
+        fireEvent.submit(editor.closest("form")!);
         await Promise.resolve();
       });
     const attached = (id: string, source: string) =>
@@ -617,7 +613,7 @@ describe("UserMessageBubble collapse", () => {
         fireEvent.click(view.getByRole("button", { name: "Remove Image #1" }));
         await Promise.resolve();
       });
-      expect(editor.value).toBe("Compare with [Image #1]");
+      expect(editor.textContent).toBe("Compare with [Image #1]");
       expect(view.getAllByRole("img", { name: "User attachment" })).toHaveLength(1);
       // Removing an image is not a reason to take focus from the text.
       expect(document.activeElement).toBe(editor);
@@ -662,7 +658,7 @@ describe("UserMessageBubble collapse", () => {
         fireEvent.click(view.getByRole("button", { name: "Remove Image #1" }));
         await Promise.resolve();
       });
-      await send(view.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement);
+      await send(view.getByRole("textbox", { name: "Edit message" }));
       expect(onEditUserTurn).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ message: "Words", images: [] }),
       );
@@ -754,8 +750,8 @@ describe("UserMessageBubble collapse", () => {
       await Promise.resolve();
     });
     const editor = getByRole("textbox", { name: "Edit message" });
+    await writeMessage(editor, "   ");
     await act(async () => {
-      fireEvent.change(editor, { target: { value: "   " } });
       fireEvent.keyDown(editor, { key: "Enter" });
       await Promise.resolve();
     });

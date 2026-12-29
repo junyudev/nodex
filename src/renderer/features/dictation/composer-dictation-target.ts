@@ -5,7 +5,7 @@ export interface DictationTranscriptSegment {
   readonly text: string;
 }
 
-/** Editor-owned provisional transcript. Capture and transcription use the same ports for either editor. */
+/** The provisional transcript an editor holds while speech is captured and transcribed. */
 export interface ComposerDictationTarget {
   start(split?: ComposerDictationSplit): void;
   update(text: string, segment?: DictationTranscriptSegment): void;
@@ -22,4 +22,11 @@ export function formatDictationReplacement(before: string, remaining: string, af
   const suffix =
     remaining && /[\p{L}\p{N}\p{M}]$/u.test(remaining) && /^[\p{L}\p{N}]/u.test(after) ? " " : "";
   return { replacement: prefix + remaining + suffix, trailingSpace: suffix.length };
+}
+
+/** Speech added to a draft whose editor is gone. */
+export function appendDictatedText(current: string, transcript: string): string {
+  const text = transcript.trim();
+  if (!text) return current;
+  return `${current}${current && !/\s$/u.test(current) ? " " : ""}${text}`;
 }

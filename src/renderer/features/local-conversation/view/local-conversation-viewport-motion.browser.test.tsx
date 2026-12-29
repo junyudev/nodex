@@ -2,6 +2,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { useLayoutEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, type TestContext } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import { selectInMessage, writeMessage } from "@/test/message-editor";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { createMaitaiStore, disposeMaitaiStore, MaitaiProvider } from "@/lib/maitai";
 import { REDUCED_MOTION_STORAGE_KEY } from "@/lib/reduced-motion";
@@ -1027,12 +1028,16 @@ test("an earlier message editor keeps its DOM, focus and selection outside the v
       fireEvent.click(edit);
       await settleFrames();
     });
-    const editor = view.getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+    const editor = view.getByRole("textbox", { name: "Edit message" });
+    await writeMessage(editor, "Edited request with a preserved selection");
     await act(async () => {
-      fireEvent.change(editor, { target: { value: "Edited request with a preserved selection" } });
-      editor.setSelectionRange(7, 14, "backward");
+      selectInMessage(editor, "request", true);
       await settleFrames();
     });
+    const selection = () => {
+      const { anchorOffset, focusOffset } = document.getSelection()!;
+      return [anchorOffset, focusOffset];
+    };
     expect(document.activeElement).toBe(editor);
     await act(async () => {
       view.readController().scrollToDistanceFromBottomPx(0, "auto", "user");
@@ -1040,12 +1045,8 @@ test("an earlier message editor keeps its DOM, focus and selection outside the v
     });
     expect(editor.isConnected).toBe(true);
     expect(document.activeElement).toBe(editor);
-    expect([editor.selectionStart, editor.selectionEnd, editor.selectionDirection]).toEqual([
-      7,
-      14,
-      "backward",
-    ]);
-    expect(editor.value).toBe("Edited request with a preserved selection");
+    expect(selection()).toEqual([14, 7]);
+    expect(editor.textContent).toBe("Edited request with a preserved selection");
     expect(view.container.querySelectorAll("[data-turn-key]").length).toBeLessThan(12);
     await waitFor(() => expect(boundary?.oldestProtectedTurnId).toBe("viewport-turn-0"));
     await act(async () => {
@@ -1053,11 +1054,7 @@ test("an earlier message editor keeps its DOM, focus and selection outside the v
       await settleFrames(8);
     });
     expect(view.getByRole("textbox", { name: "Edit message" })).toBe(editor);
-    expect([editor.selectionStart, editor.selectionEnd, editor.selectionDirection]).toEqual([
-      7,
-      14,
-      "backward",
-    ]);
+    expect(selection()).toEqual([14, 7]);
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: /^Cancel$/ }));
       view.readController().scrollToDistanceFromBottomPx(0, "auto", "user");

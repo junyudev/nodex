@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { createUuidV7 } from "../../src/shared/uuid-v7";
 import { invokeIpc } from "./support/editor-scenario";
+import { pasteIntoMessage } from "./support/message-editor";
 
 // A 192 by 96 PNG, so a loaded thumbnail reports real pixels.
 const SCREENSHOT_PNG = new Uint8Array(
@@ -88,7 +89,8 @@ test("the Inbox composer sends pasted and picked images ahead of the text", asyn
       await page.getByTestId("sidebar-inbox-row-wrapper").getByRole("button").click();
       const composer = page.getByRole("textbox", { name: "Message your Inbox" });
       // Written as Markdown: two lines of one paragraph, then a list with `*` bullets.
-      await composer.fill(
+      await pasteIntoMessage(
+        composer,
         "The toolbar is cut off on **narrow** windows\nwhen the sidebar is open\n\n* the gear\n* the close button",
       );
 

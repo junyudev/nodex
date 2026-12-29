@@ -1,5 +1,5 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MessageDocument } from "@/components/message/message-document";
 import {
   MessageImagePicker,
@@ -7,6 +7,10 @@ import {
   useMessageImageInput,
 } from "@/components/message/message-images-input";
 import { NodexButton } from "@/components/ui/button";
+import {
+  ComposerPromptEditor,
+  type ComposerPromptEditorHandle,
+} from "@/features/local-conversation/view/composer/composer-prompt-editor";
 import type { ContentRoutingContext } from "../../../shared/content-routing-context";
 import { readMarkdown } from "../../../shared/nodex-markdown";
 import { composeMessageEdit } from "../../../shared/message-content";
@@ -40,7 +44,7 @@ export function InboxMessageEditor({
   const intl = useIntl();
   const [draft, setDraft] = useState<InboxDraft>(initial);
   const [saving, setSaving] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const images = useInboxImageAccess(routing);
   const input = useMessageImageInput({
     access: saving ? null : images,
@@ -58,9 +62,7 @@ export function InboxMessageEditor({
   const changed = !isEmptyInboxDraft(draft) && next !== written(initial) && !input.importing;
 
   useLayoutEffect(() => {
-    const textarea = textareaRef.current;
-    textarea?.focus();
-    textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
+    editorRef.current?.focusAtEnd();
   }, []);
 
   // Images added during the rewrite go with it when it is put back.
@@ -75,15 +77,12 @@ export function InboxMessageEditor({
     if (!(await onSave(next))) setSaving(false);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      cancel();
-    } else if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void save();
-    }
+  const handleKeyDown = (event: KeyboardEvent): boolean => {
+    if (event.isComposing) return false;
+    if (event.key === "Escape") cancel();
+    else if (event.key === "Enter" && !event.shiftKey) void save();
+    else return false;
+    return true;
   };
 
   return (
@@ -106,22 +105,23 @@ export function InboxMessageEditor({
           }))
         }
       />
-      <textarea
-        ref={textareaRef}
-        aria-label={intl.formatMessage({
+      <ComposerPromptEditor
+        ref={editorRef}
+        placeholder=""
+        label={intl.formatMessage({
           id: "inbox.inboxMessageEditor.editMessage",
           defaultMessage: "Edit message",
         })}
-        rows={1}
+        chatComposer={false}
+        compact
+        allowSlashCommands={false}
+        allowMentions={false}
         value={draft.text}
         disabled={saving}
-        onChange={(event) => {
-          const text = event.currentTarget.value;
-          setDraft((current) => ({ ...current, text }));
-        }}
-        onPaste={input.onPaste}
+        onChange={(text) => setDraft((current) => ({ ...current, text }))}
+        onPasteFiles={input.onPasteFiles}
         onKeyDown={handleKeyDown}
-        className="max-h-80 w-full resize-none bg-transparent text-size-chat leading-relaxed text-inherit outline-none [field-sizing:content]"
+        className="max-h-80 [--composer-prompt-line-height:1.625]"
       />
       {currentBody !== body ? (
         <details className="text-xs text-token-description-foreground">

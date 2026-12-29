@@ -77,7 +77,7 @@ test("C captures a message to the Project's Inbox from one of its chats without 
         await page.keyboard.type("Release prep");
         const title = capture.getByRole("textbox", { name: "Message title" });
         await expect(title).toHaveValue("Release prep");
-        await expect(message).toHaveValue("");
+        await expect(message).toHaveText("");
         await page.keyboard.press("Enter");
         await expect(message).toBeFocused();
         await page.keyboard.type("Draft the notes and tag the build");

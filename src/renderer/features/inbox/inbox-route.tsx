@@ -33,7 +33,7 @@ import {
   type InboxSuggestionPolicy,
 } from "../../../shared/inbox-suggestion-policy";
 import type { Project } from "../../../shared/types";
-import { extractMarkdownText } from "../../../shared/nodex-markdown";
+import { extractMarkdownText, trimDraftEnd } from "../../../shared/nodex-markdown";
 import {
   NoteIcon,
   BoardIcon,
@@ -926,7 +926,7 @@ export function InboxRoute({
   };
   const sendInstruction = async () => {
     if (!instructing) return;
-    const text = capture.draft.text.trim();
+    const text = trimDraftEnd(capture.draft.text).trim();
     if (!text) return;
     if (!(await startTidy(text, instructing.pageIds))) return;
     capture.changeDraft((draft) => ({ ...draft, text: "" }));

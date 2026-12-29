@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { history, undo, redo } from "@tiptap/pm/history";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
-import { buildPromptDoc, readPromptDocText } from "./composer-prompt-editor";
+import { buildPromptDoc, readPromptDocText } from "./composer-prompt-document";
 import {
   composerDictationPlugin,
   createComposerDictationEditor,
@@ -77,6 +77,20 @@ describe("Composer dictation ranges", () => {
     expect(view.state.selection.head).toBe(caret);
     await dictation.finish("later today before");
     expect(text()).toBe("before Finish later today");
+  });
+
+  test("cancelling restores a selection that more than one segment replaced", () => {
+    const { view, dictation, text } = createEditor("Alpha old Omega", { from: 7, to: 10 });
+    let id = 0;
+    dictation.start(() => ++id);
+    dictation.update("one two", { id: 0, text: "one two" });
+    // The caret goes on after the words, so typing never replaces them.
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([14, 14]);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 7, 14)));
+    dictation.update("one two new", { id: 1, text: "new" });
+    expect(text()).toBe("Alpha new Omega");
+    dictation.cancel();
+    expect(text()).toBe("Alpha old Omega");
   });
 
   test("preserves an edited prefix while subsequent revisions only update its untouched suffix", () => {

@@ -866,9 +866,9 @@ describe("handleWorkbenchShortcut", () => {
     });
   });
 
-  test("the composer leaves Bold to the sidebar, though its editor engine reserves it", async () => {
+  test("a message keeps Bold once it says something, and leaves the chord to the sidebar before", async () => {
     const onToggleSidebar = vi.fn();
-    const Harness = () => {
+    const Harness = ({ value }: { value: string }) => {
       useWorkbenchShortcuts(
         makeActions({
           commandKeymapState: createCommandKeymapState({}, "windows"),
@@ -876,7 +876,7 @@ describe("handleWorkbenchShortcut", () => {
         }),
       );
       return createElement(ComposerPromptEditor, {
-        value: "Ask",
+        value,
         placeholder: "Ask",
         disabled: false,
         singleLine: false,
@@ -884,15 +884,20 @@ describe("handleWorkbenchShortcut", () => {
         onKeyDown: () => false,
       });
     };
-    const view = render(createElement(Harness));
-    await act(async () => {
-      fireEvent.keyDown(view.container.querySelector(".ProseMirror")!, {
-        key: "b",
-        keyCode: 66,
-        ctrlKey: true,
+    const view = render(createElement(Harness, { value: "" }));
+    const pressBold = () =>
+      act(async () => {
+        fireEvent.keyDown(view.container.querySelector(".ProseMirror")!, {
+          key: "b",
+          keyCode: 66,
+          ctrlKey: true,
+        });
+        await Promise.resolve();
       });
-      await Promise.resolve();
-    });
+    await pressBold();
+    expect(onToggleSidebar).toHaveBeenCalledOnce();
+    view.rerender(createElement(Harness, { value: "Ask" }));
+    await pressBold();
     expect(onToggleSidebar).toHaveBeenCalledOnce();
   });
 

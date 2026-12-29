@@ -5,12 +5,11 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { resolveSubagentAvatarAsset } from "../shared/subagent-avatar";
 import { buildPageDeepLink } from "@/lib/page-deeplink";
 import { activateAppLocale, resetAppLocaleForTests } from "@/lib/i18n";
+import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "./composer-prompt-editor";
 import {
   parseComposerPromptMentionLink,
   serializeComposerPromptMentionLink,
-  ComposerPromptEditor,
-  type ComposerPromptEditorHandle,
-} from "./composer-prompt-editor";
+} from "./composer-prompt-mentions";
 
 test("a pending document font load keeps only mounted composer measurements", async () => {
   const fonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -307,7 +306,6 @@ describe("ComposerPromptEditor", () => {
 
   test.each([
     ["line breaks", "first line<br>second line", "first line\nsecond line"],
-    ["a code block", "<pre>const a = 1;\nconst b = 2;</pre>", "const a = 1;\nconst b = 2;"],
     [
       "an editor's lines",
       "<div><div><span>const a = 1;</span></div><div><br></div><div><span>b();</span></div></div>",
@@ -336,7 +334,7 @@ describe("ComposerPromptEditor", () => {
     act(() => editorRef.current?.focusAtEnd());
     fireEvent.paste(editor, { clipboardData });
 
-    expect(editorRef.current?.getText()).toBe(source.editorRef.current?.getText());
+    expect(editorRef.current?.getText()).toBe("Ask [notes.md](/repo/notes.md) now");
     expect(editor.querySelector("[data-composer-mention='true']")).not.toBeNull();
   });
 

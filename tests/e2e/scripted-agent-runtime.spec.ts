@@ -695,7 +695,7 @@ test("edits an earlier message and continues from it without the later Turns", a
         await secondTurn.getByRole("button", { name: "Edit message" }).click();
         const editor = page.getByRole("textbox", { name: "Edit message" });
         await expect(editor).toBeFocused();
-        await expect(editor).toHaveValue(second);
+        await expect(editor).toHaveText(second);
         await editor.fill(rewritten);
         await editor.press("Enter");
         await expect(editor).toHaveCount(0);
@@ -1152,7 +1152,7 @@ test("keeps message editing at the exact rewind point across a failed Run", asyn
         await secondTurn.getByRole("button", { name: "Edit message", exact: true }).click();
         const editor = page.getByRole("textbox", { name: "Edit message", exact: true });
         await expect(editor).toBeFocused();
-        await expect(editor).toHaveValue(second);
+        await expect(editor).toHaveText(second);
         await editor.fill(rewritten);
         await editor.press("Enter");
         await expect(editor).toHaveCount(0);

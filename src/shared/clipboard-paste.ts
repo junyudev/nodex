@@ -7,6 +7,7 @@ export const NODEX_STRUCTURAL_CLIPBOARD_FALLBACK_ATTRIBUTE =
   "data-nodex-structural-fallback" as const;
 export const NODEX_CLIPBOARD_WRITE_CLAIM_ATTRIBUTE = "data-nodex-clipboard-write-claim" as const;
 export const NODEX_CLIPBOARD_FRAGMENT_ATTRIBUTE = "data-nodex-clipboard-fragment-v1" as const;
+export const NODEX_MESSAGE_FRAGMENT_ATTRIBUTE = "data-nodex-message-fragment-v1" as const;
 export const NODEX_CLIPBOARD_FRAGMENT_MAX_ENCODED_LENGTH = 8 * 1024 * 1024;
 export const NODEX_CLIPBOARD_ENVELOPE_MAX_BYTES = 4 * 1024;
 export const NODEX_STRUCTURAL_CLIPBOARD_DESCRIPTOR_MAX_BYTES = 4 * 1024;
@@ -250,6 +251,26 @@ export function readNodexClipboardFragment(html: string): string | null {
   const decoded = decodeBase64Url(encoded);
   if (!decoded?.trim()) return null;
   return sanitizeUntrustedTypedOwnerHtml(stripNodexClipboardFragments(decoded));
+}
+
+/**
+ * Marks HTML copied from a message being written with what was copied, so another Composer takes
+ * it over exactly. Its plain text is the message's Markdown.
+ */
+export function attachNodexMessageFragment(html: string, fragment: string): string {
+  return `<div ${NODEX_MESSAGE_FRAGMENT_ATTRIBUTE}="${encodeBase64Url(fragment)}">${html}</div>`;
+}
+
+export const hasNodexMessageFragment = (html: string): boolean =>
+  html.includes(` ${NODEX_MESSAGE_FRAGMENT_ATTRIBUTE}="`);
+
+/** Untrusted text: any web page can write this attribute. */
+export function readNodexMessageFragment(html: string): string | null {
+  const encoded = new RegExp(`\\s${NODEX_MESSAGE_FRAGMENT_ATTRIBUTE}="([^"]*)"`, "u").exec(
+    html,
+  )?.[1];
+  if (!encoded || encoded.length > NODEX_CLIPBOARD_FRAGMENT_MAX_ENCODED_LENGTH) return null;
+  return decodeBase64Url(encoded);
 }
 
 /** Generic HTML is presentation only and must never materialize owner authority. */

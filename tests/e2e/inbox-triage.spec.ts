@@ -50,11 +50,11 @@ test("preserves capture and filing decisions while Project counts share the acti
 
         await page.reload();
         await openInbox();
-        await expect(composer).toHaveValue(nextDraft);
+        await expect(composer).toHaveText(nextDraft);
         claim(
           "A new draft survives reload after the previous capture",
           nextDraft,
-          await composer.inputValue(),
+          await composer.innerText(),
         );
         const firstRow = page.locator(`[data-inbox-page-id="${firstId}"]`);
         // Copy and Edit show on the text while the message is hovered.
@@ -66,12 +66,8 @@ test("preserves capture and filing decisions while Project counts share the acti
         await firstRow.getByRole("button", { name: "Save", exact: true }).click();
         await expect(firstRow.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
         await expect(firstRow).toContainText("Deliver a short comparison.");
-        await expect(composer).toHaveValue(nextDraft);
-        claim(
-          "Inline editing preserves the composer draft",
-          nextDraft,
-          await composer.inputValue(),
-        );
+        await expect(composer).toHaveText(nextDraft);
+        claim("Inline editing preserves the composer draft", nextDraft, await composer.innerText());
 
         await composer.press("Enter");
         const second = page.getByTestId("inbox-message").filter({ hasText: nextDraft });

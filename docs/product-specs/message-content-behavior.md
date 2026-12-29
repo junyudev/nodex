@@ -45,26 +45,53 @@ gestures and menus belong to
 
 ## Composers
 
-A Composer edits message text. The text is what the user types, shown as typed;
-formatting appears once the message is shown. Mentions are indivisible atoms in
-the text. Images sit in one attachment row above the text, with the same
-thumbnails in every Composer, and enter by paste, drop, or the picker.
+One editor writes every message: a chat's, the Inbox's, and the rewrite of a sent chat message or
+of a message waiting in the Inbox. It is a light rich text editor over Markdown. What it shows
+while someone writes is what they send, and the draft itself stays message text, so saved drafts,
+queued messages, search and the Agent all hold the same Markdown.
 
-Pasting inserts the Markdown source of what was copied, with every line it
-shows. An image copied from Nodex, such as a Page image, is a Library File, so it
-joins the attachment row as the image itself, however the copy writes its path;
-the rest of the copy pastes as text. Rich text from another app becomes its Markdown: headings, emphasis,
-lists, checklists, links, code and tables keep their meaning, and a run of
-lines, as Notes and mail write them, stays a run of lines. Markdown a source
-provides and Nodex's own copies stay as written, code copied from an editor or
-a code block keeps its exact text, and a copy from another Composer keeps its
-mentions. Images in rich text are left out of the text; image files on the
-clipboard become attachments. When the Markdown would lose words the copy's
-plain text has, the plain text is pasted instead.
+Images sit in one attachment row above the text, with the same thumbnails in every Composer, and
+enter by paste, drop, or the picker. Mentions are indivisible atoms in the text.
 
-A Composer displays authored Markdown source. Reopening a stored message uses its
-exact Nodex Markdown, including escapes and directives needed to preserve the
-Blocks. Copy uses portable Markdown. A Page sent to an Agent uses exact text
+### Formatting
+
+- A Composer draws bold, italic, strikethrough, inline code, links, bulleted, numbered and task
+  lists at any depth, quotes, and code blocks, as the sent message does.
+- Everything else in the language, such as headings, tables, math, alerts, toggles and
+  `_underscored_` emphasis, stays as the source someone typed and takes effect in the message.
+  `__init__.py` is therefore always a name while it is written.
+- Typing Markdown that is complete turns it into its formatting: `- ` or `1. ` at the start of a
+  line, `**bold**`, `` `code` ``, or an opening fence and a new line. One undo brings back the
+  characters that were typed. There is no toolbar; the keys are listed in
+  [Keyboard Shortcuts](../KEYBOARD_SHORTCUTS.md#message-editor).
+- `Enter` sends from anywhere, following the chat's Enter preference. `Shift+Enter` starts the
+  next line, item or line of code, and on an empty item leaves the list. `Tab` and `Shift+Tab`
+  move an item in and out. Typing the closing fence leaves a code block.
+- An item, quote or code block opened at the end and left empty is not part of the message, as a
+  trailing blank line is not. A Composer that holds nothing else has nothing to send.
+
+Two rules hold for every draft. Reading the text a Composer writes shows exactly what the Composer
+showed. And what nobody edited keeps the characters it was written with, whatever changed around
+it. Typed characters that would otherwise become formatting are written with a backslash, and only
+those; an Agent sees them.
+
+### Copying and pasting
+
+Copying from a Composer carries the message three ways: exactly, for another Composer, with its
+indentation, blank lines and mentions; as rich text, for apps that show formatting; and as
+Markdown, for apps that take only text.
+
+Pasting keeps the formatting of what was copied, and every line it shows and no other. Rich text
+from another app and Blocks from a Page keep emphasis, lists, checklists, links and code, and a run
+of lines, as Notes and mail write them, stays a run of lines. Plain text reads as Markdown, and
+Markdown a source provides stays as written. Several lines copied from a code editor become a code
+block, and inside code everything goes in as its characters. An address pasted over selected words
+links them. An image copied from Nodex, such as a Page image, is a Library File, so it joins the
+attachment row as the image itself, however the copy writes its path. Other images in rich text are
+left out of the text; image files on the clipboard become attachments. When the Markdown would lose
+words the copy's plain text has, the plain text is pasted instead.
+
+A message copied outside a Composer uses portable Markdown. A Page sent to an Agent uses exact text
 with image placeholders and typed image and Agent-config sidecars.
 
 ### Pasted text
@@ -211,12 +238,12 @@ its text Blocks: the Composer imports each image as it is added and writes them
 before the text as `![](nodex://files/…)`, so its Page opens with the images
 the bubble shows first.
 
-Every stored body can be edited in the Composer as its exact Markdown source.
+Every stored body can be edited in the Composer, which shows it as it shows any draft.
 Ordinary Library File images at the start of the body, or at its end in a
 message written before images came first, reopen in the attachment row; saving
 writes them first. A body with other image state, such as a caption, width or
 image between paragraphs, reopens as complete Markdown source so its content
 stays exact. Underlining, toggles and
-other directives do not require a separate Page-editing fallback. Editing a
+other directives show as their source and do not require a separate Page-editing fallback. Editing a
 truncated stream item loads its complete body first. Concurrent changes remain
 protected by the message rewrite boundary.

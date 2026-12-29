@@ -47,12 +47,17 @@ them. Continuing an oversized paste inline, and pasting over a typed-owner
 selection, follow the same rules. Nodex Markdown reads every text a Page paste
 takes; the editor's own Markdown detection stays off.
 
-A Composer edits Markdown source. Explicit `text/markdown` stays as written.
-Nodex's own copies and code copied from an editor retain their plain text.
-Other rich HTML becomes Blocks and then portable Markdown. If conversion would
-lose words from the clipboard's plain text, the Composer keeps the plain text.
-Images supplied by clipboard files become attachments rather than duplicate
-image text.
+A Composer edits Markdown and shows part of it as formatting. Its own copies carry
+a fragment of the message, `data-nodex-message-fragment-v1`, in their HTML; another
+Composer checks the fragment as input from outside and restores the message from
+it. A Page reads such a copy by its plain text, which is the message's exact
+Markdown. For every other copy, explicit `text/markdown` stays as written and code
+copied from an editor retains its plain text, several lines of it as a code block.
+Blocks from a Page and other rich HTML become portable Markdown, without the blank
+lines that only set a list, quote or code apart, since an editor shows every line.
+If conversion would lose words from the clipboard's plain text, the Composer keeps
+the plain text. Images supplied by clipboard files become attachments rather than
+duplicate image text.
 
 ## Rich HTML paste
 

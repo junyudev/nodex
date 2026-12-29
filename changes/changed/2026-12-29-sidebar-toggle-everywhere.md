@@ -6,7 +6,7 @@ media:
 ---
 
 Press `⌘⇧S` (`Ctrl+Shift+S` on Windows and Linux) to show or hide the sidebar from anywhere,
-including while you write in a Page or draw in a Canvas. `⌘B` does the same outside Pages, now also
-while you write a prompt, and at the very start of a Page's title or body, where there is nothing to
-make bold. Strikethrough in Pages moves to `⌘⇧X`. You can change the sidebar's shortcuts in
+including while you write in a Page or draw in a Canvas. `⌘B` does the same wherever there is
+nothing to make bold: outside Pages and messages, and at the very start of one, such as in an empty
+composer. Strikethrough in Pages moves to `⌘⇧X`. You can change the sidebar's shortcuts in
 **Settings > Keyboard shortcuts**.

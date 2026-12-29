@@ -11,6 +11,7 @@ import {
   sendAgentFollowUp,
   sendAgentPrompt,
 } from "./support/agent-smoke-harness";
+import { selectedInMessage, selectInMessage } from "./support/message-editor";
 
 async function frames(page: Page, count = 12) {
   await page.evaluate(async (count) => {
@@ -126,18 +127,16 @@ test("editing an earlier message preserves its node, focus, selection and draft 
     await row.getByRole("button", { name: "Edit message", exact: true }).click();
     const editor = page.getByRole("textbox", { name: "Edit message", exact: true });
     await editor.fill("Edited first request with a preserved selection");
-    await editor.evaluate((element: HTMLTextAreaElement) =>
-      element.setSelectionRange(7, 20, "backward"),
-    );
+    await selectInMessage(editor, 20, 7);
     const identity = await editor.elementHandle();
     if (!identity) throw new Error("The message editor did not mount");
     await wheel(page, viewport, 100_000);
     await expect(viewport.getByText("Review 15, paragraph 5.", { exact: false })).toBeInViewport();
-    const state = await identity.evaluate((element: HTMLTextAreaElement) => ({
+    const selection = await selectedInMessage(editor);
+    const state = await identity.evaluate((element) => ({
       connected: element.isConnected,
       focused: element.ownerDocument.activeElement === element,
-      value: element.value,
-      selection: [element.selectionStart, element.selectionEnd, element.selectionDirection],
+      value: element.textContent,
       offscreen:
         element.getBoundingClientRect().bottom <
         element.closest('[data-local-conversation-thread-body="true"]')!.getBoundingClientRect()
@@ -153,7 +152,7 @@ test("editing an earlier message preserves its node, focus, selection and draft 
       "Edited first request with a preserved selection",
       state.value,
     );
-    claim("the backward selection survives scrolling", [7, 20, "backward"], state.selection);
+    claim("the backward selection survives scrolling", [20, 7], selection);
     const mounted = await viewport.locator("[data-turn-key]").count();
     claim("the list stays bounded instead of mounting intervening history", true, mounted < 20);
     await wheel(page, viewport, -100_000);
@@ -163,15 +162,7 @@ test("editing an earlier message preserves its node, focus, selection and draft 
       true,
       await editor.evaluate((element, original) => element === original, identity),
     );
-    claim(
-      "returning keeps the selection",
-      [7, 20, "backward"],
-      await editor.evaluate((element: HTMLTextAreaElement) => [
-        element.selectionStart,
-        element.selectionEnd,
-        element.selectionDirection,
-      ]),
-    );
+    claim("returning keeps the selection", [20, 7], await selectedInMessage(editor));
     if (artifacts) await page.screenshot({ path: path.join(artifacts, "final.png") });
     if (recording) {
       await page.screencast.stop();
@@ -213,7 +204,7 @@ test("editing an earlier message preserves its node, focus, selection and draft 
       );
       await writeFile(
         path.join(artifacts, "README.md"),
-        `# Editing across virtualized history\n\nStatus: **${status}**. The native recording starts after sixteen synthetic chat Turns have completed. It opens the first message, changes its draft and backward selection, scrolls to the latest message and returns. Executable assertions check the same textarea, focus, draft and selection, plus a bounded mounted row count. After recording, cancel releases the retained row.\n\n- [review.webm](review.webm)\n- [final.png](final.png)\n- [result.json](result.json)\n\nNo production Profile or user content is included.\n`,
+        `# Editing across virtualized history\n\nStatus: **${status}**. The native recording starts after sixteen synthetic chat Turns have completed. It opens the first message, changes its draft and backward selection, scrolls to the latest message and returns. Executable assertions check the same editor, focus, draft and selection, plus a bounded mounted row count. After recording, cancel releases the retained row.\n\n- [review.webm](review.webm)\n- [final.png](final.png)\n- [result.json](result.json)\n\nNo production Profile or user content is included.\n`,
       );
     }
     await harness.close();

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { z } from "zod";
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
 import { fileSource } from "../../../shared/file-resources";
+import { trimDraftEnd } from "../../../shared/nodex-markdown";
 import { inboxDraftSchema } from "../inbox/inbox-capture-state";
 import { recordReadback } from "../readback/readback-analytics";
 import { createMiniGlanceStore } from "./mini-glances";
@@ -77,7 +78,7 @@ const sendStart = (start: MiniStart): Promise<{ readonly error: string | null } 
     launchId: start.launchId,
     messageId: start.messageId,
     projectId: start.projectId,
-    text: start.draft.text.trim(),
+    text: trimDraftEnd(start.draft.text).trim(),
     fileRefs: start.draft.images.map((image) => fileSource(image.fileId)),
     // Nothing chosen runs on the Inbox's chat Agent, as a chat started from the phone does.
     agent: start.draft.agent

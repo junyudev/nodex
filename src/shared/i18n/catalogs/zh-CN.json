@@ -2599,6 +2599,7 @@
   "conversation.composerPageContextChips.untitled": "无标题",
   "conversation.composerPastedTexts.saveFailed": "无法保存这段文本。",
   "conversation.composerPastedTexts.showFailed": "无法显示粘贴的文本",
+  "conversation.composerPromptItemView.done": "已完成",
   "conversation.composerPromptKeywords.ultracodeHint": "Claude 会在此轮次运行多智能体工作流",
   "conversation.composerPromptKeywords.ultrathinkHint": "Claude 会在此轮次进行更深入的推理",
   "conversation.composerRestLine.justSettled": "刚刚收尾",

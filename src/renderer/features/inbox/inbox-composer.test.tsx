@@ -2,6 +2,12 @@ import { act, fireEvent, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { renderWithMaitai as render } from "../../test/thread-maitai";
+import {
+  pasteIntoMessage,
+  readMessage,
+  selectInMessage,
+  writeMessage,
+} from "@/test/message-editor";
 import { TestQueryProvider, createTestQueryClient } from "@/test/query";
 import { commandKeymapStateQueryOptions } from "@/lib/query-options";
 import { createCommandKeymapState } from "../../../shared/command-keybindings";
@@ -183,19 +189,18 @@ test("dictated revisions replace the selection in the host draft before sending"
   );
 
   const text = view.getByRole("textbox", { name: "Message your Inbox" });
-  if (!(text instanceof HTMLTextAreaElement)) throw new Error("Inbox text field is not a textarea");
   const dictate = await view.findByRole("button", { name: "Dictate" });
+  await writeMessage(text, "Before old after");
   await act(async () => {
-    fireEvent.change(text, { target: { value: "Before old after" } });
     text.focus();
-    text.setSelectionRange(7, 10);
+    selectInMessage(text, "old");
     fireEvent.click(dictate);
   });
   await view.findByRole("button", { name: "Stop dictation" });
   await act(async () => {
     dictationFixture.stream?.("spoken", { id: 0, text: "spoken" });
   });
-  expect(text.value).toBe("Before spoken after");
+  expect(text.textContent).toBe("Before spoken after");
   clock.mockReturnValue(2_000);
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Transcribe and send" }));
@@ -205,7 +210,7 @@ test("dictated revisions replace the selection in the host draft before sending"
       expect.objectContaining({ text: "Before spoken final after" }),
     ),
   );
-  expect(text.value).toBe("Before spoken final after");
+  expect(text.textContent).toBe("Before spoken final after");
 });
 
 test("a pasted image becomes a Library File sent ahead of the message's text", async () => {
@@ -216,8 +221,8 @@ test("a pasted image becomes a Library File sent ahead of the message's text", a
     </TestQueryProvider>,
   );
   const text = view.getByRole("textbox", { name: "Message your Inbox" });
+  await writeMessage(text, "The toolbar is cut off");
   await act(async () => {
-    fireEvent.change(text, { target: { value: "The toolbar is cut off" } });
     fireEvent.paste(text, { clipboardData: clipboardWith(screenshot()) });
     await Promise.resolve();
   });
@@ -271,24 +276,13 @@ test("rich text pasted into the message arrives as its Markdown, every line kept
       <Composer onSend={onSend} />
     </TestQueryProvider>,
   );
-  const text = view.getByRole("textbox", { name: "Message your Inbox" }) as HTMLTextAreaElement;
-  const data: Record<string, string> = {
+  const text = view.getByRole("textbox", { name: "Message your Inbox" });
+  await pasteIntoMessage(text, {
     "text/plain": "Milk\nEggs\nSee the list",
     "text/html":
       '<div>Milk</div><div>Eggs</div><div><br></div><div>See <a href="https://e.x/list">the list</a></div>',
-  };
-  await act(async () => {
-    fireEvent.paste(text, {
-      clipboardData: {
-        files: [],
-        items: [],
-        types: Object.keys(data),
-        getData: (f: string) => data[f] ?? "",
-      },
-    });
-    await Promise.resolve();
   });
-  expect(text.value).toBe("Milk\nEggs\n\nSee [the list](https://e.x/list)");
+  expect(readMessage(text)).toBe("Milk\nEggs\n\nSee [the list](https://e.x/list)");
   // The draft took the paste, not only the field.
   const send = view.getByRole("button", { name: "Send to Inbox" }) as HTMLButtonElement;
   expect(send.disabled).toBe(false);

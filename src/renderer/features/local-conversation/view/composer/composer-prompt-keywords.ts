@@ -2,6 +2,7 @@ import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { defineMessage, getIntl, type MessageDescriptor } from "@/lib/i18n";
 import { createEditorDecorationTooltip } from "@/lib/editor-decoration-tooltip";
+import { isPromptCode } from "./composer-prompt-document";
 import { readComposerSuggestionState } from "./composer-suggestion-state";
 
 /** A word the Agent itself reacts to inside a message, shown so the user knows it counts. */
@@ -65,7 +66,7 @@ function keywordDecorations(
   const command = readComposerSuggestionState(state).range;
   const decorations: Decoration[] = [];
   state.doc.descendants((node, position) => {
-    if (!node.isText || !node.text) return;
+    if (!node.isText || !node.text || isPromptCode(state.doc.resolve(position + 1))) return;
     for (const match of findComposerPromptKeywords(node.text, keywords)) {
       const from = position + match.from;
       const to = position + match.to;

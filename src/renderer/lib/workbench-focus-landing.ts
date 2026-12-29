@@ -323,7 +323,7 @@ function readFocusDestination(doc: Document, target: WorkbenchFocusTarget) {
     }
     return {
       surface: surface?.querySelector("[data-inbox-composer]") ?? null,
-      focus: surface && findVisible(surface, "[data-inbox-composer] textarea"),
+      focus: surface && findVisible(surface, "[data-inbox-composer] [data-message-editor]"),
     };
   }
   const owner: WorkbenchSceneOwner =

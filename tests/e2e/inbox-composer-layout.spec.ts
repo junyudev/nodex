@@ -14,7 +14,7 @@ const LONG_DRAFT = Array.from(
 interface ComposerParts {
   readonly surface: Locator;
   readonly prompt: Locator;
-  /** The element that writes into `prompt`, which is itself for a text field. */
+  /** The element that writes into `prompt`. */
   readonly field: Locator;
   readonly leading: Locator;
   readonly primary: Locator;
@@ -168,13 +168,14 @@ test("the Inbox composer shares a chat composer's layout, and long text scrolls 
       const inboxField = page.getByRole("textbox", { name: "Message your Inbox" });
       await expect(inboxField).toBeVisible();
       const inboxSurface = page.getByTestId("inbox-composer");
+      const inboxPrompt = inboxSurface.locator("[data-single-line]");
       const inbox = await measure(
         page,
         artifacts,
         "inbox",
         {
           surface: inboxSurface,
-          prompt: inboxField,
+          prompt: inboxPrompt,
           field: inboxField,
           leading: inboxSurface.getByRole("button", { name: "Add photos" }),
           primary: inboxSurface.getByRole("button", { name: "Send to Inbox" }),
@@ -223,7 +224,7 @@ test("the Inbox composer shares a chat composer's layout, and long text scrolls 
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
       // The controls' row refuses selection; the text in the row above it still takes a drag.
-      await inboxField.evaluate((element) => (element.scrollTop = 0));
+      await inboxPrompt.evaluate((element) => (element.scrollTop = 0));
       const text = (await inboxField.boundingBox())!;
       await page.mouse.move(text.x + 4, text.y + 10);
       await page.mouse.down();
@@ -231,7 +232,7 @@ test("the Inbox composer shares a chat composer's layout, and long text scrolls 
       await page.mouse.up();
       expect(
         await inboxField.evaluate(
-          (element: HTMLTextAreaElement) => element.selectionEnd - element.selectionStart,
+          (element) => element.ownerDocument.getSelection()!.toString().length,
         ),
       ).toBeGreaterThan(0);
 
@@ -273,8 +274,9 @@ test("the Inbox composer shares a chat composer's layout, and long text scrolls 
       await capture.getByRole("button", { name: "Add title" }).click();
       const title = capture.getByRole("textbox", { name: "Message title" });
       await page.keyboard.type("Release notes");
-      await expect(captureField).toHaveValue(LONG_DRAFT);
-      const scrolled = await captureField.evaluate((element) => {
+      await expect(captureField.locator("p")).toHaveText(LONG_DRAFT.split("\n"));
+      const capturePrompt = capture.locator("[data-single-line]");
+      const scrolled = await capturePrompt.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
         return {
           top: element.scrollTop,
@@ -287,7 +289,7 @@ test("the Inbox composer shares a chat composer's layout, and long text scrolls 
       await expect(title).toBeInViewport();
       const [titleBox, fieldBox] = await Promise.all([
         title.boundingBox(),
-        captureField.boundingBox(),
+        capturePrompt.boundingBox(),
       ]);
       expect(titleBox!.y + titleBox!.height).toBeLessThanOrEqual(fieldBox!.y);
       await page.mouse.move(4, 4);

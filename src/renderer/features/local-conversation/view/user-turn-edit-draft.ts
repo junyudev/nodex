@@ -1,5 +1,6 @@
 import { getIntl } from "@/lib/i18n";
 import { removeImagePlaceholder } from "../../../../shared/message-agent-input";
+import { trimDraftEnd } from "../../../../shared/nodex-markdown";
 import type {
   CodexPromptImageInput,
   CodexUserAttachment,
@@ -75,7 +76,7 @@ export function removeUserTurnEditImage(draft: UserTurnEditDraft, id: string): U
 
 export function canSendUserTurnEdit(draft: UserTurnEditDraft): boolean {
   return (
-    draft.text.trim().length > 0 ||
+    trimDraftEnd(draft.text).length > 0 ||
     draft.sentImages.length > 0 ||
     draft.addedImages.length > 0 ||
     draft.pastedTexts.length > 0

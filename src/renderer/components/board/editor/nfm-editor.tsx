@@ -62,7 +62,7 @@ import "@blocknote/shadcn/style.css";
 
 import { NfmEditorOwnerBoundary, type NfmEditorOwner } from "./nfm-editor-owner";
 import { ownsNfmEditorEvent } from "./nfm-editor-event-owner";
-import { isCaretAtTextStart } from "./nfm-text-start";
+import { isCaretAtTextStart } from "@/lib/caret-at-text-start";
 import { captureNfmPasteTarget, clearNfmPasteTargets } from "./nfm-paste-target";
 import { readNativePastePayload } from "./nfm-paste-event";
 import { readNfmLinkHrefAtElement } from "./nfm-link-element";

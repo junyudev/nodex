@@ -18,6 +18,8 @@ import { readComposerEditorSelection } from "./composer-editor-selection";
 import styles from "./composer-dictation-editor.module.css";
 
 interface DictationRange {
+  /** The same for one stretch of speech through all its revisions. */
+  readonly key: symbol;
   readonly from: number;
   readonly to: number;
   readonly original: Slice;
@@ -174,6 +176,36 @@ function mapRecoverable(
   );
 }
 
+/**
+ * Records what a revision of `range` stands in for. Speech over earlier speech stands in for what
+ * both replaced, so cancelling never brings a provisional transcript back.
+ */
+function replaceRecoverable(
+  state: EditorState,
+  ranges: readonly DictationRange[],
+  range: DictationRange,
+  current: DictationRange,
+): DictationRange[] {
+  const grown = current.to - range.to;
+  const kept: DictationRange[] = [];
+  const replaced: DictationRange[] = [];
+  for (const entry of ranges) {
+    if (entry.key === range.key || (range.from < entry.to && range.to > entry.from))
+      replaced.push(entry);
+    else if (entry.from >= range.to)
+      kept.push({ ...entry, from: entry.from + grown, to: entry.to + grown });
+    else kept.push(entry);
+  }
+  if (replaced.length === 0) return [...kept, current];
+  const from = Math.min(range.from, ...replaced.map((entry) => entry.from));
+  const to = Math.max(range.to, ...replaced.map((entry) => entry.to));
+  const restored = state.tr;
+  for (const entry of replaced.toSorted((left, right) => right.from - left.from))
+    restored.replace(entry.from, entry.to, entry.original);
+  const original = restored.doc.slice(from, restored.mapping.map(to));
+  return [...kept, { ...current, from, to: to + grown, original }];
+}
+
 export const composerDictationPlugin = new Plugin<DictationState | null>({
   key: dictationKey,
   state: {
@@ -294,6 +326,7 @@ export function createComposerDictationEditor(view: EditorView): ComposerDictati
   const selectionRange = (): DictationRange => {
     const { selection } = state();
     return {
+      key: Symbol("dictation"),
       from: selection.from,
       to: selection.to,
       original: selection.content(),
@@ -344,14 +377,17 @@ export function createComposerDictationEditor(view: EditorView): ComposerDictati
     const original = editorState.doc.textBetween(range.from, range.to);
     let sameStart = 0;
     let sameEnd = 0;
-    while (sameStart < original.length && original[sameStart] === replacement[sameStart])
-      sameStart += 1;
-    while (
-      sameEnd < original.length - sameStart &&
-      sameEnd < replacement.length - sameStart &&
-      original.at(-sameEnd - 1) === replacement.at(-sameEnd - 1)
-    )
-      sameEnd += 1;
+    // Offsets in the words are positions only within one line that holds no chip.
+    if (original.length === range.to - range.from) {
+      while (sameStart < original.length && original[sameStart] === replacement[sameStart])
+        sameStart += 1;
+      while (
+        sameEnd < original.length - sameStart &&
+        sameEnd < replacement.length - sameStart &&
+        original.at(-sameEnd - 1) === replacement.at(-sameEnd - 1)
+      )
+        sameEnd += 1;
+    }
     const transaction = editorState.tr
       .insertText(
         replacement.slice(sameStart, replacement.length - sameEnd),
@@ -365,24 +401,18 @@ export function createComposerDictationEditor(view: EditorView): ComposerDictati
       to: range.from + replacement.length,
       cursor: range.from + replacement.length - trailingSpace,
     };
-    const recoverable = previous.recoverable
-      .filter(
-        (entry) => entry !== previous.current && !(range.from < entry.to && range.to > entry.from),
-      )
-      .map((entry) => ({
-        ...entry,
-        from: transaction.mapping.map(entry.from, 1),
-        to: transaction.mapping.map(entry.to, -1),
-      }));
-    recoverable.push(current);
-    if (
-      id === undefined ||
-      (id === activeSegment &&
-        editorState.selection.empty &&
-        editorState.selection.head === range.cursor)
-    ) {
+    const recoverable = replaceRecoverable(editorState, previous.recoverable, range, {
+      ...current,
+      original: range.original,
+    });
+    const { selection } = editorState;
+    // The caret follows what is being said, also out of the words it replaces.
+    const isUnmoved = selection.empty
+      ? selection.head === range.cursor
+      : selection.from === range.from && selection.to === range.to;
+    if (id === undefined || (id === activeSegment && isUnmoved)) {
       transaction.setSelection(TextSelection.create(transaction.doc, current.cursor));
-    } else if (editorState.selection instanceof TextSelection) {
+    } else if (selection instanceof TextSelection) {
       const mapPosition = (position: number): number =>
         position >= range.from && position < range.to
           ? Math.min(position, current.to)
@@ -390,8 +420,8 @@ export function createComposerDictationEditor(view: EditorView): ComposerDictati
       transaction.setSelection(
         TextSelection.create(
           transaction.doc,
-          mapPosition(editorState.selection.anchor),
-          mapPosition(editorState.selection.head),
+          mapPosition(selection.anchor),
+          mapPosition(selection.head),
         ),
       );
     }

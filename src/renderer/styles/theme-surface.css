@@ -260,13 +260,13 @@ textarea {
   }
 }
 
-[data-codex-composer="true"] .placeholder {
+[data-message-editor="true"] .placeholder {
   pointer-events: none;
   position: relative;
   user-select: none;
 }
 
-[data-codex-composer="true"] p.placeholder[data-placeholder]::after {
+[data-message-editor="true"] p.placeholder[data-placeholder]::after {
   color: var(--color-token-input-placeholder-foreground);
   content: attr(data-placeholder);
   inset: 0 0 auto;

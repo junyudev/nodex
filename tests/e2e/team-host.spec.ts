@@ -868,7 +868,7 @@ test("a joined desktop starts host work, answers its question and accepts it acr
         await ownTurn.locator("[data-user-message-bubble='true']").hover();
         await ownTurn.getByRole("button", { name: "Edit message" }).click();
         const editor = page.getByRole("textbox", { name: "Edit message" });
-        await expect(editor).toHaveValue(opening);
+        await expect(editor).toHaveText(opening);
         const rewritten = `Plan the changelog instead for ${created.page_id}`;
         await editor.fill(rewritten);
         await editor.press("Enter");

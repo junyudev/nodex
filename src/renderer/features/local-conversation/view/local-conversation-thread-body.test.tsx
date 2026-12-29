@@ -1313,8 +1313,7 @@ describe("LocalConversationThreadBody", () => {
       fireEvent.click(screen.getAllByRole("button", { name: "Edit message" })[1]!);
       await Promise.resolve();
     });
-    expect(screen.getByDisplayValue("Message 2")).toBeTruthy();
-    expect(screen.queryByDisplayValue("Message 3")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Edit message" }).textContent).toBe("Message 2");
     // A host refresh while editing must keep the draft and use the new command on Send.
     screen.rerender(
       renderBody(async (input) => {

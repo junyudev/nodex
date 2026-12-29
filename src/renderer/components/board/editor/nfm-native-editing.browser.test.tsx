@@ -16,7 +16,7 @@ import { EditorSurfaceLease } from "../../../lib/document-session-registry";
 import { createNfmEditorModeOptions } from "./nfm-editor-source";
 import { nfmSchema } from "./nfm-schema";
 import { createNfmEditorExtensions, NFM_DISABLED_EXTENSIONS } from "./nfm-editor-extensions";
-import { isCaretAtTextStart } from "./nfm-text-start";
+import { isCaretAtTextStart } from "@/lib/caret-at-text-start";
 import { PAGE_TEXT_FORMATS, PAGE_TEXT_FORMAT_SHORTCUTS } from "@/lib/page-text-formats";
 import { keydownForChord, pressWorkbenchChords } from "@/test/workbench-chords";
 import { NfmStructuralEditingSession } from "./nfm-structural-editing-extension";

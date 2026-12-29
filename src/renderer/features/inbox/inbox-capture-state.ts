@@ -18,6 +18,7 @@ import {
   messageDraftOf,
   messageImageBlock,
 } from "../../../shared/message-content";
+import { trimDraftEnd } from "../../../shared/nodex-markdown";
 import { createBoundedOperationId } from "../../../shared/operation-identity";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 
@@ -47,7 +48,7 @@ export interface InboxDraft {
 export const EMPTY_INBOX_DRAFT: InboxDraft = { title: "", text: "", images: [] };
 
 export const isEmptyInboxDraft = (draft: InboxDraft): boolean =>
-  draft.text.trim().length === 0 && draft.images.length === 0;
+  trimDraftEnd(draft.text).length === 0 && draft.images.length === 0;
 
 /** How a draft is named while it waits to be saved: its text, else its images. */
 export const inboxDraftLabel = (draft: InboxDraft, intl: IntlShape = getIntl()): string =>

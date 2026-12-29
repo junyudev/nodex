@@ -1,11 +1,7 @@
 import { useIntl } from "@/lib/i18n";
-import { useContext, useState, type FormEvent } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { COMPOSER_DROP_TARGET_CLASS_NAME } from "@/components/composer/composer-surface";
-import {
-  MessageImagePicker,
-  pasteIntoMessageField,
-  useMessageImageDrop,
-} from "@/components/message/message-images-input";
+import { MessageImagePicker, useMessageImageDrop } from "@/components/message/message-images-input";
 import { composerEnterBehaviorAtom } from "@/lib/composer-enter-behavior-atom";
 import { useContentImageScope } from "@/lib/content-image";
 import { toastFailure } from "@/lib/failure-toast";
@@ -21,6 +17,10 @@ import {
   useComposerImageAttachments,
   type ComposerPastedFiles,
 } from "../composer/image-attachments";
+import {
+  ComposerPromptEditor,
+  type ComposerPromptEditorHandle,
+} from "../composer/composer-prompt-editor";
 import type { UserTurnEditDraftUpdate } from "../local-conversation-thread-view-state";
 import {
   canSendUserTurnEdit,
@@ -31,13 +31,7 @@ import {
 } from "../user-turn-edit-draft";
 import { resolveComposerSubmitIntentFromKeyDown } from "./composer-action";
 import { UserMessageEditAttachmentRow } from "./user-message-attachments";
-
-/** Opens the editor ready to continue typing at the end of the message. */
-function focusEditMessageTextareaOnMount(element: HTMLTextAreaElement | null): void {
-  if (!element || element.ownerDocument.activeElement === element) return;
-  element.focus();
-  element.setSelectionRange(element.value.length, element.value.length);
-}
+import { trimDraftEnd } from "../../../../../shared/nodex-markdown";
 
 /**
  * Rewrites a sent message in place of its bubble, as a small Composer: its attachments sit above its
@@ -62,6 +56,12 @@ export function UserMessageEditForm({
   ) => Promise<void>;
 }) {
   const intl = useIntl();
+  const formRef = useRef<HTMLFormElement>(null);
+  const editorRef = useRef<ComposerPromptEditorHandle>(null);
+  // Opens ready to continue typing at the end of the message.
+  useLayoutEffect(() => {
+    editorRef.current?.focusAtEnd();
+  }, []);
   const enterBehavior = useScopedAtomValue(composerEnterBehaviorAtom);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const canSubmit = canSendUserTurnEdit(draft) && !isSubmitting;
@@ -116,7 +116,7 @@ export function UserMessageEditForm({
     return runWithCleanup(
       () =>
         onSubmit({
-          message: draft.text.trim(),
+          message: trimDraftEnd(draft.text).trim(),
           images: attached,
           recordings: draft.recordings.map(({ id }) => id),
           pastedTexts: draft.pastedTexts.map(({ id }) => id),
@@ -130,8 +130,37 @@ export function UserMessageEditForm({
     );
   };
 
+  const handleKeyDown = (event: KeyboardEvent): boolean => {
+    if (event.isComposing) return false;
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onCancel();
+      return true;
+    }
+    const intent = resolveComposerSubmitIntentFromKeyDown({
+      enterBehavior,
+      hasMultilinePrompt: draft.text.includes("\n"),
+      isThreadRunning: false,
+      primarySubmitAction: "send",
+      alternateSubmitAction: null,
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+    });
+    if (!intent) return false;
+    formRef.current?.requestSubmit();
+    return true;
+  };
+  const label = intl.formatMessage({
+    id: "conversation.userMessageEditForm.editMessage",
+    defaultMessage: "Edit message",
+  });
+
   return (
     <form
+      ref={formRef}
       data-file-drop-active={drop.active ? "true" : "false"}
       className={cn(
         "flex w-full flex-col gap-2 bg-token-foreground/5 px-3 py-2.5",
@@ -169,53 +198,20 @@ export function UserMessageEditForm({
           onDraftChange((current) => current && removeUserTurnEditImage(current, id))
         }
       />
-      <textarea
-        aria-label={intl.formatMessage({
-          id: "conversation.userMessageEditForm.editMessage",
-          defaultMessage: "Edit message",
-        })}
-        className="max-h-30 min-h-10 w-full resize-none bg-transparent p-0 font-content text-size-chat leading-5 text-token-foreground outline-none [field-sizing:content] placeholder:text-token-description-foreground"
-        placeholder={intl.formatMessage({
-          id: "conversation.userMessageEditForm.editMessage",
-          defaultMessage: "Edit message",
-        })}
-        rows={2}
+      <ComposerPromptEditor
+        ref={editorRef}
+        placeholder={label}
+        chatComposer={false}
+        compact
+        // A rewrite carries words and what is attached to it, as it did when it was sent.
+        allowSlashCommands={false}
+        allowMentions={false}
+        disabled={isSubmitting}
         value={draft.text}
-        onChange={(event) => {
-          const text = event.currentTarget.value;
-          onDraftChange((current) => current && { ...current, text });
-        }}
-        // Programmatic value writes such as dictation bypass React's change tracking.
-        onInput={(event) => {
-          const text = event.currentTarget.value;
-          onDraftChange((current) => current && { ...current, text });
-        }}
-        onPaste={(event) => pasteIntoMessageField(event, takePaste)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-            return;
-          }
-          const intent = resolveComposerSubmitIntentFromKeyDown({
-            enterBehavior,
-            hasMultilinePrompt: draft.text.includes("\n"),
-            isThreadRunning: false,
-            primarySubmitAction: "send",
-            alternateSubmitAction: null,
-            key: event.key,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-            shiftKey: event.shiftKey,
-            altKey: event.altKey,
-          });
-          if (!intent) return;
-          event.preventDefault();
-          event.currentTarget.form?.requestSubmit();
-        }}
-        ref={focusEditMessageTextareaOnMount}
+        onChange={(text) => onDraftChange((current) => current && { ...current, text })}
+        onPasteFiles={takePaste}
+        onKeyDown={handleKeyDown}
+        className="max-h-30 min-h-10 font-content"
       />
       <div className="mt-2 flex items-center gap-1.5">
         {/* Lines up with the same control in the Composer below. */}

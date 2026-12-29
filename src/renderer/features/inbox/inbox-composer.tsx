@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type ComponentType,
   type ReactNode,
@@ -23,7 +23,6 @@ import {
 } from "@/components/composer/composer-footer-controls";
 import {
   COMPOSER_DROP_TARGET_CLASS_NAME,
-  COMPOSER_PROMPT_SCROLL_CLASS_NAME,
   COMPOSER_PROMPT_TEXT_CLASS_NAME,
   COMPOSER_SURFACE_CLASS_NAME,
 } from "@/components/composer/composer-surface";
@@ -44,10 +43,6 @@ import {
 } from "@/features/dictation/composer-dictation-controls";
 import { useComposerDictationNotifications } from "@/features/dictation/composer-dictation-notifications";
 import { useDictationRecordingNavigation } from "@/features/dictation/dictation-recording-navigation";
-import {
-  createTextareaDictationTarget,
-  type DictationTextareaSelection,
-} from "@/features/dictation/textarea-dictation-target";
 import { useComposerDictationCapabilityState } from "@/features/dictation/use-composer-dictation-capability-state";
 import {
   supportsComposerDictation,
@@ -55,6 +50,11 @@ import {
   useComposerDictationHold,
   type ComposerDictationController,
 } from "@/features/local-conversation/view/composer/use-composer-dictation";
+import {
+  ComposerPromptEditor,
+  type ComposerPromptEditorHandle,
+} from "@/features/local-conversation/view/composer/composer-prompt-editor";
+import { useComposerDictationDraft } from "@/features/local-conversation/view/composer/use-composer-dictation-draft";
 import { resolveComposerGlobalDictationAdmission } from "@/features/local-conversation/view/composer/composer-global-dictation-admission";
 import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
 import { useCommandKeymapState } from "@/lib/use-command-keymap-state";
@@ -74,9 +74,6 @@ import type { InboxReplyDestination } from "../../../shared/inbox";
 
 /** Runs the composer's alternate action, such as starting the work now. */
 const ALTERNATE_ACCELERATOR = "CmdOrCtrl+Enter";
-
-const FIELD_CLASS_NAME =
-  "block w-full bg-transparent outline-none placeholder:text-token-input-placeholder-foreground placeholder:opacity-50";
 
 /**
  * The capture owner persists drafts and each submission before clearing this input. Images
@@ -171,7 +168,7 @@ export function InboxComposer({
     draft.replyTo?.turnEpisode && observedDestination?.kind === "nodex"
       ? { ...observedDestination, kind: "unavailable" as const }
       : observedDestination;
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const showTitle = titleOpen || draft.title !== "";
   const input = useMessageImageInput({
@@ -192,11 +189,8 @@ export function InboxComposer({
   const focusedTokenRef = useRef<{ token: number | undefined } | null>(null);
   useLayoutEffect(() => {
     if (!focusToken || focusedTokenRef.current?.token === focusToken) return;
-    const input = textareaRef.current;
-    input?.focus();
-    if (input && input.ownerDocument.activeElement === input) {
-      focusedTokenRef.current = { token: focusToken };
-    }
+    editorRef.current?.focus();
+    if (editorOwnsFocus(editorRef.current)) focusedTokenRef.current = { token: focusToken };
   }, [focusToken]);
 
   // An opened title takes the keyboard as it appears, before another keystroke reaches the text.
@@ -210,7 +204,7 @@ export function InboxComposer({
     if (!canSend) return;
     await (useAlternate && alternate ? alternate.run() : onSend());
     onTitleOpenChange?.(false);
-    textareaRef.current?.focus();
+    editorRef.current?.focus();
   };
   // The alternate action asked for while speech is still being transcribed applies once its text
   // is in.
@@ -226,10 +220,9 @@ export function InboxComposer({
     supported: dictationSupported,
     microphoneBusy,
     inlineDictation,
-    editor,
     prepareDictation,
   } = useInboxComposerDictation({
-    textareaRef,
+    editorRef,
     text: draft.text,
     onDraftChange,
     sendDraft: sendTranscript,
@@ -240,7 +233,7 @@ export function InboxComposer({
   const dictationActive = dictation.isDictating || dictation.isTranscribing;
   const showBufferedDictation = dictationActive && !inlineDictation;
   const preserveEditorFocus = (event: MouseEvent<HTMLButtonElement>) => {
-    if (event.button === 0 && editorOwnsFocus(textareaRef.current)) event.preventDefault();
+    if (event.button === 0 && editorOwnsFocus(editorRef.current)) event.preventDefault();
   };
 
   const submit = async (event?: FormEvent, useAlternate = false) => {
@@ -293,40 +286,30 @@ export function InboxComposer({
 
   const stopReplying = () => onDraftChange((current) => ({ ...current, replyTo: null }));
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (
-      event.key === "Escape" &&
-      !event.nativeEvent.isComposing &&
-      (dictation.isStarting || dictationActive)
-    ) {
-      event.preventDefault();
+  const handleKeyDown = (event: KeyboardEvent): boolean => {
+    if (event.isComposing) return false;
+    if (event.key === "Escape" && (dictation.isStarting || dictationActive)) {
       event.stopPropagation();
       dictation.cancelDictation();
-      return;
+      return true;
     }
     // Escape in an empty reply or instruction lets go of whom it addresses, the way it was taken up.
-    if (
-      event.key === "Escape" &&
-      (draft.replyTo || instructing) &&
-      draft.text === "" &&
-      !event.nativeEvent.isComposing
-    ) {
-      event.preventDefault();
+    if (event.key === "Escape" && (draft.replyTo || instructing) && draft.text === "") {
       event.stopPropagation();
       if (instructing) instructing.onStop();
       else stopReplying();
-      return;
+      return true;
     }
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
+    if (event.key !== "Enter" || event.shiftKey) return false;
     void submit(undefined, alternateOffered && (event.metaKey || event.ctrlKey));
+    return true;
   };
 
-  const handleTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const handleTitleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter" || event.key === "ArrowDown") {
       event.preventDefault();
-      textareaRef.current?.focus();
+      editorRef.current?.focus();
       return;
     }
     // An empty title steps aside the way it came, back to the message.
@@ -334,7 +317,7 @@ export function InboxComposer({
       event.preventDefault();
       event.stopPropagation();
       onTitleOpenChange?.(false);
-      textareaRef.current?.focus();
+      editorRef.current?.focus();
     }
   };
 
@@ -470,22 +453,26 @@ export function InboxComposer({
                 onKeyDown={handleTitleKeyDown}
                 className={cn(
                   COMPOSER_PROMPT_TEXT_CLASS_NAME,
-                  FIELD_CLASS_NAME,
-                  "pb-1 font-semibold placeholder:font-normal",
+                  "block w-full bg-transparent pb-1 font-semibold outline-none placeholder:font-normal placeholder:text-token-input-placeholder-foreground placeholder:opacity-50",
                 )}
               />
             ) : null}
-            <textarea
-              ref={textareaRef}
-              aria-label={
+            <ComposerPromptEditor
+              ref={editorRef}
+              label={
                 fieldLabel ??
                 intl.formatMessage({
                   id: "inbox.inboxComposer.messageYourInbox",
                   defaultMessage: "Message your Inbox",
                 })
               }
-              rows={1}
-              readOnly={readOnly}
+              chatComposer={false}
+              disabled={readOnly}
+              // Opening a title takes the room of the text's second line, not the page's.
+              compact={showTitle}
+              // The Inbox reads words; only a chat has commands, files and skills to offer.
+              allowSlashCommands={false}
+              allowMentions={false}
               value={draft.text}
               placeholder={
                 instructing
@@ -509,29 +496,9 @@ export function InboxComposer({
                           defaultMessage: "Drop a thought, task, or question…",
                         }))
               }
-              onChange={(event) => {
-                const textarea = event.currentTarget;
-                const text = textarea.value;
-                editor.observe(text, readTextareaSelection(textarea));
-                onDraftChange((current) => ({ ...current, text }));
-              }}
-              onSelect={(event) => {
-                const textarea = event.currentTarget;
-                if (textarea.value === editor.text)
-                  editor.observe(editor.text, readTextareaSelection(textarea));
-              }}
-              onCompositionStart={editor.beginComposition}
-              onCompositionEnd={() => queueMicrotask(editor.finishComposition)}
-              onPaste={input.onPaste}
+              onChange={(text) => onDraftChange((current) => ({ ...current, text }))}
+              onPasteFiles={input.onPasteFiles}
               onKeyDown={handleKeyDown}
-              className={cn(
-                COMPOSER_PROMPT_TEXT_CLASS_NAME,
-                COMPOSER_PROMPT_SCROLL_CLASS_NAME,
-                FIELD_CLASS_NAME,
-                "resize-none [field-sizing:content]",
-                // Opening a title takes the room of the text's second line, not the page's.
-                showTitle ? "min-h-5" : "min-h-11",
-              )}
             />
           </ComposerInput>
         }
@@ -573,7 +540,7 @@ export function InboxComposer({
                 inlineDictation={inlineDictation}
                 show={!showBufferedDictation}
                 disabled={readOnly || microphoneBusy}
-                textareaRef={textareaRef}
+                editorRef={editorRef}
                 onStart={prepareDictation}
                 preserveEditorFocus={preserveEditorFocus}
               />
@@ -687,16 +654,9 @@ function ComposerAlternateButton({
   );
 }
 
-function editorOwnsFocus(textarea: HTMLTextAreaElement | null): boolean {
-  return textarea !== null && textarea.ownerDocument.activeElement === textarea;
-}
-
-function readTextareaSelection(textarea: HTMLTextAreaElement): DictationTextareaSelection {
-  return {
-    from: textarea.selectionStart,
-    to: textarea.selectionEnd,
-    direction: textarea.selectionDirection,
-  };
+function editorOwnsFocus(editor: ComposerPromptEditorHandle | null): boolean {
+  const element = editor?.getElement();
+  return element != null && element.ownerDocument.activeElement === element;
 }
 
 function InboxDictateButton({
@@ -704,7 +664,7 @@ function InboxDictateButton({
   inlineDictation,
   show,
   disabled,
-  textareaRef,
+  editorRef,
   onStart,
   preserveEditorFocus,
 }: {
@@ -712,7 +672,7 @@ function InboxDictateButton({
   readonly inlineDictation: boolean;
   readonly show: boolean;
   readonly disabled: boolean;
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly editorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly onStart: () => void;
   readonly preserveEditorFocus: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
@@ -724,8 +684,10 @@ function InboxDictateButton({
       !dictation.isStarting &&
       !dictation.isDictating &&
       !dictation.isTranscribing &&
-      resolveComposerGlobalDictationAdmission({ visible: true, editor: textareaRef.current }) ===
-        null,
+      resolveComposerGlobalDictationAdmission({
+        visible: true,
+        editor: editorRef.current?.getElement() ?? null,
+      }) === null,
     startDictation: dictation.startDictation,
     stopDictation: dictation.stopDictation,
   });
@@ -755,14 +717,14 @@ interface DictationSend {
 }
 
 function useInboxComposerDictation({
-  textareaRef,
+  editorRef,
   text,
   onDraftChange,
   sendDraft,
   sendDisabled,
   readOnly,
 }: {
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly editorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly text: string;
   readonly onDraftChange: (change: (draft: InboxDraft) => InboxDraft) => void;
   readonly sendDraft: () => Promise<void>;
@@ -776,41 +738,32 @@ function useInboxComposerDictation({
   const [targetId] = useState(() => `inbox-composer:${crypto.randomUUID()}`);
   const notify = useComposerDictationNotifications();
   const attached = useRef(false);
-  const pendingSelection = useRef<{ text: string; selection: DictationTextareaSelection } | null>(
-    null,
-  );
+  const latestText = useRef(text);
   const pendingSend = useRef<DictationSend | null>(null);
   const [sendRequest, setSendRequest] = useState<DictationSend | null>(null);
-  const [editor] = useState(createTextareaDictationTarget);
+  const speech = useComposerDictationDraft({
+    editorRef,
+    readDraft: () => latestText.current,
+    writeDraft: (next) => {
+      const before = latestText.current;
+      latestText.current = next;
+      // What was written elsewhere since this composer closed is newer than its speech.
+      onDraftChange((current) => (current.text === before ? { ...current, text: next } : current));
+    },
+  });
 
   useLayoutEffect(() => {
-    editor.setWriter((before, text, selection) => {
-      pendingSelection.current = { text, selection };
-      onDraftChange((current) => (current.text === before ? { ...current, text } : current));
-    });
-  }, [editor, onDraftChange]);
+    latestText.current = text;
+  }, [text]);
 
   useLayoutEffect(() => {
     attached.current = true;
     return () => {
       attached.current = false;
-      editor.finishComposition();
       pendingSend.current?.resolve();
       pendingSend.current = null;
     };
-  }, [editor]);
-
-  useLayoutEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    const pending = pendingSelection.current;
-    pendingSelection.current = null;
-    if (pending?.text === text) {
-      const { from, to, direction } = pending.selection;
-      textarea.setSelectionRange(from, to, direction);
-    }
-    editor.observe(text, editorOwnsFocus(textarea) ? readTextareaSelection(textarea) : undefined);
-  }, [editor, text, textareaRef]);
+  }, []);
 
   const performSend = useEffectEvent((request: DictationSend) => {
     if (pendingSend.current !== request) return;
@@ -825,19 +778,6 @@ function useInboxComposerDictation({
     if (sendRequest) performSend(sendRequest);
   }, [sendRequest]);
 
-  const syncSelection = () => {
-    const textarea = textareaRef.current;
-    if (textarea && editorOwnsFocus(textarea) && textarea.value === editor.text)
-      editor.observe(editor.text, readTextareaSelection(textarea));
-  };
-  const finish = async (transcript: string, signal?: AbortSignal) => {
-    syncSelection();
-    const result = await editor.finish(transcript);
-    if (result === "cancelled" || signal?.aborted) return false;
-    if (result === "not-active") editor.insert(transcript);
-    return true;
-  };
-
   const dictation = useComposerDictation({
     enabled: supported,
     microphoneBusy,
@@ -851,46 +791,30 @@ function useInboxComposerDictation({
           ? "unavailable"
           : resolveComposerGlobalDictationAdmission({
               visible: true,
-              editor: textareaRef.current,
+              editor: editorRef.current?.getElement() ?? null,
             }),
     },
-    transcript: {
-      preserve: editor.preserve,
-      start: (split) => {
-        syncSelection();
-        editor.start(split);
-      },
-      update: (transcript, segment) => {
-        syncSelection();
-        editor.update(transcript, segment);
-      },
-      cancel: () => {
-        syncSelection();
-        editor.cancel();
-      },
-    },
-    onTranscriptInsert: async (transcript, signal) => {
-      await finish(transcript, signal);
+    transcript: speech.transcript,
+    onTranscriptInsert: async (transcript) => {
+      await speech.insert(transcript);
     },
     onTranscriptSend: async (transcript, signal) => {
-      if (!(await finish(transcript, signal)) || !attached.current) return;
+      const text = await speech.insert(transcript);
+      if (text === null || signal?.aborted || !attached.current) return;
       // The host may close over its draft. Submit only after it commits the inserted text.
       await new Promise<void>((resolve, reject) => {
-        const request = { text: editor.text, signal, resolve, reject };
+        const request = { text, signal, resolve, reject };
         pendingSend.current = request;
         setSendRequest(request);
       });
     },
-    onTranscriptAppend: (transcript) => editor.append(transcript),
+    onTranscriptAppend: async (transcript) => speech.append(transcript),
     ...notify,
   });
 
   const prepareDictation = () => {
-    const textarea = textareaRef.current;
-    if (!textarea || editorOwnsFocus(textarea)) return;
-    textarea.focus();
-    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-    syncSelection();
+    const editor = editorRef.current;
+    if (editor && !editorOwnsFocus(editor)) editor.focusAtEnd();
   };
 
   return {
@@ -898,7 +822,6 @@ function useInboxComposerDictation({
     supported,
     microphoneBusy,
     inlineDictation: streaming === "available",
-    editor,
     prepareDictation,
   };
 }

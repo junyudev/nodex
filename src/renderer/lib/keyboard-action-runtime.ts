@@ -9,6 +9,7 @@ import {
 } from "../../shared/command-keybindings";
 import type { RuntimePlatform } from "../../shared/runtime-platform";
 import {
+  MESSAGE_TEXT_FORMATS,
   PAGE_EQUATION_SHORTCUT,
   PAGE_TEXT_FORMAT_SHORTCUTS,
   readPageTextFormat,
@@ -203,6 +204,10 @@ function isEditableTextEntry(event: KeyboardShortcutEventLike, platform: Runtime
   );
 }
 
+/** The chords a message editor keeps for its text formats. */
+const MESSAGE_EDITOR_SHORTCUTS = MESSAGE_TEXT_FORMATS.map(
+  (format) => PAGE_TEXT_FORMAT_SHORTCUTS[format],
+);
 /** The chords a Page's body keeps for text formats, equations, plain text and headings. */
 const PAGE_EDITOR_SHORTCUTS = [
   ...Object.values(PAGE_TEXT_FORMAT_SHORTCUTS),
@@ -270,8 +275,9 @@ export function listenForAppShortcuts(
 }
 
 /**
- * Bold has nothing to act on while a Page's title or body holds its caret before everything else
- * with nothing selected, so the Page gives up that chord there and keeps it everywhere else.
+ * Bold has nothing to act on while a Page's title or body, or a message, holds its caret before
+ * everything else with nothing selected, so the editor gives up that chord there and keeps it
+ * everywhere else.
  */
 export function yieldBoldAtTextStart(
   surface: HTMLElement,
@@ -281,14 +287,6 @@ export function yieldBoldAtTextStart(
     surface,
     (event, platform) =>
       readPageTextFormat(event, platform, ["bold"]) !== null && atTextStart(event.target),
-  );
-}
-
-/** A plain-text editor formats nothing, though its engine keeps Bold and Italic for itself. */
-export function yieldUnusedFormatting(surface: HTMLElement): () => void {
-  return registerShortcutYield(
-    surface,
-    (event, platform) => readPageTextFormat(event, platform, ["bold", "italic"]) !== null,
   );
 }
 
@@ -317,11 +315,16 @@ export function keyboardActionMayRun(
   if (!policy.runWithEditableFocus || event.getModifierState?.("AltGraph")) return false;
   if (platform && isEditableTextEntry(event, platform)) return false;
   // Reserve fixed editing chords even when the editor cannot act on its current selection.
+  const reserved = isPage
+    ? policy.onlyInPage
+      ? []
+      : PAGE_EDITOR_SHORTCUTS
+    : elements.some((element) => element.matches?.("[data-message-editor]"))
+      ? MESSAGE_EDITOR_SHORTCUTS
+      : [];
   if (
     platform &&
-    isPage &&
-    !policy.onlyInPage &&
-    PAGE_EDITOR_SHORTCUTS.some((accelerator) =>
+    reserved.some((accelerator) =>
       matchesKeyboardEventToAccelerator(event, accelerator, platform),
     ) &&
     !surfaceYieldsShortcut(event, platform)

@@ -30,18 +30,21 @@ text-producing Option shortcuts. On Linux, `Ctrl+Shift+U` stays with Unicode
 entry while typing. A Page keeps the chords listed under
 [Text Formatting](#text-formatting) and [Block Formatting](#block-formatting), plus
 `⌘/Ctrl+Shift+E` for inline equations. Each means that exact chord, so the same letter
-with Shift or Option still runs its workbench shortcut while the cursor is in a Page.
+with Shift or Option still runs its workbench shortcut while the cursor is in a Page. A
+message editor keeps the text formats listed under [Message Editor](#message-editor) the
+same way.
 
 A shortcut names the letter a key types, so on Dvorak or AZERTY it follows the layout.
 On a layout that types another script, such as Cyrillic, Greek or Bopomofo, it follows
 the key's place on a US keyboard.
 
 `⌘/Ctrl+Shift+S` toggles the sidebar wherever the cursor is, Pages and Canvases
-included. `⌘/Ctrl+B` does the same outside Pages, and in a Page while the cursor
-sits at the very start of the title or body with nothing selected, where Bold has
-nothing to act on. A web page in a Browser tab gets both chords first and they
-toggle the sidebar when it does not use them. In a Terminal, both work on macOS;
-on Windows and Linux they belong to the program running there.
+included. `⌘/Ctrl+B` does the same outside Pages and messages, and in one while
+the cursor sits at the very start of the title, body or message with nothing
+selected, where Bold has nothing to act on, so an empty composer still toggles
+the sidebar. A web page in a Browser tab gets both chords first and they toggle
+the sidebar when it does not use them. In a Terminal, both work on macOS; on
+Windows and Linux they belong to the program running there.
 
 Bare bindings, Board commands, and sequences such as `G` then `P` require
 workbench focus outside editors, fields, and local surfaces. Two-chord
@@ -82,7 +85,7 @@ an available command owns the prefix. A mismatch is tried as a fresh shortcut.
 | `⌘/Ctrl+Shift+U`              | Toggle unread                    | Marks the active chat unread to come back to it, or read; the dot stays until new activity or direct interaction with its transcript                                                                                            |
 | `⌘/Ctrl+Alt+E`                | Settle chat                      | Settles the active chat and opens the chat that takes its place, or reopens a settled chat                                                                                                                                      |
 | `⌘/Ctrl+Alt+Z`                | Snooze chat                      | Lists the snooze options for the active chat in the command palette, and reads a time typed there                                                                                                                               |
-| `⌘/Ctrl+Shift+S` / `⌘/Ctrl+B` | Toggle sidebar                   | Shows or hides the sidebar, which returns to where it was last scrolled. Pages keep `⌘/Ctrl+B` for Bold; see [Focus and Typing](#focus-and-typing)                                                                              |
+| `⌘/Ctrl+Shift+S` / `⌘/Ctrl+B` | Toggle sidebar                   | Shows or hides the sidebar, which returns to where it was last scrolled. Pages and messages keep `⌘/Ctrl+B` for Bold; see [Focus and Typing](#focus-and-typing)                                                                 |
 | `⌘/Ctrl+Alt+↓`                | Next chat                        | Opens the next chat in the sidebar's order, wrapping to the top                                                                                                                                                                 |
 | `⌘/Ctrl+Alt+↑`                | Previous chat                    | Opens the previous chat in the sidebar's order, wrapping to the bottom                                                                                                                                                          |
 | `⌘/Ctrl+Alt+A`                | Next chat needing you            | Opens the next chat that is waiting on you or unread                                                                                                                                                                            |
@@ -207,11 +210,11 @@ unless a separately listed app command owns an accelerator.
 | `Tab`, `→`, `Enter`  | Accept a visible prediction                 | Fills the draft and leaves it editable                                                                                                                                                                                                                                                         |
 | `Escape`             | Dismiss a visible prediction                | Keeps focus and hides the suggestion for this turn                                                                                                                                                                                                                                             |
 | `Enter`              | Primary submit                              | Default thread composer submit; in `Cmd/Ctrl+Enter to send long prompts` mode, multiline drafts use `Enter` for newline instead                                                                                                                                                                |
-| `Shift+Enter`        | Insert newline                              | Thread panel composer                                                                                                                                                                                                                                                                          |
+| `Shift+Enter`        | Start a new line, item or line of code      | On an empty item, leaves the list                                                                                                                                                                                                                                                              |
 | `⌘/Ctrl+Enter`       | Alternate follow-up submit                  | While a reply is running in default Enter mode, queues the draft. With **Queue follow-ups** enabled, it steers drafts that can join that reply. Drafts requiring their own Turn offer Queue as the primary action.                                                                             |
 | `⌘/Ctrl+Enter`       | Modify current block                        | Toggles the current checkbox, native toggle/toggle heading, or Page/Page-reference disclosure; opens an image preview. A Page reference toggles in place even while its live title is focused; its independently owned body keeps the shortcut for its own editor. Ordinary text is unhandled. |
 | `⌘/Ctrl+Shift+Enter` | Alternate queue/steer submit                | Running-thread composer only, when `Cmd/Ctrl+Enter to send long prompts` is enabled                                                                                                                                                                                                            |
-| `Shift+Tab`          | Toggle Plan mode                            | Thread composer only when the prompt editor is focused, Plan mode is available, and slash/mention menus are not handling the key                                                                                                                                                               |
+| `Shift+Tab`          | Toggle Plan mode                            | Thread composer only when the prompt editor is focused, the caret is outside lists and code, Plan mode is available, and slash/mention menus are not handling the key                                                                                                                          |
 | `Ctrl+Shift+M`       | Select model                                | Opens the model, effort, and speed picker for the active normal composer or `Implement this plan?` request; uses literal Control on macOS                                                                                                                                                      |
 | `↑`                  | Recall queued follow-up or prompt history   | Thread composer only when the cursor is at the end and no modifier is pressed. Empty drafts first edit the latest visible queued follow-up; otherwise the empty composer recalls the newest persisted prompt history entry.                                                                    |
 | `↓`                  | Walk prompt history forward or clear recall | Thread composer only when traversing recalled history. It walks toward newer entries; pressing from the newest recalled entry clears the composer and exits traversal.                                                                                                                         |
@@ -220,7 +223,21 @@ unless a separately listed app command owns an accelerator.
 
 ### Message Editor
 
-Editing a sent user message uses the Composer's Enter preference.
+These work wherever a message is written: a chat, the Inbox, and the editors of a sent message or
+a waiting Inbox message. Editing a sent user message uses the Composer's Enter preference.
+
+| Shortcut            | Action                         | Notes                                                                                   |
+| ------------------- | ------------------------------ | --------------------------------------------------------------------------------------- |
+| `⌘/Ctrl+B`          | Bold                           | Toggles the sidebar instead while the cursor is at the very start with nothing selected |
+| `⌘/Ctrl+I`          | Italic                         |                                                                                         |
+| `⌘/Ctrl+Shift+X`    | Strikethrough                  |                                                                                         |
+| `⌘/Ctrl+E`          | Inline code                    |                                                                                         |
+| `⌘/Ctrl+Shift+7`    | Numbered list                  | Also takes selected lines out of one                                                    |
+| `⌘/Ctrl+Shift+8`    | Bulleted list                  | Also takes selected lines out of one                                                    |
+| `⌘/Ctrl+Shift+9`    | Task list                      | Also takes selected lines out of one                                                    |
+| `Tab` / `Shift+Tab` | Indent or outdent              | In a list or in code                                                                    |
+| `Backspace`         | Take the line out of its Block | At the start of an item, a quote or a code block                                        |
+| `⌘/Ctrl+Z`          | Undo                           | Right after a conversion, brings back the typed characters                              |
 
 | Shortcut       | Action               | Notes                                                                                                                                                                                                                                                                                          |
 | -------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

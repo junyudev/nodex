@@ -4,7 +4,7 @@ import {
   formatComposerSkillDisplayName,
   formatComposerSkillPluginName,
 } from "../../../../../shared/composer-skill-display";
-import type { ComposerPromptMentionInput } from "./composer-prompt-editor";
+import type { ComposerPromptMentionInput } from "./composer-prompt-mentions";
 
 type FormatMessage = Pick<IntlShape, "formatMessage">;
 

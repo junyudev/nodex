@@ -1,4 +1,5 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { isPromptCode } from "./composer-prompt-document";
 import {
   Plugin,
   PluginKey,
@@ -79,19 +80,25 @@ export function inactiveComposerSuggestionState(input?: {
     : inactiveSuggestion;
 }
 
+/** The words up to the cursor, however they are formatted. A chip or code starts them afresh. */
 function readTextBeforeCursor(
   doc: ProseMirrorNode,
   selection: Selection,
 ): { readonly text: string; readonly cursor: number } | null {
   if (!selection.empty) return null;
   const cursor = selection.from;
-  const resolved = doc.resolve(cursor);
-  if (!resolved.parent.isTextblock) return null;
+  const $cursor = doc.resolve(cursor);
+  if (!$cursor.parent.isTextblock || isPromptCode($cursor)) return null;
 
-  return {
-    text: resolved.nodeBefore?.text ?? "",
-    cursor,
-  };
+  let text = "";
+  let end = $cursor.parentOffset;
+  while (end > 0) {
+    const { node, offset } = $cursor.parent.childBefore(end);
+    if (!node?.text || node.marks.some((mark) => mark.type.spec.code)) break;
+    text = node.text.slice(0, end - offset) + text;
+    end = offset;
+  }
+  return { text, cursor };
 }
 
 function deriveTypedSuggestionState(input: {

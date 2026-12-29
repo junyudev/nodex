@@ -1,6 +1,8 @@
 import { fileSource, parseFileSource } from "./file-resources";
 import {
   readMarkdown,
+  trimDraftEnd,
+  withoutSeparatorLines,
   writeMarkdown,
   writePortableMarkdown,
   type MarkdownBlock,
@@ -84,13 +86,13 @@ export function messageDraftOf(body: string): {
   const { text, attachments } = splitMessageContent(readMarkdown(body));
   const fileIds = attachments.flatMap((image) => libraryFileOf(image) ?? []);
   return fileIds.length === attachments.length
-    ? { text: serializeMessageText(text), fileIds }
+    ? { text: withoutSeparatorLines(serializeMessageText(text)), fileIds }
     : { text: body, fileIds: [] };
 }
 
 /** A Composer's message: its images first, as they show above the text, then the text. */
 export function composeMessageText(text: string, images: readonly MarkdownBlock[]): string {
-  const written = text.replace(/\r\n?/gu, "\n").trimEnd();
+  const written = trimDraftEnd(text.replace(/\r\n?/gu, "\n"));
   return [images.length ? writeMarkdown(images) : "", written].filter(Boolean).join("\n\n");
 }
 

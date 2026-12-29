@@ -197,7 +197,8 @@ hydrate only after the bounded fact window is selected.
   suggestion has changed is never replaced.
 - A message is saved whether or not any suggestion runtime is available. The
   composer accepts message text and images by paste, drop, or `Add photos`.
-  `Enter` sends, and `Shift+Enter` inserts a line break. A title given with
+  `Enter` sends, and `Shift+Enter` starts a new line. It formats text as
+  [every Composer](./message-content-behavior.md#composers) does. A title given with
   `C`'s `Add title` (see [Entry points](#entry-points-and-settings)) shows above
   the text in whichever composer holds the draft, so it is never sent unseen;
   `Enter` there returns to the text, and `Backspace` or `Escape` in an empty
@@ -300,7 +301,7 @@ put the evidence after them, and write in the reader's language; see
 `Edit` rewrites a message that is still waiting in the Inbox, in its own bubble,
 with the composer's text and images: images can be added or removed, and those
 kept are written back exactly as the Page has them. `Enter` saves,
-`Shift+Enter` inserts a line break, and `Escape` puts the message back. While it
+`Shift+Enter` starts a new line, and `Escape` puts the message back. While it
 is rewritten, what Nodex made of the old text steps aside.
 
 - Saving is an ordinary write to the message Page under the same rules as
