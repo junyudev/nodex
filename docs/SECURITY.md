@@ -950,6 +950,11 @@ provides attribution, and removing it drops Agent authorship.
   authority than a web page the Agent could already open. The tool does not give the
   Agent the page: Browser Use control below stays limited to HTTP(S). Remote Sessions
   cannot open local files, and network-share file URLs are refused.
+- Browser Use lists the tabs open beside the Agent's own chat in its own window, and no
+  others. It reads a page's text without claiming it, through one script in the page's main
+  frame. Reading and claiming admit only HTTP(S) pages and blank ones from origins the
+  Browser policy does not deny. A page can move on while it is read, so the address the
+  script reports is admitted again before the text reaches the Agent.
 - Browser Use claims and current-page assertions activate a per-page navigation
   restriction. Explicit navigation, page navigation/redirect hooks and Session
   main-frame/subframe requests admit HTTP(S) or exact `about:blank` while control is

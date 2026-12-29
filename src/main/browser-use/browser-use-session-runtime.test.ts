@@ -5,7 +5,11 @@ import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
-import type { BrowserUseCdpEvent, BrowserUseIabAsyncRuntime } from "./browser-use-iab-api";
+import type {
+  BrowserUseCdpEvent,
+  BrowserUseClientNotification,
+  BrowserUseIabAsyncRuntime,
+} from "./browser-use-iab-api";
 import {
   type BrowserUseNativePipeRequestHandler,
   makeBrowserUseNativePipeServer,
@@ -80,17 +84,20 @@ describe("browser-use-session-runtime", () => {
     private resolveBlockedTurnEndStarted: (() => void) | null = null;
     private blockedTurnEndStarted: Promise<void> | null = null;
 
-    private readonly cdpListeners = new Set<(event: BrowserUseCdpEvent) => void>();
+    private readonly clientListeners = new Set<
+      (notification: BrowserUseClientNotification) => void
+    >();
 
-    addCdpEventListener(listener: (event: BrowserUseCdpEvent) => void) {
-      this.cdpListeners.add(listener);
+    addClientListener(listener: (notification: BrowserUseClientNotification) => void) {
+      this.clientListeners.add(listener);
       return () => {
-        this.cdpListeners.delete(listener);
+        this.clientListeners.delete(listener);
       };
     }
 
     emitCdpEvent(event: BrowserUseCdpEvent): void {
-      for (const listener of this.cdpListeners) listener(event);
+      for (const listener of this.clientListeners)
+        listener({ method: "onCDPEvent", params: event });
     }
 
     async dispatch(method: string): Promise<unknown> {
@@ -551,7 +558,7 @@ describe("browser-use-session-runtime", () => {
         yield* runtime.turnStarted(turn);
         assert.strictEqual(yield* answer("createTab", turn.turnId), "answered");
         yield* finish(turn);
-        for (const method of ["createTab", "claimUserTab"])
+        for (const method of ["createTab", "attach", "attachTarget"])
           assert.include(yield* answer(method, turn.turnId), "This Agent Turn has ended");
         // What it already held it may still let go of.
         for (const method of ["detach", "turnEnded"])

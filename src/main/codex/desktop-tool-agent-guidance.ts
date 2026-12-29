@@ -113,7 +113,7 @@ If you call \`js\` from a code-mode \`exec\` tool, start the outer \`exec\` scri
 
 Nodex can drive two kinds of browser:
 
-- **The in-app Browser**, \`agent.browsers.get("iab")\`. It opens beside the chat and keeps its own sign-ins.
+- **The in-app Browser**, \`agent.browsers.get("iab")\`. It opens beside the chat and keeps its own sign-ins. \`browser.tabs.list()\` shows every page open there, the user's own too, and \`browser.tabs.selected()\` the one in front of them. When the request is about one of those pages, work in it instead of opening it again; otherwise open a new tab and leave theirs alone. Their pages stay open when you finish.
 - **The user's own ${existingBrowserNames(platform)}**, connected through the ChatGPT extension. You use that browser profile with its sign-ins.
 
 A browser the user names is a requirement, and so is “my browser” for their own default browser. “Browser”, “browser use” and “browser-use” name this skill, not a browser. In-app Browser context such as an open tab is not a request to switch browsers; only the user's words choose one.

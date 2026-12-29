@@ -13,9 +13,10 @@ import type { BrowserNavigationBlockedEvent } from "../browser-application/Brows
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
 import {
   makeBrowserUseIabApi,
+  type BrowserUseClientNotification,
   type BrowserUseIabApi,
-  type BrowserUseCdpEvent,
   type BrowserUseIabAsyncRuntime,
+  type BrowserUseIabTabInfo,
 } from "./browser-use-iab-api";
 import {
   BROWSER_CONNECTIONS_COMMAND,
@@ -128,6 +129,18 @@ class FakeWebContents extends EventEmitter {
   readonly id = 11;
   readonly debugger = new FakeDebugger();
   readonly executeJavaScript = vi.fn(async () => ({ ok: true }));
+  readonly mainFrame = {
+    executeJavaScript: vi.fn(async (_code: string): Promise<unknown> => ({
+      text: "What the page says",
+      title: "Example",
+      truncated: false,
+      url: this.url,
+    })),
+  };
+  readonly navigationHistory = {
+    getActiveIndex: () => 0,
+    getEntryAtIndex: () => ({ title: "Example", url: this.url }),
+  };
 
   canGoBack() {
     return false;
@@ -178,10 +191,45 @@ class FakeBrowserService extends EventEmitter {
     visible: boolean;
   }> = [];
   visible = false;
+  /** The tab its person has in front of them. */
+  front: string | null = null;
   readonly contents = new FakeWebContents();
 
   private key(identity: BrowserSidebarTabIdentity): string {
     return `${identity.browserConversationId}:${identity.browserViewScopeId}:${identity.browserTabId}`;
+  }
+
+  /** Someone opens a page beside a chat. */
+  open(browserTabId: string, url: string, tab: Partial<BrowserSidebarTabSnapshot> = {}): void {
+    const snapshot = {
+      browserConversationId: "conversation-1",
+      browserViewScopeId: "scope-1",
+      browserTabId,
+      title: `Title of ${browserTabId}`,
+      url,
+      viewport: { height: 720, presetId: "responsive", width: 1_280, zoomPercent: 100 },
+      lifecycleState: "live-attached",
+      webContentsId: 11,
+      ...tab,
+    } as unknown as BrowserSidebarTabSnapshot;
+    this.snapshots.set(this.key(snapshot), snapshot);
+  }
+
+  /** A tab closes, whoever closed it: nothing of it is left. */
+  close(identity: BrowserSidebarTabIdentity): void {
+    this.snapshots.delete(this.key(identity));
+    this.tabs.delete(this.key(identity));
+  }
+
+  tabInFront(
+    browserConversationId: string,
+    browserViewScopeId: string,
+  ): BrowserSidebarTabSnapshot | null {
+    return (
+      this.listTabs(browserConversationId, browserViewScopeId).find(
+        (tab) => tab.browserTabId === this.front,
+      ) ?? null
+    );
   }
 
   listTabs(browserConversationId: string, browserViewScopeId: string): BrowserSidebarTabSnapshot[] {
@@ -292,14 +340,11 @@ class FakeBrowserService extends EventEmitter {
 
   releaseTab(identity: BrowserSidebarTabIdentity): void {
     this.released.push(identity);
+    this.tabs.delete(this.key(identity));
   }
 
   releaseDebugger(): void {
     this.debuggerReleases += 1;
-  }
-
-  closeTab(identity: BrowserSidebarTabIdentity): void {
-    this.closed.push(identity);
   }
 }
 
@@ -314,7 +359,10 @@ const makeApi = (
     appVersion: "1.0.0",
     applyCommand: async (command) => {
       service.applyCommand(command);
-      if (command.type === "close-tab") service.closed.push(command);
+      if (command.type === "close-tab") {
+        service.closed.push(command);
+        service.close(command);
+      }
       return { ok: true };
     },
     asyncRuntime: testAsyncRuntime,
@@ -345,6 +393,43 @@ const withApi = <A>(
   }) => Promise<A>,
   policyStore?: BrowserUsePolicyReader,
 ) => makeApi(policyStore).pipe(Effect.flatMap((context) => Effect.promise(() => run(context))));
+
+const listTabs = async (api: BrowserUseIabApi) =>
+  (await api.dispatch("getTabs", { session_id: "thread-1" })) as BrowserUseIabTabInfo[];
+
+const denying = (...origins: string[]): BrowserUsePolicyReader => ({
+  snapshot: () => ({
+    approvalMode: "alwaysAsk",
+    historyApprovalMode: "alwaysAsk",
+    downloadApprovalMode: "alwaysAsk",
+    uploadApprovalMode: "alwaysAsk",
+    fullCdpAccessEnabled: true,
+    allowedOrigins: [],
+    deniedOrigins: origins,
+    allowedDownloadOrigins: [],
+    deniedDownloadOrigins: [],
+    allowedUploadOrigins: [],
+    deniedUploadOrigins: [],
+    allowedFullCdpOrigins: [],
+    deniedFullCdpOrigins: [],
+  }),
+  isExplicitlyDenied: (_resource, urlOrOrigin) => origins.includes(new URL(urlOrOrigin).origin),
+});
+
+/** The Agent opens a page and attaches to it, as its client does before the first command. */
+const openPage = async (api: BrowserUseIabApi): Promise<BrowserUseIabTabInfo> => {
+  const params = { session_id: "thread-1", turn_id: "turn-1" };
+  const tab = (await api.dispatch("createTab", params)) as BrowserUseIabTabInfo;
+  await api.dispatch("attach", { ...params, tabId: tab.id });
+  return tab;
+};
+
+/** Everything the browser client hears from its pages from now on. */
+const listenToPages = (api: BrowserUseIabApi): BrowserUseClientNotification[] => {
+  const heard: BrowserUseClientNotification[] = [];
+  api.addClientListener((notification) => heard.push(notification));
+  return heard;
+};
 
 describe("BrowserUseIabApi", () => {
   it.effect("reads live connection facts only through the owning Browser session", () =>
@@ -397,19 +482,241 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
-  it.effect("filters backend discovery by exact Codex session and keeps history unavailable", () =>
+  it.effect("filters backend discovery by exact Codex session", () =>
     withApi(async ({ api }) => {
       expect(api.getInfo({ session_id: "thread-1" })).toMatchObject({
         type: "iab",
         metadata: { codexSessionId: "thread-1" },
       });
       expect(() => api.getInfo({ session_id: "other" })).toThrow("does not own");
+    }),
+  );
+
+  it.effect("shows an Agent the pages open beside its chat without taking any of them", () =>
+    withApi(async ({ api, service }) => {
+      service.open("browser:guide", "https://docs.example/guide");
+      service.open("browser:inbox", "https://mail.example/inbox");
+      service.open("browser:other-chat", "https://other.example/", {
+        browserConversationId: "conversation-2",
+      });
+      service.front = "browser:inbox";
+      service.contents.url = "https://mail.example/inbox";
+
+      const tabs = await listTabs(api);
+      expect(tabs).toEqual([
+        {
+          active: false,
+          id: expect.any(Number),
+          providerTabId: "browser:guide",
+          sessionControlled: false,
+          title: "Title of browser:guide",
+          url: "https://docs.example/guide",
+        },
+        {
+          active: true,
+          id: expect.any(Number),
+          providerTabId: "browser:inbox",
+          sessionControlled: false,
+          title: "Title of browser:inbox",
+          url: "https://mail.example/inbox",
+        },
+      ]);
+      const inbox = tabs[1]!;
       await expect(
-        api.dispatch("getUserHistory", {
+        api.dispatch("getCommittedTabUrl", { session_id: "thread-1", tabId: inbox.id }),
+      ).resolves.toBe("https://mail.example/inbox");
+      const reading = {
+        tabId: inbox.id,
+        text: "What the page says",
+        title: "Example",
+        truncated: false,
+        url: "https://mail.example/inbox",
+      };
+      await expect(api.dispatch("getTabContext", { session_id: "thread-1" })).resolves.toEqual(
+        reading,
+      );
+      await expect(
+        api.dispatch("getTabContext", { session_id: "thread-1", tabId: inbox.id }),
+      ).resolves.toEqual(reading);
+
+      expect(api.hasActiveControl()).toBe(false);
+      expect(service.tabs.size).toBe(0);
+      expect(service.contents.debugger.isAttached()).toBe(false);
+    }),
+  );
+
+  it.effect("names a tab by the same number in every session, whatever else is open", () =>
+    Effect.gen(function* () {
+      const read = (...browserTabIds: string[]) =>
+        withApi(async ({ api, service }) => {
+          for (const browserTabId of browserTabIds)
+            service.open(browserTabId, "https://example.com/");
+          return new Map((await listTabs(api)).map((tab) => [tab.providerTabId, tab.id]));
+        });
+      const first = yield* read("browser:a", "browser:b");
+      const second = yield* read("browser:c", "browser:b", "browser:a");
+
+      expect(second.get("browser:a")).toBe(first.get("browser:a"));
+      expect(second.get("browser:b")).toBe(first.get("browser:b"));
+      expect(new Set(second.values()).size).toBe(3);
+    }),
+  );
+
+  it.effect("works in a page its person opened and gives it back when the Turn ends", () =>
+    withApi(async ({ api, service }) => {
+      service.open("browser:guide", "https://docs.example/guide");
+      const [page] = await listTabs(api);
+      if (!page) throw new Error("Expected the open page");
+      for (const turn_id of ["turn-1", "turn-2"]) {
+        await api.dispatch("attach", { session_id: "thread-1", turn_id, tabId: page.id });
+        expect(await listTabs(api)).toEqual([
+          expect.objectContaining({ active: true, id: page.id, sessionControlled: true }),
+        ]);
+
+        await api.turnEnded({ session_id: "thread-1", turn_id });
+        expect(api.hasActiveControl()).toBe(false);
+        expect(await listTabs(api)).toEqual([
+          expect.objectContaining({ active: false, id: page.id, sessionControlled: false }),
+        ]);
+      }
+      expect(service.closed).toEqual([]);
+      expect(service.released).toHaveLength(2);
+    }),
+  );
+
+  it.effect("tells its client when a page's debugger session ends, and has it attach again", () =>
+    withApi(async ({ api, service }) => {
+      const heard = listenToPages(api);
+      service.open("browser:guide", "https://docs.example/guide");
+      const [page] = await listTabs(api);
+      if (!page) throw new Error("Expected the open page");
+      const attach = (turn_id: string) =>
+        api.dispatch("attach", { session_id: "thread-1", turn_id, tabId: page.id });
+      const evaluate = (turn_id: string) =>
+        api.dispatch("executeCdp", {
           session_id: "thread-1",
-          limit: 10,
+          turn_id,
+          target: { tabId: page.id },
+          method: "Runtime.evaluate",
+          commandParams: { expression: "document.title" },
+        });
+      const ended = { method: "onCDPDetach", params: { tabId: page.id } };
+      await attach("turn-1");
+      await expect(evaluate("turn-1")).resolves.toEqual({ ok: true });
+      expect(heard).toEqual([]);
+
+      await api.turnEnded({ session_id: "thread-1", turn_id: "turn-1" });
+      expect(heard).toEqual([ended]);
+      // What the client keeps from the Turn before, such as a tab it holds, still works after that.
+      await expect(evaluate("turn-2")).rejects.toThrow("Debugger is not attached");
+      await attach("turn-2");
+      await expect(evaluate("turn-2")).resolves.toEqual({ ok: true });
+
+      // The page lives on in new contents, where nothing is left of what the client had set up.
+      const renewed = new FakeWebContents();
+      vi.spyOn(service, "getWebContents").mockReturnValue(renewed as never);
+      await expect(evaluate("turn-2")).rejects.toThrow("Debugger is not attached");
+      expect(renewed.debugger.commands).toEqual([]);
+      await attach("turn-2");
+      await expect(evaluate("turn-2")).resolves.toEqual({ ok: true });
+      // The client gives up on an attachment that ends while it is under way.
+      expect(heard).toEqual([ended]);
+    }),
+  );
+
+  it.effect("neither reads nor takes a page Agents may not open", () =>
+    withApi(async ({ api, service }) => {
+      service.open("browser:page", "https://example.com/");
+      const [page] = await listTabs(api);
+      const params = { session_id: "thread-1", tabId: page?.id };
+      for (const [url, reason] of [
+        ["https://denied.example/account", "denied by Browser policy"],
+        ["file:///Users/someone/notes.html", "Read the file itself instead"],
+        ["devtools://devtools/bundled/inspector.html", "does not show a web page"],
+      ] as const) {
+        service.contents.url = url;
+        await expect(api.dispatch("getTabContext", params)).rejects.toThrow(reason);
+        await expect(api.dispatch("attach", params)).rejects.toThrow(reason);
+      }
+      expect(service.contents.mainFrame.executeJavaScript).not.toHaveBeenCalled();
+      expect(service.tabs.size).toBe(0);
+
+      // The page moved on to a denied site while it was being read.
+      service.contents.url = "https://example.com/";
+      service.contents.mainFrame.executeJavaScript.mockResolvedValueOnce({
+        text: "Balance",
+        title: "Account",
+        truncated: false,
+        url: "https://denied.example/account",
+      });
+      await expect(api.dispatch("getTabContext", params)).rejects.toThrow(
+        "denied by Browser policy",
+      );
+    }, denying("https://denied.example")),
+  );
+
+  it.effect("says what a tab shows when it has no page to read", () =>
+    withApi(async ({ api, service }) => {
+      const read = async (tab: Partial<BrowserSidebarTabSnapshot> & { url: string }) => {
+        service.open("browser:page", tab.url, tab);
+        service.contents.url = tab.url;
+        const [page] = await listTabs(api);
+        return api.dispatch("getTabContext", { session_id: "thread-1", tabId: page?.id });
+      };
+      await expect(
+        read({
+          url: "https://down.example/",
+          errorMessage: "ERR_CONNECTION_REFUSED",
+          failure: { kind: "refused", failedUrl: "https://down.example/", code: -102 },
         }),
-      ).rejects.toThrow("unavailable");
+      ).resolves.toMatchObject({
+        text: "This page could not be loaded: ERR_CONNECTION_REFUSED",
+        url: "https://down.example/",
+      });
+      await expect(
+        read({
+          url: "https://asks.example/",
+          pageDialog: {
+            id: "dialog-1",
+            kind: "confirm",
+            origin: "https://asks.example",
+            message: "Leave?",
+            canSuppress: false,
+          },
+        }),
+      ).rejects.toThrow("waiting for an answer to its dialog");
+
+      vi.spyOn(service, "getWebContents").mockReturnValue(null as never);
+      await expect(read({ url: "about:blank" })).resolves.toMatchObject({
+        text: "",
+        title: "New tab",
+        url: "about:blank",
+      });
+      await expect(read({ url: "https://asleep.example/" })).rejects.toThrow("not loaded");
+    }),
+  );
+
+  it.effect("forgets a page its person closes while the Agent works in it", () =>
+    withApi(async ({ api, service }) => {
+      const params = { session_id: "thread-1", turn_id: "turn-1" };
+      const tab = (await api.dispatch("createTab", params)) as BrowserUseIabTabInfo;
+      await api.dispatch("attach", { ...params, tabId: tab.id });
+
+      service.close({
+        browserConversationId: "conversation-1",
+        browserViewScopeId: "scope-1",
+        browserTabId: tab.providerTabId,
+      });
+
+      expect(api.hasActiveControl()).toBe(false);
+      expect(await listTabs(api)).toEqual([]);
+      await expect(api.dispatch("attach", { ...params, tabId: tab.id })).rejects.toThrow(
+        "Unknown tab",
+      );
+      await expect(api.dispatch("detach", { ...params, tabId: tab.id })).resolves.toBeUndefined();
+      await api.turnEnded(params);
+      expect(service.released).toEqual([]);
+      expect(service.debuggerReleases).toBe(0);
     }),
   );
 
@@ -451,7 +758,7 @@ describe("BrowserUseIabApi", () => {
       );
       service.emit("webviewAttached", snapshot);
 
-      await expect(creating).resolves.toMatchObject({ id: 1 });
+      await expect(creating).resolves.toMatchObject({ providerTabId: snapshot.browserTabId });
     }),
   );
 
@@ -498,27 +805,8 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
-  it.effect("projects full CDP capability and enforces explicit origin denials", () => {
-    const denied = new Set(["https://denied.example"]);
-    const policyStore: BrowserUsePolicyReader = {
-      snapshot: () => ({
-        approvalMode: "alwaysAsk",
-        historyApprovalMode: "alwaysAsk",
-        downloadApprovalMode: "alwaysAsk",
-        uploadApprovalMode: "alwaysAsk",
-        fullCdpAccessEnabled: true,
-        allowedOrigins: [],
-        deniedOrigins: [...denied],
-        allowedDownloadOrigins: [],
-        deniedDownloadOrigins: [],
-        allowedUploadOrigins: [],
-        deniedUploadOrigins: [],
-        allowedFullCdpOrigins: [],
-        deniedFullCdpOrigins: [],
-      }),
-      isExplicitlyDenied: (_resource, urlOrOrigin) => denied.has(new URL(urlOrOrigin).origin),
-    };
-    return withApi(async ({ api, service }) => {
+  it.effect("projects full CDP capability and enforces explicit origin denials", () =>
+    withApi(async ({ api, service }) => {
       expect(api.getInfo({ session_id: "thread-1" })).toMatchObject({
         apiSupportOverrides: { "Tab.cdpCall": true },
         capabilities: {
@@ -526,10 +814,7 @@ describe("BrowserUseIabApi", () => {
         },
       });
 
-      const tab = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-      })) as { id: number };
+      const tab = await openPage(api);
       await expect(
         api.dispatch("executeCdp", {
           session_id: "thread-1",
@@ -561,8 +846,8 @@ describe("BrowserUseIabApi", () => {
           url: "https://denied.example/file.zip",
         }),
       ).rejects.toThrow("denied by Browser policy");
-    }, policyStore);
-  });
+    }, denying("https://denied.example")),
+  );
 
   it.effect("advertises document WebMCP independently of unrestricted CDP access", () =>
     withApi(async ({ api }) => {
@@ -588,22 +873,25 @@ describe("BrowserUseIabApi", () => {
           commandParams: targetId ? { targetId } : {},
         });
       expect(await call()).toMatchObject({
-        targetInfo: { targetId: "browser-use-iab-tab:1", type: "page", tabId: tab.id },
+        targetInfo: { targetId: `browser-use-iab-tab:${tab.id}`, type: "page", tabId: tab.id },
       });
       expect(await call("frame-target-1")).toMatchObject({
         targetInfo: { targetId: "frame-target-1", type: "iframe", tabId: tab.id },
       });
-      await api.dispatch("createTab", { session_id: "thread-1", turn_id: "turn-1" });
-      await expect(call("browser-use-iab-tab:2")).rejects.toThrow("not part of the current");
+      const other = (await api.dispatch("createTab", {
+        session_id: "thread-1",
+        turn_id: "turn-1",
+      })) as { id: number };
+      await expect(call(`browser-use-iab-tab:${other.id}`)).rejects.toThrow(
+        "not part of the current",
+      );
       await expect(call("foreign-target")).rejects.toThrow("not part of the current");
     }),
   );
 
   it.effect("restores a shelved viewport before using Browser Use's viewport screenshot clip", () =>
     withApi(async ({ api, service }) => {
-      const { id } = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-      })) as { id: number };
+      const { id } = await openPage(api);
       await api.dispatch("executeUnhandledCommand", {
         session_id: "thread-1",
         type: "browser_visibility_set",
@@ -638,9 +926,7 @@ describe("BrowserUseIabApi", () => {
 
   it.effect("releases the viewport with a retryable screenshot error when Chromium stalls", () =>
     withApi(async ({ api, service }) => {
-      const { id } = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-      })) as { id: number };
+      const { id } = await openPage(api);
       const debuggerPort = service.contents.debugger;
       const sendCommand = debuggerPort.sendCommand.bind(debuggerPort);
       let markDispatched!: () => void;
@@ -714,7 +1000,7 @@ describe("BrowserUseIabApi", () => {
         method: "Target.getTargets",
       })) as { targetInfos: Array<{ targetId: string }> };
       expect(targets.targetInfos.map((target) => target.targetId)).toEqual([
-        "browser-use-iab-tab:1",
+        `browser-use-iab-tab:${tab.id}`,
         "frame-target-1",
       ]);
 
@@ -839,42 +1125,45 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
-  it.effect("returns a deliverable page to the user-tab inventory after releasing control", () =>
-    withApi(async ({ api }) => {
-      const controlled = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-      })) as { id: number };
-
-      await api.dispatch("finalizeTabs", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-        keep: [{ status: "deliverable", tabId: controlled.id }],
-      });
-
-      expect(
-        await api.dispatch("getTabs", {
+  it.effect("keeps its own pages only as long as it marked them for", () =>
+    withApi(async ({ api, service }) => {
+      const open = async (turn_id: string, status?: "deliverable" | "handoff") => {
+        const { id, providerTabId } = (await api.dispatch("createTab", {
           session_id: "thread-1",
-        }),
-      ).toEqual([]);
-      expect(
-        await api.dispatch("getUserTabs", {
-          session_id: "thread-1",
-        }),
-      ).toEqual([
-        expect.objectContaining({
-          providerTabId: expect.stringMatching(/^browser-use:/u),
-        }),
-      ]);
+          turn_id,
+        })) as BrowserUseIabTabInfo;
+        if (status)
+          await api.dispatch("markTab", { session_id: "thread-1", turn_id, tabId: id, status });
+        return { id, providerTabId };
+      };
+      const work = (turn_id: string, tabId: number) =>
+        api.dispatch("attach", { session_id: "thread-1", turn_id, tabId });
+      const endTurn = async (turn_id: string) => {
+        await api.turnEnded({ session_id: "thread-1", turn_id });
+        expect(api.hasActiveControl()).toBe(false);
+        return (await listTabs(api)).map((tab) => tab.providerTabId);
+      };
+
+      await open("turn-1");
+      const delivered = await open("turn-1", "deliverable");
+      const handedOff = await open("turn-1", "handoff");
+      const kept = [delivered.providerTabId, handedOff.providerTabId];
+      expect(await endTurn("turn-1")).toEqual(kept);
+
+      // A Turn that works elsewhere leaves the handed-off page for a later one.
+      await open("turn-2");
+      expect(await endTurn("turn-2")).toEqual(kept);
+
+      await work("turn-3", delivered.id);
+      await work("turn-3", handedOff.id);
+      expect(await endTurn("turn-3")).toEqual([delivered.providerTabId]);
+      expect(service.closed).toHaveLength(3);
     }),
   );
 
   it.effect("uses the host CDP deadline instead of caller timing hints", () =>
     withApi(async ({ api, service }) => {
-      const tab = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-      })) as { id: number };
+      const tab = await openPage(api);
       service.contents.debugger.delays.set("Runtime.evaluate", 10);
 
       await expect(
@@ -916,10 +1205,7 @@ describe("BrowserUseIabApi", () => {
 
   it.effect("translates top-level input in the guest world while frame input uses CDP", () =>
     withApi(async ({ api, service }) => {
-      const tab = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-      })) as { id: number };
+      const tab = await openPage(api);
       await api.dispatch("executeCdp", {
         session_id: "thread-1",
         turn_id: "turn-1",
@@ -959,10 +1245,7 @@ describe("BrowserUseIabApi", () => {
 
   it.effect("reloads only the controlled page, never through the debugger", () =>
     withApi(async ({ api, service }) => {
-      const tab = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-      })) as { id: number };
+      const tab = await openPage(api);
       const reloads: string[] = [];
       service.contents.reload = () => void reloads.push("reload");
       service.contents.reloadIgnoringCache = () => void reloads.push("ignoring-cache");
@@ -993,10 +1276,7 @@ describe("BrowserUseIabApi", () => {
 
   it.effect("fails closed for unsafe direct and history CDP navigation", () =>
     withApi(async ({ api, service }) => {
-      const tab = (await api.dispatch("createTab", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-      })) as { id: number };
+      const tab = await openPage(api);
 
       for (const url of ["file:///tmp/private", "javascript:alert(1)", "chrome://settings"]) {
         await expect(
@@ -1070,24 +1350,26 @@ describe("BrowserUseIabApi", () => {
     () =>
       withApi(async ({ api, service }) => {
         const tab = (await api.dispatch("createTab", { session_id: "thread-1" })) as { id: number };
-        const events: BrowserUseCdpEvent[] = [];
-        api.addCdpEventListener((event) => events.push(event));
+        const heard = listenToPages(api);
         service.contents.url = "file:///tmp/private";
         await expect(
           api.dispatch("attach", { session_id: "thread-1", tabId: tab.id }),
         ).rejects.toThrow("not allowed");
-        expect(events.at(-1)).toMatchObject({
-          method: "Page.navigationBlocked",
-          source: { tabId: tab.id },
+        expect(heard.at(-1)).toMatchObject({
+          method: "onCDPEvent",
           params: {
-            url: "file:///tmp/private",
-            resourceType: "mainFrame",
-            errorText: expect.any(String),
+            method: "Page.navigationBlocked",
+            source: { tabId: tab.id },
+            params: {
+              url: "file:///tmp/private",
+              resourceType: "mainFrame",
+              errorText: expect.any(String),
+            },
           },
         });
         service.contents.url = "https://example.com";
         api.releaseSessionControl();
-        const count = events.length;
+        const count = heard.length;
         service.emit("navigationBlocked", {
           browserConversationId: "conversation-1",
           browserViewScopeId: "scope-1",
@@ -1096,7 +1378,7 @@ describe("BrowserUseIabApi", () => {
           errorText: "blocked",
           resourceType: "subFrame",
         });
-        expect(events).toHaveLength(count);
+        expect(heard).toHaveLength(count);
       }),
   );
 
@@ -1185,8 +1467,7 @@ describe("BrowserUseIabApi", () => {
 
   it.effect("maps debugger event sessions back to target ids", () =>
     withApi(async ({ api, service }) => {
-      const events: BrowserUseCdpEvent[] = [];
-      api.addCdpEventListener((event) => events.push(event));
+      const heard = listenToPages(api);
       const tab = (await api.dispatch("createTab", {
         session_id: "thread-1",
         turn_id: "turn-1",
@@ -1204,11 +1485,14 @@ describe("BrowserUseIabApi", () => {
         { type: "log" },
         "frame-session-1",
       );
-      expect(events[0]).toMatchObject({
-        source: {
-          sessionId: "frame-session-1",
-          tabId: 1,
-          targetId: "frame-target-1",
+      expect(heard[0]).toMatchObject({
+        method: "onCDPEvent",
+        params: {
+          source: {
+            sessionId: "frame-session-1",
+            tabId: tab.id,
+            targetId: "frame-target-1",
+          },
         },
       });
     }),
@@ -1216,8 +1500,7 @@ describe("BrowserUseIabApi", () => {
 
   it.effect("normalizes Electron's empty top-level debugger session id", () =>
     withApi(async ({ api, service }) => {
-      const events: BrowserUseCdpEvent[] = [];
-      api.addCdpEventListener((event) => events.push(event));
+      const heard = listenToPages(api);
       const tab = (await api.dispatch("createTab", {
         session_id: "thread-1",
         turn_id: "turn-1",
@@ -1230,11 +1513,14 @@ describe("BrowserUseIabApi", () => {
 
       service.contents.debugger.emit("message", {}, "Page.loadEventFired", { timestamp: 1 }, "");
 
-      expect(events).toEqual([
+      expect(heard).toEqual([
         {
-          method: "Page.loadEventFired",
-          params: { timestamp: 1 },
-          source: { tabId: 1 },
+          method: "onCDPEvent",
+          params: {
+            method: "Page.loadEventFired",
+            params: { timestamp: 1 },
+            source: { tabId: tab.id },
+          },
         },
       ]);
     }),
@@ -1258,8 +1544,7 @@ describe("BrowserUseIabApi", () => {
           tabId: tab.id,
         }),
       );
-      const cdpEvents: BrowserUseCdpEvent[] = [];
-      api.addCdpEventListener((event) => cdpEvents.push(event));
+      const heard = listenToPages(api);
       service.visible = true;
       const cursorArrival = api.dispatch("moveMouse", {
         session_id: "thread-1",
@@ -1278,7 +1563,7 @@ describe("BrowserUseIabApi", () => {
       expect(service.released).toHaveLength(1);
       expect(service.activeTabs.at(-1)).toBe(null);
       service.contents.debugger.emit("message", {}, "Page.loadEventFired", { timestamp: 1 }, "");
-      expect(cdpEvents).toEqual([]);
+      expect(heard).toEqual([{ method: "onCDPDetach", params: { tabId: tab.id } }]);
       yield* Effect.promise(() =>
         expect(api.dispatch("ping", { session_id: "thread-1" })).rejects.toThrow("disposed"),
       );

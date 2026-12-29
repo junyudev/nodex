@@ -153,12 +153,17 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
     ).toBe(false);
   });
 
-  test("gives a live Browser Use tab one retained host instead of a durable background host", async () => {
-    rendererState.browserUseState.tabs = [
-      makeBrowserUseTab({
-        browserConversationId: "session-1",
-        browserTabId: "tab-browser",
-      }),
+  test("gives a page an Agent works in one retained host under the name it is stored by", async () => {
+    const browserUseTab = makeBrowserUseTab({
+      browserConversationId: "session-1",
+      browserTabId: "tab-browser",
+    });
+    rendererState.browserUseState.tabs = [browserUseTab];
+    rendererState.state.tabs = [
+      {
+        ...browserUseTab,
+        browserStorageId: "browser:durable",
+      } as unknown as BrowserSidebarTabSnapshot,
     ];
 
     render(
@@ -183,6 +188,7 @@ describe("BrowserSidebarHiddenWebviewHosts", () => {
 
     expect(registerHostCommands).toHaveLength(1);
     expect(registerHostCommands[0]?.[1]).toMatchObject({
+      browserStorageId: "browser:durable",
       hostKind: "retained",
     });
     const host = document.body.querySelector<HTMLElement>(

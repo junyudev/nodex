@@ -6,6 +6,11 @@ import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
 import type { WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
 import { browserTabFromPage } from "./workbench-browser-tabs";
 
+/** What a page an Agent opens is stored under. A page its person opened has a name of its own. */
+export function browserUseStorageId(browserTabId: string): string {
+  return `browser:use:${browserTabId}`;
+}
+
 export function findWorkbenchBrowserTabByRuntimeId(
   tabs: readonly WorkbenchTabProjection[],
   browserTabId: string,
@@ -38,7 +43,7 @@ export function buildBrowserUseWorkbenchTabCreateInput({
       browserUseSource: {
         codexSessionId: request.codexSessionId,
       },
-      browserStorageId: `browser:use:${request.browserTabId}`,
+      browserStorageId: browserUseStorageId(request.browserTabId),
       ...tab?.config,
     },
   };

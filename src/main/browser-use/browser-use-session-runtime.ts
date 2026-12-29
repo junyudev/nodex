@@ -24,8 +24,8 @@ import type {
 const MAX_DEBUG_EVENTS = 200;
 const MAX_ENDED_TURNS = 64;
 const SESSION_ACTIVITY_PERMITS = Number.MAX_SAFE_INTEGER;
-/** The commands that put a page under the Agent's control; the others need one that already is. */
-const CONTROL_COMMANDS: ReadonlySet<string> = new Set(["createTab", "claimUserTab"]);
+/** The commands that put a page under the Agent's control. The others need one that already is. */
+const CONTROL_COMMANDS: ReadonlySet<string> = new Set(["createTab", "attach", "attachTarget"]);
 /**
  * The longest string an oversized CDP event keeps. Page-sized values such as data: URLs, console
  * arguments and WebSocket messages are what push an event past one native-pipe frame; shortening
@@ -300,14 +300,14 @@ const sessionLayer = (
         )
         .pipe(Effect.mapError((cause) => runtimeError("create-server", sessionId, cause)));
 
-      const disposeCdpListener = yield* Effect.try({
+      const disposeClientListener = yield* Effect.try({
         try: () =>
-          api.addCdpEventListener((event) => {
-            if (server.broadcast("onCDPEvent", event)) return;
+          api.addClientListener(({ method, params }) => {
+            if (server.broadcast(method, params)) return;
             // Electron emits CDP events synchronously, so an event too large for one frame must
             // be resolved here rather than thrown into the WebContents debugger.
-            const truncated = server.broadcast("onCDPEvent", truncateLongStrings(event));
-            const details = { method: event.method };
+            const truncated = server.broadcast(method, truncateLongStrings(params));
+            const details = { method: "method" in params ? params.method : method };
             runActivity(
               record(
                 truncated ? "cdp-event-truncated" : "cdp-event-dropped",
@@ -323,9 +323,9 @@ const sessionLayer = (
               ),
             );
           }),
-        catch: (cause) => runtimeError("listen-cdp", sessionId, cause),
+        catch: (cause) => runtimeError("listen-client", sessionId, cause),
       });
-      yield* Effect.addFinalizer(() => Effect.sync(disposeCdpListener));
+      yield* Effect.addFinalizer(() => Effect.sync(disposeClientListener));
       const disposeAfterSessionActivity = yield* Ref.make(key.initialDisposeAfterSessionActivity);
       const turnLock = yield* Semaphore.make(1);
       yield* record("backend-ready", sessionId);

@@ -585,7 +585,10 @@ Browser Use sessions are a process-scoped keyed resource family. An infinite-idl
 `LayerMap` owns one IAB API, native pipe server, CDP listener, and turn sequencer per
 captured route generation; session release, renderer-owner release, provisional-route
 replacement, and Main shutdown invalidate that exact generation. Route mutation is
-single-writer. A Turn that ends completes through the session's own semaphore, which
+single-writer. Listing and reading the pages open beside a chat take nothing: control of a
+page starts when the Agent opens it or its client attaches to the page's debugger session,
+and the client hears when that session ends. A Turn that ends completes through the
+session's own semaphore, which
 lets its commands finish and then settles its pages. A Turn whose process is gone
 cannot end that way: the Agent Runtime host remembers the native Turns each lease
 started and reports the unfinished ones lost when the lease ends, whatever ended it.
