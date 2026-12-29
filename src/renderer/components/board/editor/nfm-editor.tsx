@@ -62,6 +62,7 @@ import "@blocknote/shadcn/style.css";
 
 import { NfmEditorOwnerBoundary, type NfmEditorOwner } from "./nfm-editor-owner";
 import { ownsNfmEditorEvent } from "./nfm-editor-event-owner";
+import { isCaretAtTextStart } from "./nfm-text-start";
 import { captureNfmPasteTarget, clearNfmPasteTargets } from "./nfm-paste-target";
 import { readNativePastePayload } from "./nfm-paste-event";
 import { readNfmLinkHrefAtElement } from "./nfm-link-element";
@@ -109,6 +110,7 @@ import { NfmTableHandlesController } from "./nfm-table-handles";
 import { NfmHeadingNavigationRail } from "./nfm-heading-navigation-rail";
 import { resolveFindShortcutSeedQuery } from "./find-shortcut-seed";
 import { matchesNfmFindShortcut } from "./find-shortcut";
+import { yieldBoldAtTextStart } from "@/lib/keyboard-action-runtime";
 import { useResolvedCommandKeymapState } from "@/lib/use-command-keymap-state";
 import { deferCollapsedToggleVerticalArrowToBrowser } from "./inline-view-arrow-nav";
 import {
@@ -1499,10 +1501,18 @@ function NfmEditorInstance({
       });
     };
 
+    const releaseYield = yieldBoldAtTextStart(
+      el,
+      (target) =>
+        ownsNfmEditorEvent(el, target) &&
+        !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+        isCaretAtTextStart(editor.prosemirrorState),
+    );
     el.addEventListener("beforeinput", handleBeforeInput, true);
     el.addEventListener("keydown", handleKeyDown, true);
     el.addEventListener("keydown", handleFindKeyDown);
     return () => {
+      releaseYield();
       el.removeEventListener("beforeinput", handleBeforeInput, true);
       el.removeEventListener("keydown", handleKeyDown, true);
       el.removeEventListener("keydown", handleFindKeyDown);

@@ -706,7 +706,7 @@ export function buildCommandPaletteCommands(
       ["sidebar", "project", "shell"],
       940,
       {
-        shortcut: shortcutLabel("toggleSidebar", "CmdOrCtrl+B"),
+        shortcut: shortcutLabel("toggleSidebar", "CmdOrCtrl+Shift+S"),
       },
     ),
     command(

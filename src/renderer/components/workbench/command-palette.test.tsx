@@ -204,12 +204,12 @@ describe("buildCommandPaletteCommands", () => {
     expect(nowhere?.disabledReason).toBe("Open a chat, Project, or Space");
   });
 
-  test("includes the Codex toggleSidebar command with Cmd+B shortcut", async () => {
+  test("labels the toggleSidebar command with the shortcut that works everywhere", async () => {
     const commands = buildCommandPaletteCommands(makeCommandContext());
     const sidebarCommand = commands.find((command) => command.id === TOGGLE_SIDEBAR_COMMAND_ID);
 
     expect(sidebarCommand?.title).toBe("Toggle sidebar");
-    expect(sidebarCommand?.shortcut).toBe("⌘B");
+    expect(sidebarCommand?.shortcut).toBe("⇧⌘S");
   });
 
   test.each([true, false])("full view follows Session availability (%s)", (hasActiveSession) => {

@@ -29,9 +29,10 @@ export type CommandKeybindingUpdate =
 export interface KeyboardActionPolicy {
   readonly runWithEditableFocus: boolean;
   readonly runInsideLocalSurface: boolean;
-  readonly runInsideTerminal: boolean;
+  /** `command-key` admits only ⌘ chords, which macOS never gives to the program in a Terminal. */
+  readonly runInsideTerminal: boolean | "command-key";
   readonly allowRepeat: boolean;
-  readonly editableContext?: "composer" | "panel-tab" | "page-selection";
+  readonly editableContext?: "panel-tab" | "page-selection";
   readonly onlyInPage?: boolean;
 }
 
@@ -868,8 +869,9 @@ export const CODEX_COMMAND_REGISTRY = [
     "Show or hide the sidebar",
     170,
     "app",
-    { ...LOCAL_SHORTCUT, editableContext: "composer" },
-    ["CmdOrCtrl+B"],
+    { ...LOCAL_SHORTCUT, runInsideTerminal: "command-key" },
+    // Pages keep the second chord for Bold, so the first is the one that works everywhere.
+    ["CmdOrCtrl+Shift+S", "CmdOrCtrl+B"],
   ),
   command(
     "toggleAttentionView",

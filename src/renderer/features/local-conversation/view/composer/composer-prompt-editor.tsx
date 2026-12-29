@@ -5,6 +5,7 @@ import {
 } from "@/lib/skill-mention-presentation";
 import { buildPageDeepLink, parsePageDeepLink } from "@/lib/page-deeplink";
 import { subscribeAppLocale } from "@/lib/i18n";
+import { yieldUnusedFormatting } from "@/lib/keyboard-action-runtime";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import {
   forwardRef,
@@ -1674,6 +1675,7 @@ export const ComposerPromptEditor = forwardRef<
     });
 
     viewRef.current = view;
+    const releaseYield = yieldUnusedFormatting(view.dom);
     dictationRef.current = createComposerDictationEditor(view);
     emitSuggestionState(view);
     reportIntrinsicContentWidth();
@@ -1689,6 +1691,7 @@ export const ComposerPromptEditor = forwardRef<
     return () => {
       focusedSelectionRef.current = view.hasFocus() ? view.state.selection.toJSON() : null;
       dictationRef.current?.dispose();
+      releaseYield();
       view.destroy();
       viewRef.current = null;
     };

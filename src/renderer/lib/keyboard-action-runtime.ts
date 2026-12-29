@@ -191,14 +191,69 @@ function isEditableTextEntry(event: KeyboardShortcutEventLike, platform: Runtime
   );
 }
 
+const BOLD_SHORTCUT = "CmdOrCtrl+B";
+const ITALIC_SHORTCUT = "CmdOrCtrl+I";
+
 const PAGE_EDITOR_SHORTCUTS = [
-  "CmdOrCtrl+B",
+  BOLD_SHORTCUT,
   "CmdOrCtrl+Shift+E",
   "CmdOrCtrl+Alt+1",
   "CmdOrCtrl+Alt+2",
   "CmdOrCtrl+Alt+3",
   "CmdOrCtrl+Alt+4",
 ];
+
+type ShortcutYield = (event: KeyboardActionEventLike, platform: RuntimePlatform) => boolean;
+
+const shortcutYields = new WeakMap<EventTarget, ShortcutYield>();
+
+/**
+ * Some surfaces act on keys before the workbench hears them. One registers here to name the
+ * chords it gives up, and the workbench claims those before the surface sees them. The nearest
+ * registered surface decides, only when a key asks, so typing never pays for it.
+ */
+export function registerShortcutYield(surface: HTMLElement, yields: ShortcutYield): () => void {
+  shortcutYields.set(surface, yields);
+  return () => {
+    if (shortcutYields.get(surface) === yields) shortcutYields.delete(surface);
+  };
+}
+
+export function surfaceYieldsShortcut(
+  event: KeyboardActionEventLike,
+  platform: RuntimePlatform,
+): boolean {
+  for (const target of eventPath(event)) {
+    const yields = shortcutYields.get(target);
+    if (yields) return yields(event, platform);
+  }
+  return false;
+}
+
+/**
+ * Bold has nothing to act on while a Page's title or body holds its caret before everything else
+ * with nothing selected, so the Page gives up that chord there and keeps it everywhere else.
+ */
+export function yieldBoldAtTextStart(
+  surface: HTMLElement,
+  atTextStart: (target: EventTarget | null) => boolean,
+): () => void {
+  return registerShortcutYield(
+    surface,
+    (event, platform) =>
+      matchesKeyboardEventToAccelerator(event, BOLD_SHORTCUT, platform) &&
+      atTextStart(event.target),
+  );
+}
+
+/** A plain-text editor formats nothing, though its engine keeps Bold and Italic for itself. */
+export function yieldUnusedFormatting(surface: HTMLElement): () => void {
+  return registerShortcutYield(surface, (event, platform) =>
+    [BOLD_SHORTCUT, ITALIC_SHORTCUT].some((accelerator) =>
+      matchesKeyboardEventToAccelerator(event, accelerator, platform),
+    ),
+  );
+}
 
 export function keyboardActionMayRun(
   event: KeyboardActionEventLike,
@@ -213,7 +268,11 @@ export function keyboardActionMayRun(
   const scope = classifyKeyboardActionElements(elements);
   const isPage = elements.some((element) => element.matches?.(".nfm-editor"));
   if (policy.onlyInPage && !isPage) return false;
-  if (scope === "terminal" && !policy.runInsideTerminal) return false;
+  if (
+    scope === "terminal" &&
+    (policy.runInsideTerminal === "command-key" ? !event.metaKey : !policy.runInsideTerminal)
+  )
+    return false;
   if (scope === "local" && !policy.runInsideLocalSurface) return false;
   if (scope === "global") return true;
   if (!event.ctrlKey && !event.metaKey && !event.altKey) return false;
@@ -227,13 +286,12 @@ export function keyboardActionMayRun(
     !policy.onlyInPage &&
     PAGE_EDITOR_SHORTCUTS.some((accelerator) =>
       matchesKeyboardEventToAccelerator(event, accelerator, platform),
-    )
+    ) &&
+    !surfaceYieldsShortcut(event, platform)
   )
     return false;
 
   switch (policy.editableContext) {
-    case "composer":
-      return keyboardActionHasContext(event, "composer");
     case "panel-tab":
       return (
         elements.some((element) => element.matches?.("[data-panel-tab-shortcuts-pass-through]")) ||

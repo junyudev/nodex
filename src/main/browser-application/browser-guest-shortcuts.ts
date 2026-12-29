@@ -9,9 +9,14 @@ import {
   FIND_PREVIOUS_COMMAND_ID,
   type WorkbenchCommandId,
 } from "../../shared/workbench-commands";
+import { TOGGLE_SIDEBAR_COMMAND_ID } from "../../shared/window-navigation";
 
-/** Main acts on these itself: a new window, or the page's own history. */
-type MainGuestShortcutCommand = "newWindow" | "navigateBack" | "navigateForward";
+/** Main routes these itself: a new window, the page's own history, or the owner's sidebar. */
+type MainGuestShortcutCommand =
+  | "newWindow"
+  | "navigateBack"
+  | "navigateForward"
+  | typeof TOGGLE_SIDEBAR_COMMAND_ID;
 
 const RESERVED_COMMANDS = [
   "newThread",
@@ -40,7 +45,8 @@ const PAGE_FIRST_COMMANDS = [
   "previousThread",
   "nextThread",
   "nextThreadNeedingAttention",
-] as const satisfies readonly WorkbenchCommandId[];
+  TOGGLE_SIDEBAR_COMMAND_ID,
+] as const satisfies readonly (WorkbenchCommandId | MainGuestShortcutCommand)[];
 
 type ReservedCommand = (typeof RESERVED_COMMANDS)[number];
 type PageFirstCommand = (typeof PAGE_FIRST_COMMANDS)[number];

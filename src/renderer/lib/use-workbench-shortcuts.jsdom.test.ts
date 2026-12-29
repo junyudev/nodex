@@ -13,6 +13,8 @@ import {
   type WorkbenchShortcutActions,
 } from "./use-workbench-shortcuts";
 import { createCommandKeymapState } from "../../shared/command-keybindings";
+import { ComposerPromptEditor } from "../features/local-conversation/view/composer/composer-prompt-editor";
+import { yieldBoldAtTextStart } from "./keyboard-action-runtime";
 import {
   markContextualKeyboardActionTargetActive,
   registerContextualKeyboardActionTarget,
@@ -813,73 +815,133 @@ describe("handleWorkbenchShortcut", () => {
     }
   });
 
-  test("Cmd+B toggles the sidebar from non-editable shell focus", () => {
-    let source = "";
-    const handled = handleWorkbenchShortcut(
-      {
-        key: "b",
-        ctrlKey: false,
-        metaKey: true,
-        shiftKey: false,
-        altKey: false,
-        target: null,
-      },
-      makeActions({
-        onToggleSidebar: (nextSource) => {
-          source = nextSource;
+  describe("toggles the sidebar", () => {
+    const press = (
+      chord: { key: string; shiftKey?: boolean },
+      target: EventTarget | null,
+      platform: "macOS" | "windows" = "macOS",
+    ) => {
+      const sources: string[] = [];
+      const handled = handleWorkbenchShortcut(
+        {
+          key: chord.key,
+          ctrlKey: platform !== "macOS",
+          metaKey: platform === "macOS",
+          shiftKey: chord.shiftKey ?? false,
+          altKey: false,
+          target,
         },
-      }),
-      true,
-    );
+        makeActions({
+          commandKeymapState: createCommandKeymapState({}, platform),
+          onToggleSidebar: (source) => sources.push(source),
+        }),
+        platform === "macOS",
+      );
+      expect(handled).toBe(sources.length === 1);
+      return sources[0] ?? null;
+    };
+    const everywhere = { key: "S", shiftKey: true };
+    const alsoBold = { key: "b" };
 
-    expect(handled).toBe(true);
-    expect(source).toBe("keyboard_shortcut");
+    test("with either chord outside a Page, naming the composer as the source there", () => {
+      for (const chord of [everywhere, alsoBold]) {
+        expect(press(chord, null)).toBe("keyboard_shortcut");
+        expect(press(chord, makeInputTarget())).toBe("keyboard_shortcut");
+        expect(press(chord, makeComposerTarget())).toBe("composer_sidebar_shortcut");
+      }
+    });
+
+    test("from a Terminal only with a chord its program never receives", () => {
+      for (const chord of [everywhere, alsoBold]) {
+        expect(press(chord, makeTerminalTarget())).toBe("keyboard_shortcut");
+        expect(press(chord, makeTerminalTarget(), "windows")).toBeNull();
+      }
+    });
+
+    test("from a Page, which keeps Cmd+B for Bold", () => {
+      expect(press(everywhere, makeNfmEditorTarget())).toBe("keyboard_shortcut");
+      expect(press(alsoBold, makeNfmEditorTarget())).toBeNull();
+    });
   });
 
-  test("Cmd+B toggles the sidebar from the composer with the Codex composer source", () => {
-    let source = "";
-    const handled = handleWorkbenchShortcut(
-      {
-        key: "B",
-        ctrlKey: false,
-        metaKey: true,
-        shiftKey: false,
-        altKey: false,
-        target: makeComposerTarget(),
-      },
-      makeActions({
-        onToggleSidebar: (nextSource) => {
-          source = nextSource;
-        },
-      }),
-      true,
-    );
-
-    expect(handled).toBe(true);
-    expect(source).toBe("composer_sidebar_shortcut");
+  test("the composer leaves Bold to the sidebar, though its editor engine reserves it", async () => {
+    const onToggleSidebar = vi.fn();
+    const Harness = () => {
+      useWorkbenchShortcuts(
+        makeActions({
+          commandKeymapState: createCommandKeymapState({}, "windows"),
+          onToggleSidebar,
+        }),
+      );
+      return createElement(ComposerPromptEditor, {
+        value: "Ask",
+        placeholder: "Ask",
+        disabled: false,
+        singleLine: false,
+        onChange: () => {},
+        onKeyDown: () => false,
+      });
+    };
+    const view = render(createElement(Harness));
+    await act(async () => {
+      fireEvent.keyDown(view.container.querySelector(".ProseMirror")!, {
+        key: "b",
+        keyCode: 66,
+        ctrlKey: true,
+      });
+      await Promise.resolve();
+    });
+    expect(onToggleSidebar).toHaveBeenCalledOnce();
   });
 
-  test("Cmd+B is left to editable non-composer surfaces", () => {
-    let called = false;
-    const handled = handleWorkbenchShortcut(
-      {
-        key: "b",
-        ctrlKey: false,
-        metaKey: true,
-        shiftKey: false,
-        altKey: false,
-        target: makeNfmEditorTarget(),
-      },
-      makeActions({
-        onToggleSidebar: () => {
-          called = true;
-        },
-      }),
-      true,
-    );
+  test("a Page yields Cmd+B only while its caret is at the start and the chord has a command", async () => {
+    const page = makeNfmEditorTarget() as HTMLElement;
+    const surface = page.parentElement!;
+    document.body.append(surface);
+    let atStart = true;
+    const releaseYield = yieldBoldAtTextStart(surface, () => atStart);
+    const bold = vi.fn((event: KeyboardEvent) => event.preventDefault());
+    page.addEventListener("keydown", bold);
+    const onToggleSidebar = vi.fn();
+    const Harness = ({ overrides }: { overrides: Record<string, string[]> }) => {
+      useWorkbenchShortcuts(
+        makeActions({
+          commandKeymapState: createCommandKeymapState(overrides, "macOS"),
+          onToggleSidebar,
+        }),
+      );
+      return null;
+    };
+    const view = render(createElement(Harness, { overrides: {} }));
+    const pressBold = (repeat = false) =>
+      act(async () => {
+        fireEvent.keyDown(page, { key: "b", metaKey: true, repeat });
+        await Promise.resolve();
+      });
+    try {
+      await pressBold();
+      await pressBold(true);
+      expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+      expect(bold).not.toHaveBeenCalled();
 
-    expect(handled).toBe(false);
-    expect(called).toBe(false);
+      atStart = false;
+      await pressBold();
+      expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+      expect(bold).toHaveBeenCalledTimes(1);
+
+      // Someone who gave the sidebar only another chord keeps Bold at the start too.
+      atStart = true;
+      view.rerender(
+        createElement(Harness, { overrides: { toggleSidebar: ["CmdOrCtrl+Shift+S"] } }),
+      );
+      await pressBold();
+      expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+      expect(bold).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseYield();
+      surface.remove();
+      view.unmount();
+    }
   });
 
   test("Cmd+F opens the current Workbench content search", () => {

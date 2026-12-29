@@ -2,6 +2,7 @@ import { createSkillMentionInlineContentSpec } from "./skill-mention-chip";
 import { skillBodyBlockTypes } from "../../../../shared/skill-document";
 import {
   BlockNoteSchema,
+  createStyleSpecFromTipTapMark,
   defaultBlockSpecs,
   defaultInlineContentSpecs,
   defaultStyleSpecs,
@@ -29,6 +30,17 @@ import {
   mathBlockConfig,
   mathInlineContentConfig,
 } from "../../../../shared/block-documents/blocknote-schema-config";
+
+/** ⌘⇧S toggles the sidebar everywhere, Pages included, so Strikethrough answers to ⌘⇧X. */
+const strikeStyleSpec = createStyleSpecFromTipTapMark(
+  defaultStyleSpecs.strike.implementation.mark.extend({
+    addKeyboardShortcuts() {
+      const toggleStrike = () => this.editor.commands.toggleMark(this.name);
+      return { "Mod-Shift-x": toggleStrike, "Mod-Shift-X": toggleStrike };
+    },
+  }),
+  "boolean",
+);
 
 export const nfmSchema = BlockNoteSchema.create({
   blockChildrenRules: BLOCK_CHILDREN_RULES,
@@ -66,7 +78,7 @@ export const nfmSchema = BlockNoteSchema.create({
     threadMention: createThreadMentionInlineContentSpec(),
     math: createReactInlineMathSpec(mathInlineContentConfig),
   },
-  styleSpecs: defaultStyleSpecs,
+  styleSpecs: { ...defaultStyleSpecs, strike: strikeStyleSpec },
 });
 
 /** File drafts share Page block rendering but cannot create Library blocks or inline atoms. */
@@ -79,7 +91,7 @@ export const nfmFileSchema = BlockNoteSchema.create({
   styleSpecs: {
     bold: defaultStyleSpecs.bold,
     italic: defaultStyleSpecs.italic,
-    strike: defaultStyleSpecs.strike,
+    strike: strikeStyleSpec,
     code: defaultStyleSpecs.code,
   },
 });

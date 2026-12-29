@@ -27,6 +27,7 @@ import {
   readPortableRichTextFromYText,
   type PortableRichText,
 } from "../../../shared/block-documents/portable-rich-text";
+import { yieldBoldAtTextStart } from "@/lib/keyboard-action-runtime";
 import { cn } from "@/lib/utils";
 import { PAGE_TITLE_TEXT_CLASS_NAME } from "./page-title-typography";
 import { selectEditableLeafContent } from "@/lib/editable-leaf-selection";
@@ -509,7 +510,14 @@ export function CollaborativePageTitle({
     const editor = editorRef.current;
     if (!editor) return;
     editor.addEventListener("beforeinput", handleBeforeInput);
-    return () => editor.removeEventListener("beforeinput", handleBeforeInput);
+    const releaseYield = yieldBoldAtTextStart(
+      editor,
+      () => readRichTitleDomSelection(editor)?.end === 0,
+    );
+    return () => {
+      releaseYield();
+      editor.removeEventListener("beforeinput", handleBeforeInput);
+    };
   }, []);
 
   const toggleFormat = (attribute: RichTitleFormatAttribute): void => {

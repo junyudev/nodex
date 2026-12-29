@@ -72,7 +72,7 @@ export interface WorkbenchSidebarToggleCommandDefinition {
   id: WorkbenchSidebarToggleCommandId;
   label: "Toggle sidebar";
   hostChannel: WorkbenchSidebarToggleHostChannel;
-  accelerator: "CmdOrCtrl+B";
+  accelerator: "CmdOrCtrl+Shift+S";
 }
 
 export interface WorkbenchThreadRenameCommandDefinition {
@@ -113,7 +113,7 @@ export const WORKBENCH_SIDEBAR_TOGGLE_COMMAND: WorkbenchSidebarToggleCommandDefi
   id: TOGGLE_SIDEBAR_COMMAND_ID,
   label: "Toggle sidebar",
   hostChannel: TOGGLE_SIDEBAR_HOST_CHANNEL,
-  accelerator: "CmdOrCtrl+B",
+  accelerator: "CmdOrCtrl+Shift+S",
 };
 
 export const WORKBENCH_THREAD_RENAME_COMMAND: WorkbenchThreadRenameCommandDefinition = {

@@ -17,14 +17,22 @@ The editable settings tab covers Nodex-supported command ids only. Page editor `
 Chat, navigation, and panel modifier shortcuts work while focus is in the chat
 or Inbox composer, a Page, or an ordinary field. Dialogs, menus, popovers, the
 command palette, and Terminals keep their own keys. Workbench Find, Back and
-Forward, Settings, and the command-palette launchers also work from local
-surfaces. The Terminal toggle works from inside the Terminal.
+Forward, Settings, the sidebar toggle, and the command-palette launchers also
+work from local surfaces. The Terminal toggle works from inside the Terminal.
 
 Focused controls get the first chance to handle a key. Workbench shortcuts skip
 handled events, composition, and auto-repeat. Text input keeps AltGr and
 text-producing Option shortcuts. On Linux, `Ctrl+Shift+U` stays with Unicode
-entry while typing. Pages keep their formatting chords, including Bold,
-`⌘/Ctrl+Shift+E` for inline equations, and `⌘/Ctrl+Alt+1`–`4` for headings.
+entry while typing. Pages keep their formatting chords, including `⌘/Ctrl+B` for
+Bold, `⌘/Ctrl+Shift+X` for Strikethrough, `⌘/Ctrl+Shift+E` for inline equations,
+and `⌘/Ctrl+Alt+1`–`4` for headings.
+
+`⌘/Ctrl+Shift+S` toggles the sidebar wherever the cursor is, Pages and Canvases
+included. `⌘/Ctrl+B` does the same outside Pages, and in a Page while the cursor
+sits at the very start of the title or body with nothing selected, where Bold has
+nothing to act on. A web page in a Browser tab gets both chords first and they
+toggle the sidebar when it does not use them. In a Terminal, both work on macOS;
+on Windows and Linux they belong to the program running there.
 
 Bare bindings, Board commands, and sequences such as `G` then `P` require
 workbench focus outside editors, fields, and local surfaces. Two-chord
@@ -65,6 +73,7 @@ an available command owns the prefix. A mismatch is tried as a fresh shortcut.
 | `⌘/Ctrl+Shift+U`              | Toggle unread                    | Marks the active chat unread to come back to it, or read; the dot stays until new activity or direct interaction with its transcript                                                                                            |
 | `⌘/Ctrl+Alt+E`                | Settle chat                      | Settles the active chat and opens the chat that takes its place, or reopens a settled chat                                                                                                                                      |
 | `⌘/Ctrl+Alt+Z`                | Snooze chat                      | Lists the snooze options for the active chat in the command palette, and reads a time typed there                                                                                                                               |
+| `⌘/Ctrl+Shift+S` / `⌘/Ctrl+B` | Toggle sidebar                   | Shows or hides the sidebar, which returns to where it was last scrolled. Pages keep `⌘/Ctrl+B` for Bold; see [Focus and Typing](#focus-and-typing)                                                                              |
 | `⌘/Ctrl+Alt+↓`                | Next chat                        | Opens the next chat in the sidebar's order, wrapping to the top                                                                                                                                                                 |
 | `⌘/Ctrl+Alt+↑`                | Previous chat                    | Opens the previous chat in the sidebar's order, wrapping to the bottom                                                                                                                                                          |
 | `⌘/Ctrl+Alt+A`                | Next chat needing you            | Opens the next chat that is waiting on you or unread                                                                                                                                                                            |

@@ -14,8 +14,44 @@ import type { BlockDocumentSurfaceRuntime } from "../../../lib/block-document-su
 import type { applyLibraryModule } from "../../../lib/api";
 import { EditorSurfaceLease } from "../../../lib/document-session-registry";
 import { createNfmEditorModeOptions } from "./nfm-editor-source";
+import { nfmSchema } from "./nfm-schema";
+import { isCaretAtTextStart } from "./nfm-text-start";
 import { NfmStructuralEditingSession } from "./nfm-structural-editing-extension";
 import { availableHistoryReconciliation } from "./testing/nfm-history-reconciliation";
+
+test("Strikethrough leaves Mod+Shift+S to the sidebar, and only a caret at the start yields Bold", async () => {
+  const editor = BlockNoteEditor.create({
+    schema: nfmSchema,
+    initialContent: [
+      { id: "alpha", type: "paragraph", content: "Alpha" },
+      { id: "omega", type: "paragraph", content: "Omega" },
+    ],
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  editor.mount(host);
+  const modifier = /Mac/u.test(navigator.platform) ? "Meta" : "Control";
+  const strikeKey = (key: string) =>
+    act(() => userEvent.keyboard(`{${modifier}>}{Shift>}${key}{/Shift}{/${modifier}}`));
+  try {
+    editor.focus();
+    editor.setTextCursorPosition("alpha", "start");
+    expect(isCaretAtTextStart(editor.prosemirrorState)).toBe(true);
+    editor.setTextCursorPosition("omega", "start");
+    expect(isCaretAtTextStart(editor.prosemirrorState)).toBe(false);
+
+    editor.setSelection("alpha", "omega");
+    expect(isCaretAtTextStart(editor.prosemirrorState)).toBe(false);
+    await strikeKey("s");
+    expect(editor.getActiveStyles().strike).toBeUndefined();
+    await strikeKey("x");
+    expect(editor.getActiveStyles().strike).toBe(true);
+  } finally {
+    editor.unmount();
+    host.remove();
+    editor._tiptapEditor.destroy();
+  }
+});
 
 describe("select block shortcut", () => {
   const selectAllShortcut = async (): Promise<void> => {

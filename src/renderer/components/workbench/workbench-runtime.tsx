@@ -4822,6 +4822,11 @@ export function WorkbenchRuntime({
       tooltipContent={intl.formatMessage(
         commandTitleMessage({ id: "toggleSidebar", title: "Toggle sidebar" }),
       )}
+      shortcutLabel={formatCommandShortcutLabel(
+        commandKeymapState ?? createCommandKeymapState({}, isMacPlatform ? "macOS" : "windows"),
+        "toggleSidebar",
+        "CmdOrCtrl+Shift+S",
+      )}
       side="bottom"
       disabled={sidebarAnimating || sidebarClickInFlight}
     >

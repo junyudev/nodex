@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, vi, test } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
-import { createElement, StrictMode, type ReactNode } from "react";
+import { createElement, StrictMode, type ReactElement, type ReactNode } from "react";
 import { createHash } from "node:crypto";
 import { settleAsyncRender } from "@/test/dom";
-import { renderWithAppMaitai as render } from "@/test/app-maitai";
+import { renderWithAppMaitai } from "@/test/app-maitai";
+import { TestQueryProvider } from "@/test/query";
 import {
   canonicalPortableCanvasSceneFingerprint,
   chooseCanvasSceneElementWinner,
@@ -23,6 +24,8 @@ import {
   readCanvasViewportPreference,
   writeCanvasViewportPreference,
 } from "@/lib/canvas-presentation-preference";
+
+const render = (ui: ReactElement) => renderWithAppMaitai(ui, { wrapper: TestQueryProvider });
 
 type MockCanvasElement = Record<string, unknown> & {
   readonly id: string;

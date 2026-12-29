@@ -7,6 +7,10 @@ import {
   EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL,
   type WorkbenchCommandInvocation,
 } from "../../shared/workbench-commands";
+import {
+  TOGGLE_SIDEBAR_COMMAND_ID,
+  TOGGLE_SIDEBAR_HOST_CHANNEL,
+} from "../../shared/window-navigation";
 import { safeSendToWebContents } from "../ipc-safe-send";
 import {
   browserShortcutEvent,
@@ -492,16 +496,16 @@ export class BrowserState {
       if (!back && contents.canGoForward()) contents.goForward();
       return true;
     }
+    const owner = this.electron.webContentsFromId(page.ownerWebContentsId);
+    if (commandId === TOGGLE_SIDEBAR_COMMAND_ID) {
+      return safeSendToWebContents(owner, TOGGLE_SIDEBAR_HOST_CHANNEL);
+    }
     const invocation: WorkbenchCommandInvocation = {
       commandId,
       source: "keyboard_shortcut",
       browserTab: browserIdentity(page),
     };
-    return safeSendToWebContents(
-      this.electron.webContentsFromId(page.ownerWebContentsId),
-      EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL,
-      [invocation],
-    );
+    return safeSendToWebContents(owner, EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL, [invocation]);
   }
 
   forwardGuestPageShortcut(guestId: number, commandId: unknown, accelerator: unknown): void {

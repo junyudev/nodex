@@ -1,4 +1,6 @@
 import { useIntl } from "@/lib/i18n";
+import { registerShortcutYield } from "@/lib/keyboard-action-runtime";
+import { useResolvedCommandKeymapState } from "@/lib/use-command-keymap-state";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { RecoveryEntry } from "@/features/document-recovery/recovery-entry";
@@ -27,6 +29,8 @@ import {
   isCardElement,
 } from "@/lib/canvas-card-elements";
 import type { PortableCanvasScene } from "../../../shared/block-documents";
+import { matchesKeyboardEventToCommand } from "../../../shared/command-keybindings";
+import { TOGGLE_SIDEBAR_COMMAND_ID } from "../../../shared/window-navigation";
 import {
   CanvasBinaryFileResolver,
   createCanvasFileBridge,
@@ -192,6 +196,16 @@ function CanvasEditor({
   const retrySceneRef = useRef<(() => void) | null>(null);
   const latestElementsRef = useRef<readonly OrderedExcalidrawElement[]>([]);
   const [writeFrozen, setWriteFrozen] = useState(false);
+
+  // Excalidraw keeps every key to itself and would save a copy to disk with one of these.
+  const keymap = useResolvedCommandKeymapState();
+  const yieldSidebarToggle = useCallback(
+    (boundary: HTMLDivElement) =>
+      registerShortcutYield(boundary, (event) =>
+        matchesKeyboardEventToCommand(event, keymap, TOGGLE_SIDEBAR_COMMAND_ID),
+      ),
+    [keymap],
+  );
 
   const handleExcalidrawAPI = useCallback((api: ExcalidrawImperativeAPI) => {
     excalidrawApiRef.current = api;
@@ -643,6 +657,7 @@ function CanvasEditor({
       >
         {/* Excalidraw's fixed, viewport-sized SVG layer must remain visual-only. */}
         <div
+          ref={yieldSidebarToggle}
           data-excalidraw-embed-boundary={variant}
           data-canvas-surface-key={surfaceKey}
           className="h-full min-h-0 overflow-hidden rounded-lg border border-(--border) [&_.excalidraw_.SVGLayer]:absolute! [&_.excalidraw_.SVGLayer]:inset-0! [&_.excalidraw_.SVGLayer]:size-full! [&_.excalidraw_.SVGLayer]:pointer-events-none! [&_.excalidraw_.SVGLayer_svg]:pointer-events-none!"
