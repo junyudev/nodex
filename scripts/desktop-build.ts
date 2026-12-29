@@ -78,9 +78,7 @@ async function stageCodex(target: DesktopBuildTarget, cached: boolean): Promise<
 }
 
 function buildMacBridges(target: DesktopBuildTarget): void {
-  if (target.runtime !== "macos") return;
-  for (const bridge of ["browser-peer", "clipboard", "devicecheck", "notification"])
-    task(`${bridge}-bridge:build`, target.arch);
+  if (target.runtime === "macos") task("native-bridges:build", target.arch);
 }
 
 async function stageNative(target: DesktopBuildTarget): Promise<void> {

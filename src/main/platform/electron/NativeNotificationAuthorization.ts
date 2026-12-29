@@ -1,6 +1,4 @@
 import { hostCapabilities } from "../../../shared/host-capabilities";
-import { createRequire } from "node:module";
-import { join } from "node:path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +7,7 @@ import { MainConfig } from "../../app/MainConfig";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { DesktopNotificationAuthorization } from "../../../shared/desktop-notification-authorization";
+import { loadNativeBridge } from "./native-bridge";
 
 const NativeAuthorization = Schema.Literals([
   "not-determined",
@@ -22,8 +21,6 @@ export interface NativeNotificationBridge {
   readonly requestAuthorization: () => Promise<unknown>;
   readonly setBadgeCount: (count: number) => void;
 }
-
-const require = createRequire(import.meta.url);
 
 export interface NativeNotificationAuthorizationService {
   readonly read: Effect.Effect<DesktopNotificationAuthorization, unknown>;
@@ -70,20 +67,6 @@ export class NativeNotificationAuthorization extends Context.Service<
   NativeNotificationAuthorizationService
 >()("nodex/main/platform/electron/NativeNotificationAuthorization") {}
 
-/** The running bundle's UserNotifications bridge, packaged or built for this worktree. */
-export const loadNativeNotificationBridge = (config: MainConfig["Service"]) =>
-  require(
-    config.isPackaged
-      ? join(config.resourcesPath, "native", "nodex-notifications.node")
-      : join(
-          config.projectRootPath,
-          ".generated",
-          "notifications-runtime",
-          config.arch,
-          "nodex-notifications.node",
-        ),
-  ) as NativeNotificationBridge;
-
 export const live: Layer.Layer<NativeNotificationAuthorization, never, MainConfig> = Layer.effect(
   NativeNotificationAuthorization,
   Effect.gen(function* () {
@@ -91,7 +74,7 @@ export const live: Layer.Layer<NativeNotificationAuthorization, never, MainConfi
     return yield* makeNativeNotificationAuthorization({
       platform: config.platform,
       isSupported: () => Notification.isSupported(),
-      loadBridge: () => loadNativeNotificationBridge(config),
+      loadBridge: () => loadNativeBridge<NativeNotificationBridge>("notifications", config),
     });
   }),
 );

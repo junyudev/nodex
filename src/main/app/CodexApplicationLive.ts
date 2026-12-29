@@ -81,7 +81,7 @@ import * as CodexRuntimeLive from "../codex-runtime/CodexRuntimeLive";
 import { CodexAppServerCapabilities } from "../codex-runtime/CodexAppServerCapabilities";
 import { CodexRequestScheduler } from "../codex-runtime/CodexRequestScheduler";
 import * as CodexSessionTransport from "../platform/node/CodexSessionTransport";
-import { live as electronCodexAttestationLive } from "../platform/electron/ElectronCodexAttestation";
+import * as ElectronCodexAttestation from "../platform/electron/ElectronCodexAttestation";
 import { resolveLocalCodexLaunch } from "../platform/node/CodexProcessEnvironment";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import { AppProtocolRuntime } from "../host-runtime/AppProtocolRuntime";
@@ -107,19 +107,6 @@ import {
 } from "../app-components/CodexComponent";
 
 const requestInbox = Layer.effect(CodexApplicationRequestInbox, makeCodexApplicationRequestInbox);
-
-const attestation = Layer.unwrap(
-  Effect.gen(function* () {
-    const config = yield* MainConfig;
-    return electronCodexAttestationLive({
-      architecture: config.arch,
-      isPackaged: config.isPackaged,
-      platform: config.platform as NodeJS.Platform,
-      projectRootPath: config.projectRootPath,
-      resourcesPath: config.resourcesPath,
-    });
-  }),
-);
 
 const pendingRequests = Layer.effect(
   CodexPendingServerRequestRuntime,
@@ -242,7 +229,7 @@ const appToolInvocations = Layer.effect(AppToolInvocationInbox, makeAppToolInvoc
 const foundations = Layer.mergeAll(
   executionNodeLive,
   CodexSessionTransport.nodeLive,
-  attestation,
+  ElectronCodexAttestation.live,
   requestInbox,
   appToolInvocations,
   conversations,

@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { NATIVE_BRIDGES, packagedNativeBridgePath } from "../src/shared/native-bridges.mjs";
 import { readCodexAppServerReleaseLock } from "./agent-runtime-release-lock";
 
 import {
@@ -201,17 +202,10 @@ const makeApp = () => {
   writePackagedStockNodeFixture(resources);
   writeRipgrepFixture(resources, "darwin-arm64");
   writeSparkleRuntime(appPath);
-  fs.writeFileSync(path.join(resources, "native/nodex-clipboard.node"), "clipboard bridge", {
-    mode: 0o755,
-  });
-  fs.writeFileSync(path.join(resources, "native/nodex-devicecheck.node"), "devicecheck bridge", {
-    mode: 0o755,
-  });
-  fs.writeFileSync(
-    path.join(resources, "native/nodex-notifications.node"),
-    "notifications bridge",
-    { mode: 0o755 },
-  );
+  for (const name of NATIVE_BRIDGES) {
+    const bridge = path.join(resources, packagedNativeBridgePath(name));
+    fs.writeFileSync(bridge, `${name} bridge`, { mode: 0o755 });
+  }
   const agentSkills = writeAgentSkills(resources);
   const prepared = makePreparedManifest(agentSkills);
   writeJson(path.join(resources, "prepared-electron-build.json"), prepared);
@@ -365,9 +359,7 @@ describe.skipIf(process.platform === "win32")("packaged build provenance", () =>
     "app-tools/server.mjs",
     "bin/rust-core-runtime.json",
     "native/nodex-sparkle.node",
-    "native/nodex-clipboard.node",
-    "native/nodex-devicecheck.node",
-    "native/nodex-notifications.node",
+    ...NATIVE_BRIDGES.map(packagedNativeBridgePath),
   ])("rejects a packaged payload mutation in %s", (relativePath) => {
     const fixture = makeApp();
     writePackagedBuildProvenance(fixture.appPath);

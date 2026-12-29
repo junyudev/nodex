@@ -989,6 +989,7 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
     createdSocketNames = newSocketNames;
     const expectedPeerIdentity = install.peerIdentity;
     const peer = loadMacBrowserPeer({
+      arch: process.arch,
       isPackaged: false,
       projectRootPath: REPOSITORY_ROOT,
       resourcesPath: REPOSITORY_ROOT,

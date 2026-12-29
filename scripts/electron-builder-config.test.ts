@@ -4,6 +4,7 @@ import path from "node:path";
 import { load } from "js-yaml";
 import { describe, expect, test } from "vite-plus/test";
 
+import { NATIVE_BRIDGES, packagedNativeBridgePath } from "../src/shared/native-bridges.mjs";
 import { MAC_DEVICE_RIGHTS, MAC_LANGUAGES } from "./macos-device-rights";
 
 type ElectronBuilderConfig = import("electron-builder").Configuration;
@@ -81,6 +82,12 @@ describe("electron-builder runtime resources", () => {
       from: ".generated/sparkle-runtime/${arch}/nodex-sparkle.node",
       to: "native/nodex-sparkle.node",
     });
+    for (const name of NATIVE_BRIDGES) {
+      const to = packagedNativeBridgePath(name);
+      const from = `.generated/${name}-runtime/\${arch}/nodex-${name}.node`;
+      expect(config.mac?.extraResources).toContainEqual({ from, to });
+      expect(config.mac?.binaries).toContain(`Contents/Resources/${to}`);
+    }
     expect(config.extraResources).toEqual(
       expect.arrayContaining([
         {

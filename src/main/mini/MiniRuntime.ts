@@ -30,7 +30,8 @@ import type { RemoteHostedPipHostLayout } from "../../shared/remote-hosted-pip";
 import { RemoteHostedPipRuntime } from "../host-runtime/RemoteHostedPipRuntime";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import type { MiniPlacement } from "../settings/application-settings-persistence";
-import { loadNativeClipboardBridge } from "../platform/electron/native-clipboard";
+import { loadNativeBridge } from "../platform/electron/native-bridge";
+import type { NativeMiniPanelBridge } from "../platform/electron/native-clipboard";
 import {
   ApplicationSettings,
   type ApplicationSettingsConflictError,
@@ -207,12 +208,7 @@ export const live = (preloadPath: string) =>
               },
               native:
                 config.platform === "darwin"
-                  ? loadNativeClipboardBridge({
-                      packaged: config.isPackaged,
-                      resourcesPath: config.resourcesPath,
-                      appPath: config.projectRootPath,
-                      architecture: config.arch,
-                    })
+                  ? loadNativeBridge<NativeMiniPanelBridge>("clipboard", config)
                   : null,
             }),
         ),

@@ -77,6 +77,7 @@ import {
   make as makeProjectWorkspace,
   ProjectWorkspace,
 } from "../src/main/project-application/ProjectWorkspace";
+import { NATIVE_BRIDGES, packagedNativeBridgePath } from "../src/shared/native-bridges.mjs";
 import { decodeXmlCharacterReferences } from "../src/shared/xml-character-references";
 import { MAC_DICTATION_HELPER_PROTOCOL_VERSION } from "../src/main/dictation/mac-dictation-native-helper-client";
 
@@ -1555,10 +1556,9 @@ export const resolveNodexNativeCodeObjects = (
   manifest: NativeRuntimeManifest,
 ): readonly string[] => [
   ...manifest.binaries.map(({ bundlePath }) => join(appPath, "Contents", bundlePath)),
-  join(appPath, "Contents/Resources/native/nodex-browser-peer.node"),
-  join(appPath, "Contents/Resources/native/nodex-clipboard.node"),
-  join(appPath, "Contents/Resources/native/nodex-devicecheck.node"),
-  join(appPath, "Contents/Resources/native/nodex-notifications.node"),
+  ...NATIVE_BRIDGES.map((name) =>
+    join(appPath, "Contents/Resources", packagedNativeBridgePath(name)),
+  ),
 ];
 
 export function verifyPackagedNativeRuntimeStructure(
@@ -1623,18 +1623,11 @@ export function verifyPackagedNativeRuntimeStructure(
   assertRegularExecutable(cliRipgrep);
   assertMachOArchitecture(cliRipgrep, options.targetArch);
   assertMachONotNewerThan(cliRipgrep, options.targetArch, manifest.minimumMacOS);
-  const browserPeerBridge = join(contentsPath, "Resources/native/nodex-browser-peer.node");
-  assertRegularExecutable(browserPeerBridge);
-  assertMachO(browserPeerBridge, options.targetArch, manifest.minimumMacOS);
-  const clipboardBridge = join(contentsPath, "Resources/native/nodex-clipboard.node");
-  assertRegularExecutable(clipboardBridge);
-  assertMachO(clipboardBridge, options.targetArch, manifest.minimumMacOS);
-  const deviceCheckBridge = join(contentsPath, "Resources/native/nodex-devicecheck.node");
-  assertRegularExecutable(deviceCheckBridge);
-  assertMachO(deviceCheckBridge, options.targetArch, manifest.minimumMacOS);
-  const notificationBridge = join(contentsPath, "Resources/native/nodex-notifications.node");
-  assertRegularExecutable(notificationBridge);
-  assertMachO(notificationBridge, options.targetArch, manifest.minimumMacOS);
+  for (const name of NATIVE_BRIDGES) {
+    const bridge = join(contentsPath, "Resources", packagedNativeBridgePath(name));
+    assertRegularExecutable(bridge);
+    assertMachO(bridge, options.targetArch, manifest.minimumMacOS);
+  }
   const nativeBinaryPaths = resolveNodexNativeCodeObjects(appPath, manifest);
   const sparkleCodeObjects = verifySparkleRuntime(appPath, options);
   const resourcesPath = join(contentsPath, "Resources");

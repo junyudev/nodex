@@ -16,7 +16,8 @@ import {
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { NATIVE_BRIDGES, type NativeBridgeName } from "../src/shared/native-bridges.mjs";
 import { nativeBuildScratchDirectory } from "./native-build-scratch";
 import { verifyOwnedNativeBridgePlatform } from "./native-bridge-platform-contract";
 import {
@@ -26,8 +27,7 @@ import {
 
 interface NativeBridgeBuild {
   readonly architecture: "arm64";
-  readonly name: "browser-peer" | "clipboard" | "devicecheck" | "notifications";
-  readonly script: string;
+  readonly name: NativeBridgeName;
   readonly repositoryRoot: string;
 }
 
@@ -127,7 +127,6 @@ export function buildNativeBridge(input: NativeBridgeBuild): "built" | "reused" 
               sources: [
                 ...files.map(({ file, contents }) => [file, digestBytes(contents)]),
                 ["implementation", digest(implementationPath)],
-                ["script", digest(path.join(repositoryRoot, input.script))],
                 ["lockfile", digest(path.join(repositoryRoot, "pnpm-lock.yaml"))],
               ],
             }),
@@ -196,4 +195,11 @@ export function buildNativeBridge(input: NativeBridgeBuild): "built" | "reused" 
   } finally {
     rmSync(buildRoot, { force: true, recursive: true });
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const architecture = process.argv[2] ?? process.arch;
+  if (architecture !== "arm64") throw new Error("Expected arm64");
+  const repositoryRoot = path.resolve(path.dirname(implementationPath), "..");
+  for (const name of NATIVE_BRIDGES) buildNativeBridge({ architecture, name, repositoryRoot });
 }

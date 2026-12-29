@@ -22,8 +22,9 @@ import { assertMacDocumentToolsDetached } from "./installed-payload.mjs";
 import { inspectOfficialAgentSkillsArtifact } from "./official-agent-skills-artifact.mjs";
 import { isTestedBrowserAppServerPair } from "../src/shared/browser-app-server-compatibility.mjs";
 import { parseCodexAppServerReleaseLock } from "../src/shared/codex-app-server-release-lock.mjs";
+import { NATIVE_BRIDGES, packagedNativeBridgePath } from "../src/shared/native-bridges.mjs";
 
-export const PACKAGED_BUILD_PROVENANCE_SCHEMA_VERSION = 12;
+export const PACKAGED_BUILD_PROVENANCE_SCHEMA_VERSION = 13;
 const PREPARED_SCHEMA_VERSION = 4;
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const canonicalAgentRuntimeLockPath = path.join(
@@ -36,9 +37,6 @@ const resourcesRelativePath = "Contents/Resources";
 const provenanceRelativePath = `${resourcesRelativePath}/nodex-build-provenance.json`;
 const preparedRelativePath = `${resourcesRelativePath}/prepared-electron-build.json`;
 const appAsarRelativePath = `${resourcesRelativePath}/app.asar`;
-const clipboardBridgeRelativePath = `${resourcesRelativePath}/native/nodex-clipboard.node`;
-const deviceCheckBridgeRelativePath = `${resourcesRelativePath}/native/nodex-devicecheck.node`;
-const notificationBridgeRelativePath = `${resourcesRelativePath}/native/nodex-notifications.node`;
 const nativeManifestRelativePath = `${resourcesRelativePath}/bin/rust-core-runtime.json`;
 const desktopToolsLockPath = path.join(
   projectRoot,
@@ -440,9 +438,15 @@ export const writePackagedBuildProvenance = (appPath, options = {}) => {
     documentTools: inspectDocumentToolsPin(),
     payload: {
       appAsar: fileIdentity(resolvedAppPath, appAsarRelativePath),
-      clipboardBridge: fileIdentity(resolvedAppPath, clipboardBridgeRelativePath),
-      deviceCheckBridge: fileIdentity(resolvedAppPath, deviceCheckBridgeRelativePath),
-      notificationBridge: fileIdentity(resolvedAppPath, notificationBridgeRelativePath),
+      nativeBridges: Object.fromEntries(
+        NATIVE_BRIDGES.map((name) => [
+          name,
+          fileIdentity(
+            resolvedAppPath,
+            `${resourcesRelativePath}/${packagedNativeBridgePath(name)}`,
+          ),
+        ]),
+      ),
       nativeRuntimeManifest: fileIdentity(resolvedAppPath, nativeManifestRelativePath),
       ripgrep: inspectRipgrepPayload(resolvedAppPath),
       sparkle: {
@@ -534,35 +538,21 @@ export const verifyPackagedBuildProvenance = (appPath, options = {}) => {
   requireSha256(value.preparedElectron.manifestSha256, "Packaged prepared Electron manifestSha256");
   assertExactKeys(
     value.payload,
-    [
-      "appAsar",
-      "clipboardBridge",
-      "deviceCheckBridge",
-      "notificationBridge",
-      "nativeRuntimeManifest",
-      "ripgrep",
-      "sparkle",
-    ],
+    ["appAsar", "nativeBridges", "nativeRuntimeManifest", "ripgrep", "sparkle"],
     "Packaged payload",
   );
   if (stableJson(value.payload.ripgrep) !== stableJson(inspectRipgrepPayload(resolvedAppPath)))
     throw new Error("Packaged ripgrep differs from its provenance");
   const appAsar = parseFileIdentity(value.payload.appAsar, "app.asar", "Packaged app.asar");
-  const clipboardBridge = parseFileIdentity(
-    value.payload.clipboardBridge,
-    "native/nodex-clipboard.node",
-    "Packaged clipboard bridge",
-  );
-  const deviceCheckBridge = parseFileIdentity(
-    value.payload.deviceCheckBridge,
-    "native/nodex-devicecheck.node",
-    "Packaged DeviceCheck bridge",
-  );
-  const notificationBridge = parseFileIdentity(
-    value.payload.notificationBridge,
-    "native/nodex-notifications.node",
-    "Packaged notification bridge",
-  );
+  assertExactKeys(value.payload.nativeBridges, NATIVE_BRIDGES, "Packaged native bridges");
+  const nativeBridges = NATIVE_BRIDGES.map((name) => ({
+    identity: parseFileIdentity(
+      value.payload.nativeBridges[name],
+      packagedNativeBridgePath(name),
+      `Packaged ${name} bridge`,
+    ),
+    name,
+  }));
   const nativeRuntimeManifest = parseFileIdentity(
     value.payload.nativeRuntimeManifest,
     "bin/rust-core-runtime.json",
@@ -628,24 +618,14 @@ export const verifyPackagedBuildProvenance = (appPath, options = {}) => {
   }
 
   verifyFileIdentity(resolvedAppPath, appAsar, appAsarRelativePath, "Packaged app.asar");
-  verifyFileIdentity(
-    resolvedAppPath,
-    clipboardBridge,
-    clipboardBridgeRelativePath,
-    "Packaged clipboard bridge",
-  );
-  verifyFileIdentity(
-    resolvedAppPath,
-    deviceCheckBridge,
-    deviceCheckBridgeRelativePath,
-    "Packaged DeviceCheck bridge",
-  );
-  verifyFileIdentity(
-    resolvedAppPath,
-    notificationBridge,
-    notificationBridgeRelativePath,
-    "Packaged notification bridge",
-  );
+  for (const { identity, name } of nativeBridges) {
+    verifyFileIdentity(
+      resolvedAppPath,
+      identity,
+      `${resourcesRelativePath}/${identity.path}`,
+      `Packaged ${name} bridge`,
+    );
+  }
   verifyFileIdentity(
     resolvedAppPath,
     nativeRuntimeManifest,

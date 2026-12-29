@@ -484,12 +484,12 @@ Sandboxed preloads bundle their dependencies and use Web APIs for bytes, URLs,
 and scheduling. Electron 45 provides only Electron modules through their
 `require`; Node module shims, `Buffer`, and immediate-timer globals are unavailable.
 
-The Clipboard, DeviceCheck, and notification bridges reuse verified worktree-local
-outputs when their source, build scripts, dependency lock, Electron/Node versions,
-architecture, selected compiler/SDK, and build environment match. Each reuse checks
-the binary's file type, executable mode, SHA-256, and architecture. Missing or damaged
-outputs rebuild in a temporary directory before publication; custom compiler, header,
-or Gyp overrides bypass reuse. These source-derived outputs stay under `.generated`.
+The in-process native bridges reuse verified worktree-local outputs when their
+source, build scripts, dependency lock, Electron/Node versions, architecture,
+selected compiler/SDK, and build environment match. Each reuse checks the binary's
+file type, executable mode, SHA-256, and architecture. Missing or damaged outputs
+rebuild in a temporary directory before publication; custom compiler, header, or Gyp
+overrides bypass reuse. These source-derived outputs stay under `.generated`.
 
 Ordinary macOS arm64 development also shares an immutable Core, CLI, and Browser
 Profile Helper bundle when all source inputs and the supported toolchain/build
@@ -1036,14 +1036,16 @@ including work with local changes. With `--app-path`, the supplied package must
 already match the selected update policy. The installer verifies the signed
 update configuration before replacing the app.
 
-macOS notification authorization uses an in-process native bridge, built by
-`vp run notification-bridge:build` and included in development/build/package
-preparation. It reads the running Electron bundle's permission, which may differ
-from the installed Nodex app even when both use equivalent Profiles. The Electron
-notification API requires a correctly signed app bundle for delivery; a development
-permission or signing failure must not be diagnosed through browser permissions.
+macOS notification authorization uses an in-process native bridge. It reads the
+running Electron bundle's permission, which may differ from the installed Nodex app
+even when both use equivalent Profiles. The Electron notification API requires a
+correctly signed app bundle for delivery; a development permission or signing failure
+must not be diagnosed through browser permissions.
 
-Native bridge preparation verifies the actual Mach-O architecture and deployment
+`vp run native-bridges:build` builds every in-process native bridge that
+`src/shared/native-bridges.mjs` lists, and development, build and package
+preparation include it. Packaging, signing, provenance and the packaged checks go by
+the same list. Preparation verifies the actual Mach-O architecture and deployment
 target before publishing or reusing an output. See the
 [application release contract](release.md) for the build configuration and
 packaged verification requirements.

@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { app } from "electron";
 import { MainConfig } from "../../app/MainConfig";
-import { loadNativeNotificationBridge } from "./NativeNotificationAuthorization";
+import { loadNativeBridge } from "./native-bridge";
+import type { NativeNotificationBridge } from "./NativeNotificationAuthorization";
 
 export class AppBadge extends Context.Service<
   AppBadge,
@@ -46,7 +47,7 @@ export const live: Layer.Layer<AppBadge, never, MainConfig> = Layer.effect(
     return makeAppBadge({
       platform: config.platform as NodeJS.Platform,
       setNotificationCenterBadge: (count) =>
-        loadNativeNotificationBridge(config).setBadgeCount(count),
+        loadNativeBridge<NativeNotificationBridge>("notifications", config).setBadgeCount(count),
       setLauncherBadge: (count) => {
         app.setBadgeCount(count);
       },
