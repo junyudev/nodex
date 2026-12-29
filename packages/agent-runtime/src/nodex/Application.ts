@@ -46,8 +46,11 @@ export const layer = (
       Effect.andThen(ExecutionPause.initialize(configuration.pausedThreadIds ?? [])),
       Effect.andThen(RunAdmission.restore()),
       Effect.andThen(Runtime.acquireExecution),
+      // Acquired last to be released first, before work stops and sessions close.
+      Effect.andThen(Effect.service(Bridge.HostBridge)),
+      Effect.andThen((bridge) => Effect.addFinalizer(() => bridge.leave)),
     ),
-  ).pipe(Layer.provideMerge(host));
+  ).pipe(Layer.provideMerge(host), Layer.provide(bridge));
   return Layer.merge(
     Service.layer(notify),
     // The process attaches its request admission to the reader route once it serves requests.

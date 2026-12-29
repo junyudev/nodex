@@ -18,7 +18,10 @@ import { startRuntimeWatchdog } from "../platform/node/RuntimeWatchdog.ts";
 import * as ServerConfig from "../config.ts";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
 import type { AgentRuntimeConfiguration, AgentRuntimeNotification } from "./Interface.ts";
-import type { AgentRuntimeStartupFailureFrame } from "./ProcessLifecycle.ts";
+import {
+  AGENT_RUNTIME_END_WITHIN_MS,
+  type AgentRuntimeStartupFailureFrame,
+} from "./ProcessLifecycle.ts";
 
 export async function runAgentRuntimeProcess(): Promise<void> {
   const argument = (name: string): string | undefined => {
@@ -44,6 +47,7 @@ export async function runAgentRuntimeProcess(): Promise<void> {
         ).logsDir,
         "event-loop-stalls.log",
       ),
+      endWithinMs: AGENT_RUNTIME_END_WITHIN_MS,
     });
     const lines = jsonLines(process.stdin);
     // Every frame goes to the Host over stdout. Once that pipe breaks, no request can be
@@ -96,7 +100,8 @@ export async function runAgentRuntimeProcess(): Promise<void> {
     const dispose = () => {
       closing = true;
       process.stdin.destroy();
-      disposal ??= runtime.dispose().finally(watchdog.stop);
+      watchdog.ending();
+      disposal ??= runtime.dispose();
       return disposal;
     };
     hostLost = () => {

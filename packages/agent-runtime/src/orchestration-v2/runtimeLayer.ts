@@ -327,6 +327,7 @@ export const layer = Layer.mergeAll(
   layerThreadManagementProvided,
   layerEffectWorkerProvided,
   layerProviderSessionManagerProvided,
+  layerRunExecutionServiceProvided,
   layerProviderAuthServiceProvided,
   layerProviderRuntimeRecoveryProvided,
   layerRunLivenessProvided,

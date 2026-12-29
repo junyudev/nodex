@@ -2350,13 +2350,16 @@ export const layerWithOptions = (
             close: Effect.void,
           };
         });
+        const isCurrentRuntime = Effect.map(
+          Ref.get(sessions),
+          (current) => current.get(sessionKey(providerSessionId))?.runtime === runtime,
+        );
         const requireCurrentRuntime = Effect.gen(function* () {
-          const current = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
           const retired =
             runtime.nativeSessionRetired === undefined
               ? false
               : yield* runtime.nativeSessionRetired;
-          if (current?.runtime === runtime && !retired) return;
+          if ((yield* isCurrentRuntime) && !retired) return;
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: runtime.driver,
             detail: "Native session incarnation is no longer active.",
@@ -2377,22 +2380,20 @@ export const layerWithOptions = (
         const accountForReconciledTerminal = (
           reconciled: ProviderAdapter.ProviderAdapterV2TurnReconciliation,
         ) =>
-          Ref.get(sessions).pipe(
-            Effect.flatMap((current) => {
-              if (current.get(sessionKey(providerSessionId))?.runtime !== runtime)
-                return Effect.void;
-              return Effect.forEach(
-                reconciled.events,
-                (event) =>
-                  event.type === "turn.terminal"
-                    ? observeActivity(
-                        providerSessionId,
-                        markIdle(providerSessionId, event.providerThreadId, event.runOrdinal),
-                      )
-                    : Effect.void,
-                { discard: true },
-              );
-            }),
+          Effect.flatMap(isCurrentRuntime, (current) =>
+            current
+              ? Effect.forEach(
+                  reconciled.events,
+                  (event) =>
+                    event.type === "turn.terminal"
+                      ? observeActivity(
+                          providerSessionId,
+                          markIdle(providerSessionId, event.providerThreadId, event.runOrdinal),
+                        )
+                      : Effect.void,
+                  { discard: true },
+                )
+              : Effect.void,
           );
         const reconciled = (
           answer: ReturnType<
@@ -2400,13 +2401,21 @@ export const layerWithOptions = (
           >,
         ) =>
           answer.pipe(
-            // A released session has nobody left to answer.
+            // A released session has nobody left to answer, and a turn it still counts as running
+            // went with it. What it saw of a turn that ended stands.
             Effect.catch((error) =>
-              Effect.flatMap(Ref.get(sessions), (current) =>
-                current.get(sessionKey(providerSessionId))?.runtime === runtime
+              Effect.flatMap(isCurrentRuntime, (current) =>
+                current
                   ? Effect.fail(error)
                   : Effect.succeed({ status: "process_gone" as const, events: [] }),
               ),
+            ),
+            Effect.flatMap((told) =>
+              told.status !== "active"
+                ? Effect.succeed(told)
+                : Effect.map(isCurrentRuntime, (current) =>
+                    current ? told : { ...told, status: "process_gone" as const },
+                  ),
             ),
             Effect.tap(accountForReconciledTerminal),
           );
@@ -3166,7 +3175,7 @@ export const layerWithOptions = (
                 }),
               ),
             ),
-          { discard: true },
+          { concurrency: "unbounded", discard: true },
         );
       });
       yield* Effect.addFinalizer(() =>

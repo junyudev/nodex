@@ -664,6 +664,16 @@ a launch skips starting it only with durable evidence, bound to the exact store 
 last stopped with no live or pending work. Unexpected exits restart it within a bounded
 sliding-window budget rather than once per user action.
 
+The execution process never outlives its Host. It ends in one order: it admits nothing new, stops
+following replies, then closes the Agents' sessions together. Following stops first because a
+reply whose session closes while it is followed is recorded as ended, and only a reply recorded as
+cut goes on when Nodex opens again. A session that closes then asks Main nothing: the process no
+longer reads the answers, so asking would only make quitting wait, and what Main holds for its
+lease, such as plugins, ends with the lease. All of it has 15 seconds, after which Main ends the
+process. The process's watchdog thread keeps the same limit for when Main cannot: after a force
+quit or a crash, even with the control loop stuck. The next start settles whatever such an end left
+open.
+
 Main never fails a request to the execution process on elapsed time. It waits on a local pipe
 that does not lose frames, so a timer there cannot tell slow from stuck: it would end only Main's
 wait while the work continues, report commands that may still commit as failed, and turn a busy

@@ -379,7 +379,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     /** Registers the process's closeCount finalizer before `beforeOpen` runs. */
     readonly spawnBeforeOpen?: boolean;
     /** Completed when a hanging scope close reaches its wedged finalizer. */
-    readonly scopeCloseReached?: Deferred.Deferred<void>;
+    readonly onScopeClose?: Effect.Effect<unknown>;
     readonly scopeClosed?: Deferred.Deferred<void>;
     readonly scopeCloseRelease?: Deferred.Deferred<void>;
   } = {},
@@ -407,10 +407,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   // close before the closeCount finalizer, like a provider process that never
   // yields its message stream.
   const hangClose = Effect.addFinalizer(() =>
-    (options.scopeCloseReached === undefined
-      ? Effect.void
-      : Deferred.succeed(options.scopeCloseReached, undefined)
-    ).pipe(
+    (options.onScopeClose ?? Effect.void).pipe(
       Effect.andThen(
         options.scopeCloseRelease === undefined
           ? Effect.never
@@ -584,7 +581,7 @@ function layerTest(input: {
   readonly interruptTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
   readonly beforeUnload?: Effect.Effect<void>;
   readonly spawnBeforeOpen?: boolean;
-  readonly scopeCloseReached?: Deferred.Deferred<void>;
+  readonly onScopeClose?: Effect.Effect<unknown>;
   readonly scopeClosed?: Deferred.Deferred<void>;
   readonly scopeCloseRelease?: Deferred.Deferred<void>;
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
@@ -640,9 +637,7 @@ function layerTest(input: {
       ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
       ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
       ...(input.spawnBeforeOpen === undefined ? {} : { spawnBeforeOpen: input.spawnBeforeOpen }),
-      ...(input.scopeCloseReached === undefined
-        ? {}
-        : { scopeCloseReached: input.scopeCloseReached }),
+      ...(input.onScopeClose === undefined ? {} : { onScopeClose: input.onScopeClose }),
     }).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (primary) {
@@ -1464,7 +1459,7 @@ it.effect("ProviderSessionManagerV2 cleans up an interrupted open whose scope cl
             ),
           spawnBeforeOpen: true,
           hangSessionScopeClose: true,
-          scopeCloseReached,
+          onScopeClose: Deferred.succeed(scopeCloseReached, undefined),
         }),
       ),
     );
@@ -1843,6 +1838,75 @@ it.effect("ProviderSessionManagerV2 releases live sessions when its layer shuts 
 
     assert.equal((yield* Ref.get(state)).closeCount, 1);
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 ends every session at once on shutdown, and its turns with it",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const told = yield* Ref.make<"active" | "completed">("active");
+      // Each close waits for the other to begin, so one after the other they would never end.
+      const closing = yield* Ref.make(0);
+      const bothClosing = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const turns = yield* Effect.forEach(["first", "second"], (name) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`thread-provider-session-manager-shutdown-${name}`);
+            const providerSessionId = yield* ids.allocate.providerSession({
+              providerInstanceId: modelSelection.instanceId,
+              threadId,
+            });
+            yield* eventSink.write({
+              events: [yield* makeThreadCreatedEvent({ idAllocator: ids, threadId, now })],
+            });
+            const session = yield* manager.open({
+              threadId,
+              providerSessionId,
+              modelSelection,
+              runtimePolicy,
+            });
+            return session.reconcileTurn!({
+              providerThread: makeProviderThread({
+                idAllocator: ids,
+                threadId,
+                providerSessionId,
+                now,
+                nativeThreadId: name,
+              }),
+              providerTurnId: ids.derive.providerTurn({ driver: CODEX_DRIVER, nativeTurnId: name }),
+            }).pipe(Effect.map(({ status }) => status));
+          }),
+        );
+        assert.deepEqual(yield* Effect.all(turns), ["active", "active"]);
+
+        yield* manager.shutdown;
+        assert.deepEqual(yield* Effect.all(turns), ["process_gone", "process_gone"]);
+
+        // What a session saw of a turn that ended stands.
+        yield* Ref.set(told, "completed");
+        assert.deepEqual(yield* Effect.all(turns), ["completed", "completed"]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            hangSessionScopeClose: true,
+            onScopeClose: Ref.updateAndGet(closing, (count) => count + 1).pipe(
+              Effect.andThen((count) =>
+                count === 2 ? Deferred.succeed(bothClosing, undefined) : Effect.void,
+              ),
+            ),
+            scopeCloseRelease: bothClosing,
+            reconcileTurn: () => Effect.map(Ref.get(told), (status) => ({ status, events: [] })),
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 closes event subscriptions normally on server shutdown", () =>
@@ -6403,7 +6467,7 @@ it.effect(
               },
             },
             hangSessionScopeClose: true,
-            scopeCloseReached: closeStarted,
+            onScopeClose: Deferred.succeed(closeStarted, undefined),
             scopeCloseRelease: closeRelease,
             scopeClosed: closed,
           }),

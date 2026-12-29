@@ -239,7 +239,7 @@ const pluginBridge = Effect.fn(function* () {
     bridge.accept({ type: "host.result", id: request.id, success: true, output });
   const refuse = (request: AgentHostRequest, message: string) =>
     bridge.accept({ type: "host.result", id: request.id, success: false, error: { message } });
-  return { bridge, next, answer, refuse };
+  return { bridge, next, answer, refuse, requests };
 });
 
 it.live("reports a Codex Session's plugin preparation error and closes the failed attachment", () =>
@@ -276,6 +276,35 @@ it.live("starts other Agents without plugins when the Host cannot prepare them",
     const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
     yield* answer(yield* next("plugins.close"), {});
     yield* Fiber.join(closing);
+  }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
+);
+
+it.live("tells the Host nothing and waits for no answer once the Runtime is ending", () =>
+  Effect.gen(function* () {
+    const { bridge, next, answer, requests } = yield* pluginBridge();
+    const scope = yield* Scope.make();
+    const opening = yield* bridge.openPlugins!({
+      backend: "claude",
+      threadId: turn.threadId,
+      projectId: turn.projectId,
+    }).pipe(Scope.provide(scope), Effect.forkChild);
+    yield* answer(yield* next("plugins.open"), { plugins: null });
+    yield* Fiber.join(opening);
+    const observe = (phase: "started" | "ended") =>
+      bridge.observeNativeTurn({
+        identity: turn,
+        nativeThreadId: "native-thread",
+        nativeTurnId: "native-turn",
+        phase,
+      });
+    const unanswered = yield* observe("started").pipe(Effect.forkChild);
+    yield* next("turn.native");
+
+    yield* bridge.leave;
+    yield* Fiber.join(unanswered);
+    yield* observe("ended");
+    yield* Scope.close(scope, Exit.void);
+    expect(requests).toEqual([]);
   }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
 );
 

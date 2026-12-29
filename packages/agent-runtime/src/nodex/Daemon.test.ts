@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { AgentRuntimeBootstrap } from "./Bootstrap.ts";
 import type { AgentRuntimeNotification, AgentRuntimeResponse } from "./Interface.ts";
+import type { AgentRuntimeStartupFailureFrame } from "./ProcessLifecycle.ts";
 import { makeRequestAdmission, type RequestOrigin } from "./RequestAdmission.ts";
 import { READER_CLOSE, type ReaderServerFrame } from "./ReaderProtocol.ts";
 
@@ -55,18 +56,30 @@ async function startProcess(
   const input = readline.createInterface({ input: child.stdout });
   input.on("line", (line) => {
     try {
-      const frame = JSON.parse(line) as AgentRuntimeResponse | { readonly type: string };
-      if ("type" in frame && frame.type === "ready") {
+      const frame = JSON.parse(line) as
+        | AgentRuntimeResponse
+        | AgentRuntimeNotification
+        | AgentRuntimeStartupFailureFrame
+        | { readonly type: "runtime-home-busy" };
+      if ("success" in frame) {
+        waiting.get(frame.id)?.resolve(frame);
+        waiting.delete(frame.id);
+        return;
+      }
+      if (frame.type === "ready") {
         readyResolve();
         return;
       }
-      if ("type" in frame && frame.type === "runtime-home-busy") startupFailure = frame;
-      if ("type" in frame && !("id" in frame))
-        notifications.push(frame as AgentRuntimeNotification);
-      if ("id" in frame) {
-        waiting.get(frame.id)?.resolve(frame);
-        waiting.delete(frame.id);
+      if (frame.type === "startup-failed" || frame.type === "runtime-home-busy") {
+        startupFailure = frame;
+        return;
       }
+      notifications.push(frame);
+      // A Host with no plugins, whatever it is asked.
+      if (frame.type === "host.request" && !child.stdin.writableEnded)
+        child.stdin.write(
+          `${JSON.stringify({ type: "host.result", id: frame.id, success: true, output: { plugins: null, revision: null } })}\n`,
+        );
     } catch {
       invalidLines.push(line);
       const error = new Error("The execution process emitted a non-JSON stdout line.");
@@ -156,6 +169,134 @@ it("stops cleanly and releases its home when the Host stops reading replies", as
     await fs.rm(home, { recursive: true, force: true });
   }
 });
+
+// Closing its session is how ACP ends a turn, and Claude Code still counts one as running then.
+it.each([
+  { agent: "ACP", model: "model-a", ending: "asks it to stop" },
+  { agent: "Claude Code", model: "claude-opus-5-5", ending: "goes away" },
+])(
+  "ends with $agent replies under way when the Host $ending, and continues them once reopened",
+  async ({ agent, model, ending }) => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-runtime-replies-"));
+    const log = path.join(home, "peer.jsonl");
+    const release = path.join(home, "release");
+    const peer = (name: string) => fileURLToPath(new URL(`./testing/${name}`, import.meta.url));
+    const claude = path.join(home, "claude");
+    await fs.writeFile(log, "");
+    await fs.writeFile(
+      claude,
+      `#!/bin/sh\nexec "${process.execPath}" "${peer("claude-queued-peer.mjs")}" "$@"\n`,
+      { mode: 0o700 },
+    );
+    const bootstrap: AgentRuntimeBootstrap = {
+      type: "bootstrap",
+      hostTools: [],
+      hostSessionPlugins: true,
+      providers: {
+        agent: {
+          ...(agent === "ACP"
+            ? {
+                driver: "acpRegistry",
+                config: {
+                  source: "local",
+                  discovery: "explicit",
+                  commandPath: process.execPath,
+                  commandArgs: [peer("acp-queued-peer.mjs")],
+                },
+              }
+            : {
+                driver: "claudeAgent",
+                config: { binaryPath: claude, homePath: path.join(home, "claude-home") },
+              }),
+          environment: [
+            { name: "QUEUE_LOG", value: log, sensitive: false },
+            { name: "QUEUE_RELEASE", value: release, sensitive: false },
+          ],
+        },
+      },
+    };
+    const threads = ["thread:first", "thread:second"];
+    let runtime = await startProcess(home, bootstrap);
+    const dispatch = async (command: Record<string, unknown>) =>
+      expect(
+        await runtime.request("command.dispatch", {
+          command: { createdBy: "user", creationSource: "web", ...command },
+        }),
+      ).toMatchObject({ success: true });
+    const read = async (threadId: string) => {
+      const snapshot = await runtime.request("thread.snapshot", { threadId });
+      if (!snapshot.success) throw new Error(snapshot.error.message);
+      const { projection } = snapshot.output as {
+        readonly projection: {
+          readonly runs: ReadonlyArray<{ readonly status: string }>;
+          readonly turnItems: ReadonlyArray<{ readonly type: string }>;
+        };
+      };
+      return {
+        runs: projection.runs.map((run) => run.status),
+        errors: projection.turnItems.filter((item) => item.type === "error"),
+      };
+    };
+    try {
+      await runtime.request("project.upsert", {
+        id: "project:replies",
+        title: "Replies",
+        workspaceRoot: home,
+      });
+      for (const threadId of threads) {
+        await dispatch({
+          type: "thread.create",
+          commandId: `create:${threadId}`,
+          threadId,
+          projectId: "project:replies",
+          title: threadId,
+          modelSelection: { instanceId: "agent", model },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        await dispatch({
+          type: "message.dispatch",
+          commandId: `send:${threadId}`,
+          threadId,
+          messageId: `message:${threadId}`,
+          text: "Work until I quit",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+      }
+      // The Agents took the messages and have not answered them.
+      await expect
+        .poll(async () => (await fs.readFile(log, "utf8")).split('"prompt":true').length - 1)
+        .toBe(threads.length);
+
+      const asked = () =>
+        runtime.notifications.flatMap((frame) =>
+          frame.type === "host.request" ? [frame.operation] : [],
+        );
+      expect(asked()).toContain("plugins.open");
+      const askedBefore = asked().length;
+      if (ending === "goes away") runtime.child.stdin.end();
+      else expect(await runtime.request("shutdown")).toMatchObject({ success: true });
+      expect(await runtime.exit).toBe(0);
+      // Nobody answers a Runtime that is ending, so it would only wait.
+      expect(asked().slice(askedBefore)).toEqual([]);
+
+      await fs.writeFile(release, "");
+      runtime = await startProcess(home, bootstrap);
+      for (const threadId of threads)
+        await expect
+          .poll(() => read(threadId))
+          .toEqual({ runs: ["cancelled", "completed"], errors: [] });
+      expect(await runtime.close()).toBe(0);
+    } finally {
+      runtime.child.kill("SIGKILL");
+      await runtime.exit;
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  },
+);
 
 it("cancels a utility request through stdin while keeping the Runtime and other requests alive", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-rewrite-cancel-"));

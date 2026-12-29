@@ -29,6 +29,11 @@ export function duringRuntimeStep<T>(name: NonNullable<(typeof steps)[number]>, 
  * `health` line to the Host's dedicated descriptor, independent of stdout and its backpressure.
  * Gaps of two seconds or more are appended to a small rotating log with what the process and the
  * computer were doing. These are observations, not a diagnosis of why a step stalled.
+ *
+ * It also makes sure the process ends. Once the process began to, or its Host is gone, what still
+ * runs after `endWithinMs` is killed, even when the control loop never runs again. The Host is gone
+ * when its end of the health descriptor is closed and it is no longer the parent: either alone can
+ * happen under a Host that is still there.
  */
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const watchdogSource = `
@@ -43,7 +48,10 @@ const CHECK_MS = Math.min(250, FRAME_MS);
 const STALL_MS = 2000;
 const ONGOING_STALL_MS = 60000;
 const LOG_MAX_BYTES = 256 * 1024;
+const parent = process.ppid;
 let healthFd = workerData.healthFd;
+let healthUnread = false;
+let endingSince = null;
 let beat = Atomics.load(shared, 0);
 let progressedAt = performance.now();
 let periodLag = 0;
@@ -98,6 +106,17 @@ const report = (lagMs) => {
   } catch (error) {
     // A full pipe drops one report; a closed or missing descriptor ends reporting.
     if (error && error.code !== "EAGAIN") healthFd = null;
+    if (error && (error.code === "EPIPE" || error.code === "EOF")) healthUnread = true;
+  }
+};
+const parentGone = () => {
+  // Windows keeps the ID of a parent that ended; elsewhere another process takes over.
+  if (os.platform() !== "win32") return process.ppid !== parent;
+  try {
+    process.kill(parent, 0);
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
   }
 };
 // The first report precedes readiness, so the Host can judge silence from the first request on.
@@ -134,12 +153,26 @@ setInterval(() => {
     // A gap still open carries into the next report, so it keeps growing until the loop runs.
     periodLag = gap;
   }
+  if (endingSince === null) {
+    if (Atomics.load(shared, 5) || (healthUnread && parentGone())) endingSince = now;
+  } else if (now - endingSince >= workerData.endWithinMs) {
+    append({
+      at: new Date().toISOString(),
+      phase: "killed",
+      gapMs: Math.round(gap),
+      endingMs: Math.round(now - endingSince),
+      ...queue(),
+    });
+    process.kill(process.pid, "SIGKILL");
+  }
 }, CHECK_MS);
 `;
 
 export interface RuntimeWatchdog {
   /** Records the request queue for health reports and stall records. */
   readonly queue: (active: number, waiting: number) => void;
+  /** The process is about to end, and is killed if it does not in time. */
+  readonly ending: () => void;
   readonly stop: () => void;
 }
 
@@ -149,9 +182,12 @@ export const startRuntimeWatchdog = (options: {
   /** How often the Host wants a report. */
   readonly intervalMs: number;
   readonly stallLogPath: string | null;
+  /** How long the process may take to end once it began to, or once its Host is gone. */
+  readonly endWithinMs: number;
 }): RuntimeWatchdog => {
-  // [beat, active requests, waiting requests, control CPU in ms, synchronous spawn in progress]
-  const shared = new Int32Array(new SharedArrayBuffer(5 * Int32Array.BYTES_PER_ELEMENT));
+  // [beat, active requests, waiting requests, control CPU in ms, synchronous spawn in progress,
+  // ending]
+  const shared = new Int32Array(new SharedArrayBuffer(6 * Int32Array.BYTES_PER_ELEMENT));
   const pulse = () => {
     const { user, system } = process.threadCpuUsage();
     Atomics.store(shared, 3, Math.round((user + system) / 1000));
@@ -181,6 +217,9 @@ export const startRuntimeWatchdog = (options: {
     queue: (active, waiting) => {
       Atomics.store(shared, 1, active);
       Atomics.store(shared, 2, waiting);
+    },
+    ending: () => {
+      Atomics.store(shared, 5, 1);
     },
     stop: () => {
       clearInterval(beat);
