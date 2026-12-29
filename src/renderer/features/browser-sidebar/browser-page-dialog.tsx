@@ -99,7 +99,7 @@ export function BrowserPageDialogCard({
         <div className="flex flex-col gap-0.5">
           <p
             id={headingId}
-            className="break-all text-sm font-medium text-token-text-primary select-text"
+            className="wrap-anywhere text-sm font-medium text-token-text-primary select-text"
           >
             {intl.formatMessage(
               { id: "browser.browserPageDialog.siteSays", defaultMessage: "{site} says" },
@@ -107,7 +107,7 @@ export function BrowserPageDialogCard({
             )}
           </p>
           {dialog.embeddingOrigin ? (
-            <p className="break-all text-xs text-token-text-tertiary">
+            <p className="wrap-anywhere text-xs text-token-text-tertiary">
               {intl.formatMessage(
                 {
                   id: "browser.browserPageDialog.embeddedIn",

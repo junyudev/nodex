@@ -463,7 +463,7 @@ function PermissionPromptContent({
       initialFocus={false}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="min-w-0 break-all text-sm font-medium text-token-text-primary select-text">
+        <p className="min-w-0 wrap-anywhere text-sm font-medium text-token-text-primary select-text">
           {promptHeading(prompt, site, intl)}
         </p>
         {prompt.actions.includes("dismiss") ? (
