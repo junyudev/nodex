@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as LayerMap from "effect/LayerMap";
 import * as Schema from "effect/Schema";
@@ -76,13 +77,8 @@ class BrowserPageEmulationSession extends Context.Service<
   }
 >()("nodex/main/browser/BrowserPageEmulationSession") {}
 
-interface EmulationSessionKey {
-  readonly generation: symbol;
-  readonly target: BrowserPageEmulationTarget;
-}
-
 interface RegisteredTarget {
-  readonly key: EmulationSessionKey;
+  readonly target: BrowserPageEmulationTarget;
   accepting: boolean;
 }
 
@@ -101,7 +97,7 @@ function acquireDebugger(
 }
 
 const sessionLayer = (
-  key: EmulationSessionKey,
+  target: BrowserPageEmulationTarget,
   onRetained: () => void,
   onReleased: () => void,
 ): Layer.Layer<BrowserPageEmulationSession> =>
@@ -110,7 +106,7 @@ const sessionLayer = (
     Effect.gen(function* () {
       const debuggerSession = yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const acquired = acquireDebugger(key.target);
+          const acquired = acquireDebugger(target);
           if (acquired.ok) onRetained();
           return acquired;
         }),
@@ -118,7 +114,7 @@ const sessionLayer = (
           Effect.sync(() => {
             if (!acquired.ok) return;
             onReleased();
-            if (key.target.isDestroyed()) return;
+            if (target.isDestroyed()) return;
             try {
               if (acquired.port.isAttached()) acquired.port.detach?.();
             } catch {
@@ -135,12 +131,20 @@ const sessionLayer = (
         if (!debuggerSession.ok) return Effect.succeed(debuggerSession);
         return lane.withPermits(1)(
           Effect.gen(function* () {
-            if (key.target.isDestroyed()) {
+            if (target.isDestroyed()) {
               return { ok: false, reason: "target-destroyed" } as const;
             }
             return yield* operation(debuggerSession.port).pipe(
               Effect.as({ ok: true } as const),
-              Effect.catch(() => Effect.succeed({ ok: false, reason: "cdp-failed" } as const)),
+              Effect.catch(() =>
+                Effect.sync(() => ({
+                  ok: false as const,
+                  // A page that closes takes its running command with it.
+                  reason: target.isDestroyed()
+                    ? ("target-destroyed" as const)
+                    : ("cdp-failed" as const),
+                })),
+              ),
             );
           }),
         );
@@ -162,26 +166,24 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
   import("effect/Scope").Scope
 > = Effect.gen(function* () {
   let accepting = true;
-  const registrations = new Map<BrowserPageEmulationTarget, RegisteredTarget>();
+  const registrations = new WeakMap<BrowserPageEmulationTarget, RegisteredTarget>();
   const retained = new Set<BrowserPageEmulationTarget>();
   const sessions = yield* LayerMap.make(
-    (key: EmulationSessionKey) =>
+    ({ target }: RegisteredTarget) =>
       sessionLayer(
-        key,
-        () => retained.add(key.target),
-        () => retained.delete(key.target),
+        target,
+        () => retained.add(target),
+        () => retained.delete(target),
       ),
     { idleTimeToLive: Duration.infinity },
   );
   const registration = (target: BrowserPageEmulationTarget): RegisteredTarget | null => {
     if (!accepting) return null;
     const current = registrations.get(target);
-    if (current?.accepting) return current;
-    if (current) return null;
-    const created: RegisteredTarget = {
-      accepting: true,
-      key: { generation: Symbol("browser-page-emulation"), target },
-    };
+    if (current) return current.accepting ? current : null;
+    // A key is compared by content unless told otherwise. This one's content is a native page, which
+    // is large, never the same twice, and throws at every read once it has closed.
+    const created: RegisteredTarget = Equal.byReferenceUnsafe({ accepting: true, target });
     registrations.set(target, created);
     return created;
   };
@@ -197,8 +199,8 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
       const current = registration(target);
       if (!current) return Effect.succeed({ ok: false, reason: "target-destroyed" } as const);
       return Effect.gen(function* () {
-        const context = yield* sessions.contextEffect(current.key);
-        if (!current.accepting || registrations.get(target)?.key !== current.key) {
+        const context = yield* sessions.contextEffect(current);
+        if (!accepting || !current.accepting) {
           return { ok: false, reason: "target-destroyed" } as const;
         }
         return yield* operation(Context.get(context, BrowserPageEmulationSession));
@@ -220,10 +222,10 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
     if (!current) return;
     current.accepting = false;
     yield* Effect.gen(function* () {
-      const context = yield* sessions.contextEffect(current.key);
+      const context = yield* sessions.contextEffect(current);
       yield* Context.get(context, BrowserPageEmulationSession).awaitIdle;
     }).pipe(Effect.scoped);
-    yield* sessions.invalidate(current.key);
+    yield* sessions.invalidate(current);
   });
 
   const sendCommand = (
@@ -239,8 +241,6 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       accepting = false;
-      for (const current of registrations.values()) current.accepting = false;
-      registrations.clear();
       retained.clear();
     }),
   );

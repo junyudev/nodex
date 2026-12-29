@@ -663,7 +663,7 @@ export class BrowserState {
         );
         if (contents.isDestroyed()) return;
         yield* this.syncDeviceEmulation(this.tabs.get(key) ?? attached, contents);
-        if (!this.isCurrentBrowserGuest(contents.id, contents)) return;
+        if (!this.isCurrentBrowserGuest(contents)) return;
         this.events.publish({ kind: "webviewAttached", value: browserIdentity(attached) });
         this.enforceBrowserTabBudget(attached.browserViewScopeId);
       }.bind(this),
@@ -1030,13 +1030,11 @@ export class BrowserState {
     for (const listener of this.navigationBlockedListeners) listener(event);
   }
 
-  private isCurrentBrowserGuest(webContentsId: number, contents: BrowserWebContentsLike): boolean {
-    const key = this.webContentsTabIds.get(webContentsId);
-    return (
-      !contents.isDestroyed() &&
-      key !== undefined &&
-      this.tabs.get(key)?.webContentsId === webContentsId
-    );
+  /** Asks first whether the page is gone: a destroyed page throws at anything else, even its id. */
+  private isCurrentBrowserGuest(contents: BrowserWebContentsLike): boolean {
+    if (contents.isDestroyed()) return false;
+    const key = this.webContentsTabIds.get(contents.id);
+    return key !== undefined && this.tabs.get(key)?.webContentsId === contents.id;
   }
 
   private routeBrowserSurface(identity: BrowserSidebarTabIdentity, url: string): boolean {
@@ -1061,7 +1059,7 @@ export class BrowserState {
     if (this.isRestrictedBrowserNavigation(webContentsId, targetUrl) || disposition === "other")
       return;
     const ownership = this.runtimeRegistry.getGuestOwnership(webContentsId);
-    if (!ownership || !this.isCurrentBrowserGuest(webContentsId, contents)) return;
+    if (!ownership || !this.isCurrentBrowserGuest(contents)) return;
     if (isBlankBrowserUrl(targetUrl) || this.routeBrowserSurface(ownership, targetUrl)) return;
     const destination = URL.parse(targetUrl);
     if (destination && isExternalAppUrl(destination)) {
@@ -2870,7 +2868,7 @@ export class BrowserState {
       );
       add("audio-state-changed", () => {
         const key = this.webContentsTabIds.get(webContentsId);
-        if (!key || !this.isCurrentBrowserGuest(webContentsId, contents)) return;
+        if (!key || !this.isCurrentBrowserGuest(contents)) return;
         this.sounds.observe(key, contents.isCurrentlyAudible?.() === true);
         this.syncSound(key);
       });
@@ -2892,7 +2890,7 @@ export class BrowserState {
     >,
   ): BrowserSidebarTabSnapshot | null {
     const tabId = this.webContentsTabIds.get(webContentsId);
-    if (!tabId || !this.isCurrentBrowserGuest(webContentsId, contents)) return null;
+    if (!tabId || !this.isCurrentBrowserGuest(contents)) return null;
     return this.refreshSnapshotFromWebContents(tabId, contents, patch);
   }
 
@@ -2969,7 +2967,9 @@ export class BrowserState {
         : this.pageEmulation.clearDeviceMetrics(contents)
     ).pipe(
       Effect.tap((result) =>
-        result.ok || result.reason === "debugger-unavailable"
+        result.ok ||
+        result.reason === "debugger-unavailable" ||
+        result.reason === "target-destroyed"
           ? Effect.void
           : Effect.sync(() =>
               this.logger.warn("Browser device emulation could not be synchronized", {
@@ -2990,6 +2990,7 @@ export class BrowserState {
     return this.pageEmulation.syncColorScheme(contents, themeVariant).pipe(
       Effect.tap((result) =>
         Effect.sync(() => {
+          if (contents.isDestroyed()) return;
           const context = {
             ...browserIdentity(identity),
             themeVariant,
@@ -3148,10 +3149,7 @@ export class BrowserState {
           },
         );
         const current = this.tabs.get(key);
-        if (
-          !this.isCurrentBrowserGuest(contents.id, contents) ||
-          current?.lifecycleState !== "restoring"
-        )
+        if (!this.isCurrentBrowserGuest(contents) || current?.lifecycleState !== "restoring")
           return;
         this.updateTab(key, {
           lifecycleState: current.presented ? "live-attached" : "live-detached",
@@ -3166,8 +3164,8 @@ export class BrowserState {
     request: BrowserNavigation,
   ): boolean {
     return (
+      this.isCurrentBrowserGuest(contents) &&
       this.tabs.get(key)?.webContentsId === contents.id &&
-      this.isCurrentBrowserGuest(contents.id, contents) &&
       this.navigations.get(contents) === request &&
       (request.phase === "requested" || request.phase === "started")
     );
@@ -3238,12 +3236,7 @@ export class BrowserState {
     const tabId = this.webContentsTabIds.get(webContentsId);
     const pageStore = this.pageStore;
     const navigationHistory = contents.navigationHistory;
-    if (
-      !tabId ||
-      !pageStore ||
-      !navigationHistory ||
-      !this.isCurrentBrowserGuest(webContentsId, contents)
-    )
+    if (!tabId || !pageStore || !navigationHistory || !this.isCurrentBrowserGuest(contents))
       return Effect.void;
     if (this.navigations.get(contents)?.phase !== "committed") return Effect.void;
     const tab = this.tabs.get(tabId);

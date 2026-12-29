@@ -1213,10 +1213,17 @@ describe("browser-page-emulation", () => {
         Effect.gen(function* () {
           const fixture = target();
           let destroyed = false;
+          const read = <A>(value: A): A => {
+            if (destroyed) throw new TypeError("Object has been destroyed");
+            return value;
+          };
           const guest = {
             get debugger() {
-              if (destroyed) throw new TypeError("Object has been destroyed");
-              return fixture.target.debugger;
+              return read(fixture.target.debugger);
+            },
+            // A native page refers to itself through its session, frames and opener.
+            get opener(): unknown {
+              return read(guest);
             },
             isDestroyed: () => destroyed,
           };

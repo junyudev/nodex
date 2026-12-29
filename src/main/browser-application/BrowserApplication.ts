@@ -233,9 +233,7 @@ export const live = (
         runBackground(
           effect.pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("Browser background operation failed").pipe(
-                Effect.annotateLogs({ cause: String(cause) }),
-              ),
+              Effect.logWarning("Browser background operation failed", cause),
             ),
           ),
         );
