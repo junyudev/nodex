@@ -270,7 +270,6 @@ function HiddenBrowserWebviewHost({
       browserStorageId: descriptor.browserStorageId,
       projectId: descriptor.projectId,
       hostKind: descriptor.hostKind,
-      pagePersistence: descriptor.hostKind === "retained" ? "browser-use" : "durable",
       // No panel is mounted to register a hidden or retained tab.
       registerTab: {
         initialUrl,

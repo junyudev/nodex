@@ -379,15 +379,7 @@ export class BrowserState {
   private readonly pendingTeardowns = new Map<string, PendingWebviewTeardown>();
   private readonly browserUseTabs = new Map<string, BrowserUseTabState>();
   private readonly browserUseNavigationRestrictions = new Set<string>();
-  private readonly deviceToolbarStates = new Map<
-    string,
-    BrowserSidebarTabSnapshot["deviceToolbarState"]
-  >();
   private readonly themeVariantsByViewScope = new Map<string, BrowserSidebarThemeVariant>();
-  private readonly browserUseViewportSizes = new Map<
-    string,
-    BrowserSidebarBrowserUseViewportEvent
-  >();
   private readonly browserUseCaptureSurfaces = new Map<
     string,
     BrowserSidebarBrowserUseCaptureSurfaceEvent
@@ -1208,9 +1200,7 @@ export class BrowserState {
         if (this.tabs.has(key)) this.updateTab(key, { annotationAgentControlled: false });
         this.browserUseNavigationRestrictions.delete(key);
         this.browserUseCursors.delete(key);
-        this.browserUseViewportSizes.delete(key);
         this.browserUseCaptureSurfaces.delete(key);
-        this.deviceToolbarStates.delete(key);
         this.pendingBrowserUsePresentations.delete(key);
         if (
           this.browserUseActiveTabIdsByConversationScope.get(
@@ -1266,7 +1256,6 @@ export class BrowserState {
         for (const tab of this.tabs.values()) appendIdentity(tab);
         for (const tab of this.browserUseTabs.values()) appendIdentity(tab);
         for (const cursor of this.browserUseCursors.values()) appendIdentity(cursor);
-        for (const viewport of this.browserUseViewportSizes.values()) appendIdentity(viewport);
         for (const surface of this.browserUseCaptureSurfaces.values()) appendIdentity(surface);
         for (const teardown of this.pendingTeardowns.values()) appendIdentity(teardown);
         const keyPrefix = `${browserConversationId}\0`;
@@ -1278,9 +1267,6 @@ export class BrowserState {
 
         for (const identity of identities.values()) {
           yield* this.closeBrowserTab(identity);
-        }
-        for (const key of this.deviceToolbarStates.keys()) {
-          if (key.startsWith(keyPrefix)) this.deviceToolbarStates.delete(key);
         }
         for (const key of this.browserUseActiveTabIdsByConversationScope.keys()) {
           if (key.startsWith(keyPrefix)) {
@@ -1648,10 +1634,7 @@ export class BrowserState {
             command.deviceToolbarState?.toolbarState.isEnabled ??
             command.deviceToolbarVisible === true;
           const deviceToolbarState =
-            command.deviceToolbarState ??
-            this.deviceToolbarStates.get(key) ??
-            makeDefaultDeviceToolbarState(deviceToolbarVisible);
-          this.deviceToolbarStates.set(key, deviceToolbarState);
+            command.deviceToolbarState ?? makeDefaultDeviceToolbarState(deviceToolbarVisible);
           const viewport = viewportFromDeviceToolbarState(deviceToolbarState, 100);
           const browserStorageId =
             command.browserStorageId ?? `browser:legacy:${command.browserTabId}`;
@@ -1960,7 +1943,6 @@ export class BrowserState {
           const deviceToolbarState = updateDeviceToolbarState(tab.deviceToolbarState, {
             isEnabled: command.visible,
           });
-          this.deviceToolbarStates.set(key, deviceToolbarState);
           const snapshot = this.updateTab(key, {
             deviceToolbarVisible: command.visible,
             deviceToolbarState,
@@ -1976,7 +1958,6 @@ export class BrowserState {
           const deviceToolbarState = updateDeviceToolbarState(tab.deviceToolbarState, {
             viewport: command.viewport,
           });
-          this.deviceToolbarStates.set(key, deviceToolbarState);
           const snapshot = this.updateTab(key, {
             viewport: command.viewport,
             deviceToolbarState,
@@ -2537,7 +2518,6 @@ export class BrowserState {
     if (tab && this.tabsOfConversation(tab.browserConversationId).length === 0)
       this.archivedConversations.delete(tab.browserConversationId);
     this.browserUseNavigationRestrictions.delete(tabId);
-    this.deviceToolbarStates.delete(tabId);
     this.emitState();
   }
 
@@ -3448,8 +3428,6 @@ export class BrowserState {
         this.putAwayRetiredPages(this.updateTab(key, { annotationAgentControlled: false }));
       }
       this.browserUseCursors.delete(key);
-      this.browserUseViewportSizes.delete(key);
-      this.deviceToolbarStates.delete(key);
       this.pendingBrowserUsePresentations.delete(key);
       const conversationScopeKey = browserConversationScopeKey(command);
       if (
@@ -3497,8 +3475,6 @@ export class BrowserState {
     }
 
     if (command.type === "browser-use-set-viewport") {
-      const key = browserTabKey(command.event);
-      this.browserUseViewportSizes.set(key, command.event);
       this.events.publish({ kind: "browserUseViewport", value: command.event });
       return;
     }
@@ -3532,7 +3508,6 @@ export class BrowserState {
           ? { width: viewport.width, height: viewport.height }
           : null,
     };
-    this.browserUseViewportSizes.set(key, event);
     this.events.publish({ kind: "browserUseViewport", value: event });
     this.emitBrowserUseState();
   }

@@ -74,7 +74,6 @@ export interface BrowserSidebarTabStart {
 
 export interface BrowserSidebarHostClaimInput extends ManagedWebviewInput {
   readonly browserStorageId: string;
-  readonly pagePersistence: "browser-use" | "durable";
   readonly presentation: BrowserSidebarHostPresentation;
   /** Registers the tab with Main before its host; null when its panel has registered it. */
   readonly registerTab: BrowserSidebarTabStart | null;
@@ -706,7 +705,6 @@ export class BrowserSidebarRendererWebviewManager {
         hostGeneration,
         mountGeneration,
         hostKind: input.hostKind,
-        pagePersistence: input.pagePersistence,
         themeVariant: input.themeVariant,
       });
       if (!isCurrent()) return "stale";

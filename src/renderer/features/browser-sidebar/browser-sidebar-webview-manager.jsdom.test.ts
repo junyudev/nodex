@@ -35,7 +35,6 @@ const retainedClaim = {
   browserStorageId: "browser:use:browser-use:runtime-page",
   projectId: "alpha",
   hostKind: "retained" as const,
-  pagePersistence: "browser-use" as const,
   registerTab: { initialUrl: "https://example.com" },
   presentation: {
     bounds: { height: 720, width: 1_280, x: -10_000, y: 0 },
