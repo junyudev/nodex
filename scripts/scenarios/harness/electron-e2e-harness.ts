@@ -205,7 +205,8 @@ export async function launchNodexElectronApplication(
     args: [
       // Chromium's cookie encryption must also stay out of the host login keychain.
       ...(input.isolatedHostHome && process.platform === "darwin" ? ["--use-mock-keychain"] : []),
-      ...(input.isolatedHostHome
+      // A packaged app cannot preload a script, so it keeps the folders the system names.
+      ...(input.isolatedHostHome || !input.executablePath
         ? ["-r", path.join(repositoryRoot, "scripts/scenarios/harness/electron-isolated-paths.cjs")]
         : []),
       ...(input.executablePath ? [] : [repositoryRoot]),
@@ -222,6 +223,7 @@ export async function launchNodexElectronApplication(
       // Main derives the registration home from the disposable Profile.
       NODEX_INTERNAL_BROWSER_HOST_MODE: "disposable",
       NODEX_PROJECTS_DIR: input.projectsDirectory,
+      NODEX_INTERNAL_SCENARIO_DOWNLOADS: path.join(path.dirname(input.nodexHome), "downloads"),
       ...(input.isolatedHostHome ? { NODEX_INTERNAL_SCENARIO_HOME: input.isolatedHostHome } : {}),
       ...(input.runId ? { NODEX_INTERNAL_ISOLATED_RUN_ID: input.runId } : {}),
       NODE_ENV: "test",

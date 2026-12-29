@@ -352,7 +352,8 @@ checkout's review-artifact directory defined in `AGENTS.md`. These local
 directories remain uncommitted. Automatic scenario tests continue to create and
 clean up their own fresh temporary Profiles through the test harness. Each also
 gets an empty Claude config directory, so no test sees your Claude login,
-sessions or settings.
+sessions or settings, and a downloads folder of its own, so no file from a test
+page lands among yours.
 
 `--auth-json` atomically installs only the named authentication file with mode
 `0600`. `--agent-config-toml` passes the named file through the portable agent
