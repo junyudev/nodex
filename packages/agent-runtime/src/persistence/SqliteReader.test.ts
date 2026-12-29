@@ -241,9 +241,6 @@ it.effect("retires an interrupted in-flight SQL generation before the next reade
       const dispatched = new Promise<void>((resolve) => {
         announce = resolve;
       });
-      const exited = new Promise<void>((resolve) => {
-        worker.once("exit", () => resolve());
-      });
       const originalPost = worker.postMessage.bind(worker);
       const posted = vi.spyOn(worker, "postMessage").mockImplementation((message, ...rest) => {
         originalPost(message, ...rest);
@@ -264,12 +261,16 @@ it.effect("retires an interrupted in-flight SQL generation before the next reade
         // A replacement reads successfully while retirement of the cancelled native SQL is pending.
         assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
         assert.equal(startedWorkers.length, priorCount + 1);
-        yield* Effect.promise(() => exited);
+        assert.isAbove(worker.threadId, 0);
+        return worker;
       } finally {
         posted.mockRestore();
         terminated.mockRestore();
       }
     }),
+  ).pipe(
+    // Until its thread has ended, a retired reader can still write beside the closed store.
+    Effect.map((retired) => assert.equal(retired.threadId, -1)),
   ),
 );
 

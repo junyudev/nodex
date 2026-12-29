@@ -232,6 +232,12 @@ const CHECKPOINT_FRAMES = 8192;
  */
 const CONNECTION_PRAGMAS = `PRAGMA temp_store = MEMORY; PRAGMA wal_autocheckpoint = ${CHECKPOINT_FRAMES};`;
 
+/**
+ * How long each connection of a worker-backed client waits for another. They open the same file, and
+ * the first to reach a WAL without an index rebuilds it, which locks the others out for a moment.
+ */
+const BUSY_TIMEOUT_MS = 5_000;
+
 const defineStoredTextFunctions = (db: NodeSqlite.DatabaseSync) => {
   // The read-only worker also registers this function when opening its connection.
   db.function("zstd_text", { deterministic: true }, (value) =>
@@ -251,6 +257,7 @@ try {
   const next = new DatabaseSync(workerData.filename, {
     readOnly: reading,
     allowExtension: workerData.allowExtension,
+    timeout: workerData.busyTimeoutMs,
   });
   next.function("zstd_text", { deterministic: true }, (value) =>
     value === null ? null : zstdDecompressSync(value).toString("utf8"),
@@ -258,7 +265,6 @@ try {
   next.exec("PRAGMA cache_size = -" + workerData.cacheKiB + ";");
   next.exec(workerData.connectionPragmas);
   if (reading) {
-    next.exec("PRAGMA busy_timeout = 5000;");
     // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
     const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
     if (mode !== "wal") throw new Error("database uses journal_mode " + mode + ", not wal");
@@ -419,6 +425,7 @@ const startConnectionWorker = (
       prepareCacheSize: options.prepareCacheSize ?? PREPARE_CACHE_SIZE,
       cacheKiB: CACHE_KIB[role],
       connectionPragmas: CONNECTION_PRAGMAS,
+      busyTimeoutMs: BUSY_TIMEOUT_MS,
     },
   });
   let announce: (startup: WorkerStartup) => void = () => {};
@@ -567,7 +574,7 @@ const startConnectionWorker = (
     },
   });
   const close = async () => {
-    if (role === "writer" && stoppedMessage === undefined) {
+    if (stoppedMessage === undefined) {
       worker.ref();
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
       worker.postMessage({ type: "close" });
@@ -605,8 +612,7 @@ let passive;
 let catchUp;
 const check = (force) => {
   if (db === undefined) {
-    db = new DatabaseSync(workerData.filename);
-    db.exec("PRAGMA busy_timeout = 5000;");
+    db = new DatabaseSync(workerData.filename, { timeout: workerData.busyTimeoutMs });
     // macOS only reaches the disk through the drive's cache with F_FULLFSYNC.
     db.exec("PRAGMA checkpoint_fullfsync = ON;");
     frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
@@ -663,7 +669,12 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
       new NodeWorkerThreads.Worker(checkpointWorkerSource, {
         eval: true,
         name: "sqlite-checkpoint",
-        workerData: { filename, frames: CHECKPOINT_FRAMES, catchUpMs: CHECKPOINT_CATCH_UP_MS },
+        workerData: {
+          filename,
+          frames: CHECKPOINT_FRAMES,
+          catchUpMs: CHECKPOINT_CATCH_UP_MS,
+          busyTimeoutMs: BUSY_TIMEOUT_MS,
+        },
       }),
   ).pipe(Effect.result);
   if (Result.isFailure(started)) {
@@ -753,18 +764,22 @@ type Reader = Effect.Effect<Connection | undefined>;
 const makeReader = Effect.fnUntraced(function* (options: SqliteClientConfig) {
   let current: ConnectionWorker | undefined;
   let unavailable = false;
+  // Every generation whose thread still runs. A retired one holds the database's files until the
+  // statement it was given up on ends, so the client is closed only once all of them are gone.
+  const threads = new Set<NodeWorkerThreads.Worker>();
 
   const start = () => {
-    current = startConnectionWorker(options, "reader", (stopped) => {
+    const reader = startConnectionWorker(options, "reader", (stopped) => {
       if (current === stopped) current = undefined;
     });
-    return current;
+    threads.add(reader.worker);
+    reader.worker.once("exit", () => threads.delete(reader.worker));
+    current = reader;
+    return reader;
   };
 
   yield* Effect.addFinalizer(() =>
-    Effect.promise(async () => {
-      await current?.close();
-    }),
+    Effect.promise(() => Promise.all(Array.from(threads, (thread) => thread.terminate()))),
   );
 
   const startupTimeout = startupTimeoutOf(options);
