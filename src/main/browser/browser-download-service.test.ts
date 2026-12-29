@@ -471,12 +471,16 @@ describe("BrowserAnnotations", () => {
   });
 
   describe("browser-annotation-evidence", () => {
-    function anchor(rect: BrowserAnnotationAnchor["rect"]): BrowserAnnotationAnchor {
+    function anchor(
+      rect: BrowserAnnotationAnchor["rect"],
+      viewportSize = { width: 100, height: 100 },
+    ): BrowserAnnotationAnchor {
       return {
         id: crypto.randomUUID(),
         kind: "region",
         pageUrl: "https://example.com/",
         rect,
+        viewportSize,
       };
     }
 
@@ -484,9 +488,10 @@ describe("BrowserAnnotations", () => {
       test("maps viewport coordinates into captured-image pixels", () => {
         expect(
           computeBrowserAnnotationEvidenceCrop({
-            anchors: [anchor({ x: 100, y: 50, width: 200, height: 100 })],
+            anchors: [
+              anchor({ x: 100, y: 50, width: 200, height: 100 }, { width: 1_000, height: 500 }),
+            ],
             imageSize: { width: 2_000, height: 1_000 },
-            viewport: { width: 1_000, height: 500 },
             padding: 20,
           }),
         ).toEqual({
@@ -505,7 +510,6 @@ describe("BrowserAnnotations", () => {
               anchor({ x: 90, y: 80, width: 30, height: 40 }),
             ],
             imageSize: { width: 100, height: 100 },
-            viewport: { width: 100, height: 100 },
             padding: 10,
           }),
         ).toEqual({
@@ -521,21 +525,18 @@ describe("BrowserAnnotations", () => {
           computeBrowserAnnotationEvidenceCrop({
             anchors: [],
             imageSize: { width: 100, height: 100 },
-            viewport: { width: 100, height: 100 },
           }),
         ).toBeNull();
         expect(
           computeBrowserAnnotationEvidenceCrop({
             anchors: [anchor({ x: 1, y: 1, width: 2, height: 2 })],
             imageSize: { width: 0, height: 100 },
-            viewport: { width: 100, height: 100 },
           }),
         ).toBeNull();
         expect(
           computeBrowserAnnotationEvidenceCrop({
             anchors: [anchor({ x: 200, y: 200, width: 10, height: 10 })],
             imageSize: { width: 100, height: 100 },
-            viewport: { width: 100, height: 100 },
             padding: 0,
           }),
         ).toBeNull();

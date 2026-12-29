@@ -199,7 +199,6 @@ export const live: Layer.Layer<
             const crop = computeBrowserAnnotationEvidenceCrop({
               anchors,
               imageSize: image.getSize(),
-              viewport: snapshot.viewport,
             });
             if (!crop) throw new Error("Browser annotation evidence is outside the page");
             let evidenceImage = image.crop(crop);
