@@ -112,11 +112,16 @@ test("preserves capture and filing decisions while Project counts share the acti
         );
         await page.getByRole("button", { name: "Undo", exact: true }).click();
         await expect(page.getByTestId("inbox-message")).toHaveCount(2);
-        const restored = await invokeIpc(page, "inbox:window", { scope: { kind: "library" } });
+        // The Inbox shows both again before a read can find them.
+        const readRestored = async () =>
+          (await invokeIpc(page, "inbox:window", { scope: { kind: "library" } })).items.map(
+            (item) => item.location.kind,
+          );
+        await expect.poll(readRestored).toHaveLength(2);
         claim(
           "One Undo returns both captures to the original Inbox",
           ["inbox", "inbox"],
-          restored.items.map((item) => item.location.kind),
+          await readRestored(),
         );
         await expect(firstRow).toContainText("Deliver a short comparison.");
         claim(
