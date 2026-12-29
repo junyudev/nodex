@@ -14,6 +14,7 @@ import {
   requireWorkbenchBrowserTabProjectionId,
 } from "../../../shared/browser-sidebar";
 import { isBlankBrowserUrl } from "../../../shared/browser-url";
+import { browserUseStorageId } from "@/lib/browser-use-presentation-model";
 import type { WorkbenchTabProjection } from "@/lib/types";
 import { notifyBrowserWebviewDestroyed } from "./browser-sidebar-commands";
 import { useTheme } from "@/lib/use-theme";
@@ -143,12 +144,16 @@ export function BrowserSidebarHiddenWebviewHosts({
 }
 
 /**
- * App-global materializer for Browser Use pages. A Browser session owns its guest independently
- * of any workbench route; panels only borrow presentation ownership for an existing identity.
+ * App-global materializer for the pages Agents control. A Browser session owns its guest
+ * independently of any workbench route; panels only borrow presentation ownership for an existing
+ * identity.
  */
 export function BrowserSidebarBrowserUseWebviewHosts() {
   const { resolved: themeVariant } = useTheme();
-  const { browserUseState } = useBrowserSidebarRendererState();
+  const {
+    state: { tabs: snapshots },
+    browserUseState,
+  } = useBrowserSidebarRendererState();
   const [browserUseViewports, setBrowserUseViewports] = useState<
     ReadonlyMap<string, BrowserSidebarBrowserUseViewportEvent>
   >(() => new Map());
@@ -210,12 +215,15 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
       browserUseState.tabs.flatMap((tab): HiddenHostDescriptor[] => {
         if (tab.released) return [];
         const viewport = browserUseViewports.get(makeBrowserSidebarTabKey(tab))?.viewportSize;
+        const snapshot = snapshots.find((candidate) =>
+          matchesBrowserSidebarTabIdentity(candidate, tab),
+        );
         return [
           {
             browserConversationId: tab.browserConversationId,
             browserViewScopeId: tab.browserViewScopeId,
             browserTabId: tab.browserTabId,
-            browserStorageId: `browser:use:${tab.browserTabId}`,
+            browserStorageId: snapshot?.browserStorageId ?? browserUseStorageId(tab.browserTabId),
             projectId: tab.projectId,
             hostKind: "retained",
             initialUrl: tab.url,
@@ -235,6 +243,7 @@ export function BrowserSidebarBrowserUseWebviewHosts() {
       browserUseState.activeBrowserTabIdsByConversationScope,
       browserUseState.tabs,
       browserUseViewports,
+      snapshots,
     ],
   );
 

@@ -165,6 +165,11 @@ export interface BrowserAutomationHost {
     browserTabId: string,
     visible: boolean,
   ) => void;
+  /** The tab of a chat that its person has in front of them in a window, or had last. */
+  readonly tabInFront: (
+    browserConversationId: string,
+    browserViewScopeId: string,
+  ) => BrowserSidebarTabSnapshot | null;
   readonly upsertTab: (tab: BrowserUseTabState) => void;
 }
 
@@ -339,6 +344,8 @@ export const live = (
         setViewport: (event) => state.setBrowserUseViewport(event),
         setVisible: (route, browserTabId, visible) =>
           state.setBrowserVisibleForBrowserUse(route, browserTabId, visible),
+        tabInFront: (browserConversationId, browserViewScopeId) =>
+          state.tabInFront(browserConversationId, browserViewScopeId),
         upsertTab: (tab) => state.upsertBrowserUseTab(tab),
       };
 

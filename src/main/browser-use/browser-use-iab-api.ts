@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { z } from "zod";
@@ -8,8 +8,8 @@ import {
   type BrowserSidebarCommand,
   type BrowserSidebarCommandResult,
   type BrowserSidebarViewport,
-  type BrowserUseTabState,
 } from "../../shared/browser-sidebar";
+import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
 import { isBrowserUseNavigationUrl } from "../../shared/browser-url-policy";
 import type { BrowserAutomationHost } from "../browser-application/BrowserApplication";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
@@ -18,6 +18,11 @@ import {
   isSupportedBrowserUseInputMethod,
   type BrowserUseInputTranslationResult,
 } from "./browser-use-input-translation";
+import {
+  readBrowserPage,
+  readCommittedPageUrl,
+  type BrowserPageReading,
+} from "./browser-use-page-reading";
 import type { BrowserUsePolicyReader } from "./browser-use-policy-store";
 
 import {
@@ -34,6 +39,11 @@ const CAPTURE_SURFACE_POLL_INTERVAL_MS = 16;
 const MIN_BROWSER_USE_VIEWPORT_WIDTH = 240;
 const MIN_BROWSER_USE_VIEWPORT_HEIGHT = 160;
 const MAX_BROWSER_USE_VIEWPORT_DIMENSION = 4_096;
+/**
+ * The answer to a command for an open page the Agent is not attached to. The browser client knows it
+ * by its first words: it attaches to the page, sets up its session there and repeats the command.
+ */
+const NOT_ATTACHED = "Debugger is not attached to this Browser tab";
 
 const BrowserUseSessionParamsSchema = z
   .object({
@@ -113,6 +123,10 @@ export interface BrowserUseIabAsyncRuntime {
 export interface BrowserUseIabTabInfo {
   active: boolean;
   id: number;
+  /** The tab as Nodex names it, wherever a message mentions it. */
+  providerTabId: string;
+  /** The Agent works in the page now; the others are open beside the chat. */
+  sessionControlled: boolean;
   title: string;
   url: string;
 }
@@ -124,6 +138,7 @@ interface ControlledBrowserUseTab {
     status: "handoff" | "deliverable";
     turnId: string;
   } | null;
+  /** Whose page it is: the Agent's own closes with the Turn, its person's stays. */
   origin: "agent" | "user";
 }
 
@@ -137,10 +152,16 @@ export interface BrowserUseCdpEvent {
   };
 }
 
-type CdpEventListener = (event: BrowserUseCdpEvent) => void;
+/** What the pages an Agent works in tell its browser client. */
+export type BrowserUseClientNotification =
+  | { readonly method: "onCDPEvent"; readonly params: BrowserUseCdpEvent }
+  /** The Agent's session in the page's debugger is over. The client attaches again before it goes on. */
+  | { readonly method: "onCDPDetach"; readonly params: { readonly tabId: number } };
+
+type ClientListener = (notification: BrowserUseClientNotification) => void;
 
 export interface BrowserUseIabApi {
-  readonly addCdpEventListener: (listener: CdpEventListener) => () => void;
+  readonly addClientListener: (listener: ClientListener) => () => void;
   readonly dispatch: (method: string, rawParams: unknown) => Promise<unknown>;
   readonly focusControlledTab: (tabId: number) => boolean;
   readonly getInfo: (rawParams: unknown) => Record<string, unknown>;
@@ -171,6 +192,14 @@ function toIdentity(route: BrowserUseRoute, browserTabId: string): BrowserSideba
     browserViewScopeId: route.browserViewScopeId,
     browserTabId,
   };
+}
+
+/**
+ * The number an Agent addresses a tab by. It comes from the tab itself, so it names the same page
+ * in every Turn and never another one, even once the app or its window has started anew.
+ */
+function tabIdOf(browserTabId: string): number {
+  return createHash("sha256").update(browserTabId).digest().readUInt32BE();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -223,6 +252,15 @@ function assertAllowedBrowserUseNavigationUrl(value: unknown): string {
   return value;
 }
 
+function assertWebPage(url: string): void {
+  if (isBrowserUseNavigationUrl(url)) return;
+  throw new Error(
+    url.startsWith("file:")
+      ? `This tab shows a local file. Read the file itself instead: ${url}`
+      : `This tab does not show a web page, so Agents cannot use it: ${url.slice(0, 200)}`,
+  );
+}
+
 class BrowserUseIabApiState implements BrowserUseIabApi {
   private readonly appSessionId: string;
   private readonly appVersion: string;
@@ -244,14 +282,14 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private readonly debuggerTargetSessionsByTabId = new Map<number, Map<string, string>>();
   private readonly expressionCache = new Map<string, string>();
   private readonly grantDownload: NonNullable<BrowserUseIabApiOptions["grantDownload"]>;
-  private readonly cdpEventListeners = new Set<CdpEventListener>();
+  private readonly clientListeners = new Set<ClientListener>();
   private readonly cursorArrivalWaiters = new Map<number, () => void>();
   private readonly pageReadyTimeoutMs: number;
   private readonly policyStore: BrowserUsePolicyReader | null;
   private readonly route: BrowserUseRoute;
   private readonly subscribeWebviewAttached: BrowserUseIabApiOptions["subscribeWebviewAttached"];
-  private readonly userTabIdsByBrowserTabId = new Map<string, number>();
-  private nextTabId = 1;
+  /** The Agent's own pages it kept for a later Turn: one that works in them finishes them. */
+  private readonly handedOffTabs = new Set<string>();
   private nextCursorMoveSequence = 1;
   private pendingVisibility = false;
   private pendingViewport: BrowserSidebarViewport | null = null;
@@ -289,12 +327,14 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
         (candidate) => candidate.browserTabId === event.browserTabId,
       );
       if (!tab) return;
-      for (const listener of this.cdpEventListeners)
-        listener({
+      this.notifyClient({
+        method: "onCDPEvent",
+        params: {
           method: "Page.navigationBlocked",
           params: { errorText: event.errorText, resourceType: event.resourceType, url: event.url },
           source: { tabId: tab.id },
-        });
+        },
+      });
     });
   }
 
@@ -307,11 +347,9 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const fullCdpAccessEnabled = this.policyStore?.snapshot().fullCdpAccessEnabled === true;
     return {
       apiSupportOverrides: {
-        "BrowserUser.claimTab": true,
         "Tab.cdpCall": fullCdpAccessEnabled,
         "Tab.markDeliverable": true,
         "Tab.markHandoff": true,
-        "Tabs.finalize": true,
       },
       name: "Nodex In-app Browser",
       version: this.appVersion,
@@ -360,10 +398,9 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     if (method === "ping") return this.ping();
     if (method === "getInfo") return this.getInfo(rawParams);
     if (method === "getTabs") return this.getTabs(rawParams);
-    if (method === "getUserTabs") return this.getUserTabs(rawParams);
-    if (method === "getUserHistory") return this.getUserHistory(rawParams);
+    if (method === "getCommittedTabUrl") return this.getCommittedTabUrl(rawParams);
+    if (method === "getTabContext") return await this.getTabContext(rawParams);
     if (method === "createTab") return await this.createTab(rawParams);
-    if (method === "claimUserTab") return await this.claimUserTab(rawParams);
     if (method === "focusTab") return this.focusTabRequest(rawParams);
     if (method === "nameSession") return this.nameSession(rawParams);
     if (method === "attach") return await this.attach(rawParams);
@@ -379,24 +416,27 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     }
     if (method === "allowDownload") return this.allowDownload(rawParams);
     if (method === "markTab") return this.markTab(rawParams);
-    if (method === "finalizeTabs") return await this.finalizeTabs(rawParams);
     if (method === "moveMouse") return await this.moveMouse(rawParams);
     if (method === "turnEnded") return await this.turnEnded(rawParams);
     throw new Error(`No handler registered for method: ${method}`);
   }
 
-  addCdpEventListener(listener: CdpEventListener): () => void {
-    this.cdpEventListeners.add(listener);
-    return () => this.cdpEventListeners.delete(listener);
+  addClientListener(listener: ClientListener): () => void {
+    this.clientListeners.add(listener);
+    return () => this.clientListeners.delete(listener);
+  }
+
+  private notifyClient(notification: BrowserUseClientNotification): void {
+    for (const listener of this.clientListeners) listener(notification);
   }
 
   hasActiveControl(): boolean {
-    return this.controlledTabs.size > 0;
+    return this.tabsInControl().length > 0;
   }
 
   releaseSessionControl(): void {
     const failures: unknown[] = [];
-    for (const tab of [...this.controlledTabs.values()]) {
+    for (const tab of this.tabsInControl()) {
       try {
         this.releaseControlledTab(tab);
       } catch (error) {
@@ -432,7 +472,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       failures.push(error);
     } finally {
       this.unsubscribeNavigationBlocked();
-      this.cdpEventListeners.clear();
+      this.clientListeners.clear();
     }
     if (failures.length > 0) {
       throw new AggregateError(failures, "Browser Use IAB release failed");
@@ -451,95 +491,128 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     if (typeof params.turn_id === "string") this.recordedTurnId = params.turn_id;
   }
 
+  /** Every tab open beside the chat in its window. One the Agent just opened joins them later. */
+  private openBrowserTabIds(): ReadonlySet<string> {
+    const { browserConversationId, browserViewScopeId } = this.route;
+    return new Set(
+      [
+        ...this.browser.listTabs(browserConversationId, browserViewScopeId),
+        ...this.tabsInControl(),
+      ].map((tab) => tab.browserTabId),
+    );
+  }
+
+  private requireOpenTab(tabId: number): BrowserSidebarTabIdentity {
+    for (const browserTabId of this.openBrowserTabIds()) {
+      if (tabIdOf(browserTabId) === tabId) return toIdentity(this.route, browserTabId);
+    }
+    throw new Error(`Unknown tab: ${tabId}. browser.tabs.list() shows the open ones.`);
+  }
+
+  /** The tab its person has in front of them beside the chat, or had last. */
+  private tabInFront(): BrowserSidebarTabSnapshot | null {
+    const { browserConversationId, browserViewScopeId } = this.route;
+    return this.browser.tabInFront(browserConversationId, browserViewScopeId);
+  }
+
   private getTabs(rawParams: unknown): BrowserUseIabTabInfo[] {
     this.requireSession(rawParams);
-    this.refreshControlledTabs();
-    return [...this.controlledTabs.values()].map((tab) => this.serializeTab(tab));
+    return [...this.openBrowserTabIds()].map((browserTabId) => this.describeTab(browserTabId));
   }
 
-  private getUserTabs(rawParams: unknown): Array<{
-    id: number;
-    providerTabId: string;
-    title: string;
-    url: string;
-  }> {
-    this.requireSession(rawParams);
-    const controlledBrowserTabIds = new Set(
-      [...this.controlledTabs.values()].map((tab) => tab.browserTabId),
+  private getCommittedTabUrl(rawParams: unknown): string {
+    const params = BrowserUseTabParamsSchema.parse(rawParams);
+    this.requireSession(params);
+    const identity = this.requireOpenTab(params.tabId);
+    return readCommittedPageUrl(
+      this.browser.getTab(identity),
+      this.browser.getWebContents(identity),
     );
-    return this.browser
-      .listTabs(this.route.browserConversationId, this.route.browserViewScopeId)
-      .filter((snapshot) => !controlledBrowserTabIds.has(snapshot.browserTabId))
-      .map((snapshot) => ({
-        id: this.getOrCreateUserTabId(snapshot.browserTabId),
-        providerTabId: snapshot.browserTabId,
-        title: snapshot.title,
-        url: snapshot.url,
-      }));
   }
 
-  private getUserHistory(rawParams: unknown): never {
-    this.requireSession(rawParams);
-    throw new Error("browser.user.history is unavailable in this build.");
+  /** Reads an open page, by default the one in front, without taking it. */
+  private async getTabContext(
+    rawParams: unknown,
+  ): Promise<BrowserPageReading & { readonly tabId: number }> {
+    const params = BrowserUseSessionParamsSchema.extend({
+      tabId: BrowserUseTabIdSchema.optional(),
+    })
+      .passthrough()
+      .parse(rawParams);
+    this.requireSession(params);
+    const front = this.tabInFront() ?? this.selectedTab();
+    const tabId = params.tabId ?? (front && tabIdOf(front.browserTabId));
+    if (tabId === null) {
+      throw new Error("No page is in front beside this chat. Pick one of browser.tabs.list().");
+    }
+    const identity = this.requireOpenTab(tabId);
+    const tab = this.browser.getTab(identity);
+    if (!tab) throw new Error("This tab is still opening. Try again.");
+    const contents = this.browser.getWebContents(identity);
+    this.assertPageOpenToAgents(readCommittedPageUrl(tab, contents));
+    const reading = await readBrowserPage(tab, contents, this.asyncRuntime.deadline);
+    // The page may have moved on while it was read.
+    this.assertPageOpenToAgents(reading.url);
+    return { tabId, ...reading };
   }
 
   private async createTab(rawParams: unknown): Promise<BrowserUseIabTabInfo> {
     const params = this.requireSession(rawParams);
     this.recordTurn(params);
     const browserTabId = `browser-use:${randomUUID()}`;
-    const tab: ControlledBrowserUseTab = {
-      browserTabId,
-      id: this.nextTabId++,
-      mark: null,
-      origin: "agent",
-    };
-    this.controlledTabs.set(tab.id, tab);
-    this.selectedTabId = tab.id;
-    this.publishControlledTab(tab, {
-      title: "New tab",
+    const tab = await this.takeTab(browserTabId, "agent", {
+      title: BROWSER_NEW_TAB_TITLE,
       url: "about:blank",
       webContentsId: null,
       viewport: makeBrowserUseViewport(),
     });
-    this.browser.setActiveTab(this.route, browserTabId);
-    await this.applyPendingCapabilityIntents(tab);
     await this.waitForLiveTab(tab);
-    return this.serializeTab(tab);
+    return this.describeTab(browserTabId);
   }
 
-  private async claimUserTab(rawParams: unknown): Promise<BrowserUseIabTabInfo> {
-    const params = BrowserUseTabParamsSchema.parse(rawParams);
-    this.requireSession(params);
-    this.recordTurn(params);
-    if (![...this.userTabIdsByBrowserTabId.values()].includes(params.tabId)) {
-      this.getUserTabs(params);
-    }
-    const resolvedEntry = [...this.userTabIdsByBrowserTabId.entries()].find(
-      ([, userTabId]) => userTabId === params.tabId,
+  /** Gives the Agent an open page to work in: its person's, or one it kept in an earlier Turn. */
+  private async takeOpenTab(tabId: number): Promise<ControlledBrowserUseTab> {
+    const identity = this.requireOpenTab(tabId);
+    const snapshot = this.browser.getTab(identity);
+    if (!snapshot) throw new Error("This tab is still opening. Try again.");
+    this.assertPageOpenToAgents(
+      readCommittedPageUrl(snapshot, this.browser.getWebContents(identity)),
     );
-    if (!resolvedEntry) throw new Error(`Unknown tab: ${params.tabId}`);
-    const snapshot = this.browser.getTab(toIdentity(this.route, resolvedEntry[0]));
-    if (!snapshot) throw new Error(`Unknown tab: ${params.tabId}`);
+    const { browserTabId } = identity;
+    const origin = this.handedOffTabs.has(browserTabId) ? "agent" : "user";
+    const tab = await this.takeTab(browserTabId, origin, snapshot);
+    this.handedOffTabs.delete(browserTabId);
+    return tab;
+  }
 
-    this.assertNavigationAllowed(
-      toIdentity(this.route, snapshot.browserTabId),
-      this.browser.getWebContents(snapshot)?.getURL() || snapshot.url,
-    );
-    const existing = [...this.controlledTabs.values()].find(
-      (tab) => tab.browserTabId === snapshot.browserTabId,
-    );
-    const tab = existing ?? {
-      browserTabId: snapshot.browserTabId,
-      id: params.tabId,
+  private async takeTab(
+    browserTabId: string,
+    origin: ControlledBrowserUseTab["origin"],
+    snapshot: Pick<BrowserSidebarTabSnapshot, "title" | "url" | "webContentsId" | "viewport">,
+  ): Promise<ControlledBrowserUseTab> {
+    const tab: ControlledBrowserUseTab = {
+      browserTabId,
+      id: tabIdOf(browserTabId),
       mark: null,
-      origin: "user" as const,
+      origin,
     };
+    this.browser.upsertTab({
+      ...toIdentity(this.route, browserTabId),
+      codexSessionId: this.route.codexSessionId,
+      projectId: this.route.projectId,
+      title: snapshot.title,
+      url: snapshot.url,
+      webContentsId: snapshot.webContentsId,
+      viewport: snapshot.viewport,
+      captureActive: false,
+      released: false,
+      updatedAt: Date.now(),
+    });
     this.controlledTabs.set(tab.id, tab);
     this.selectedTabId = tab.id;
-    this.publishControlledTab(tab, snapshot);
-    this.browser.setActiveTab(this.route, snapshot.browserTabId);
-    await this.waitForLiveTab(tab);
-    return this.serializeTab(tab);
+    this.browser.setActiveTab(this.route, browserTabId);
+    await this.applyPendingCapabilityIntents(tab);
+    return tab;
   }
 
   focusControlledTab(tabId: number): boolean {
@@ -570,11 +643,14 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.recordTurn(params);
   }
 
+  /** The Agent is about to work in a page, so from here to the end of the Turn it controls it. */
   private async attach(rawParams: unknown): Promise<void> {
     const params = BrowserUseTabParamsSchema.parse(rawParams);
     this.requireSession(params);
     this.recordTurn(params);
-    const tab = this.requireControlledTab(params.tabId);
+    const tab = this.findControlledTab(params.tabId)
+      ? this.requireControlledTab(params.tabId)
+      : await this.takeOpenTab(params.tabId);
     this.enterDebugger(tab, await this.waitForLiveTab(tab));
   }
 
@@ -582,7 +658,8 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const params = BrowserUseTabParamsSchema.parse(rawParams);
     this.requireSession(params);
     this.recordTurn(params);
-    this.leaveDebugger(this.requireControlledTab(params.tabId));
+    const tab = this.findControlledTab(params.tabId);
+    if (tab) this.leaveDebugger(tab);
   }
 
   private async attachTarget(rawParams: unknown): Promise<void> {
@@ -704,7 +781,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
           }
         : undefined,
     );
-    const debuggerPort = this.enterDebugger(tab, contents);
+    const debuggerPort = this.requireDebugger(tab, contents);
     if (params.method === "Page.reload") {
       // Chromium answers a guest's Page.reload, from the page or any of its frames, by
       // reloading the outermost page: the whole app window, with every chat and Browser tab
@@ -909,11 +986,12 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       return { ...(await this.readBrowserConnections()) };
     }
     this.recordTurn(params);
-    const selected =
-      this.selectedTabId === null ? null : (this.controlledTabs.get(this.selectedTabId) ?? null);
+    const selected = this.selectedTab();
     if (type === "browser_visibility_get") {
       return {
-        visible: selected !== null && this.browser.isVisible(this.route, selected.browserTabId),
+        visible: selected
+          ? this.browser.isVisible(this.route, selected.browserTabId)
+          : this.tabInFront()?.presented === true,
       };
     }
     if (type === "browser_visibility_set") {
@@ -984,34 +1062,12 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       .passthrough()
       .parse(rawParams);
     this.requireSession(params);
-    const tab = this.requireControlledTab(params.tabId);
-    tab.mark = {
-      status: params.status,
-      turnId: params.turn_id,
-    };
+    const { browserTabId } = this.requireOpenTab(params.tabId);
+    const tab = this.findControlledTab(params.tabId);
+    // A page the Agent does not work in stays open anyway.
+    if (tab) tab.mark = { status: params.status, turnId: params.turn_id };
+    else if (params.status === "deliverable") this.handedOffTabs.delete(browserTabId);
     this.recordTurn(params);
-  }
-
-  private async finalizeTabs(rawParams: unknown): Promise<void> {
-    const params = BrowserUseSessionParamsSchema.extend({
-      keep: z
-        .array(
-          z
-            .object({
-              tabId: BrowserUseTabIdSchema,
-              status: z.enum(["handoff", "deliverable"]),
-            })
-            .strict(),
-        )
-        .max(128),
-    })
-      .passthrough()
-      .parse(rawParams);
-    this.requireSession(params);
-    this.recordTurn(params);
-    const keep = new Map(params.keep.map((entry) => [entry.tabId, entry.status]));
-    await this.finalizeControlledTabs(keep, params.turn_id ?? null);
-    this.recordedTurnId = null;
   }
 
   private async moveMouse(rawParams: unknown): Promise<void> {
@@ -1058,81 +1114,32 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       .parse(rawParams);
     this.requireSession(params);
     if (this.recordedTurnId !== params.turn_id) return;
-    const keep = new Map<number, "handoff" | "deliverable">();
-    for (const tab of this.controlledTabs.values()) {
-      if (tab.mark?.turnId === params.turn_id) {
-        keep.set(tab.id, tab.mark.status);
+    for (const tab of this.tabsInControl()) {
+      const kept = tab.mark?.turnId === params.turn_id ? tab.mark.status : null;
+      if (tab.origin === "agent" && kept === null) {
+        await this.closeControlledTab(tab);
+        continue;
       }
+      if (tab.origin === "agent" && kept === "handoff") this.handedOffTabs.add(tab.browserTabId);
+      this.releaseControlledTab(tab);
     }
-    await this.finalizeControlledTabs(keep, params.turn_id);
+    this.browser.setActiveTab(this.route, null);
+    this.clearPendingCapabilityIntents();
     this.recordedTurnId = null;
   }
 
-  private async finalizeControlledTabs(
-    keep: ReadonlyMap<number, "handoff" | "deliverable">,
-    turnId: string | null,
-  ): Promise<void> {
-    for (const tab of [...this.controlledTabs.values()]) {
-      const status = keep.get(tab.id) ?? (tab.mark?.turnId === turnId ? tab.mark.status : null);
-      if (status === "handoff" && tab.origin === "agent") {
-        this.leaveDebugger(tab);
-        tab.mark = null;
-        continue;
-      }
-      if (status || tab.origin === "user") {
-        this.releaseControlledTab(tab);
-        continue;
-      }
-      await this.closeControlledTab(tab);
-    }
-    const selected =
-      this.selectedTabId === null ? null : (this.controlledTabs.get(this.selectedTabId) ?? null);
-    this.browser.setActiveTab(this.route, selected?.browserTabId ?? null);
-    this.clearPendingCapabilityIntents();
-  }
-
-  private publishControlledTab(
-    tab: ControlledBrowserUseTab,
-    snapshot: Pick<BrowserSidebarTabSnapshot, "title" | "url" | "webContentsId" | "viewport">,
-  ): void {
-    const state: BrowserUseTabState = {
-      ...toIdentity(this.route, tab.browserTabId),
-      codexSessionId: this.route.codexSessionId,
-      projectId: this.route.projectId,
-      title: snapshot.title,
-      url: snapshot.url,
-      webContentsId: snapshot.webContentsId,
-      viewport: snapshot.viewport,
-      captureActive: false,
-      released: false,
-      updatedAt: Date.now(),
-    };
-    this.browser.upsertTab(state);
-  }
-
-  private refreshControlledTabs(): void {
-    for (const tab of this.controlledTabs.values()) {
-      const snapshot = this.browser.getTab(toIdentity(this.route, tab.browserTabId));
-      if (snapshot) this.publishControlledTab(tab, snapshot);
-    }
-  }
-
-  private serializeTab(tab: ControlledBrowserUseTab): BrowserUseIabTabInfo {
-    const snapshot = this.browser.getTab(toIdentity(this.route, tab.browserTabId));
+  private describeTab(browserTabId: string): BrowserUseIabTabInfo {
+    const snapshot = this.browser.getTab(toIdentity(this.route, browserTabId));
+    const front = this.selectedTab() ?? this.tabInFront();
+    const id = tabIdOf(browserTabId);
     return {
-      active: tab.id === this.selectedTabId,
-      id: tab.id,
-      title: snapshot?.title ?? "New tab",
+      active: front?.browserTabId === browserTabId,
+      id,
+      providerTabId: browserTabId,
+      sessionControlled: this.controlledTabs.has(id),
+      title: snapshot?.title ?? BROWSER_NEW_TAB_TITLE,
       url: snapshot?.url ?? "about:blank",
     };
-  }
-
-  private getOrCreateUserTabId(browserTabId: string): number {
-    const existing = this.userTabIdsByBrowserTabId.get(browserTabId);
-    if (existing !== undefined) return existing;
-    const id = this.nextTabId++;
-    this.userTabIdsByBrowserTabId.set(browserTabId, id);
-    return id;
   }
 
   private assertNavigationAllowed(identity: BrowserSidebarTabIdentity, value: unknown): string {
@@ -1140,14 +1147,42 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     return assertAllowedBrowserUseNavigationUrl(value);
   }
 
+  /** A page Agents may read or work in: one on the web, from a site its person did not deny. */
+  private assertPageOpenToAgents(url: string): void {
+    assertWebPage(url);
+    this.assertPolicyAllows("origin", url);
+  }
+
+  /** The pages the Agent works in. One its person closed meanwhile is none of them any more. */
+  private tabsInControl(): ControlledBrowserUseTab[] {
+    const tabs = [...this.controlledTabs.values()];
+    return tabs.filter((tab) => {
+      if (this.browser.isControlled(toIdentity(this.route, tab.browserTabId))) return true;
+      this.forgetControlledTab(tab);
+      this.endDebuggerSession(tab);
+      return false;
+    });
+  }
+
+  private findControlledTab(tabId: number): ControlledBrowserUseTab | null {
+    return this.tabsInControl().find((tab) => tab.id === tabId) ?? null;
+  }
+
+  /** The page the Agent took last, as long as it works in it. */
+  private selectedTab(): ControlledBrowserUseTab | null {
+    return this.selectedTabId === null ? null : this.findControlledTab(this.selectedTabId);
+  }
+
   private requireControlledTab(tabId: number): ControlledBrowserUseTab {
-    const tab = this.controlledTabs.get(tabId);
-    if (!tab) throw new Error(`Unknown tab: ${tabId}`);
+    const tab = this.findControlledTab(tabId);
+    if (!tab) {
+      this.requireOpenTab(tabId);
+      throw new Error(`${NOT_ATTACHED}: the Agent no longer controls it`);
+    }
     const identity = toIdentity(this.route, tab.browserTabId);
     const snapshot = this.browser.getTab(identity);
     const contents = this.browser.getWebContents(identity);
     this.assertNavigationAllowed(identity, contents?.getURL() || snapshot?.url || "about:blank");
-    if (snapshot && !this.browser.isControlled(identity)) this.publishControlledTab(tab, snapshot);
     return tab;
   }
 
@@ -1157,7 +1192,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   ): Promise<BrowserWebContentsLike> {
     const contents = await this.awaitLiveContents(tab, wait);
     // Control can end while a command waits, and the command must not take the page back.
-    if (this.controlledTabs.get(tab.id) !== tab) {
+    if (this.findControlledTab(tab.id) !== tab) {
       throw new Error("The Agent no longer controls this Browser tab");
     }
     return contents;
@@ -1211,14 +1246,11 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   }
 
   /** Lets the Agent work in a page's debugger session, and hands it what the page reports there. */
-  private enterDebugger(
-    tab: ControlledBrowserUseTab,
-    contents: BrowserWebContentsLike,
-  ): NonNullable<BrowserWebContentsLike["debugger"]> {
+  private enterDebugger(tab: ControlledBrowserUseTab, contents: BrowserWebContentsLike): void {
     const debuggerPort = contents.debugger;
     if (!debuggerPort) throw new Error("Browser debugger is unavailable");
     if (!debuggerPort.isAttached()) debuggerPort.attach("1.3");
-    if (this.debuggedPages.get(tab.id)?.contents === contents) return debuggerPort;
+    if (this.debuggedPages.get(tab.id)?.contents === contents) return;
     this.forgetDebugger(tab);
     const listener = (_event: unknown, method: unknown, params: unknown, sessionId: unknown) => {
       if (typeof method !== "string") return;
@@ -1252,13 +1284,27 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
         method,
         ...(isRecord(params) ? { params } : {}),
       };
-      for (const cdpEventListener of this.cdpEventListeners) cdpEventListener(event);
+      this.notifyClient({ method: "onCDPEvent", params: event });
     };
     debuggerPort.on?.("message", listener);
     this.debuggedPages.set(tab.id, {
       contents,
       stopListening: () => debuggerPort.removeListener?.("message", listener),
     });
+  }
+
+  /**
+   * The debugger session the Agent works in. What its client set up when it attached lives there, so
+   * a command never starts a session of its own: the client attaches first, and again after an end.
+   */
+  private requireDebugger(
+    tab: ControlledBrowserUseTab,
+    contents: BrowserWebContentsLike,
+  ): NonNullable<BrowserWebContentsLike["debugger"]> {
+    const debuggerPort = contents.debugger;
+    if (this.debuggedPages.get(tab.id)?.contents !== contents || !debuggerPort?.isAttached()) {
+      throw new Error(NOT_ATTACHED);
+    }
     return debuggerPort;
   }
 
@@ -1271,9 +1317,16 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     return debugged.contents;
   }
 
+  /** The Agent works in a page's debugger session no more, whoever ended that, and its client learns so. */
+  private endDebuggerSession(tab: ControlledBrowserUseTab): BrowserWebContentsLike | null {
+    const contents = this.forgetDebugger(tab);
+    if (contents) this.notifyClient({ method: "onCDPDetach", params: { tabId: tab.id } });
+    return contents;
+  }
+
   /** Ends the Agent's work in a page's debugger session, and all that it set there. */
   private leaveDebugger(tab: ControlledBrowserUseTab): void {
-    const contents = this.forgetDebugger(tab);
+    const contents = this.endDebuggerSession(tab);
     if (contents) this.browser.releaseDebugger(contents);
   }
 
@@ -1330,7 +1383,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const result = await this.applyCommand({ type: "close-tab", ...identity });
     if (!result.ok) throw new Error(result.message);
     this.forgetControlledTab(tab);
-    this.forgetDebugger(tab);
+    this.endDebuggerSession(tab);
   }
 
   private topLevelTargetId(tab: ControlledBrowserUseTab): string {
@@ -1376,16 +1429,16 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private async getTargetInfos(
     tab: ControlledBrowserUseTab,
   ): Promise<{ targetInfos: Array<Record<string, unknown>> }> {
-    const topLevelTargets = [...this.controlledTabs.values()].map((candidate) => {
-      const serialized = this.serializeTab(candidate);
+    const topLevelTargets = this.tabsInControl().map((candidate) => {
+      const { title, url } = this.describeTab(candidate.browserTabId);
       return {
         attached: this.debuggedPages.has(candidate.id),
         browserContextId: this.route.codexSessionId,
         canAccessOpener: false,
         targetId: this.topLevelTargetId(candidate),
-        title: serialized.title,
+        title,
         type: "page",
-        url: serialized.url,
+        url,
         tabId: candidate.id,
       };
     });

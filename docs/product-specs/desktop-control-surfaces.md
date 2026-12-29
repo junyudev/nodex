@@ -124,9 +124,11 @@ consent is separate and can offer approval once or for the chat. Full access acc
 consent requests without asking and declines a request that needs a typed answer. A request that
 requires automatic review is declined in every mode.
 
-## Pages an Agent controls
+## Pages an Agent sees and controls
 
-While an Agent controls a page in the built-in Browser, **Annotate** is paused for it and the chat's pages stay with the window they are in. Control ends with the Turn. A page the Agent opened then closes unless the Agent kept it, and a page the user opened stays. A page that stays is an ordinary page again: nothing the Agent set up in it is left.
+An Agent sees every page open in the built-in Browser beside its chat, whoever opened it, and which one is in front. It can read what a page says without controlling it, and nothing about the page changes. Local files and pages from sites denied in Browser Settings are listed, but an Agent can neither read nor control them.
+
+An Agent controls a page from the first thing it does in it until the Turn ends. Meanwhile **Annotate** is paused for the page and the chat's pages stay with the window they are in. When the Turn ends, a page the Agent opened closes unless the Agent kept it, and a page the user opened stays. A page that stays is an ordinary page again: nothing the Agent set up in it is left. One the Agent kept to continue in a later Turn closes with the Turn that works in it again, unless it is kept once more.
 
 If the process running the Agent stops before the Turn ends, because it crashed, was restarted or its configuration changed, control ends at that moment and every page stays open as a tab of the chat. A script that outlives its Turn cannot take a page over.
 

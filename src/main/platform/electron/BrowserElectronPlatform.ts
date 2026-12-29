@@ -46,7 +46,9 @@ export type BrowserWebContentsLike = Pick<
     text: string,
     options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean },
   ) => number;
-  readonly mainFrame?: { readonly framesInSubtree: readonly BrowserPageFrame[] };
+  readonly mainFrame?: Pick<BrowserPageFrame, "executeJavaScript"> & {
+    readonly framesInSubtree: readonly BrowserPageFrame[];
+  };
   setIgnoreMenuShortcuts?: WebContents["setIgnoreMenuShortcuts"];
   isCurrentlyAudible?: () => boolean;
   setAudioMuted?: (muted: boolean) => void;
@@ -54,6 +56,7 @@ export type BrowserWebContentsLike = Pick<
   navigationHistory?: {
     clear?(): void;
     getActiveIndex(): number;
+    getEntryAtIndex(index: number): { title: string; url: string } | null;
     getAllEntries(): Array<{
       pageState?: string;
       title: string;

@@ -1081,6 +1081,72 @@ describe("Browser entry-point navigation policies", () => {
     }),
   );
 
+  it.effect("knows which tab its person has in front of them, or had last", () =>
+    Effect.gen(function* () {
+      const { state } = yield* makeFixture();
+      const second: HostRoute = {
+        ...hostRoute,
+        browserStorageId: "browser:second",
+        browserTabId: "browser-tab-2",
+        mountGeneration: 3,
+      };
+      const inFront = () =>
+        state.tabInFront(identity.browserConversationId, identity.browserViewScopeId)
+          ?.browserTabId ?? null;
+      for (const route of [hostRoute, second]) {
+        yield* state.handleCommand({
+          type: "register-tab",
+          browserConversationId: route.browserConversationId,
+          browserViewScopeId: route.browserViewScopeId,
+          browserTabId: route.browserTabId,
+          browserStorageId: route.browserStorageId,
+          projectId: "project-1",
+        });
+        yield* claimHost(state, route);
+      }
+      assert.isNull(inFront());
+
+      yield* syncHost(state, hostRoute);
+      assert.strictEqual(inFront(), hostRoute.browserTabId);
+      // While tabs change places, both can be on screen.
+      yield* syncHost(state, second);
+      yield* syncHost(state, hostRoute, false);
+      assert.strictEqual(inFront(), second.browserTabId);
+      // The Browser is put away, and with it the tab that was in front.
+      yield* syncHost(state, second, false);
+      assert.strictEqual(inFront(), second.browserTabId);
+      assert.isNull(state.tabInFront("conversation-2", identity.browserViewScopeId));
+
+      yield* state.closeBrowserTab(second);
+      assert.strictEqual(inFront(), hostRoute.browserTabId);
+    }),
+  );
+
+  it.effect("says a page was released only when an Agent controlled it", () =>
+    Effect.gen(function* () {
+      const { events, state } = yield* makeFixture();
+      yield* registerTab(state);
+      const released = () => events.filter((event) => event.kind === "pageReleased").length;
+      const take = () =>
+        state.upsertBrowserUseTab({
+          ...readTab(state),
+          codexSessionId: "session-1",
+          captureActive: false,
+          released: false,
+        });
+      state.releaseBrowserUseTab(identity);
+      assert.strictEqual(released(), 0);
+      take();
+      state.releaseBrowserUseTab(identity);
+      state.releaseBrowserUseTab(identity);
+      assert.strictEqual(released(), 1);
+      take();
+      yield* state.closeBrowserTab(identity);
+      state.releaseBrowserUseTab(identity);
+      assert.strictEqual(released(), 1);
+    }),
+  );
+
   it.effect("restricts Agent page hooks and subframes only for the control lifetime", () =>
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();

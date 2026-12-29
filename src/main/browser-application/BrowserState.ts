@@ -398,6 +398,8 @@ export class BrowserState {
   private readonly invalidatedPageStorageIds = new Set<string>();
   /** Tabs whose live page has been on screen. */
   private readonly seenTabs = new Set<string>();
+  /** Tabs that have been on screen. The one that came on or went off it last is at the end. */
+  private readonly shownTabs = new Set<string>();
   /** Archived chats with tabs here. One is retired once its archive can no longer be undone. */
   private readonly archivedConversations = new Map<string, { retired: boolean }>();
   private readonly sounds: BrowserPageSounds;
@@ -710,6 +712,24 @@ export class BrowserState {
         tab.browserConversationId === browserConversationId &&
         tab.browserViewScopeId === browserViewScopeId,
     );
+  }
+
+  /** The tab of a chat that its person has in front of them in a window, or had last. */
+  tabInFront(
+    browserConversationId: string,
+    browserViewScopeId: string,
+  ): BrowserSidebarTabSnapshot | null {
+    let front: BrowserSidebarTabSnapshot | null = null;
+    for (const key of this.shownTabs) {
+      const tab = this.tabs.get(key);
+      if (
+        tab?.browserConversationId === browserConversationId &&
+        tab.browserViewScopeId === browserViewScopeId &&
+        (tab.presented === true || front?.presented !== true)
+      )
+        front = tab;
+    }
+    return front;
   }
 
   getWebContentsForTab(identity: BrowserSidebarTabIdentity): BrowserWebContentsLike | null {
@@ -1563,6 +1583,10 @@ export class BrowserState {
             };
           }
           const hasLiveGuest = current.webContentsId !== null;
+          if (command.presented !== (current.presented === true)) {
+            this.shownTabs.delete(key);
+            this.shownTabs.add(key);
+          }
           this.updateTab(key, {
             presented: command.presented,
             visible: command.visible,
@@ -2512,6 +2536,7 @@ export class BrowserState {
     this.annotations.delete(tabId);
     this.sounds.forget(tabId);
     this.seenTabs.delete(tabId);
+    this.shownTabs.delete(tabId);
     this.fileTabs.delete(tabId);
     this.tabs.delete(tabId);
     // A chat without tabs is no longer followed, so nothing would tell that it left the archive.
@@ -3409,6 +3434,7 @@ export class BrowserState {
 
     if (command.type === "browser-use-release-tab") {
       const key = browserTabKey(command);
+      if (!this.browserUseTabs.delete(key)) return;
       const cursor = this.browserUseCursors.get(key);
       if (cursor) {
         this.events.publish({
@@ -3421,7 +3447,6 @@ export class BrowserState {
           },
         });
       }
-      this.browserUseTabs.delete(key);
       this.browserUseNavigationRestrictions.delete(key);
       this.browserUseCaptureSurfaces.delete(key);
       if (this.tabs.has(key)) {
