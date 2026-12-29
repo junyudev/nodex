@@ -270,17 +270,6 @@ function buildUserAttachments(submission: OutgoingMessage): CodexUserAttachment[
       path: file.path,
       sourceKind: "mention" as const,
     })),
-    ...(promptInput.textAttachments ?? []).flatMap((attachment) =>
-      attachment.file
-        ? [
-            {
-              label: attachment.file.label,
-              path: attachment.file.path,
-              sourceKind: "mention" as const,
-            },
-          ]
-        : [],
-    ),
     ...(promptInput.mentions ?? []).map((mention) => ({
       label: mention.name,
       path: mention.path,
@@ -312,7 +301,16 @@ function buildUserAttachments(submission: OutgoingMessage): CodexUserAttachment[
     sourceKind: "inline-image",
     ...(image.caption ? { caption: image.caption } : {}),
   }));
-  return [...files, ...recordings, ...images];
+  const pastedTexts = (promptInput.textAttachments ?? []).map(
+    ({ file, preview, characterCount }, index): CodexUserAttachment => ({
+      type: "pasted-text",
+      id: `${itemId}:pasted-text:${index}`,
+      source: file.fsPath || file.path,
+      preview,
+      characterCount,
+    }),
+  );
+  return [...files, ...recordings, ...pastedTexts, ...images];
 }
 
 const presentationTurns = new WeakMap<OutgoingMessage, CodexConversationTurn>();
@@ -815,6 +813,7 @@ export function createOutgoingMessageOwner(
           text: message.text,
           images: [...message.images],
           addedFiles: message.files.map((file) => ({ ...file, fsPath: file.path })),
+          textAttachments: [...message.pastedTexts],
         },
         phase: message.refusal === null ? "startingThread" : "failed",
         acceptedAt: message.acceptedAt,

@@ -7286,7 +7286,7 @@ export class CodexAppServerManager {
     turnId: string,
     message: string,
     images: readonly CodexPromptImageInput[],
-    opts?: { serviceTier?: CodexServiceTier },
+    opts?: { serviceTier?: CodexServiceTier; pastedTexts?: readonly string[] },
     presentationTicket?: CodexTurnPresentationTicket,
   ): Promise<CodexThreadActionResult> {
     const attached = await materializeWrittenImages(
@@ -7300,6 +7300,7 @@ export class CodexAppServerManager {
       message,
       serviceTier: opts?.serviceTier,
       ...(written?.images ? { writtenImages: written.images } : {}),
+      ...(opts?.pastedTexts ? { pastedTexts: opts.pastedTexts } : {}),
     };
     if (!this.streamState.getRole(threadId)) await this.requestThreadStreamResume(threadId);
     const role = this.streamState.getRole(threadId);
@@ -10484,6 +10485,7 @@ export function useCodexAppServerControl(
       images: readonly CodexPromptImageInput[],
       opts?: {
         serviceTier?: CodexServiceTier;
+        pastedTexts?: readonly string[];
       },
       submittedPresentation?: WorkbenchSubmitPresentation,
     ) => {
@@ -10500,7 +10502,10 @@ export function useCodexAppServerControl(
         turnId,
         message,
         images,
-        buildCodexServiceTierRequestOverride(opts?.serviceTier),
+        {
+          ...buildCodexServiceTierRequestOverride(opts?.serviceTier),
+          ...(opts?.pastedTexts ? { pastedTexts: opts.pastedTexts } : {}),
+        },
         presentationTicket,
       );
     },

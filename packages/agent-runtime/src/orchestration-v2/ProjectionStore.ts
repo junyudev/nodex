@@ -90,7 +90,9 @@ import {
   latestProviderTurnForAttempt,
   ProviderTurnId,
   RunAttemptId,
+  ChatAttachmentId,
   ChatImageAttachment,
+  ChatPastedText,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
@@ -148,8 +150,10 @@ import {
   handoffCoverage,
   historicalMessage,
   HISTORY_IMAGE_CONTEXT,
+  HISTORY_PASTED_TEXT_CONTEXT,
   selectHistory,
 } from "@nodex/provider-core/server/handoffBudget";
+import { pastedTextOf } from "@nodex/provider-core/server/attachmentPrompt";
 
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import {
@@ -1090,6 +1094,13 @@ export interface ProjectionTurnStartFacts {
   };
 }
 
+/** A pasted text of a queued message, enough to name it in the queue. */
+export const ProjectionQueuedPastedText = Schema.Struct({
+  id: ChatAttachmentId,
+  ...ChatPastedText.fields,
+});
+export type ProjectionQueuedPastedText = typeof ProjectionQueuedPastedText.Type;
+
 export interface ProjectionStoreV2Shape {
   readonly isExecutionPaused: (
     threadId: ThreadId,
@@ -1383,6 +1394,7 @@ export interface ProjectionStoreV2Shape {
       readonly messageId: string;
       readonly text: string;
       readonly images: ReadonlyArray<Omit<ChatImageAttachment, "source">>;
+      readonly pastedTexts: ReadonlyArray<ProjectionQueuedPastedText>;
     } | null,
     ProjectionStoreV2Error
   >;
@@ -6669,7 +6681,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WHEN 'proposed_plan' THEN json_extract(items.payload_json, '$.markdown')
           WHEN 'dynamic_tool' THEN CASE WHEN json_extract(items.payload_json,'$.toolName') = 'imageView'
             THEN 'Viewed image.' ELSE COALESCE(json_extract(items.payload_json,'$.toolName'),'Tool image.') END END`;
-            const imageText = sql`COALESCE((SELECT group_concat(line, char(10)) FROM (
+            const attachmentText = sql`COALESCE((SELECT group_concat(line, char(10)) FROM (
               SELECT ${HISTORY_IMAGE_CONTEXT.availablePrefix} || json_extract(value,'$.name') ||
                 ${HISTORY_IMAGE_CONTEXT.availableSeparator} || json_extract(value,'$.id') ||
                 ${HISTORY_IMAGE_CONTEXT.availableSuffix} AS line
@@ -6678,9 +6690,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               SELECT ${HISTORY_IMAGE_CONTEXT.unavailablePrefix} || json_extract(value,'$.name') ||
                 ${HISTORY_IMAGE_CONTEXT.unavailableSuffix} AS line
               FROM json_each(items.payload_json,'$.unavailableImages')
+              UNION ALL
+              SELECT ${HISTORY_PASTED_TEXT_CONTEXT.prefix} || json_extract(value,'$.source.preview') ||
+                ${HISTORY_PASTED_TEXT_CONTEXT.countSeparator} || json_extract(value,'$.source.characterCount') ||
+                ${HISTORY_PASTED_TEXT_CONTEXT.locationSeparator} || json_extract(value,'$.id') ||
+                ${HISTORY_PASTED_TEXT_CONTEXT.extension} || ${HISTORY_PASTED_TEXT_CONTEXT.suffix} AS line
+              FROM json_each(items.payload_json,'$.attachments') WHERE json_extract(value,'$.source._tag') = 'pasted-text'
             )), '')`;
-            const text = sql`COALESCE(${contentText},'') || CASE WHEN ${imageText} = '' THEN ''
-              ELSE CASE WHEN COALESCE(${contentText},'') = '' THEN '' ELSE char(10) END || ${imageText} END`;
+            const text = sql`COALESCE(${contentText},'') || CASE WHEN ${attachmentText} = '' THEN ''
+              ELSE CASE WHEN COALESCE(${contentText},'') = '' THEN '' ELSE char(10) END || ${attachmentText} END`;
             const messageJson = sql`json_object('role', CASE WHEN items.type = 'user_message' THEN 'user' ELSE 'assistant' END,
           'text', ${text}, 'threadId', items.thread_id, 'runId', items.run_id,
           'itemId', items.turn_item_id, 'providerThreadId', items.provider_thread_id,
@@ -7652,6 +7670,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
     const decodeQueuedImages = Schema.decodeUnknownEffect(Schema.Array(ChatImageAttachment));
+    const decodeQueuedPastedTexts = Schema.decodeUnknownEffect(
+      Schema.Array(ProjectionQueuedPastedText),
+    );
     const getQueuedRunPreview: ProjectionStoreV2Shape["getQueuedRunPreview"] = (threadId, runId) =>
       sql<{
         thread_id: string;
@@ -7659,13 +7680,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         message_id: string;
         text: string;
         images_json: string;
+        pasted_texts_json: string;
       }>`
       SELECT message.thread_id, run.run_id, message.message_id, substr(json_extract(message.payload_json,'$.text'),1,2048) AS text,
       (SELECT json_group_array(json_object('type','image','id',json_extract(image.value,'$.id'),
         'name',json_extract(image.value,'$.name'),'mimeType',json_extract(image.value,'$.mimeType'),
         'sizeBytes',json_extract(image.value,'$.sizeBytes')))
         FROM (SELECT value FROM json_each(message.payload_json,'$.attachments')
-          WHERE json_extract(value,'$.type') = 'image' LIMIT 32) image) AS images_json
+          WHERE json_extract(value,'$.type') = 'image' LIMIT 32) image) AS images_json,
+      (SELECT json_group_array(json_object('id',json_extract(pasted.value,'$.id'),
+        'preview',json_extract(pasted.value,'$.source.preview'),
+        'characterCount',json_extract(pasted.value,'$.source.characterCount')))
+        FROM (SELECT value FROM json_each(message.payload_json,'$.attachments')
+          WHERE json_extract(value,'$.source._tag') = 'pasted-text' LIMIT 32) pasted) AS pasted_texts_json
       FROM orchestration_v2_projection_runs run JOIN orchestration_v2_projection_messages message
         ON message.message_id = json_extract(run.payload_json,'$.userMessageId') AND message.thread_id = run.thread_id
       WHERE run.thread_id = ${threadId} AND run.run_id = ${runId} AND run.status = 'queued' AND message.role = 'user'
@@ -7678,13 +7705,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             row.images_json === "[]"
               ? Effect.succeed([])
               : decodeQueuedImages(parseEncodedPayload(row.images_json));
-          return images.pipe(
-            Effect.map((images) => ({
+          const pastedTexts =
+            row.pasted_texts_json === "[]"
+              ? Effect.succeed([])
+              : decodeQueuedPastedTexts(parseEncodedPayload(row.pasted_texts_json));
+          return Effect.all({ images, pastedTexts }).pipe(
+            Effect.map((attachments) => ({
               threadId: row.thread_id,
               runId: row.run_id,
               messageId: row.message_id,
               text: row.text.slice(0, 2048),
-              images,
+              ...attachments,
             })),
           );
         }),
@@ -12615,6 +12646,20 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                     mimeType: image.mimeType,
                     sizeBytes: image.sizeBytes,
                   })),
+                pastedTexts: message.attachments
+                  .flatMap((attachment) => {
+                    const pasted = pastedTextOf(attachment);
+                    return pasted === undefined
+                      ? []
+                      : [
+                          {
+                            id: attachment.id,
+                            preview: pasted.preview,
+                            characterCount: pasted.characterCount,
+                          },
+                        ];
+                  })
+                  .slice(0, 32),
               }
             : null;
         }),

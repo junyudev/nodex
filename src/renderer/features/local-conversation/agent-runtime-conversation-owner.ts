@@ -54,6 +54,12 @@ import type {
   AgentRuntimeRunMessage,
 } from "../../../shared/agent-runtime-api";
 import { audioInputLinks, storedAudioInput } from "../../../shared/audio-input";
+import {
+  decodeTextDataUrl,
+  pastedTextAttachment,
+  storedPastedText,
+} from "../../../shared/pasted-text-attachments";
+import { createPastedTextAttachment } from "../../lib/api";
 import { AGENT_RUNTIME_CONTROL_EVENT_TYPES } from "../../../shared/agent-runtime-api";
 import type {
   CodexConversationChildMembership,
@@ -61,6 +67,7 @@ import type {
   CodexConversationSnapshot,
   CodexCanonicalItem,
   CodexLiveFileAttachment,
+  CodexPastedTextAttachment,
   CodexPromptInput,
 } from "../../../shared/types";
 import {
@@ -575,12 +582,14 @@ export class AgentRuntimeConversationOwner {
       row.userItemId ?? queuedMessageAttachmentAddress(row.userMessageId),
     );
     const files = await this.readMessageAudio(message, () => true);
+    const textAttachments = await this.readMessagePastedTexts(message, () => true);
     if (!this.#queuePage?.entries.some((entry) => entry.runId === runId))
       throw new Error("This queued message is no longer available");
     return {
       text: message.text,
       images,
       ...(files.length ? { fileAttachments: files } : {}),
+      ...(textAttachments.length ? { textAttachments } : {}),
       ...readRuntimeThreadTextSelections(message.context),
     };
   };
@@ -656,6 +665,38 @@ export class AgentRuntimeConversationOwner {
         fsPath: source.path,
         ...(audio.dictation ? { dictation: { ...audio.dictation } } : { inText: true }),
       });
+    }
+    return files;
+  };
+  /**
+   * The text a message was sent with as pasted files, read from its own stored copies. A chat on
+   * its Space's host hands over the text itself, which this computer keeps in a file of its own.
+   */
+  readonly readMessagePastedTexts = async (
+    message: Pick<NonNullable<AgentRuntimeRunMessage>, "id" | "threadId" | "attachments">,
+    keeps: (attachmentId: string) => boolean,
+  ): Promise<CodexPastedTextAttachment[]> => {
+    const files: CodexPastedTextAttachment[] = [];
+    for (const attachment of message.attachments) {
+      const pasted = storedPastedText(attachment);
+      if (!pasted || !keeps(attachment.id)) continue;
+      const source = await this.#transport.attachment({
+        ...this.#target,
+        sourceThreadId: message.threadId,
+        itemId: queuedMessageAttachmentAddress(message.id),
+        attachmentId: attachment.id,
+      });
+      if (!source) throw new Error("Pasted text in this message is no longer available");
+      files.push(
+        "path" in source
+          ? pastedTextAttachment(source.path, pasted)
+          : {
+              ...(await createPastedTextAttachment({
+                text: decodeTextDataUrl(source.dataUrl),
+              })),
+              ...pasted,
+            },
+      );
     }
     return files;
   };
@@ -1437,6 +1478,7 @@ export class AgentRuntimeConversationOwner {
           const cached = this.#queueEntries.find((entry) => entry.followUpId === row.runId);
           let prompt = cached?.prompt;
           let images = cached?.promptInput?.images ?? [];
+          let textAttachments = cached?.promptInput?.textAttachments ?? [];
           if (prompt === undefined) {
             const entityKey = runKey(this.#target.threadId, row.runId);
             const resident =
@@ -1447,6 +1489,9 @@ export class AgentRuntimeConversationOwner {
               prompt = resident.content.find((part) => part.type === "text")?.text;
               images = resident.content.flatMap((part) =>
                 part.type === "image" && "url" in part ? [{ source: part.url }] : [],
+              );
+              textAttachments = (resident.pastedTexts ?? []).map((pasted) =>
+                pastedTextAttachment(pasted.source, pasted),
               );
             } else {
               const message = await this.#transport.readQueuedPreview(
@@ -1461,14 +1506,19 @@ export class AgentRuntimeConversationOwner {
                 message.threadId === this.#target.threadId
               ) {
                 prompt = message.text;
-                images = message.images.map((image) => ({
-                  caption: image.name,
-                  source: buildAgentRuntimeAttachmentSource({
+                const sourceOf = (attachmentId: string) =>
+                  buildAgentRuntimeAttachmentSource({
                     sourceThreadId: message.threadId,
                     itemId: row.userItemId ?? queuedMessageAttachmentAddress(row.userMessageId),
-                    attachmentId: image.id,
-                  }),
+                    attachmentId,
+                  });
+                images = message.images.map((image) => ({
+                  caption: image.name,
+                  source: sourceOf(image.id),
                 }));
+                textAttachments = message.pastedTexts.map((pasted) =>
+                  pastedTextAttachment(sourceOf(pasted.id), pasted),
+                );
               } else
                 throw new Error(
                   getIntl().formatMessage({
@@ -1496,7 +1546,11 @@ export class AgentRuntimeConversationOwner {
             clientUserMessageId: row.userMessageId,
             threadId: this.#target.threadId,
             prompt: preview,
-            promptInput: { text: preview, images },
+            promptInput: {
+              text: preview,
+              images,
+              ...(textAttachments.length ? { textAttachments } : {}),
+            },
             createdAtMs: agentRuntimeTime(row.requestedAt) ?? 0,
             collaborationMode: null,
             serviceTier: null,

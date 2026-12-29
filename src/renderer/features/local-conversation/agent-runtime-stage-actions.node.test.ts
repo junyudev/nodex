@@ -1,4 +1,4 @@
-import type { CodexLiveFileAttachment } from "../../../shared/types";
+import type { CodexLiveFileAttachment, CodexPastedTextAttachment } from "../../../shared/types";
 import { composerDraftIntents } from "@/lib/composer-draft-intents";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRuntimeConversationOwnerSnapshot } from "./agent-runtime-conversation-owner";
@@ -56,6 +56,7 @@ function fixture() {
       return { text: entry.prompt, images: [] };
     },
     readMessageAudio: vi.fn(async (): Promise<CodexLiveFileAttachment[]> => []),
+    readMessagePastedTexts: vi.fn(async (): Promise<CodexPastedTextAttachment[]> => []),
     readSentMessage: vi.fn(async (runId: string) => ({
       message: {
         id: `message:${runId}`,
@@ -585,12 +586,23 @@ describe("Agent Runtime stage commands", () => {
     expect(order).toEqual(["accepted", "observed:8"]);
   });
 
-  it("keeps the app data of a queued message whose words are edited", async () => {
+  it("keeps a queued message's app data and files when an edit rewrites its words and drops its pasted text", async () => {
     const queue = vi.fn().mockResolvedValue({ sequence: 1 });
     const record = { kind: "nodex-app-context", label: "Chart", payload: {} };
+    const stored = { type: "file", mimeType: "text/plain", sizeBytes: 10 } as const;
+    const report = { ...stored, id: "report", name: "report.txt" };
     const readRunMessage = vi.fn().mockResolvedValue({
       id: "message-1",
       text: "Compare these",
+      attachments: [
+        report,
+        {
+          ...stored,
+          id: "paste",
+          name: "Pasted text.txt",
+          source: { _tag: "pasted-text", preview: "First words", characterCount: 6_000 },
+        },
+      ],
       context: { version: 1, records: [record] },
     });
     const state = {
@@ -609,6 +621,7 @@ describe("Agent Runtime stage commands", () => {
         queueBoundary: () => null,
         readQueuedInput: async () => ({ text: "Compare these" }),
         readMessageAudio: async () => [],
+        readMessagePastedTexts: async () => [],
         readSentMessage: async () => {
           throw new Error("Only queued messages are edited here");
         },
@@ -664,6 +677,7 @@ describe("Agent Runtime stage commands", () => {
         message: expect.objectContaining({
           messageId: "message-1",
           text: "Compare the first two",
+          attachments: [report],
           context: { version: 1, records: [record] },
         }),
       }),

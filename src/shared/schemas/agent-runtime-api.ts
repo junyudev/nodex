@@ -5,6 +5,7 @@ import { MAX_IMAGE_DATA_URL_LENGTH } from "../managed-assets";
 import { AGENT_RUNTIME_ATTACHMENT_VARIANTS } from "../agent-runtime-attachments";
 import { AgentRuntimeInteractionModeSchema, AgentRuntimeModeSchema } from "./agent-runtime-mode";
 import { AudioInputSchema } from "./audio-input";
+import { PastedTextInfoSchema } from "./pasted-text";
 import { z } from "zod";
 import { RUNTIME_WORK_ID_PATTERN } from "../diagnostics/runtime-work";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@nodex/agent-runtime/contracts";
@@ -103,6 +104,7 @@ export const AgentRuntimeMessageSchema = z
           name: z.string().min(1).max(512),
           path: z.string().min(1).max(8_192),
           audio: AudioInputSchema.optional(),
+          pastedText: PastedTextInfoSchema.optional(),
         }),
       )
       .max(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
@@ -312,6 +314,11 @@ export const HostedChatMessageSchema = z
     messageId: id,
     text: z.string().max(120_000),
     fileRefs: z.array(z.string().min(1).max(512)).max(HOSTED_CHAT_MAX_FILES).optional(),
+    /** Which of those files hold text the Member pasted. */
+    pastedTexts: z
+      .array(PastedTextInfoSchema.extend({ fileRef: z.string().min(1).max(512) }))
+      .max(HOSTED_CHAT_MAX_FILES)
+      .optional(),
     context: HostedChatContextSchema.optional(),
     agentConfigs: AgentConfigsSchema.optional(),
     modelSelection: AgentRuntimeModelSelectionSchema.optional(),

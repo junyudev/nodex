@@ -121,6 +121,7 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
           },
           budget: 2000,
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           inject: (input) =>
             Effect.sync(() => {
               injectedContext = input.context;

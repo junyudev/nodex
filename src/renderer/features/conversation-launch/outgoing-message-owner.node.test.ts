@@ -515,6 +515,7 @@ describe("OutgoingMessageOwner", () => {
     text: messageId,
     images: [],
     files: [],
+    pastedTexts: [],
     refusal: null,
     ...overrides,
   });

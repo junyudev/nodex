@@ -106,7 +106,8 @@ import { agentRuntimeForkSource } from "../../../shared/agent-runtime-fork-merge
 import { formatAgentModelName } from "../../lib/codex-thread-settings";
 import { normalizeCodexServiceTier } from "../../../shared/codex-service-tier";
 import { useCodexServiceTierSettings } from "../../lib/use-codex-service-tier-settings";
-import { supportsAudioInput } from "../../../shared/audio-input";
+import { storedAudioInput, supportsAudioInput } from "../../../shared/audio-input";
+import { storedPastedText } from "../../../shared/pasted-text-attachments";
 import { retainAgentAppContext } from "../../../shared/agent-prompt";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type {
@@ -115,7 +116,6 @@ import type {
   CodexPromptInput,
   CodexConnectionState,
 } from "../../../shared/types";
-import { readPastedTextAttachment } from "../../lib/api";
 import {
   agentRuntimeRuntime,
   type AgentRuntimeRendererTransport,
@@ -517,6 +517,7 @@ export function createAgentRuntimeStageActions(input: {
         | "previousQueuePage"
         | "queueBoundary"
         | "readMessageAudio"
+        | "readMessagePastedTexts"
         | "readQueuedInput"
         | "readSentMessage"
       > &
@@ -899,6 +900,14 @@ export function createAgentRuntimeStageActions(input: {
       );
     const selection = await readQueuedSelection(threadId, runId);
     const presentationTicket = await input.capturePresentation?.({ kind: "thread", threadId });
+    // The edit is the whole message, so an image, recording or pasted text it leaves out is gone.
+    // Files the Composer cannot show stay; a chat on its Space's host keeps its own.
+    const unseen = original.attachments.filter(
+      (attachment) =>
+        attachment.type !== "image" &&
+        !storedAudioInput(attachment) &&
+        !storedPastedText(attachment),
+    );
     await transport.queue({
       ...target,
       requestId: createUuidV7(),
@@ -913,6 +922,7 @@ export function createAgentRuntimeStageActions(input: {
           skillInvocations: compiled.skillInvocations ?? [],
         }))),
         images: agentRuntimePromptImages(promptInput),
+        ...(input.hosted && unseen.length ? {} : { attachments: unseen }),
         ...(promptInput?.agentConfigs !== undefined
           ? { agentConfigs: promptInput.agentConfigs }
           : {}),
@@ -1004,6 +1014,10 @@ export function createAgentRuntimeStageActions(input: {
       const audio = await owner.readMessageAudio(original.message, ({ id, link }) =>
         link ? request.message.includes(link) : recordings.has(id),
       );
+      const pasted = new Set(request.pastedTexts);
+      const textAttachments = await owner.readMessagePastedTexts(original.message, (id) =>
+        pasted.has(id),
+      );
       // Images written into the edit follow the selected attachments.
       const written = projectMessageText(request.message, {
         precedingImageCount: original.images?.length ?? 0,
@@ -1014,6 +1028,7 @@ export function createAgentRuntimeStageActions(input: {
           ...written,
           images: [...(original.images ?? []), ...(written.images ?? [])],
           ...(audio.length ? { fileAttachments: audio } : {}),
+          ...(textAttachments.length ? { textAttachments } : {}),
         },
         DEFAULT_CODEX_HOST_ID,
       ))!;
@@ -2090,21 +2105,18 @@ export function useAgentRuntimeConversationAdapter(input: {
                   })
                 : [],
           };
-      const prepared = await prepareAgentRuntimeMessage(
-        {
-          model,
-          provider,
-          modelSelection: modelOf({ ...candidate, model: modelId }) ?? undefined,
-          kind: candidate.binding.driver,
-          desktopSkills:
-            !hosted && candidate.binding.instanceId === skillInstance ? desktopSkills : undefined,
-          cwd: skillCwd ?? undefined,
-          text,
-          promptInput: portable,
-          untrustedAppMessage,
-        },
-        (file) => readPastedTextAttachment({ file }),
-      );
+      const prepared = await prepareAgentRuntimeMessage({
+        model,
+        provider,
+        modelSelection: modelOf({ ...candidate, model: modelId }) ?? undefined,
+        kind: candidate.binding.driver,
+        desktopSkills:
+          !hosted && candidate.binding.instanceId === skillInstance ? desktopSkills : undefined,
+        cwd: skillCwd ?? undefined,
+        text,
+        promptInput: portable,
+        untrustedAppMessage,
+      });
       return uploads.length
         ? { ...prepared, uploads: [...uploads, ...(prepared.uploads ?? [])] }
         : prepared;
@@ -2234,10 +2246,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                 targetProjectId: request.projectId,
                 phase: "startingThread",
               });
-              const title = firstMessageChatTitle(
-                request.prompt,
-                request.promptInput?.textAnnotations,
-              );
+              const title = firstMessageChatTitle(request.prompt, request.promptInput);
               claimFirstMessageDraft(sessionId, title);
               const launchSelection = pendingSelection ? await pendingSelection : selection;
               const modelSelection = modelOf(launchSelection);

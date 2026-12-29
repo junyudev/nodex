@@ -181,7 +181,14 @@ export const ChatImageAttachment = Schema.Struct({
 });
 export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 
-export const PastedTextAttachmentSource = Schema.TaggedStruct("pasted-text", {});
+/** Text the sender pasted. It is part of what they said, too long to sit between the words. */
+export const ChatPastedText = Schema.Struct({
+  /** The first line with words, to recognize the text without opening the file. */
+  preview: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  characterCount: PositiveInt,
+});
+export type ChatPastedText = typeof ChatPastedText.Type;
+export const PastedTextAttachmentSource = Schema.TaggedStruct("pasted-text", ChatPastedText.fields);
 export type PastedTextAttachmentSource = typeof PastedTextAttachmentSource.Type;
 
 /** Audio the model hears itself. A dictation is the recording behind words already in the message. */

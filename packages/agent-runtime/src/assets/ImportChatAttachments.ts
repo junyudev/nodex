@@ -8,7 +8,9 @@ import {
   ChatFileImageOriginal,
   ChatImageAttachment,
   ChatKeptImageOriginal,
+  ChatPastedText,
   MessageId,
+  PastedTextAttachmentSource,
   PersistChatAttachmentsError,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -35,6 +37,7 @@ const ImportChatAttachmentResource = Schema.Struct({
   sizeBytes: Schema.Int,
   source: Schema.String,
   audioInput: Schema.optionalKey(ChatAudioInput),
+  pastedText: Schema.optionalKey(ChatPastedText),
   width: ChatImageAttachment.fields.width,
   height: ChatImageAttachment.fields.height,
   original: Schema.optionalKey(
@@ -160,7 +163,8 @@ export const importChatAttachments = Effect.fn("Runtime.importChatAttachments")(
     (resource, index) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { type, name, mimeType, sizeBytes, width, height, original, audioInput } = resource;
+          const { type, name, mimeType, sizeBytes, width, height, original } = resource;
+          const { audioInput, pastedText } = resource;
           const copy = yield* stageAttachmentFile(fs, path, attachmentsDir, resource);
           const kept =
             original?.kind === "kept"
@@ -209,6 +213,9 @@ export const importChatAttachments = Effect.fn("Runtime.importChatAttachments")(
                   ...(audioInput === undefined
                     ? {}
                     : { source: AudioInputAttachmentSource.make(audioInput) }),
+                  ...(pastedText === undefined
+                    ? {}
+                    : { source: PastedTextAttachmentSource.make(pastedText) }),
                 }
           ) satisfies ChatAttachment;
           const copyPath = resolveAttachmentPath({ attachmentsDir, attachment })!;

@@ -9,6 +9,8 @@ import type {
 
 import * as Config from "effect/Config";
 
+import { pastedTextOf } from "./attachmentPrompt.ts";
+
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 export const CONVERSATION_SUMMARY_CHAR_CAP = 32_000;
 export const CONVERSATION_SUMMARY_HEADER =
@@ -28,8 +30,23 @@ export function contextHandoffDeliveredTo(handoff: OrchestrationV2ContextHandoff
     handoff.delivery?.nativeThreadId === nativeId && handoff.delivery.status !== "pending";
 }
 
-/** One machine-readable description shared by bounded handoffs and full history reads. */
-export function imageAvailabilityText(item: OrchestrationV2TurnItem): readonly string[] {
+/** Pasted text is what the person said, so history names its file as well as how it starts. */
+export const HISTORY_PASTED_TEXT_CONTEXT = {
+  prefix: '[Pasted text "',
+  countSeparator: '" (',
+  locationSeparator: " characters) is saved at: ",
+  extension: ".txt",
+  suffix: "]",
+} as const;
+
+/**
+ * One machine-readable description shared by bounded handoffs and full history reads. A bounded
+ * handoff names a pasted text's file alone, and its delivery says which folder holds the files.
+ */
+export function attachmentAvailabilityText(
+  item: OrchestrationV2TurnItem,
+  resolvePath?: (attachment: ChatAttachment) => string | null,
+): readonly string[] {
   const attachments = item.type === "user_message" || item.type === "assistant_message" || item.type === "dynamic_tool"
     ? item.attachments ?? [] : [];
   return [
@@ -37,6 +54,13 @@ export function imageAvailabilityText(item: OrchestrationV2TurnItem): readonly s
       `${HISTORY_IMAGE_CONTEXT.availablePrefix}${image.name}${HISTORY_IMAGE_CONTEXT.availableSeparator}${image.id}${HISTORY_IMAGE_CONTEXT.availableSuffix}`),
     ...(item.unavailableImages ?? []).map((image) =>
       `${HISTORY_IMAGE_CONTEXT.unavailablePrefix}${image.name}${HISTORY_IMAGE_CONTEXT.unavailableSuffix}`),
+    ...attachments.flatMap((attachment) => {
+      const pasted = pastedTextOf(attachment);
+      if (pasted === undefined) return [];
+      const text = HISTORY_PASTED_TEXT_CONTEXT;
+      const location = resolvePath?.(attachment) ?? `${attachment.id}${text.extension}`;
+      return [`${text.prefix}${pasted.preview}${text.countSeparator}${pasted.characterCount}${text.locationSeparator}${location}${text.suffix}`];
+    }),
   ];
 }
 const HANDOFF_BYTE_CAP = 64_000;
@@ -157,7 +181,7 @@ export function historicalMessage(
     default:
       return null;
   }
-  text = [text, ...imageAvailabilityText(item)].filter(Boolean).join("\n");
+  text = [text, ...attachmentAvailabilityText(item)].filter(Boolean).join("\n");
   return {
     role: item.type === "user_message" ? "user" : "assistant",
     text,

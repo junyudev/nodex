@@ -24,9 +24,9 @@ type Reference = z.infer<typeof AgentRuntimeAttachmentSchema>;
 type Range = z.infer<typeof HostedChatAttachmentReadSchema>;
 
 /**
- * A hosted chat's picture or tool-result audio, read in versioned ranges from the Space host.
- * Images must have a renderable signature. Audio is admitted only for an inline tool result
- * with a supported MIME type.
+ * A hosted chat's picture, pasted text or tool-result audio, read in versioned ranges from the
+ * Space host. Images must have a renderable signature. Audio is admitted only for an inline tool
+ * result with a supported MIME type.
  */
 export const readHostedChatAttachment = <E>(
   reference: Reference,
@@ -71,7 +71,9 @@ export const readHostedChatAttachment = <E>(
     } while (read < first.totalBytes);
     const media = Buffer.concat(ranges);
     const type =
-      audioMimeType ?? renderableImageType(media.subarray(0, RENDERABLE_IMAGE_SIGNATURE_BYTES));
+      audioMimeType ??
+      renderableImageType(media.subarray(0, RENDERABLE_IMAGE_SIGNATURE_BYTES)) ??
+      (first.mimeType === "text/plain" ? first.mimeType : null);
     if (!type || (audioMimeType === null && type !== first.mimeType)) return null;
     return { dataUrl: `data:${type};base64,${media.toString("base64")}` };
   });

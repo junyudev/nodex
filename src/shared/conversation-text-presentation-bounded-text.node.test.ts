@@ -788,20 +788,19 @@ describe("side chat title", () => {
     expect(sideChatRequestTitle(request)).toBe(request);
   });
 
-  test("names a compiled request from its authored text without attached selections or app context", async () => {
+  test("names a compiled request from its authored text without attached selections or app context", () => {
     const compile = (text: string) =>
-      prepareAgentMessage(
+      prepareAgentMessage(text, {
         text,
-        { text, selectedTextAttachments: [{ id: "selection", text: "Inherited evidence" }] },
-        async () => "",
-      );
-    const selected = await compile("**Inspect** the request");
+        selectedTextAttachments: [{ id: "selection", text: "Inherited evidence" }],
+      });
+    const selected = compile("**Inspect** the request");
     const message = appendAgentAppContext(
       selected,
       [{ text: "Interactive response state" }],
       "App context",
     );
     expect(sideChatRequestTitle(message.text)).toBe("Inspect the request");
-    expect(sideChatRequestTitle((await compile("")).text)).toBeNull();
+    expect(sideChatRequestTitle(compile("").text)).toBeNull();
   });
 });

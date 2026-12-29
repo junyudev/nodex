@@ -41,6 +41,7 @@ import * as Scope from "effect/Scope";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Threads from "./ThreadManagementService.ts";
+import * as ServerConfig from "../config.ts";
 import * as Tasks from "../mcp/OrchestratorMcpService.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { taskView } from "../mcp/toolkits/task/handlers.ts";
@@ -242,6 +243,9 @@ const withRecovery = <A, E>(
             registry,
             database,
             ProviderRegistryMock.layer(),
+            ServerConfig.layerTest(process.cwd(), { prefix: "nodex-task-config-" }).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
             ServerSettings.layerTest(),
             NodeServices.layer,
           ),

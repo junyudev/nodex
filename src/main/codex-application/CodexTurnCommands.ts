@@ -78,7 +78,7 @@ import type * as Scope from "effect/Scope";
 import type {
   CodexCanonicalWorktreeInitItem,
   CodexPreparedPrompt,
-  CodexPromptTextAttachmentInput,
+  CodexThreadGoalPastedTextAttachmentInput,
   CodexSteerTurnInput,
   CodexSteerTurnResult,
   CodexTurnStartOptions,
@@ -181,7 +181,7 @@ export type CodexTurnStartOverrides = CodexTurnStartOptions & {
   readonly clientUserMessageId?: string;
   readonly preparedPrompt?: CodexPreparedPrompt;
   readonly responsesapiClientMetadata?: TurnStartParams["responsesapiClientMetadata"];
-  readonly autoTitlePastedTextAttachments?: readonly CodexPromptTextAttachmentInput[];
+  readonly autoTitlePastedTextAttachments?: readonly CodexThreadGoalPastedTextAttachmentInput[];
   readonly skipAutoTitleGeneration?: boolean;
   readonly worktreeInit?: CodexCanonicalWorktreeInitItem;
 };

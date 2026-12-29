@@ -47,6 +47,7 @@ function renderPromptEditor({
   onKeyDown = vi.fn(() => false),
   onOpenSkill,
   onLargeTextPaste,
+  onPastedTextChange,
   onPasteFiles,
   onSuggestionStateChange,
   onSuggestionAction,
@@ -59,7 +60,8 @@ function renderPromptEditor({
   allowMentions?: boolean;
   onKeyDown?: (event: KeyboardEvent) => boolean;
   onOpenSkill?: Parameters<typeof ComposerPromptEditor>[0]["onOpenSkill"];
-  onLargeTextPaste?: (text: string) => boolean;
+  onLargeTextPaste?: (text: string) => string | null;
+  onPastedTextChange?: (id: string, attached: boolean) => void;
   onPasteFiles?: Parameters<typeof ComposerPromptEditor>[0]["onPasteFiles"];
   onSuggestionStateChange?: Parameters<typeof ComposerPromptEditor>[0]["onSuggestionStateChange"];
   onSuggestionAction?: Parameters<typeof ComposerPromptEditor>[0]["onSuggestionAction"];
@@ -79,6 +81,7 @@ function renderPromptEditor({
       onKeyDown={onKeyDown}
       onOpenSkill={onOpenSkill}
       onLargeTextPaste={onLargeTextPaste}
+      onPastedTextChange={onPastedTextChange}
       onPasteFiles={onPasteFiles}
       onSuggestionStateChange={onSuggestionStateChange}
       onSuggestionAction={onSuggestionAction}
@@ -204,7 +207,7 @@ describe("ComposerPromptEditor", () => {
   });
 
   test("preserves ordinary paste when the attachment owner rejects it", () => {
-    const onLargeTextPaste = vi.fn(() => false);
+    const onLargeTextPaste = vi.fn(() => null);
     const { editor, editorRef } = renderPromptEditor({ value: "", onLargeTextPaste });
     const text = "x".repeat(5_000);
     const { clipboardData } = createClipboardData({ "text/plain": text });
@@ -213,6 +216,41 @@ describe("ComposerPromptEditor", () => {
     fireEvent.paste(editor, { clipboardData });
 
     expect(editorRef.current?.getText()).toBe(text);
+  });
+
+  test("undoes and redoes pasted text joining the message, or going between its words, one step at a time", () => {
+    const attached = new Set<string>();
+    const { editor, editorRef } = renderPromptEditor({
+      value: "Explain this log",
+      onLargeTextPaste: () => "paste",
+      onPastedTextChange: (id, isAttached) => {
+        if (isAttached) attached.add(id);
+        else attached.delete(id);
+      },
+    });
+    const step = (shiftKey = false) =>
+      fireEvent.keyDown(editor, { key: "z", ctrlKey: true, shiftKey });
+    const state = () => [editorRef.current?.getText(), [...attached]];
+
+    act(() => editorRef.current?.focusAtEnd());
+    act(() => void editorRef.current?.insertText(":"));
+    fireEvent.paste(editor, {
+      clipboardData: createClipboardData({ "text/plain": "x".repeat(5_000) }).clipboardData,
+    });
+    expect(state()).toEqual(["Explain this log:", ["paste"]]);
+
+    act(() => editorRef.current?.detachPastedText("paste", " its words"));
+    expect(state()).toEqual(["Explain this log: its words", []]);
+
+    step();
+    expect(state()).toEqual(["Explain this log:", ["paste"]]);
+    step();
+    expect(state()).toEqual(["Explain this log:", []]);
+    step();
+    expect(state()).toEqual(["Explain this log", []]);
+    step(true);
+    step(true);
+    expect(state()).toEqual(["Explain this log:", ["paste"]]);
   });
 
   test("preserves meaningful text when an image shares a rich clipboard payload", () => {

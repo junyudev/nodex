@@ -3345,6 +3345,7 @@ describe("Agent Runtime effective image capability", () => {
       messageId: "queued-vision-message",
       text: "Inspect this",
       images: [],
+      pastedTexts: [],
     });
     vi.mocked(agentRuntimeRuntime.readRunMessage).mockResolvedValue({
       id: "queued-vision-message",

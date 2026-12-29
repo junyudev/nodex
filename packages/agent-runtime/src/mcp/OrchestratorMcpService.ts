@@ -79,6 +79,7 @@ import { turnItemText } from "../orchestration-v2/turnItemContent.ts";
 export { turnItemText } from "../orchestration-v2/turnItemContent.ts";
 import { readHistory } from "../nodex/HistoryRead.ts";
 import { makeHistoryReadCoverage } from "../nodex/HistoryReadCoverage.ts";
+import { ServerConfig } from "../config.ts";
 import { taskHistorySource, taskReadView } from "./TaskHistoryRead.ts";
 import { runtimeHistoryContent } from "../nodex/RuntimeHistoryContent.ts";
 import type { ThreadReadEvidence } from "../nodex/history-contracts.ts";
@@ -612,6 +613,7 @@ export const make = Effect.gen(function* () {
   const coverRead = makeHistoryReadCoverage();
   const crypto = yield* Crypto.Crypto;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const { attachmentsDir } = yield* ServerConfig;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
 
@@ -1536,6 +1538,7 @@ export const make = Effect.gen(function* () {
         format: evidence.format,
         offset: 0,
         maxChars: 0,
+        attachmentsDir,
       }).pipe(Effect.mapError(threadManagementFailure));
       const totalChars =
         content.totalChars +
@@ -1649,6 +1652,7 @@ export const make = Effect.gen(function* () {
             format: proof.format,
             offset: 0,
             maxChars: 0,
+            attachmentsDir,
           }).pipe(Effect.mapError(threadManagementFailure))).contentVersion !== proof.contentVersion
         )
           continue;
@@ -2019,7 +2023,7 @@ export const make = Effect.gen(function* () {
             maxCharsPerItem: input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS,
           },
           binding,
-          source: taskHistorySource(threadManagement, input.threadId),
+          source: taskHistorySource(threadManagement, input.threadId, attachmentsDir),
           wrap: (value) =>
             value.availability === "available"
               ? taskReadView({ conversation, items: value.items, page: value.page })
@@ -2199,5 +2203,6 @@ export const layer: Layer.Layer<
   | ThreadManagementService.ThreadManagementService
   | ProviderRegistry.ProviderRegistry
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
+  | ServerConfig
   | ServerSettings.ServerSettingsService
 > = Layer.effect(OrchestratorMcpService, make);

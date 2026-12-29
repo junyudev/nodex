@@ -34,7 +34,7 @@ export function requiresContentImageRead(source: string): boolean {
 }
 
 /** A read stops when the content's owner no longer holds its source, before and after it runs. */
-export function admit(scope: ContentImageScope, kind: "image" | "audio"): void {
+export function admit(scope: ContentImageScope, kind: "image" | "audio" | "text"): void {
   if (!scope.isResourceCurrent()) throw new Error(`The ${kind}'s source has moved on`);
 }
 

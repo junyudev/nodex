@@ -219,11 +219,10 @@ describe("page reference", () => {
   ];
 
   test("Runtime retains only Page identity, title and highlighted Block identities as provider-readable data", async () => {
-    const prepared = await prepareAgentMessage(
-      "Review",
-      { text: "Review", pageReferences: references },
-      vi.fn(),
-    );
+    const prepared = prepareAgentMessage("Review", {
+      text: "Review",
+      pageReferences: references,
+    });
     expect(prepared.context?.records).toEqual([
       {
         kind: PAGE_REFERENCE_CONTEXT_KIND,

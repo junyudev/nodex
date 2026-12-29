@@ -205,14 +205,10 @@ function freezePromptInput(input: CodexPromptInput, context: FreezeContext): Cod
       : {}),
     ...(input.textAttachments
       ? {
-          textAttachments: input.textAttachments.map((attachment) =>
-            attachment.file
-              ? {
-                  ...attachment,
-                  file: freezeFileAttachment(attachment.file, context),
-                }
-              : { ...attachment },
-          ),
+          textAttachments: input.textAttachments.map((attachment) => ({
+            ...attachment,
+            file: freezeFileAttachment(attachment.file, context),
+          })),
         }
       : {}),
     ...(input.browserAnnotationAttachments

@@ -172,7 +172,8 @@ most 1 MiB, pinned to the version of the first, and counts against the Device an
 Member byte budgets. The owner names a picture's type from its leading bytes and
 reports any other bytes claiming an image type as opaque. A desktop draws only a
 whole PNG, JPEG, GIF or WebP picture, never one larger than a chat can hold, reads
-at most two at a time and keeps them only in that Space's renderer cache.
+at most two at a time and keeps them only in that Space's renderer cache. It reads a
+message's pasted text the same way, and shows it only as plain text.
 
 A desktop's connected Codex conversation can name any file as a picture, so the same
 owner serves such a picture to the phone only as a picture. It reads the item again

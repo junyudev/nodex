@@ -4,6 +4,7 @@ import type {
   CodexPromptImageInput,
   CodexUserAttachment,
   CodexUserImageAttachment,
+  CodexUserPastedTextAttachment,
   CodexUserRecordingAttachment,
 } from "@/lib/types";
 import {
@@ -20,6 +21,8 @@ export interface UserTurnEditDraft {
   readonly addedImages: readonly ComposerImageAttachment[];
   /** The dictations it was sent with that it still keeps. */
   readonly recordings: readonly CodexUserRecordingAttachment[];
+  /** The pasted texts it was sent with that it still keeps. */
+  readonly pastedTexts: readonly CodexUserPastedTextAttachment[];
 }
 
 export function openUserTurnEditDraft(
@@ -34,6 +37,10 @@ export function openUserTurnEditDraft(
     addedImages: [],
     recordings: attachments.filter(
       (attachment): attachment is CodexUserRecordingAttachment => attachment.type === "recording",
+    ),
+    pastedTexts: attachments.filter(
+      (attachment): attachment is CodexUserPastedTextAttachment =>
+        attachment.type === "pasted-text",
     ),
   };
 }
@@ -68,7 +75,10 @@ export function removeUserTurnEditImage(draft: UserTurnEditDraft, id: string): U
 
 export function canSendUserTurnEdit(draft: UserTurnEditDraft): boolean {
   return (
-    draft.text.trim().length > 0 || draft.sentImages.length > 0 || draft.addedImages.length > 0
+    draft.text.trim().length > 0 ||
+    draft.sentImages.length > 0 ||
+    draft.addedImages.length > 0 ||
+    draft.pastedTexts.length > 0
   );
 }
 

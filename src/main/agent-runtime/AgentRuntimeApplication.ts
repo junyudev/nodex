@@ -1555,6 +1555,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     (message.text.trim().length > 0 ||
       (message.attachments?.length ?? 0) > 0 ||
       (resources?.length ?? 0) > 0 ||
+      (message.uploads?.length ?? 0) > 0 ||
       (message.images?.length ?? 0) > 0 ||
       (message.context?.records.length ?? 0) > 0)
       ? Effect.void
@@ -2300,7 +2301,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           sessionId: input.sessionId,
           projectId,
           title: input.title.trim(),
-          prompt: prepared.message.text,
+          prompt: prepared.message.text.trim() || input.title.trim(),
           sourceCwd,
           sourceRoots: scope.sourceRoots,
           ...(input.worktreeStartingState
@@ -2312,17 +2313,22 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       }
     }
     // An Agent names the chats it starts; a person's opening prompt is titled once.
-    if (unopened && !provenance)
+    if (unopened && !provenance) {
+      const pastedTexts = yield* messageResources.pastedTextExcerpts(
+        input.message,
+        input.resources,
+      );
       yield* titleSession(connection, {
         sessionId: input.sessionId,
         projectId: current.binding.project_id ?? null,
         threadId,
         messageId: message.messageId,
         provisionalTitle: input.title.trim(),
-        prompt: prepared.message.text,
+        prompt: [prepared.message.text, ...pastedTexts].join("\n\n"),
         cwd: sourceCwd,
         modelSelection: prepared.message.modelSelection ?? input.modelSelection,
       });
+    }
     return { sessionId: input.sessionId, projectId: current.binding.project_id ?? null, threadId };
   });
 

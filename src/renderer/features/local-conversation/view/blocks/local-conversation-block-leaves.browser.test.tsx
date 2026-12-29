@@ -91,5 +91,6 @@ test("editing focuses at the end, grows between two and six lines, and retains p
     message: "Revised request",
     images: [],
     recordings: [],
+    pastedTexts: [],
   });
 });

@@ -168,8 +168,10 @@ export function createRemoteCodexStageActions(input: {
         },
       );
     },
-    onEditUserTurn: async ({ threadId: requested, turnId, message, images }) => {
-      await control.editUserTurn(requireThread(requested), turnId, message, images);
+    onEditUserTurn: async ({ threadId: requested, turnId, message, images, pastedTexts }) => {
+      await control.editUserTurn(requireThread(requested), turnId, message, images, {
+        ...(pastedTexts ? { pastedTexts } : {}),
+      });
     },
     onForkFromTurn: async ({ threadId: requested, turnId, message }) => {
       const isSourceCurrent = control.holdPlace();

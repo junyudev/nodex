@@ -30,6 +30,7 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerConfig from "../config.ts";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -255,6 +256,11 @@ it.live(
         Layer.provide(Layer.mock(ProviderAdapterRegistryV2)({})),
         Layer.provide(Layer.mock(ProviderSessionManagerV2)({})),
         Layer.provide(Layer.mock(ServerSettingsService)({})),
+        Layer.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "nodex-task-config-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
         Layer.provide(
           Layer.sync(DesktopTools, () =>
             makeDesktopTools(configuration.home, {

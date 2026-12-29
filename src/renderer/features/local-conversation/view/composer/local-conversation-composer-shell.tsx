@@ -43,6 +43,7 @@ import {
   DeleteIcon,
   EditIcon,
   QueueFailureIcon,
+  ReadFilesIcon,
   QueuePauseIcon,
   QueueSteerIcon,
   QueuedFollowUpIcon,
@@ -377,6 +378,7 @@ function QueuedFollowUpRow({
   const needsRefresh = queueReadFailed && outgoing !== undefined && outgoing.failure === null;
   const disabled = isInFlight || outgoing !== undefined;
   const slowOutgoing = useSlowOutgoingMessage(outgoing ? row.clientUserMessageId : null);
+  const pastedTextCount = row.promptInput?.textAttachments?.length ?? 0;
 
   return (
     <motion.div
@@ -453,6 +455,22 @@ function QueuedFollowUpRow({
                     defaultMessage: "Image attachment",
                   })}
                 />
+              ) : null}
+              {pastedTextCount > 0 ? (
+                <span
+                  role="img"
+                  aria-label={intl.formatMessage(
+                    {
+                      id: "conversation.localConversationComposerShell.pastedText",
+                      defaultMessage: "{count, plural, one {Pasted text} other {# pasted texts}}",
+                    },
+                    { count: pastedTextCount },
+                  )}
+                  className="flex shrink-0 items-center gap-0.5 self-center text-xs text-token-text-secondary tabular-nums"
+                >
+                  <ReadFilesIcon className="icon-2xs" />
+                  {pastedTextCount > 1 ? intl.formatNumber(pastedTextCount) : null}
+                </span>
               ) : null}
               <span className="text-size-chat line-clamp-1 max-h-lh min-w-0 self-center leading-5 whitespace-pre-wrap text-token-foreground">
                 {row.displayText ||

@@ -21,6 +21,7 @@ import type {
   AgentRuntimeOutgoingSettlement,
   AgentRuntimeWithdrawInput,
 } from "../../shared/agent-runtime-api";
+import { pastedTextAttachment } from "../../shared/pasted-text-attachments";
 import {
   AgentRuntimeLaunchSchema,
   AgentRuntimeMessageInputSchema,
@@ -144,7 +145,12 @@ const project = ({ acceptedAt, refusal, send }: OutgoingRecord): AgentRuntimeOut
     acceptedAt,
     text: message.text,
     images: message.images ?? [],
-    files: (message.uploads ?? []).map(({ name, path }) => ({ label: name, path })),
+    files: (message.uploads ?? []).flatMap(({ name, path, pastedText }) =>
+      pastedText ? [] : [{ label: name, path }],
+    ),
+    pastedTexts: (message.uploads ?? []).flatMap(({ path, pastedText }) =>
+      pastedText ? [pastedTextAttachment(path, pastedText)] : [],
+    ),
     refusal,
   };
 };

@@ -868,6 +868,7 @@ describe("codex-pending-worktree-request", () => {
               fsPath: "/attachments/pasted-text.txt",
             },
             preview: "",
+            characterCount: 6_000,
           },
           {
             file: {
@@ -876,6 +877,7 @@ describe("codex-pending-worktree-request", () => {
               fsPath: "/attachments/requirements.txt",
             },
             preview: "Requirements excerpt",
+            characterCount: 6_000,
           },
         ],
       );
@@ -943,6 +945,7 @@ describe("codex-pending-worktree-request", () => {
               fsPath: "/attachments/pasted-text.txt",
             },
             preview: "Pasted request",
+            characterCount: 6_000,
           },
         ],
         addedFiles: [

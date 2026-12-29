@@ -86,6 +86,18 @@ it.effect(
                     mimeType: "image/png",
                     sizeBytes: 10,
                   },
+                  {
+                    type: "file",
+                    id: ChatAttachmentId.make("queue-pasted"),
+                    name: "Pasted text.txt",
+                    mimeType: "text/plain",
+                    sizeBytes: 9_000,
+                    source: {
+                      _tag: "pasted-text",
+                      preview: "Build log",
+                      characterCount: 9_000,
+                    },
+                  },
                 ]
               : [],
           dispatchMode: { type: "defer_start" },
@@ -195,6 +207,9 @@ it.effect(
             mimeType: "image/png",
             sizeBytes: 10,
           },
+        ]);
+        assert.deepEqual(withImage?.pastedTexts, [
+          { id: "queue-pasted", preview: "Build log", characterCount: 9_000 },
         ]);
       } finally {
         previewParse.mockRestore();

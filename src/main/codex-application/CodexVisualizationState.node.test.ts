@@ -908,6 +908,7 @@ describe("CodexAttachments", () => {
         const files = new Map<string, string>();
         const remoteCodexHome = "/remote/home/.codex";
         const remoteHostId = "ssh:test";
+        let localCodexHome = "/local/.codex";
 
         const requestOnHost = (hostId: string, method: string, params: unknown) =>
           Effect.sync(() => {
@@ -966,7 +967,7 @@ describe("CodexAttachments", () => {
                 displayName: hostId,
                 kind: hostId === "local" ? "local" : "ssh",
                 nodexHome: hostId === "local" ? "/local/.nodex" : "/remote/home/.nodex",
-                codexHome: hostId === "local" ? "/local/.codex" : remoteCodexHome,
+                codexHome: hostId === "local" ? localCodexHome : remoteCodexHome,
                 managedRoot: "/worktrees",
                 handoffStagingRoot: "/handoffs",
                 repositoryRoots: [],
@@ -1061,6 +1062,14 @@ describe("CodexAttachments", () => {
           mkdtemp(path.join(tmpdir(), "nodex-resource-test-")),
         );
         try {
+          // On this computer text is kept without asking Codex, which another Agent may not have.
+          localCodexHome = path.join(local, ".codex");
+          const own = yield* attachments.createPastedText({ text: "local text" });
+          assert.isTrue(own.file.fsPath.startsWith(`${localCodexHome}/attachments/`));
+          assert.strictEqual(
+            yield* Effect.promise(() => readFile(own.file.fsPath, "utf8")),
+            "local text",
+          );
           const localPath = path.join(local, "report.txt");
           const bytes = Buffer.alloc(17 * 1024 * 1024, 65);
           yield* Effect.promise(() => writeFile(localPath, bytes));

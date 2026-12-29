@@ -3355,6 +3355,7 @@ it.layer(layerReceipts)("native delegated result receipts", (it) => {
           providerThread: provider,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           persist,
         });
         assert.include(delivery.context, "Result 3");
@@ -3370,6 +3371,7 @@ it.layer(layerReceipts)("native delegated result receipts", (it) => {
             return 0;
           }),
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           persist,
         });
         assert.equal(budgetReads, 0);
@@ -3382,6 +3384,7 @@ it.layer(layerReceipts)("native delegated result receipts", (it) => {
           providerThread: incarnation,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           persist: () => Effect.void,
         });
         for (const index of [0, 1, 2, 3, 4, 5]) assert.include(replaced.context, resultText(index));

@@ -10,15 +10,16 @@ import type {
   CodexThreadGoalMaterializedDraft,
   CodexThreadGoalPastedTextAttachmentInput,
 } from "../shared/types";
-import { COMPOSER_PASTED_TEXT_MAX_BYTES } from "../shared/pasted-text-attachments";
+import {
+  COMPOSER_PASTED_TEXT_MAX_BYTES,
+  PASTED_TEXT_FILE_NAME,
+  describePastedText,
+} from "../shared/pasted-text-attachments";
 import { CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS } from "../shared/codex-thread-title";
 
 const THREAD_GOAL_ATTACHMENTS_DIR = "attachments";
 const PASTED_TEXT_ATTACHMENT_FILE = "pasted-text.txt";
 const PASTED_TEXT_ATTACHMENT_REGISTRY_FILE = "pasted-text-attachments.json";
-const PASTED_TEXT_ATTACHMENT_LABEL = "Pasted text.txt";
-const PASTED_TEXT_FALLBACK_PREVIEW = "Pasted text";
-const PASTED_TEXT_PREVIEW_MAX_CODE_UNITS = 80;
 const THREAD_GOAL_OBJECTIVE_FILE = "goal-objective.md";
 const THREAD_GOAL_OBJECTIVE_PREFIX = "Read the Codex goal objective file at ";
 const THREAD_GOAL_OBJECTIVE_SUFFIX = " before continuing.";
@@ -37,7 +38,8 @@ export interface AttachmentFileSystem {
   removeDirectory(path: string): Promise<void>;
 }
 
-const defaultAttachmentFileSystem: AttachmentFileSystem = {
+/** This computer's own files, which need no Agent running to be written. */
+export const localAttachmentFileSystem: AttachmentFileSystem = {
   async createDirectory(path) {
     await mkdir(path, { recursive: true });
   },
@@ -92,7 +94,7 @@ export class PastedTextAttachmentManager {
   constructor(options: PastedTextAttachmentManagerOptions) {
     this.#path = options.pathStyle === "posix" ? path.posix : path;
     this.#attachmentsRoot = this.#path.resolve(options.attachmentsRoot);
-    this.#fileSystem = { ...defaultAttachmentFileSystem, ...options.fileSystem };
+    this.#fileSystem = { ...localAttachmentFileSystem, ...options.fileSystem };
     this.#createUuid = options.createUuid ?? randomUUID;
     this.#hostId = options.hostId;
   }
@@ -110,13 +112,13 @@ export class PastedTextAttachmentManager {
     const file = await this.#createManagedFile({
       data: Buffer.from(input.text, "utf8"),
       filename: PASTED_TEXT_ATTACHMENT_FILE,
-      label: input.label ?? PASTED_TEXT_ATTACHMENT_LABEL,
+      label: input.label ?? PASTED_TEXT_FILE_NAME,
       textExcerpt: input.text.trim().slice(0, CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS),
     });
 
     return {
       file,
-      preview: input.preview ?? buildPastedTextAttachmentPreview(input.text),
+      preview: input.preview ?? describePastedText(input.text).preview,
       ...(input.hostId === undefined ? {} : { hostId: input.hostId }),
       characterCount: input.text.length,
     };
@@ -138,7 +140,7 @@ export class PastedTextAttachmentManager {
         if (attachment.file !== undefined) {
           materialized.push({
             file: { ...attachment.file },
-            preview: attachment.preview ?? buildPastedTextAttachmentPreview(attachment.text),
+            preview: attachment.preview ?? describePastedText(attachment.text).preview,
             ...(attachment.hostId === undefined ? {} : { hostId: attachment.hostId }),
             characterCount: attachment.characterCount ?? attachment.text.length,
           });
@@ -346,7 +348,7 @@ export class ThreadGoalAttachmentDirectoryManager {
   constructor(options: ThreadGoalAttachmentDirectoryManagerOptions) {
     this.#path = options.pathStyle === "posix" ? path.posix : path;
     this.#attachmentsRoot = this.#path.resolve(options.attachmentsRoot);
-    this.#fileSystem = { ...defaultAttachmentFileSystem, ...options.fileSystem };
+    this.#fileSystem = { ...localAttachmentFileSystem, ...options.fileSystem };
     this.#createUuid = options.createUuid ?? randomUUID;
     this.#targetHostId = options.targetHostId;
     this.#localHostId = options.localHostId;
@@ -647,16 +649,6 @@ function clonePastedTextAttachment(
     ...attachment,
     file: { ...attachment.file },
   };
-}
-
-function summarizePastedTextAttachmentPreview(text: string): string {
-  const normalized = text.trim().replace(/\s+/g, " ");
-  if (normalized.length <= PASTED_TEXT_PREVIEW_MAX_CODE_UNITS) return normalized;
-  return `${normalized.slice(0, PASTED_TEXT_PREVIEW_MAX_CODE_UNITS - 1)}…`;
-}
-
-function buildPastedTextAttachmentPreview(text: string): string {
-  return summarizePastedTextAttachmentPreview(text) || PASTED_TEXT_FALLBACK_PREVIEW;
 }
 
 async function readPastedTextAttachmentBase64(

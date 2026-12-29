@@ -10635,7 +10635,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const editedContext = command.context ?? queuedMessage.context;
-      if (command.text.trim().length === 0 && (editedContext?.records.length ?? 0) === 0) {
+      const remaining = command.attachments ?? queuedMessage.attachments;
+      if (
+        command.text.trim().length === 0 &&
+        remaining.length === 0 &&
+        (editedContext?.records.length ?? 0) === 0
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,

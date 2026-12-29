@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { CodexUserAttachment, CodexUserImageAttachment } from "@/lib/types";
+import type {
+  CodexUserAttachment,
+  CodexUserImageAttachment,
+  CodexUserPastedTextAttachment,
+} from "@/lib/types";
 import type { ComposerImageAttachment } from "./composer/image-attachments/composer-image-attachment-model";
 import {
   canSendUserTurnEdit,
@@ -15,6 +19,14 @@ const sent = (id: string, source = `/tmp/${id}.png`): CodexUserImageAttachment =
   source,
   sourceKind: "local-image",
 });
+
+const pasted: CodexUserPastedTextAttachment = {
+  type: "pasted-text",
+  id: "paste",
+  source: "nodex-runtime-attachment:t/i/paste",
+  preview: "First words",
+  characterCount: 8_000,
+};
 
 const added = (
   id: string,
@@ -33,7 +45,7 @@ const added = (
 });
 
 describe("rewriting a sent message", () => {
-  test("opens with the message's images and leaves its files where they are", () => {
+  test("opens with the message's images and pasted text and leaves its files where they are", () => {
     const file: CodexUserAttachment = {
       type: "file",
       id: "file",
@@ -47,12 +59,15 @@ describe("rewriting a sent message", () => {
       source: "/tmp/dictation.webm",
       durationMs: 1_200,
     };
-    expect(openUserTurnEditDraft("Words", [file, recording, sent("a"), sent("b")])).toEqual({
-      text: "Words",
-      sentImages: [sent("a"), sent("b")],
-      addedImages: [],
-      recordings: [recording],
-    });
+    expect(openUserTurnEditDraft("Words", [file, recording, sent("a"), pasted, sent("b")])).toEqual(
+      {
+        text: "Words",
+        sentImages: [sent("a"), sent("b")],
+        addedImages: [],
+        recordings: [recording],
+        pastedTexts: [pasted],
+      },
+    );
   });
 
   test("numbers added images after sent ones, so removing any keeps the text truthful", () => {
@@ -61,6 +76,7 @@ describe("rewriting a sent message", () => {
       sentImages: [sent("a"), sent("b")],
       addedImages: [added("c")],
       recordings: [],
+      pastedTexts: [],
     };
     expect(userTurnEditDraftImages(draft).map((image) => image.id)).toEqual(["a", "b", "c"]);
 
@@ -69,6 +85,7 @@ describe("rewriting a sent message", () => {
       sentImages: [sent("b")],
       addedImages: [added("c")],
       recordings: [],
+      pastedTexts: [],
     });
     expect(removeUserTurnEditImage(draft, "b").text).toBe("See then [Image #2]");
     expect(removeUserTurnEditImage(draft, "c")).toEqual({
@@ -76,6 +93,7 @@ describe("rewriting a sent message", () => {
       sentImages: [sent("a"), sent("b")],
       addedImages: [],
       recordings: [],
+      pastedTexts: [],
     });
   });
 
@@ -84,12 +102,13 @@ describe("rewriting a sent message", () => {
     expect(removeUserTurnEditImage(draft, "gone")).toBe(draft);
   });
 
-  test("sends with words or an image, and refuses an empty message", () => {
-    const empty = { text: "  ", sentImages: [], addedImages: [], recordings: [] };
+  test("sends with words, an image or pasted text, and refuses an empty message", () => {
+    const empty = { text: "  ", sentImages: [], addedImages: [], recordings: [], pastedTexts: [] };
     expect(canSendUserTurnEdit(empty)).toBe(false);
     expect(canSendUserTurnEdit({ ...empty, text: "Words" })).toBe(true);
     expect(canSendUserTurnEdit({ ...empty, sentImages: [sent("a")] })).toBe(true);
     expect(canSendUserTurnEdit({ ...empty, addedImages: [added("a")] })).toBe(true);
+    expect(canSendUserTurnEdit({ ...empty, pastedTexts: [pasted] })).toBe(true);
   });
 });
 
@@ -106,6 +125,7 @@ describe("what a rewritten message attaches", () => {
           sentImages: [sent("a", "nodex-runtime-image:t/i/a"), { ...sent("b"), caption: "b.png" }],
           addedImages: [local],
           recordings: [],
+          pastedTexts: [],
         },
         "local",
       ),
@@ -119,7 +139,7 @@ describe("what a rewritten message attaches", () => {
   test("an empty draft attaches none, which is different from keeping what was sent", () => {
     expect(
       compileUserTurnEditImages(
-        { text: "Words", sentImages: [], addedImages: [], recordings: [] },
+        { text: "Words", sentImages: [], addedImages: [], recordings: [], pastedTexts: [] },
         "local",
       ),
     ).toEqual([]);
@@ -132,7 +152,7 @@ describe("what a rewritten message attaches", () => {
     });
     expect(
       compileUserTurnEditImages(
-        { text: "", sentImages: [], addedImages: [local], recordings: [] },
+        { text: "", sentImages: [], addedImages: [local], recordings: [], pastedTexts: [] },
         "devbox",
       ),
     ).toEqual([{ source: local.src, caption: "picked.png" }]);
@@ -142,7 +162,13 @@ describe("what a rewritten message attaches", () => {
     const unreachable = added("lost", { src: "blob:lost" });
     expect(() =>
       compileUserTurnEditImages(
-        { text: "Words", sentImages: [], addedImages: [unreachable], recordings: [] },
+        {
+          text: "Words",
+          sentImages: [],
+          addedImages: [unreachable],
+          recordings: [],
+          pastedTexts: [],
+        },
         "local",
       ),
     ).toThrow("aren’t available where this chat runs");

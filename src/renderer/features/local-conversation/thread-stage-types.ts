@@ -520,7 +520,7 @@ export interface ThreadStageRouteInput {
  * this describes, so it is the whole message: its text, and `images`, every image attached to it,
  * in order. A sent image keeps its transcript source; an empty list sends none. Images written
  * into `message` are numbered after these and travel after them. `recordings` names the sent
- * dictations it keeps.
+ * dictations it keeps, and `pastedTexts` the sent pasted texts.
  */
 export interface UserTurnEdit {
   readonly threadId: string;
@@ -528,6 +528,7 @@ export interface UserTurnEdit {
   readonly message: string;
   readonly images: readonly import("../../../shared/types").CodexPromptImageInput[];
   readonly recordings?: readonly string[];
+  readonly pastedTexts?: readonly string[];
 }
 
 export interface ThreadStageActions {

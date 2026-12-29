@@ -133,7 +133,10 @@ export const make = Effect.gen(function* () {
     return { sessionId, threadId: row.executionRef.threadId };
   });
   /** Core reads each File for the invoking Member; the Runtime receives a private local copy. */
-  const resources = Effect.fn("MemberMessages.resources")(function* (refs: readonly string[]) {
+  const resources = Effect.fn("MemberMessages.resources")(function* (
+    refs: readonly string[],
+    pastedTexts: HostedChatMessage["pastedTexts"] = [],
+  ) {
     if (refs.length > HOSTED_CHAT_MAX_FILES)
       return yield* new MemberMessageRefusal({
         reason: "rejected",
@@ -154,11 +157,17 @@ export const make = Effect.gen(function* () {
         const source = yield* exports
           .materialize(libraryContentRoute, { fileId, source: direct, version: file.version })
           .pipe(Effect.mapError(unlessBusy(missingFile)));
+        const pasted = pastedTexts.find(({ fileRef }) => fileRef === ref);
         return {
           source,
           name: file.default_name,
           mimeType: file.mime_type,
           sizeBytes: file.byte_length,
+          ...(pasted
+            ? {
+                pastedText: { preview: pasted.preview, characterCount: pasted.characterCount },
+              }
+            : {}),
         };
       }),
     );
@@ -166,10 +175,10 @@ export const make = Effect.gen(function* () {
   /** The Runtime's message: everything the Device wrote, with its Library Files resolved apart. */
   const runtimeMessage = (message: HostedChatMessage) =>
     Effect.gen(function* () {
-      const { fileRefs, ...rest } = message;
+      const { fileRefs, pastedTexts, ...rest } = message;
       return {
-        message: rest,
-        resources: fileRefs?.length ? yield* resources(fileRefs) : ([] as Resources),
+        message: fileRefs?.length === 0 ? { ...rest, attachments: [] } : rest,
+        resources: fileRefs?.length ? yield* resources(fileRefs, pastedTexts) : ([] as Resources),
       };
     });
   /** Sending never clears a pause; every Device asks the person to resume first, as a desktop does. */

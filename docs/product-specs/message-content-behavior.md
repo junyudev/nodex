@@ -67,23 +67,46 @@ exact Nodex Markdown, including escapes and directives needed to preserve the
 Blocks. Copy uses portable Markdown. A Page sent to an Agent uses exact text
 with image placeholders and typed image and Agent-config sidecars.
 
+### Pasted text
+
+Pasted text of 5,000 characters or more joins a message as a file instead of
+filling the Composer. A card in the attachment row stands for it, titled with the
+text's first line with words and showing how long it is. The sent message and its
+editor show the same card, and a queued message without words of its own is listed
+by that line. The card opens the text beside the chat, or in a dialog in a window
+that cannot open the file.
+
+In a draft, a card for up to 25,000 characters also offers `Show in text field`,
+which puts the text back at the cursor. Attaching, removing and putting back are each
+one step of the editor's undo history, so undo returns the card or the words as
+they were. The file is saved as soon as the text is pasted. When that fails, the
+card says so, offers another try and holds the message back rather than sending
+it without the text.
+
+An Agent receives each pasted text as a line naming its file, with its first line
+and length, and reads the file itself, so a long log never crowds out the
+conversation. The line says whether the message has words of its own; when it has
+none, the pasted text holds the request. The chat keeps its own copy with the
+message, for every later turn, hand-off and edit. Editing a sent or queued
+message can remove its pasted text, and keeps what is left.
+
 ### Unsent drafts
 
 A chat's unsent draft is one record that comes back whole after switching chats,
 reloading, or quitting and reopening Nodex: its text, the transcript text added
-to it with its comments, its code-review comments, its images and files, and
-Goal mode. Words are kept as written; images and files are kept by where they
-are already saved, never by their bytes, and come back shown and sent from
-there. A comment still being written beside the transcript is kept as written,
+to it with its comments, its code-review comments, its images, files and pasted
+text, and Goal mode. Words are kept as written; images, files and pasted text are
+kept by where they are already saved, never by their bytes, and come back shown
+and sent from there. A comment still being written beside the transcript is kept as written,
 and its editor stays closed when the draft comes back. Every part shares one
 draft identity, which survives the first message attaching the chat's
 conversation. Sending removes the draft; a send that fails keeps it.
 
 What belongs to a live surface keeps that surface's lifetime instead: Browser
 notes stay with their Browser tab, Page references with the Page shown beside
-the chat, app context with its app, captured app windows and pasted-text
-attachments with the window, and anything still uploading or being captured
-with the window that started it.
+the chat, app context with its app, captured app windows with the window, and
+anything still being saved, uploaded or captured with the window that started
+it.
 
 When two windows show the same chat, each saves only the parts its person
 changed there, so a quiet window never overwrites the other's newer edit.

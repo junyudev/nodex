@@ -1410,6 +1410,12 @@ path alone. A clip may be up to 37.5 MiB: a larger, empty or unreadable one says
 and holds the message back until it is resolved. Editing a sent or queued message keeps the clips its
 words still link to and the dictations that were not removed, whichever model answers.
 
+[Pasted text](message-content-behavior.md#pasted-text) is stored as a file attachment that keeps its
+first line and length beside the bytes. The Runtime copies the file before it accepts the message
+and refuses the message when the file cannot be read. Every Agent, whatever its model, receives the
+line that names the Runtime's copy; the text itself never enters the message, a context hand-off or
+a chat-reading tool's result, which name the same file.
+
 An image inspection is a `dynamic_tool` step with `viewedImagePath`. When Codex `view_image`,
 Claude Code `Read` or an ACP file read completes, Nodex keeps a copy of the supported image.
 It uses the provider's returned bytes when available and otherwise reads the named file in the

@@ -58,7 +58,7 @@ export function UserMessageEditForm({
   readonly onCancel: () => void;
   /** Rejects when the edit failed, so the draft stays open to retry. */
   readonly onSubmit: (
-    edit: Pick<UserTurnEdit, "message" | "images" | "recordings">,
+    edit: Pick<UserTurnEdit, "message" | "images" | "recordings" | "pastedTexts">,
   ) => Promise<void>;
 }) {
   const intl = useIntl();
@@ -119,6 +119,7 @@ export function UserMessageEditForm({
           message: draft.text.trim(),
           images: attached,
           recordings: draft.recordings.map(({ id }) => id),
+          pastedTexts: draft.pastedTexts.map(({ id }) => id),
         }),
       {
         cleanup: () => setIsSubmitting(false),
@@ -145,6 +146,16 @@ export function UserMessageEditForm({
       <UserMessageEditAttachmentRow
         images={userTurnEditDraftImages(draft)}
         recordings={draft.recordings}
+        pastedTexts={draft.pastedTexts}
+        onRemovePastedText={(id) =>
+          onDraftChange(
+            (current) =>
+              current && {
+                ...current,
+                pastedTexts: current.pastedTexts.filter((pasted) => pasted.id !== id),
+              },
+          )
+        }
         onRemoveRecording={(id) =>
           onDraftChange(
             (current) =>

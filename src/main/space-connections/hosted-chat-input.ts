@@ -85,7 +85,8 @@ export const makeHostedChatInput = Effect.gen(function* () {
   const fileRefs = Effect.fn("HostedChatInput.fileRefs")(function* (message: AgentRuntimeMessage) {
     const attached = message.images ?? [];
     const files = message.uploads ?? [];
-    if (attached.length + files.length === 0) return [];
+    // An edit that says it keeps no attachments takes the message's files off it.
+    if (attached.length + files.length === 0) return message.attachments ? { fileRefs: [] } : {};
     if (attached.length + files.length > HOSTED_CHAT_MAX_FILES)
       return yield* refuse(`Attach up to ${HOSTED_CHAT_MAX_FILES} files to one message.`);
     const localImageCount = files.filter((file) =>
@@ -122,7 +123,14 @@ export const makeHostedChatInput = Effect.gen(function* () {
         });
       }),
     );
-    return [...pictures, ...(yield* Effect.forEach(documents, uploadRef))];
+    const documentRefs = yield* Effect.forEach(documents, uploadRef);
+    const pastedTexts = files.flatMap(({ pastedText }, index) =>
+      pastedText ? [{ fileRef: documentRefs[index]!, ...pastedText }] : [],
+    );
+    return {
+      fileRefs: [...pictures, ...documentRefs],
+      ...(pastedTexts.length ? { pastedTexts } : {}),
+    };
   });
   const hostedMessage = Effect.fn("HostedChatInput.message")(function* (
     message: AgentRuntimeMessage,
@@ -130,11 +138,10 @@ export const makeHostedChatInput = Effect.gen(function* () {
     // Attachments already recorded by this computer's own Runtime belong to its own chats.
     if (message.attachments?.length)
       return yield* refuse("Attach these files again to send them to this Space's host.");
-    const refs = yield* fileRefs(message);
     return {
       messageId: message.messageId,
       text: message.text,
-      ...(refs.length ? { fileRefs: refs } : {}),
+      ...(yield* fileRefs(message)),
       ...(message.context === undefined ? {} : { context: message.context }),
       ...(message.agentConfigs === undefined ? {} : { agentConfigs: [...message.agentConfigs] }),
       ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),

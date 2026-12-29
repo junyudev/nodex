@@ -13,6 +13,7 @@ import type { UserInput } from "@nodex/codex-app-server-protocol/v2";
 import { codexImageFileIdFromSource } from "./codex-image-input";
 import { dedupeCodexLiveFileAttachments } from "./codex-live-file-attachments";
 import { readInlineMarkdown } from "./nodex-markdown";
+import { pastedTextNotes } from "./pasted-text-attachments";
 import {
   REVIEW_DIFF_COMMENTS_ADDITIONAL_CONTEXT_KEY,
   serializeReviewDiffCommentAttachmentForPrompt,
@@ -203,12 +204,13 @@ export async function prepareCodexPrompt(
       }
     : splitCodexPromptAgentConfigLines(prompt);
   const promptText = parsedPrompt.text;
-  const pastedTextAttachments: CodexPromptInput["textAttachments"] = (
-    promptInput?.textAttachments ?? []
-  ).map((attachment) => ({
+  const pastedTextAttachments = (promptInput?.textAttachments ?? []).map((attachment) => ({
     ...attachment,
-    ...(attachment.file === undefined ? {} : { file: { ...attachment.file } }),
+    file: { ...attachment.file },
   }));
+  const pastedTextItems = pastedTextNotes(pastedTextAttachments, !promptText.trim()).map(
+    createCodexTextUserInput,
+  );
   const imageItems = await Promise.all(
     (promptInput?.images ?? []).map((image): UserInput | Promise<UserInput> => {
       const fileId = codexImageFileIdFromSource(image.source);
@@ -278,6 +280,7 @@ export async function prepareCodexPrompt(
   const primaryDocumentItems = documentItems ?? primaryTextItems;
   const inputItems: UserInput[] = [
     ...primaryDocumentItems,
+    ...pastedTextItems,
     ...commentItems,
     ...selectionItems,
     ...pageReferenceItems,
@@ -306,7 +309,7 @@ export async function prepareCodexPrompt(
     inputItems.unshift(createCodexTextUserInput(""));
     pendingInputItems.unshift(createCodexTextUserInput(""));
   }
-  if (inputItems.length === 0 && pastedTextAttachments.length === 0) {
+  if (inputItems.length === 0) {
     throw new Error("Prompt requires non-empty text or at least one image");
   }
 

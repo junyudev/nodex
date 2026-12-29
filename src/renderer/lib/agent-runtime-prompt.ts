@@ -30,23 +30,20 @@ export function agentRuntimeImageInputUnavailableReason(
 }
 
 /** Every Runtime submission validates visual attachments against its exact selected model. */
-export async function prepareAgentRuntimeMessage(
-  input: {
-    readonly model: RuntimeModel | undefined;
-    readonly provider?: RuntimeProvider;
-    readonly modelSelection?: AgentRuntimeMessage["modelSelection"];
-    readonly kind: AgentBackendBinding["driver"];
-    readonly desktopSkills?: readonly { readonly name: string; readonly path: string }[];
-    readonly cwd?: string;
-    readonly text: string;
-    readonly promptInput?: CodexPromptInput;
-    readonly untrustedAppMessage?: CodexUntrustedAppMessage;
-  },
-  readPastedText: Parameters<typeof prepareAgentMessage>[2],
-): Promise<Pick<AgentRuntimeMessage, "text" | "context" | "uploads" | "skillInvocations">> {
-  // Compile the same text Main will receive, including document items and pasted text. This
-  // only prepares data: visual input must still pass admission below before preparation returns.
-  const compiled = await prepareAgentMessage(input.text, input.promptInput, readPastedText, {
+export async function prepareAgentRuntimeMessage(input: {
+  readonly model: RuntimeModel | undefined;
+  readonly provider?: RuntimeProvider;
+  readonly modelSelection?: AgentRuntimeMessage["modelSelection"];
+  readonly kind: AgentBackendBinding["driver"];
+  readonly desktopSkills?: readonly { readonly name: string; readonly path: string }[];
+  readonly cwd?: string;
+  readonly text: string;
+  readonly promptInput?: CodexPromptInput;
+  readonly untrustedAppMessage?: CodexUntrustedAppMessage;
+}): Promise<Pick<AgentRuntimeMessage, "text" | "context" | "uploads" | "skillInvocations">> {
+  // Compile the same text Main will receive, including document items. This only prepares data:
+  // visual input must still pass admission below before preparation returns.
+  const compiled = prepareAgentMessage(input.text, input.promptInput, {
     images: true,
     agentConfigs: true,
     nativeSkills: agentDefinition(input.kind).capabilities.nativeSkillPrompts === true,
@@ -90,9 +87,10 @@ export async function prepareAgentRuntimeMessage(
   // The composer holds a dictation back from a model that cannot hear it. One that is here was
   // kept while its message was rewritten, so it stays with the message, unheard.
   const heard = supportsAudioInput(model);
-  const uploads = agentRuntimePromptAudio(input.promptInput).filter(
-    ({ audio }) => heard || audio?.dictation,
-  );
+  const uploads = [
+    ...(compiled.uploads ?? []),
+    ...agentRuntimePromptAudio(input.promptInput).filter(({ audio }) => heard || audio?.dictation),
+  ];
   const prepared = uploads.length ? { ...compiled, uploads } : compiled;
   const picks =
     input.promptInput?.documentItems?.filter((item) => item.type === "skill") ??

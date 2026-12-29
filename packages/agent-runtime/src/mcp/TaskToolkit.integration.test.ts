@@ -57,6 +57,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -619,6 +620,11 @@ describe("task tools", () => {
         ]);
         const layerTest = layerToolkit.pipe(
           Layer.provideMerge(OrchestratorMcp.layer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "nodex-task-config-" }).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
+          ),
           Layer.provideMerge(McpServer.McpServer.layer),
           Layer.provideMerge(layerOrchestration),
           Layer.provide(SqlitePersistence.layerMemory),
@@ -1579,6 +1585,11 @@ describe("task tools", () => {
         );
         const layerTest = layerToolkit.pipe(
           Layer.provideMerge(OrchestratorMcp.layer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "nodex-task-config-" }).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
+          ),
           Layer.provideMerge(McpServer.McpServer.layer),
           Layer.provideMerge(layerOrchestration),
           Layer.provide(SqlitePersistence.layerMemory),
@@ -1742,6 +1753,7 @@ describe("task tools", () => {
             format: "text",
             offset: 0,
             maxChars: 0,
+            attachmentsDir: "/attachments",
           });
           const evidence = {
             itemId: finalItem.id,
@@ -1818,7 +1830,7 @@ describe("task tools", () => {
                     }),
               },
               binding: "causal-parent-read",
-              source: taskHistorySource(threads, childThreadId),
+              source: taskHistorySource(threads, childThreadId, "/attachments"),
               wrap: (history) =>
                 history.availability === "available"
                   ? {

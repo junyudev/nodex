@@ -29,6 +29,7 @@ export const taskHistorySource = (
     "getTimelineMetadataPage" | "getVisibleTurnItemRecord"
   >,
   threadId: ThreadIdentity,
+  attachmentsDir: string,
 ): HistorySource => ({
   kind: "runtime",
   page: (input) =>
@@ -102,7 +103,9 @@ export const taskHistorySource = (
           reason: "item_unavailable",
           cause: new Error("Task item is no longer visible"),
         });
-      return yield* runtimeHistoryContent(record, input).pipe(Effect.mapError(unavailable));
+      return yield* runtimeHistoryContent(record, { ...input, attachmentsDir }).pipe(
+        Effect.mapError(unavailable),
+      );
     }),
   progress: () =>
     Effect.fail(

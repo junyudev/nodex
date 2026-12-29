@@ -134,12 +134,8 @@ describe("thread text selection", () => {
     selectedTextAttachments: [{ id: "selection", text: "Side context" }],
   };
 
-  test("sends response annotations and side selections as context while preserving the user's words", async () => {
-    const result = await prepareAgentMessage(
-      "My own words",
-      { text: "My own words", ...selections },
-      vi.fn(),
-    );
+  test("sends response annotations and side selections as context while preserving the user's words", () => {
+    const result = prepareAgentMessage("My own words", { text: "My own words", ...selections });
     expect(result.text).toBe("My own words");
     expect(readRuntimeThreadTextSelections(result.context)).toEqual(selections);
     const serialized = serializeThreadTextSelections(selections);
@@ -172,12 +168,8 @@ describe("thread text selection", () => {
     ).toEqual([{ type: "text", text: "# Response annotations:\nAuthored example" }]);
   });
 
-  test("text-only edits retain original context but an attachment edit can remove every selection", async () => {
-    const original = await prepareAgentMessage(
-      "Before",
-      { text: "Before", ...selections },
-      vi.fn(),
-    );
+  test("text-only edits retain original context but an attachment edit can remove every selection", () => {
+    const original = prepareAgentMessage("Before", { text: "Before", ...selections });
     const revised = { text: "After" };
     expect(
       readRuntimeThreadTextSelections(retainAgentAppContext(revised, original).context),
@@ -187,13 +179,11 @@ describe("thread text selection", () => {
     expect(withoutSelections.context?.records).toEqual([]);
   });
 
-  test("rejects invalid source bounds at the input boundary", async () => {
+  test("rejects invalid source bounds at the input boundary", () => {
     const annotation = selections.textAnnotations[0]!;
     const invalid = { ...annotation, source: { ...annotation.source, endOffset: 10 } };
     expect(TextAnnotationSchema.safeParse(invalid).success).toBe(false);
-    await expect(
-      prepareAgentMessage("", { text: "", textAnnotations: [invalid] }, vi.fn()),
-    ).rejects.toThrow();
+    expect(() => prepareAgentMessage("", { text: "", textAnnotations: [invalid] })).toThrow();
   });
 
   test("messages sent before Pages could be annotated read and serialize as they did then", () => {
@@ -219,7 +209,7 @@ describe("thread text selection", () => {
     );
   });
 
-  test("a Page annotation tells the Agent which Blocks to open, numbered with the others", async () => {
+  test("a Page annotation tells the Agent which Blocks to open, numbered with the others", () => {
     const pageId = "0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
     const page: TextAnnotation = {
       id: "page-annotation",
@@ -234,7 +224,7 @@ describe("thread text selection", () => {
       },
     };
     const mixed = { ...selections, textAnnotations: [...selections.textAnnotations, page] };
-    const message = await prepareAgentMessage("", { text: "", ...mixed }, vi.fn());
+    const message = prepareAgentMessage("", { text: "", ...mixed });
     expect(readRuntimeThreadTextSelections(message.context)).toEqual(mixed);
     const serialized = serializeThreadTextSelections(mixed);
     const items = /<annotations>\n(.*)\n<\/annotations>/u.exec(serialized)?.[1] ?? "[]";
@@ -254,13 +244,13 @@ describe("thread text selection", () => {
     ]);
   });
 
-  test("editing selections preserves independent app context under its original identity", async () => {
-    const original = appendAgentAppContext<Awaited<ReturnType<typeof prepareAgentMessage>>>(
+  test("editing selections preserves independent app context under its original identity", () => {
+    const original = appendAgentAppContext<ReturnType<typeof prepareAgentMessage>>(
       { text: "Before" },
       [{ text: "App evidence" }],
       "Evidence",
     );
-    const revised = await prepareAgentMessage("After", { text: "After", ...selections }, vi.fn());
+    const revised = prepareAgentMessage("After", { text: "After", ...selections });
     const merged = retainAgentAppContext(revised, original, false);
     expect(merged.context?.records).toHaveLength(2);
     expect(merged.context?.records).toContainEqual(original.context?.records[0]);

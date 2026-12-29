@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { lookup as lookupMimeType } from "mime-types";
 import type {
   AgentRuntimeMessage,
@@ -19,6 +20,8 @@ import {
   audioInputMimeType,
   storedAudioInput,
 } from "../../shared/audio-input";
+import { CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS } from "../../shared/codex-thread-title";
+import { storedPastedText } from "../../shared/pasted-text-attachments";
 import {
   AGENT_IMAGE_LIMITS,
   imageCountRefusal,
@@ -48,6 +51,7 @@ export function attachmentFileResource({
   const original =
     attachment.type === "image" && "original" in attachment ? attachment.original : undefined;
   const audioInput = storedAudioInput(attachment);
+  const pastedText = storedPastedText(attachment);
   if (!original || !originalPath)
     return {
       name,
@@ -55,6 +59,7 @@ export function attachmentFileResource({
       mimeType: attachment.mimeType,
       sizeBytes: attachment.sizeBytes,
       ...(audioInput ? { audioInput } : {}),
+      ...(pastedText ? { pastedText } : {}),
     };
   return {
     name,
@@ -187,8 +192,14 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* (op
       const resources: MessageResources[number][] = [];
       for (const [index, upload] of unique.entries()) {
         if (!path.isAbsolute(upload.path)) continue;
-        const audio = upload.audio;
-        const mimeType = audio ? audioInputMimeType(upload.path) : lookupMimeType(upload.path);
+        const { audio, pastedText } = upload;
+        // The Agent would answer as if it had taken in a clip or a text that never reached it.
+        const essential = audio !== undefined || pastedText !== undefined;
+        const mimeType = audio
+          ? audioInputMimeType(upload.path)
+          : pastedText
+            ? "text/plain"
+            : lookupMimeType(upload.path);
         if (
           !mimeType ||
           !(
@@ -205,13 +216,12 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* (op
           ? yield* fs.realPath(upload.path).pipe(Effect.orElseSucceed(() => upload.path))
           : upload.path;
         const info = yield* fs.lstat(file).pipe(Effect.option);
-        // The Agent would answer as if it had heard a clip that never reached it.
         if (
           info._tag === "None" ||
           info.value.type !== "File" ||
-          (audio && Number(info.value.size) < 1)
+          (essential && Number(info.value.size) < 1)
         ) {
-          if (!audio) continue;
+          if (!essential) continue;
           return yield* new MessageResourceError({
             message: `Couldn’t read ${upload.name}. Attach it again.`,
           });
@@ -244,9 +254,30 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* (op
           sizeBytes,
           source,
           ...(audio ? { audioInput: audio } : {}),
+          ...(pastedText ? { pastedText } : {}),
         });
       }
       return resources;
+    }),
+    /** How each text pasted into a message begins, for naming the chat it opens. */
+    pastedTextExcerpts: Effect.fn("AgentRuntimeMessageResources.pastedTextExcerpts")(function* (
+      message: Pick<AgentRuntimeMessage, "uploads">,
+      resources: MessageResources = [],
+    ) {
+      const files = [
+        ...(message.uploads ?? []).flatMap((file) => (file.pastedText ? [file.path] : [])),
+        ...resources.flatMap((file) => (file.pastedText ? [file.source] : [])),
+      ];
+      const excerpts = yield* Effect.forEach(files, (file) =>
+        // Enough bytes for that many characters of any script.
+        fs.stream(file, { bytesToRead: 4 * CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS }).pipe(
+          Stream.decodeText(),
+          Stream.mkString,
+          Effect.map((text) => text.trim().slice(0, CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS)),
+          Effect.orElseSucceed(() => ""),
+        ),
+      );
+      return excerpts.filter(Boolean);
     }),
     materializeFiles: Effect.fn("AgentRuntimeMessageResources.materializeFiles")(function* (
       resources: MessageResources,

@@ -34,6 +34,7 @@ const [
   Auth,
   Commands,
   Checkpoint,
+  ServerConfig,
 ] = await Promise.all([
   app("orchestration-v2/ProviderTurnStartService"),
   app("orchestration-v2/ProjectionStore"),
@@ -47,6 +48,7 @@ const [
   app("provider/ProviderAuthService"),
   app("orchestration-v2/ThreadCommandExecutor"),
   app("orchestration-v2/CheckpointService"),
+  app("config"),
 ]);
 let current;
 let fullReads = 0;
@@ -68,6 +70,7 @@ const dependencies = Layer.mergeAll(
   Id.layer,
   Commands.layer,
   FileSystem.layerNoop({}),
+  Layer.mock(ServerConfig.ServerConfig)({ attachmentsDir: "/attachments" }),
   Layer.mock(Checkpoint.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
   Layer.mock(Project.ProjectService)({}),
   Layer.mock(Auth.ProviderAuthService)({}),

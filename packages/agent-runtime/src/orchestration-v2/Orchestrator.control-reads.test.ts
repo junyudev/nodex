@@ -1364,7 +1364,7 @@ it.effect(
         compactTurnItems: true,
       });
       assert.notProperty(readUserQuestion(control.projection, requestId), "error");
-      const source = taskHistorySource(orchestrator, child);
+      const source = taskHistorySource(orchestrator, child, "/attachments");
       const beforeAnswer = yield* source.page({
         order: "oldest_first",
         view: "activity",

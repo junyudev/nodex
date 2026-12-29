@@ -13,11 +13,6 @@ const attachments = defineMessages({
     id: "conversation.buildComposerFollowUpLaneModel.image",
     defaultMessage: "{count, plural, one {# image} other {# images}}",
   },
-  pastedText: {
-    id: "conversation.buildComposerFollowUpLaneModel.pastedText",
-    defaultMessage:
-      "{count, plural, one {# pasted text attachment} other {# pasted text attachments}}",
-  },
   reviewComment: {
     id: "conversation.buildComposerFollowUpLaneModel.reviewComment",
     defaultMessage: "{count, plural, one {# review comment} other {# review comments}}",
@@ -70,7 +65,8 @@ function resolveComposerFollowUpDisplayText(
 
   const summaries = [
     summarizeAttachment(intl, count(input.images), attachments.image),
-    summarizeAttachment(intl, count(input.textAttachments), attachments.pastedText),
+    // Pasted text shows its own first line, which is what the person recognizes it by.
+    input.textAttachments?.[0]?.preview ?? null,
     summarizeAttachment(intl, count(input.commentAttachments), attachments.reviewComment),
     summarizeAttachment(intl, count(input.textAnnotations), attachments.annotation),
     summarizeAttachment(intl, count(input.selectedTextAttachments), attachments.selection),

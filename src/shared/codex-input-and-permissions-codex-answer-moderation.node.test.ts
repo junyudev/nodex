@@ -24,6 +24,7 @@ import {
   splitCodexPromptAgentConfigLines,
 } from "./codex-prompt-preparation";
 import { codexImageInputSource } from "./codex-image-input";
+import { splitPastedTextNotes } from "./pasted-text-attachments";
 
 describe("codex answer moderation", () => {
   const moderated = (display: AgentMessageDisplay | null) => ({ moderated: true, display });
@@ -369,7 +370,7 @@ describe("Codex prompt preparation", () => {
     expect(resolveImageInput).not.toHaveBeenCalled();
   });
 
-  test("keeps pasted text as a bounded sidecar until the main command boundary", async () => {
+  test("sends pasted text as a note naming its file, which reads back as the pasted text", async () => {
     const resolveImageInput = vi.fn(async (source: string) => ({
       type: "localImage" as const,
       path: `/resolved/${source.split("/").at(-1)}`,
@@ -378,7 +379,13 @@ describe("Codex prompt preparation", () => {
       "ignored fallback",
       {
         text: "ship the fix",
-        textAttachments: [{ text: "pasted context" }],
+        textAttachments: [
+          {
+            file: { label: "Pasted text.txt", path: "/pasted/a.txt", fsPath: "/pasted/a.txt" },
+            preview: 'He said "stop"',
+            characterCount: 6_000,
+          },
+        ],
         fileAttachments: [
           {
             label: "store.ts",
@@ -443,7 +450,17 @@ describe("Codex prompt preparation", () => {
 
     expect(resolveImageInput).toHaveBeenCalledWith("nodex://assets/diagram.png");
     expect(resolveImageInput).toHaveBeenCalledWith("nodex://assets/browser-evidence.png");
-    expect(prepared.inputItems.map((item) => item.type)).toEqual([
+    const { input, pastedTexts } = splitPastedTextNotes(prepared.inputItems);
+    expect(pastedTexts).toEqual([
+      {
+        type: "pasted-text",
+        id: "/pasted/a.txt",
+        source: "/pasted/a.txt",
+        preview: 'He said "stop"',
+        characterCount: 6_000,
+      },
+    ]);
+    expect(input.map((item) => item.type)).toEqual([
       "text",
       "text",
       "text",
@@ -467,6 +484,8 @@ describe("Codex prompt preparation", () => {
     ]);
     expect(prepared.additionalContext?.["review-diff-comments"]?.kind).toBe("application");
     expect(prepared.additionalContext?.["browser-annotations"]?.kind).toBe("application");
+    // A worktree still being made takes files and pasted text beside its input.
+    expect(prepared.pastedTextAttachments).toHaveLength(1);
     expect(prepared.pendingInputItems.map((item) => item.type)).toEqual([
       "text",
       "text",
@@ -481,7 +500,6 @@ describe("Codex prompt preparation", () => {
       name: "Browser",
       path: "plugin://browser@openai-bundled",
     });
-    expect(prepared.pastedTextAttachments).toEqual([{ text: "pasted context" }]);
   });
 
   test("extracts inline agent config without sending it as prompt text", () => {

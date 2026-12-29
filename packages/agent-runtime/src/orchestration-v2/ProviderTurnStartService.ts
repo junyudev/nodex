@@ -50,6 +50,7 @@ import {
   contextUsageForHandoff,
   latestNativeContextUsage,
 } from "@nodex/provider-core/server/handoffBudget";
+import * as ServerConfig from "../config.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
@@ -143,6 +144,7 @@ export const layer: Layer.Layer<
   | RunExecutionService.RunExecutionServiceV2
   | RuntimePolicy.RuntimePolicyV2
   | ThreadCommandExecutor
+  | ServerConfig.ServerConfig
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -160,6 +162,7 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadCommands = yield* ThreadCommandExecutor;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
 
     const makeRelatedNativeResolver =
       (input: {
@@ -1561,6 +1564,7 @@ export const layer: Layer.Layer<
               });
             }),
             alreadyDeliveredItemIds: deliveredItemIds,
+            attachmentsDir,
             omittedHandoffCount: projection.omittedHandoffCount,
             ...(session.injectHistory === undefined ||
             (compact && run.contextRecovery?.phase === "compact")

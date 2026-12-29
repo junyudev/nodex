@@ -1,4 +1,4 @@
-import { expect, it, vi, describe, test } from "vite-plus/test";
+import { expect, it, describe, test } from "vite-plus/test";
 import type { AgentRuntimeMessage } from "./agent-runtime-api";
 import {
   appendAgentAppContext,
@@ -28,88 +28,61 @@ import {
 import { parseAgentRuntimeStartupEvidence } from "./agent-runtime-startup-evidence";
 
 describe("agent prompt", () => {
-  const prepareAgentPrompt = async (...input: Parameters<typeof prepareAgentMessage>) =>
-    (await prepareAgentMessage(...input)).text;
+  const prepareAgentPrompt = (...input: Parameters<typeof prepareAgentMessage>) =>
+    prepareAgentMessage(...input).text;
 
-  it("never names a dictation or a file the words already name", async () => {
+  it("never names a dictation or a file the words already name", () => {
     const file = (label: string) => ({ label, path: `/c/${label}`, fsPath: `/c/${label}` });
     expect(
-      await prepareAgentPrompt(
-        "Hello",
-        {
-          text: "Hello",
-          fileAttachments: [
-            { ...file("dictation.webm"), dictation: { durationMs: 1_200 } },
-            { ...file("stored.mp3"), inText: true },
-            file("memo.mp3"),
-          ],
-        },
-        vi.fn(),
-      ),
+      prepareAgentPrompt("Hello", {
+        text: "Hello",
+        fileAttachments: [
+          { ...file("dictation.webm"), dictation: { durationMs: 1_200 } },
+          { ...file("stored.mp3"), inText: true },
+          file("memo.mp3"),
+        ],
+      }),
     ).toBe("Hello\n\n[memo.mp3](/c/memo.mp3)");
   });
 
-  it("preserves document ordering, pasted text, local files and skills without duplicating mentions", async () => {
-    const read = vi.fn(async () => "Full temporary paste contents");
-    const temporary = { label: "Paste", path: "/temp/paste.txt", fsPath: "/temp/paste.txt" };
+  it("preserves document ordering, local files and skills, and takes pasted text along as files", () => {
+    const pasted = { label: "Pasted text.txt", path: "/temp/paste.txt", fsPath: "/temp/paste.txt" };
     expect(
-      await prepareAgentPrompt(
-        "fallback",
+      prepareAgentMessage("fallback", {
+        text: "fallback",
+        documentItems: [
+          { type: "text", text: "Use " },
+          { type: "skill", name: "audit", path: "/skills/audit/SKILL.md" },
+        ],
+        skills: [{ name: "audit", path: "/skills/audit/SKILL.md" }],
+        textAttachments: [{ file: pasted, preview: "First words", characterCount: 8_000 }],
+        fileAttachments: [
+          { label: "app.ts", path: "app.ts", fsPath: "/project/app.ts", startLine: 5, endLine: 10 },
+        ],
+      }),
+    ).toEqual({
+      text: "Use [audit](/skills/audit/SKILL.md)\n\n[app.ts](/project/app.ts):5-10",
+      uploads: [
         {
-          text: "fallback",
-          documentItems: [
-            { type: "text", text: "Use " },
-            { type: "skill", name: "audit", path: "/skills/audit/SKILL.md" },
-          ],
-          skills: [{ name: "audit", path: "/skills/audit/SKILL.md" }],
-          textAttachments: [
-            { text: "Complete pasted instructions" },
-            { file: temporary, preview: "Truncated preview" },
-          ],
-          fileAttachments: [
-            {
-              label: "app.ts",
-              path: "app.ts",
-              fsPath: "/project/app.ts",
-              startLine: 5,
-              endLine: 10,
-            },
-          ],
+          name: "Pasted text.txt",
+          path: "/temp/paste.txt",
+          pastedText: { preview: "First words", characterCount: 8_000 },
         },
-        read,
-      ),
-    ).toBe(
-      "Use [audit](/skills/audit/SKILL.md)\n\n[app.ts](/project/app.ts):5-10\n\nComplete pasted instructions\n\nFull temporary paste contents",
-    );
-    expect(read).toHaveBeenCalledExactlyOnceWith(temporary);
-  });
-
-  it("rejects unsupported inputs and unavailable paste sources before submission", async () => {
-    const read = vi.fn(async () => {
-      throw new Error("Paste source unavailable");
+      ],
     });
-    await expect(
-      prepareAgentPrompt("Inspect", { text: "Inspect", images: [{ source: "/image.png" }] }, read),
-    ).rejects.toThrow("does not support image");
-    await expect(
-      prepareAgentPrompt("Run", { text: "Run", agentConfigs: [{ model: "other" }] }, read),
-    ).rejects.toThrow("model and mode menus");
-    await expect(
-      prepareAgentPrompt(
-        "Inspect",
-        {
-          text: "Inspect",
-          textAttachments: [
-            { file: { label: "Paste", path: "/missing", fsPath: "/missing" }, preview: "Preview" },
-          ],
-        },
-        read,
-      ),
-    ).rejects.toThrow("Paste source unavailable");
   });
 
-  it("dispatches the selected native skill at the start of the text block with all context as arguments", async () => {
-    const result = await prepareAgentPrompt(
+  it("rejects unsupported inputs before submission", () => {
+    expect(() =>
+      prepareAgentPrompt("Inspect", { text: "Inspect", images: [{ source: "/image.png" }] }),
+    ).toThrow("does not support image");
+    expect(() =>
+      prepareAgentPrompt("Run", { text: "Run", agentConfigs: [{ model: "other" }] }),
+    ).toThrow("model and mode menus");
+  });
+
+  it("dispatches the selected native skill at the start of the text block with all context as arguments", () => {
+    const result = prepareAgentPrompt(
       "fallback",
       {
         text: "fallback",
@@ -120,21 +93,19 @@ describe("agent prompt", () => {
           { type: "skill", name: "audit", path: "/skills/audit" },
           { type: "text", text: " the change" },
         ],
-        textAttachments: [{ text: "Full evidence" }],
         images: [{ source: "data:image/png;base64,AA==" }],
       },
-      vi.fn(),
       { images: true, nativeSkills: true },
     );
-    expect(result).toBe("/audit First inspect /review then  the change\n\nFull evidence");
+    expect(result).toBe("/audit First inspect /review then  the change");
   });
 
-  it("leaves structured Agent config to semantic runtime admission without adding it to model-visible text", async () => {
+  it("leaves structured Agent config to semantic runtime admission without adding it to model-visible text", () => {
     const input = {
       text: "Inspect the change",
       agentConfigs: [{ model: "model-b", mode: "plan", reasoning: "high", speed: "fast" }],
     };
-    expect(await prepareAgentPrompt("fallback", input, vi.fn(), { agentConfigs: true })).toBe(
+    expect(prepareAgentPrompt("fallback", input, { agentConfigs: true })).toBe(
       "Inspect the change",
     );
     expect(input.agentConfigs[0]).toEqual({
@@ -145,7 +116,7 @@ describe("agent prompt", () => {
     });
   });
 
-  it("preserves captured app provenance and structured context with images through the shared compiler", async () => {
+  it("preserves captured app provenance and structured context with images through the shared compiler", () => {
     const input = {
       text: "Explain this",
       mcpAppModelContextAttachments: [
@@ -167,7 +138,7 @@ describe("agent prompt", () => {
         },
       ],
     };
-    const message = await prepareAgentMessage("Explain this", input, vi.fn(), { images: true });
+    const message = prepareAgentMessage("Explain this", input, { images: true });
     // The app's data rides beside the user's words as a context record the Agent reads as data.
     expect(message.text).toBe("Explain this");
     const record = message.context!.records[0]!;
@@ -191,13 +162,13 @@ describe("agent prompt", () => {
     expect(input.mcpAppModelContextAttachments[0]!.content).toHaveLength(2);
   });
 
-  it("compiles visualization follow-ups as labeled app data and refuses invalid captured provenance", async () => {
+  it("compiles visualization follow-ups as labeled app data and refuses invalid captured provenance", () => {
     const untrustedAppMessage = {
       source: "visualization" as const,
       sourceId: "chart-1",
       text: "Use the highlighted bar",
     };
-    const message = await prepareAgentMessage("Follow-up", undefined, vi.fn(), {
+    const message = prepareAgentMessage("Follow-up", undefined, {
       untrustedAppMessage,
     });
     expect(message.text).toBe("Follow-up");
@@ -205,21 +176,21 @@ describe("agent prompt", () => {
       (message.context as unknown as { records: { payload: { items: unknown[] } }[] }).records[0]!
         .payload.items,
     ).toEqual([{ kind: "message", ...untrustedAppMessage }]);
-    await expect(
-      prepareAgentPrompt("Follow-up", undefined, vi.fn(), {
+    expect(() =>
+      prepareAgentPrompt("Follow-up", undefined, {
         untrustedAppMessage: { ...untrustedAppMessage, sourceId: "" },
       }),
-    ).rejects.toThrow("Invalid untrusted app message");
+    ).toThrow("Invalid untrusted app message");
   });
 
-  it("keeps a queued message's app data when its words are rewritten", async () => {
+  it("keeps a queued message's app data when its words are rewritten", () => {
     const untrustedAppMessage = {
       source: "visualization" as const,
       sourceId: "chart-1",
       text: "Use the highlighted bar",
       structuredContent: { bar: 3 },
     };
-    const original = await prepareAgentMessage("Compare these", undefined, vi.fn(), {
+    const original = prepareAgentMessage("Compare these", undefined, {
       untrustedAppMessage,
     });
     const rewritten = retainAgentAppContext({ text: "Compare only the first two" }, original);
@@ -227,7 +198,7 @@ describe("agent prompt", () => {
     expect(rewritten.context).toEqual(original.context);
 
     // New app data replaces the old; a message that had none gains none.
-    const fresh = await prepareAgentMessage("Compare", undefined, vi.fn(), {
+    const fresh = prepareAgentMessage("Compare", undefined, {
       untrustedAppMessage: { ...untrustedAppMessage, sourceId: "chart-2" },
     });
     expect(retainAgentAppContext(fresh, original)).toEqual(fresh);

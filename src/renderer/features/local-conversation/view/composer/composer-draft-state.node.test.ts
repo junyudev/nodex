@@ -29,6 +29,7 @@ import {
   projectComposerDraftParts,
   readComposerDraft,
   readSessionComposerDraftExcerpt,
+  readyComposerPastedText,
   restoreComposerImages,
   writeComposerDraft,
   type ComposerImageAttachment,
@@ -86,10 +87,24 @@ const file = {
     hostId: "remote",
   },
 };
+const pastedText = {
+  id: "paste",
+  attachment: {
+    file: {
+      label: "Pasted text.txt",
+      path: "/profile/paste/pasted-text.txt",
+      fsPath: "/profile/paste/pasted-text.txt",
+    },
+    hostId: "local",
+    preview: "First words of the log",
+    characterCount: 8_000,
+  },
+};
 const richDraft: SavedComposerDraft = {
   prompt: "\n  See docs and [@notes](/work/notes.md)",
   images: [persistedImage],
   files: [file],
+  pastedTexts: [pastedText],
   addedFiles: [
     { ...file, uiId: "added", attachment: { ...file.attachment, label: "reference.md" } },
   ],
@@ -113,6 +128,7 @@ test("decodes each part and drops invalid entries without losing the rest of the
         { ...persistedImage, managedSource: "data:image/png;base64,abc" },
       ],
       files: [...richDraft.files, { uiId: "broken-file", attachment: { label: "missing a path" } }],
+      pastedTexts: [...richDraft.pastedTexts, { id: "broken-paste", attachment: { preview: "" } }],
       reviewComments: [...richDraft.reviewComments, { ...review, position: { line: -1 } }],
       textSelections: {
         textAnnotations: [annotation, { ...annotation, source: { endOffset: 0 } }],
@@ -168,6 +184,16 @@ test("projects current annotation text and only restart-safe attachment descript
     ],
     files: [{ ...file, attachment: { ...file.attachment, arbitraryBytes: "discard" } }],
     addedFiles: [],
+    pastedTexts: [
+      readyComposerPastedText(pastedText.id, pastedText.attachment),
+      {
+        id: "saving",
+        status: "pending" as const,
+        preview: "Half",
+        characterCount: 6_000,
+        text: "",
+      },
+    ],
     reviewComments: [review],
     textSelections: {
       ...richDraft.textSelections,
@@ -182,6 +208,7 @@ test("projects current annotation text and only restart-safe attachment descript
     images: [persistedImage],
     files: [file],
     addedFiles: [],
+    pastedTexts: [pastedText],
     reviewComments: [review],
     textSelections: {
       ...richDraft.textSelections,
@@ -204,7 +231,8 @@ test("shows an unsent draft using the first available authored line or attachmen
   const excerpt = (draft: SavedComposerDraft) =>
     readSessionComposerDraftExcerpt({ "session:chat": draft, "session:other": richDraft }, "chat");
   expect(excerpt(richDraft)).toBe("See docs and [@notes](/work/notes.md)");
-  const noPrompt = { ...richDraft, prompt: "" };
+  expect(excerpt({ ...richDraft, prompt: "" })).toBe("First words of the log");
+  const noPrompt = { ...richDraft, prompt: "", pastedTexts: [] };
   expect(excerpt(noPrompt)).toBe("My question");
   expect(
     excerpt({
@@ -228,6 +256,7 @@ test("shows an unsent draft using the first available authored line or attachmen
   expect(excerpt({ ...EMPTY_COMPOSER_DRAFT, addedFiles: richDraft.addedFiles })).toBe(
     "reference.md",
   );
+
   expect(excerpt({ ...EMPTY_COMPOSER_DRAFT, goalMode: true })).toBeNull();
   expect(excerpt(EMPTY_COMPOSER_DRAFT)).toBeNull();
 });

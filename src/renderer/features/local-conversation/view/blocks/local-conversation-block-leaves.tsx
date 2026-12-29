@@ -1232,7 +1232,7 @@ export function UserMessageBubble({
   );
 
   const submitEdit = useCallback(
-    async (edit: Pick<UserTurnEdit, "message" | "images" | "recordings">) => {
+    async (edit: Pick<UserTurnEdit, "message" | "images" | "recordings" | "pastedTexts">) => {
       if (!onEditUserTurn || block.turnId === null) return;
       await onEditUserTurn({ threadId: block.entry.threadId, turnId: block.turnId, ...edit });
       setEditDraft(null);

@@ -92,6 +92,13 @@ it.effect(
             sizeBytes: 3,
             source: imageSource,
           },
+          {
+            name: "Pasted text.txt",
+            mimeType: "text/plain",
+            sizeBytes: 8,
+            source,
+            pastedText: { preview: "resource", characterCount: 8 },
+          },
         ],
       };
       const first = yield* importChatAttachments(request);
@@ -99,11 +106,16 @@ it.effect(
       assert.deepEqual(first, retry);
       assert.deepEqual(
         first.map((item) => item.type),
-        ["file", "image"],
+        ["file", "image", "file"],
       );
       assert.deepEqual("source" in first[0]! ? first[0].source : undefined, {
         _tag: "audio-input",
         dictation: { durationMs: 1_200 },
+      });
+      assert.deepEqual("source" in first[2]! ? first[2].source : undefined, {
+        _tag: "pasted-text",
+        preview: "resource",
+        characterCount: 8,
       });
       assert.equal(
         NodeFS.readFileSync(

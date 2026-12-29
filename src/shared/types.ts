@@ -2774,7 +2774,15 @@ export interface CodexThreadGoalDraftInput {
   readonly imageAttachments: readonly CodexThreadGoalImageAttachmentInput[];
 }
 
-export type CodexThreadGoalPastedTextAttachmentInput = CodexPromptTextAttachmentInput;
+export type CodexThreadGoalPastedTextAttachmentInput =
+  | CodexPastedTextAttachment
+  | {
+      readonly text: string;
+      readonly file?: CodexLiveFileAttachment;
+      readonly preview?: string;
+      readonly hostId?: string;
+      readonly characterCount?: number;
+    };
 
 export interface CodexThreadGoalImageAttachmentInput {
   readonly src: string;
@@ -2979,14 +2987,6 @@ export interface CodexComposerAppshotContext {
   appIconDataUrl: string | null;
 }
 
-export interface CodexRawPromptTextAttachmentInput {
-  text: string;
-  file?: CodexLiveFileAttachment;
-  preview?: string;
-  hostId?: string;
-  characterCount?: number;
-}
-
 /** Exact app-side file attachment retained beside raw app-server turn input. */
 export interface CodexLiveFileAttachment {
   [key: string]: unknown;
@@ -3002,17 +3002,14 @@ export interface CodexLiveFileAttachment {
   inText?: boolean;
 }
 
-/** Exact pasted-text wrapper used to derive a display attachment from its owned source file. */
+/** Text pasted into a message, kept as a file, with what names it on its card. */
 export interface CodexPastedTextAttachment {
   file: CodexLiveFileAttachment;
+  /** The first line with words. */
   preview: string;
   hostId?: string;
-  characterCount?: number;
+  characterCount: number;
 }
-
-export type CodexPromptTextAttachmentInput =
-  | CodexRawPromptTextAttachmentInput
-  | CodexPastedTextAttachment;
 
 export type ReviewDiffAnnotationSide = "additions" | "deletions";
 
@@ -3059,7 +3056,7 @@ export interface CodexPromptInput {
   /** Retained app provenance survives queued-message editing and recovery. */
   untrustedAppMessage?: import("./codex-untrusted-app-input").CodexUntrustedAppMessage;
   documentItems?: CodexPromptDocumentInput[];
-  textAttachments?: CodexPromptTextAttachmentInput[];
+  textAttachments?: CodexPastedTextAttachment[];
   fileAttachments?: CodexLiveFileAttachment[];
   addedFiles?: CodexLiveFileAttachment[];
   images?: CodexPromptImageInput[];
@@ -3080,7 +3077,7 @@ export interface CodexPreparedPrompt {
   pendingInputItems: CodexAppServerUserInput[];
   fileAttachments: CodexLiveFileAttachment[];
   addedFiles: CodexLiveFileAttachment[];
-  pastedTextAttachments: CodexPromptTextAttachmentInput[];
+  pastedTextAttachments: CodexPastedTextAttachment[];
   additionalContext?: Record<string, CodexAppServerAdditionalContextEntry>;
   commentAttachments: CodexReviewDiffCommentAttachment[];
   agentConfigs: CodexPromptAgentConfigInput[];
@@ -3296,10 +3293,21 @@ export interface CodexUserRecordingAttachment {
   durationMs: number;
 }
 
+/** Text that was pasted into a message, which its card opens. */
+export interface CodexUserPastedTextAttachment {
+  type: "pasted-text";
+  id: string;
+  /** A Runtime attachment source, or the text's file before the message is delivered. */
+  source: string;
+  preview: string;
+  characterCount: number;
+}
+
 export type CodexUserAttachment =
   | CodexUserFileAttachment
   | CodexUserImageAttachment
-  | CodexUserRecordingAttachment;
+  | CodexUserRecordingAttachment
+  | CodexUserPastedTextAttachment;
 
 /** An imported picture whose file was already gone; it is a record, never a loadable source. */
 export interface CodexUnavailableImage {

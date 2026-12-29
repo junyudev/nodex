@@ -546,7 +546,11 @@ export function layerWithRegistry<Error>(
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     layerContinuationWorkerProvided,
     layerRuntimeRecovery,
-  ).pipe(Layer.provide(ProviderTurnStartServiceTestkit.layer), Layer.provide(NodeServices.layer));
+  ).pipe(
+    Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provide(layerServerConfig),
+    Layer.provide(NodeServices.layer),
+  );
 
   // Build the daemon from the exact worker instance exposed alongside the
   // orchestrator. Keeping this acquisition in the replay layer makes the

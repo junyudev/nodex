@@ -52,6 +52,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Replay from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -117,6 +118,11 @@ const layerTest = layerToolkit.pipe(
     ]),
   ),
   Layer.provideMerge(Settings.layerTest()),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "nodex-task-config-" }).pipe(
+      Layer.provide(NodeServices.layer),
+    ),
+  ),
   Layer.provideMerge(NodeServices.layer),
 );
 const client = McpSchema.McpServerClient.of({

@@ -1,11 +1,13 @@
 import {
   type ChatAttachment,
   type ChatImageAttachment,
+  type ChatPastedText,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type SnapShotAccessibility,
   type SnapShotAccessibilityNode,
 } from "@nodex/runtime-contracts";
+import { pastedTextNote } from "@nodex/runtime-shared/pastedText";
 import * as Schema from "effect/Schema";
 
 const encodePromptJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -163,6 +165,15 @@ export function isAudioInputAttachment(attachment: ChatAttachment): boolean {
   );
 }
 
+/** Text the sender pasted, kept as a file because it is too long to sit between the words. */
+export function pastedTextOf(attachment: ChatAttachment): ChatPastedText | undefined {
+  return attachment.type === "file" &&
+    "source" in attachment &&
+    attachment.source?._tag === "pasted-text"
+    ? attachment.source
+    : undefined;
+}
+
 /** The recording behind words that are the message, so its path would tell an agent nothing new. */
 function isDictation(attachment: ChatAttachment): boolean {
   return (
@@ -210,6 +221,13 @@ export function providerMessageTextWithAttachmentPaths(input: {
       continue;
     const path = originalPath ?? input.resolveAttachmentPath(attachment);
     if (path === null) continue;
+    const pasted = pastedTextOf(attachment);
+    if (pasted !== undefined) {
+      // The person's own words, so the note is never dropped for length like added context is.
+      const note = pastedTextNote({ ...pasted, path, wholeMessage: !input.text.trim() });
+      text = text ? `${text}\n\n${note}` : note;
+      continue;
+    }
     const note = imageDelivery === "stored-copy" && originalPath && fitted
       ? `. You see a copy scaled to ${fitted.width}×${fitted.height}; the file is the full-resolution original.`
       : "";

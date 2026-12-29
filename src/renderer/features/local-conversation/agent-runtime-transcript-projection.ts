@@ -35,9 +35,11 @@ import type {
   CodexUnavailableImage,
   CodexUserMessageInputIntent,
   CodexUserMessageOrigin,
+  CodexUserPastedTextAttachment,
   CodexUserRecordingAttachment,
 } from "../../../shared/types";
 import { storedAudioInput } from "../../../shared/audio-input";
+import { storedPastedText } from "../../../shared/pasted-text-attachments";
 import { projectCodexCanonicalTurnViews } from "../../../shared/codex-canonical-item-projector";
 import { projectCodexItemViewToTranscriptEntry } from "../../../shared/codex-transcript-entry-projection";
 import {
@@ -812,6 +814,21 @@ export function projectAgentRuntimeItem(
             ]
           : [];
       });
+      const pastedTexts = item.attachments.flatMap(
+        (attachment): CodexUserPastedTextAttachment[] => {
+          const pasted = storedPastedText(attachment);
+          return pasted
+            ? [
+                {
+                  type: "pasted-text",
+                  id: attachment.id,
+                  source: attachmentSource(item, attachment.id),
+                  ...pasted,
+                },
+              ]
+            : [];
+        },
+      );
       return {
         type: "userMessage",
         id,
@@ -826,6 +843,7 @@ export function projectAgentRuntimeItem(
         ...(missing.length ? { unavailableImages: missing } : {}),
         ...(originals.length ? { imageOriginals: Object.fromEntries(originals) } : {}),
         ...(recordings.length ? { recordings } : {}),
+        ...(pastedTexts.length ? { pastedTexts } : {}),
         content: [
           {
             type: "text",

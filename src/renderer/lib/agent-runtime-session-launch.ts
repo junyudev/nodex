@@ -3,7 +3,6 @@ import type { AgentRuntimeLaunchResult, AgentRuntimeLaunch } from "../../shared/
 import type { CodexPromptInput } from "../../shared/types";
 import type { HandOverOutgoingMessage } from "../features/conversation-launch/outgoing-message-owner";
 import { createUuidV7 } from "../../shared/uuid-v7";
-import { readPastedTextAttachment } from "./api";
 import { workspaceSessionCommands } from "./workspace-catalog-commands";
 import { agentRuntimeRuntime, type AgentRuntimeRendererTransport } from "./agent-runtime-runtime";
 import { agentRuntimePromptImages, prepareAgentRuntimeMessage } from "./agent-runtime-prompt";
@@ -48,8 +47,7 @@ export async function launchAgentRuntimeSession(
   },
   transport: AgentRuntimeRendererTransport = agentRuntimeRuntime,
 ): Promise<AgentRuntimeLaunchResult> {
-  const title =
-    input.title?.trim() || firstMessageChatTitle(input.prompt, input.promptInput?.textAnnotations);
+  const title = input.title?.trim() || firstMessageChatTitle(input.prompt, input.promptInput);
   claimFirstMessageDraft(input.sessionId, title);
   const providers = await transport.catalog();
   const { provider, model, selection } = requireAgentRuntimeModelSelection(
@@ -57,17 +55,14 @@ export async function launchAgentRuntimeSession(
     input.modelSelection ?? defaultAgentRuntimeModelSelection(providers, input.newChatDefaults),
   );
   const kind = provider.driver;
-  const prepared = await prepareAgentRuntimeMessage(
-    {
-      model,
-      provider,
-      modelSelection: selection,
-      kind,
-      text: input.prompt,
-      promptInput: input.promptInput,
-    },
-    (file) => readPastedTextAttachment({ file }),
-  );
+  const prepared = await prepareAgentRuntimeMessage({
+    model,
+    provider,
+    modelSelection: selection,
+    kind,
+    text: input.prompt,
+    promptInput: input.promptInput,
+  });
   const identity = input.launchIdentity ?? {
     launchId: createUuidV7(),
     messageId: createUuidV7(),

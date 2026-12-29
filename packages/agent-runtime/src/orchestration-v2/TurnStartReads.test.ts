@@ -1,5 +1,6 @@
 import { assert, it, vi } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   CheckpointScopeId,
   NodeId,
   EventId,
@@ -1001,7 +1002,16 @@ it.effect.each(["sqlite", "memory"] as const)(
           createdBy: "user",
           creationSource: "web",
           text: "Use the original design as the starting point.",
-          attachments: [],
+          attachments: [
+            {
+              type: "file",
+              id: ChatAttachmentId.make("ancestry-pasted"),
+              name: "Pasted text.txt",
+              mimeType: "text/plain",
+              sizeBytes: 9_000,
+              source: { _tag: "pasted-text", preview: "Design notes 设计", characterCount: 9_000 },
+            },
+          ],
           unavailableImages: [
             { name: "design.png", sourcePath: "design.png", reason: "source_missing" },
           ],
@@ -1055,7 +1065,7 @@ it.effect.each(["sqlite", "memory"] as const)(
       );
       assert.include(
         history.history.messages[0]?.text ?? "",
-        "[Image unavailable: design.png; original source file is missing.]",
+        '[Image unavailable: design.png; original source file is missing.]\n[Pasted text "Design notes 设计" (9000 characters) is saved at: ancestry-pasted.txt]',
       );
       assert.isTrue(
         history.conversationSummary?.sections.some((section) =>

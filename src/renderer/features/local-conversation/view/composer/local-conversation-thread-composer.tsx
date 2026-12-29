@@ -95,11 +95,6 @@ import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime"
 import { consumeGlobalDictationShortcutNudge } from "@/lib/api";
 import { useComposerDictationNotifications } from "@/features/dictation/composer-dictation-notifications";
 import {
-  createPastedTextAttachment,
-  readPastedTextAttachment,
-  removePastedTextAttachment,
-} from "@/lib/api";
-import {
   resolveShortcutKeycapTokens,
   resolveThreadComposerAlternateShortcutAccelerator,
   resolveThreadComposerPrimaryShortcutAccelerator,
@@ -116,7 +111,6 @@ import {
   CloseIcon,
   GoalClearIcon,
   GoalTargetIcon,
-  ComposerAddFilesIcon,
   ComposerResumeIcon,
   ComposerPlanModeCloseIcon,
   ComposerPlanModeIcon,
@@ -184,8 +178,9 @@ import {
   ThreadComposerStatusStrip,
 } from "./local-conversation-thread-composer-status-strip";
 import { ComposerContextRailSlot } from "../composer-context-rail";
+import { ComposerPastedTextCards } from "./composer-pasted-text-cards";
+import { useComposerPastedTexts } from "./use-composer-pasted-texts";
 import {
-  COMPOSER_LARGE_PASTE_CHAR_THRESHOLD,
   ComposerPromptEditor,
   appendComposerDictationText,
   buildPromptDoc,
@@ -291,6 +286,7 @@ import {
   restoreComposerDraftParts,
   composerPastedTextAttachmentsAtom,
   composerReviewCommentAttachmentsFamily,
+  readyComposerPastedText,
   useComposerDraft,
   type ComposerFileAttachment,
   type ComposerPastedTextAttachment,
@@ -725,47 +721,9 @@ function buildComposerAttachmentStateFromPromptInput(
     appshotContexts: (promptInput?.appshots ?? []).map((context) => ({
       ...context,
     })),
-    pastedTextAttachments: (promptInput?.textAttachments ?? []).map((attachment) => {
-      const id = createComposerAttachmentId("pasted_text");
-      if (!("text" in attachment)) {
-        const fileBacked = { ...attachment, file: { ...attachment.file } };
-        return {
-          id,
-          status: "ready" as const,
-          preview: fileBacked.preview,
-          characterCount: fileBacked.characterCount ?? 0,
-          attachment: fileBacked,
-        };
-      }
-
-      if (attachment.file) {
-        const fileBacked = {
-          file: { ...attachment.file },
-          preview: attachment.preview ?? summarizeComposerPastedText(attachment.text),
-          ...(attachment.hostId === undefined ? {} : { hostId: attachment.hostId }),
-          characterCount: attachment.characterCount ?? attachment.text.length,
-        };
-        return {
-          id,
-          status: "ready" as const,
-          preview: fileBacked.preview,
-          characterCount: fileBacked.characterCount,
-          attachment: fileBacked,
-        };
-      }
-
-      return {
-        id,
-        status: "failed" as const,
-        generation: 0,
-        preview: attachment.preview ?? summarizeComposerPastedText(attachment.text),
-        characterCount: attachment.characterCount ?? attachment.text.length,
-        error: getIntl().formatMessage({
-          id: "conversation.localConversationThreadComposer.reattachPastedText",
-          defaultMessage: "Paste this text again to attach it.",
-        }),
-      };
-    }),
+    pastedTextAttachments: (promptInput?.textAttachments ?? []).map((attachment) =>
+      readyComposerPastedText(createComposerAttachmentId("pasted_text"), attachment),
+    ),
     fileAttachments,
     addedFiles,
     commentAttachments: promptInput?.commentAttachments ?? [],
@@ -824,13 +782,6 @@ function withComposerModelContext(
       ...attachments,
     ],
   };
-}
-
-function summarizeComposerPastedText(text: string): string {
-  const normalized = text.trim().replace(/\s+/gu, " ");
-  if (normalized.length === 0) return "Pasted text";
-  if (normalized.length <= 80) return normalized;
-  return `${normalized.slice(0, 79)}…`;
 }
 
 function buildThreadGoalSubmissionDraft(
@@ -1292,7 +1243,7 @@ function ControlledThreadComposer(
   const [addedFiles, setAddedFiles] = useScopedAtom(composerAddedFilesAtom);
   const [images, setImageAttachments] = useScopedAtom(composerImageAttachmentsAtom);
   const [, setAppshotContexts] = useScopedAtom(composerAppshotContextsAtom);
-  const [, setPastedTextAttachments] = useScopedAtom(composerPastedTextAttachmentsAtom);
+  const [pastedTexts, setPastedTextAttachments] = useScopedAtom(composerPastedTextAttachmentsAtom);
   const goalMode = useScopedAtomValue(composerGoalModeActiveAtom);
   const reviewComments = useScopedAtomValue(
     composerReviewCommentAttachmentsFamily(composerThreadId),
@@ -1329,6 +1280,7 @@ function ControlledThreadComposer(
           images: composerHandle.get(composerImageAttachmentsAtom),
           files: composerHandle.get(composerFileAttachmentsAtom),
           addedFiles: composerHandle.get(composerAddedFilesAtom),
+          pastedTexts: composerHandle.get(composerPastedTextAttachmentsAtom),
           reviewComments: getReviewDiffCommentAttachmentsSnapshot(composerThreadId),
           textSelections: selectionDraft.readSnapshot(),
           goalMode: composerHandle.get(composerGoalModeActiveAtom),
@@ -1478,11 +1430,12 @@ function ControlledThreadComposer(
         files,
         addedFiles,
         images,
+        pastedTexts,
         reviewComments,
         textSelections: selectionDraft.draft,
         goalMode,
       }),
-    [files, addedFiles, images, reviewComments, selectionDraft.draft, goalMode],
+    [files, addedFiles, images, pastedTexts, reviewComments, selectionDraft.draft, goalMode],
   );
   useLayoutEffect(() => {
     const baseline = lastLocalDraftRef.current;
@@ -1688,9 +1641,7 @@ function HydratedThreadComposer({
   const [addedFiles, setAddedFiles] = useScopedAtom(composerAddedFilesAtom);
   const [imageAttachments, setImageAttachments] = useScopedAtom(composerImageAttachmentsAtom);
   const [appshotContexts, setAppshotContexts] = useScopedAtom(composerAppshotContextsAtom);
-  const [pastedTextAttachments, setPastedTextAttachments] = useScopedAtom(
-    composerPastedTextAttachmentsAtom,
-  );
+  const setPastedTextAttachments = useSetScopedAtom(composerPastedTextAttachmentsAtom);
   const [suggestionState, setSuggestionState] = useState<ComposerSuggestionState>(() =>
     inactiveComposerSuggestionState(),
   );
@@ -1736,6 +1687,11 @@ function HydratedThreadComposer({
   const approvalPlaceholder = agentApprovalComposerPlaceholder(answerableApprovals);
   const openSkill = useOpenSkill();
   const promptEditorRef = useRef<ComposerPromptEditorHandle>(null);
+  const pastedTexts = useComposerPastedTexts(
+    model.hostId === "durable" ? DEFAULT_CODEX_HOST_ID : model.hostId,
+    promptEditorRef,
+  );
+  const pastedTextAttachments = pastedTexts.items;
   useLayoutEffect(() => {
     const editor = promptEditorRef.current;
     return () => {
@@ -1749,9 +1705,6 @@ function HydratedThreadComposer({
   const appendPromptToHistoryRef = useRef<(text: string) => void>(() => {});
   const resetPromptHistorySelectionRef = useRef<() => void>(() => {});
   const attachmentGenerationRef = useRef(0);
-  const pastedTextSourcesRef = useRef(new Map<string, string>());
-  const pastedTextOperationGenerationRef = useRef(new Map<string, number>());
-  const pastedTextOperationCounterRef = useRef(0);
   const composerMountedRef = useRef(true);
   /** Whether the person has written a newer draft since their last message left the composer. */
   const hasDraftContentRef = useRef(false);
@@ -2064,114 +2017,9 @@ function HydratedThreadComposer({
   const hasResumeInterruptedTurnCapability = Boolean(
     actions.onResumeInterruptedTurn && model.conversation && !hasPendingPastedTextAttachments,
   );
-  const pastedTextAttachmentsRef = useRef(pastedTextAttachments);
-  useLayoutEffect(() => {
-    pastedTextAttachmentsRef.current = pastedTextAttachments;
-  }, [pastedTextAttachments]);
   const incrementAttachmentGeneration = useCallback(() => {
     attachmentGenerationRef.current += 1;
   }, []);
-
-  const runPastedTextMaterialization = useCallback(
-    (input: {
-      readonly id: string;
-      readonly text: string;
-      readonly preview: string;
-      readonly characterCount: number;
-      readonly generation: number;
-    }) => {
-      const hostId = model.hostId === "durable" ? DEFAULT_CODEX_HOST_ID : model.hostId;
-      void createPastedTextAttachment({ text: input.text, hostId })
-        .then((attachment) => {
-          const isCurrent =
-            composerMountedRef.current &&
-            pastedTextOperationGenerationRef.current.get(input.id) === input.generation;
-          if (!isCurrent) {
-            return removePastedTextAttachment({ file: attachment.file }).catch(() => undefined);
-          }
-
-          pastedTextSourcesRef.current.delete(input.id);
-          pastedTextOperationGenerationRef.current.delete(input.id);
-          setPastedTextAttachments((current) =>
-            current.map((item) =>
-              item.id === input.id &&
-              item.status === "pending" &&
-              item.generation === input.generation
-                ? {
-                    id: input.id,
-                    status: "ready",
-                    preview: attachment.preview,
-                    characterCount: attachment.characterCount ?? input.characterCount,
-                    attachment,
-                  }
-                : item,
-            ),
-          );
-        })
-        .catch((error: unknown) => {
-          if (
-            !composerMountedRef.current ||
-            pastedTextOperationGenerationRef.current.get(input.id) !== input.generation
-          ) {
-            return;
-          }
-
-          setPastedTextAttachments((current) =>
-            current.map((item) =>
-              item.id === input.id &&
-              item.status === "pending" &&
-              item.generation === input.generation
-                ? {
-                    id: input.id,
-                    status: "failed",
-                    generation: input.generation,
-                    preview: input.preview,
-                    characterCount: input.characterCount,
-                    error:
-                      error instanceof Error
-                        ? error.message
-                        : getIntl().formatMessage({
-                            id: "conversation.localConversationThreadComposer.addPastedTextFailed",
-                            defaultMessage: "Could not add pasted text.",
-                          }),
-                  }
-                : item,
-            ),
-          );
-        });
-    },
-    [model.hostId, setPastedTextAttachments],
-  );
-
-  const handleLargeTextPaste = useCallback(
-    (text: string): boolean => {
-      const id = createComposerAttachmentId("pasted_text");
-      pastedTextOperationCounterRef.current += 1;
-      const generation = pastedTextOperationCounterRef.current;
-      const preview = summarizeComposerPastedText(text);
-      pastedTextSourcesRef.current.set(id, text);
-      pastedTextOperationGenerationRef.current.set(id, generation);
-      setPastedTextAttachments((current) => [
-        ...current,
-        {
-          id,
-          status: "pending",
-          generation,
-          preview,
-          characterCount: text.length,
-        },
-      ]);
-      runPastedTextMaterialization({
-        id,
-        text,
-        preview,
-        characterCount: text.length,
-        generation,
-      });
-      return true;
-    },
-    [runPastedTextMaterialization, setPastedTextAttachments],
-  );
 
   const addOrdinaryComposerFiles = useCallback(
     async (files: readonly File[], source: "paste" | "drop"): Promise<void> => {
@@ -2265,47 +2113,10 @@ function HydratedThreadComposer({
     [addOrdinaryComposerFiles, imageAttachmentController, libraryReadAuthority],
   );
 
-  const handleRetryPastedTextAttachment = useCallback(
-    (attachmentId: string) => {
-      const text = pastedTextSourcesRef.current.get(attachmentId);
-      const attachment = pastedTextAttachmentsRef.current.find((item) => item.id === attachmentId);
-      if (!text || !attachment || attachment.status !== "failed") return;
-
-      pastedTextOperationCounterRef.current += 1;
-      const generation = pastedTextOperationCounterRef.current;
-      pastedTextOperationGenerationRef.current.set(attachmentId, generation);
-      setPastedTextAttachments((current) =>
-        current.map((item) =>
-          item.id === attachmentId
-            ? {
-                id: item.id,
-                status: "pending",
-                generation,
-                preview: item.preview,
-                characterCount: item.characterCount,
-              }
-            : item,
-        ),
-      );
-      runPastedTextMaterialization({
-        id: attachmentId,
-        text,
-        preview: attachment.preview,
-        characterCount: attachment.characterCount,
-        generation,
-      });
-    },
-    [runPastedTextMaterialization, setPastedTextAttachments],
-  );
-
   useEffect(() => {
-    const pastedTextSources = pastedTextSourcesRef.current;
-    const pastedTextOperationGenerations = pastedTextOperationGenerationRef.current;
     composerMountedRef.current = true;
     return () => {
       composerMountedRef.current = false;
-      pastedTextSources.clear();
-      pastedTextOperationGenerations.clear();
     };
   }, []);
   const { composerChatKey, threadId: composerModelThreadId } = model;
@@ -2332,13 +2143,16 @@ function HydratedThreadComposer({
     appendPromptToHistoryRef.current(text);
     resetPromptHistorySelectionRef.current();
   }, []);
+  const { forgetDetached: forgetDetachedPastedTexts } = pastedTexts;
   const clearAdmittedSubmission = useCallback(() => {
     incrementAttachmentGeneration();
     clearImageEditComposerDraft(imageEditComposerChannelId);
     selectionDraft.clear();
     clearSubmittedDraft();
+    forgetDetachedPastedTexts();
   }, [
     clearSubmittedDraft,
+    forgetDetachedPastedTexts,
     imageEditComposerChannelId,
     incrementAttachmentGeneration,
     selectionDraft,
@@ -2400,22 +2214,6 @@ function HydratedThreadComposer({
       selectionDraft,
     ],
   );
-  const readSubmittedPastedTextFiles = useCallback(
-    () =>
-      pastedTextAttachmentsRef.current.flatMap((attachment) =>
-        attachment.status === "ready" ? [attachment.attachment.file] : [],
-      ),
-    [],
-  );
-  const cleanupSubmittedPastedTextAttachments = useCallback(
-    async (readyAttachments = readSubmittedPastedTextFiles()) => {
-      await Promise.allSettled(
-        readyAttachments.map((file) => removePastedTextAttachment({ file })),
-      );
-    },
-    [readSubmittedPastedTextFiles],
-  );
-
   const submitThreadGoalDraft = useCallback(
     async (draft: ThreadGoalSubmissionDraft): Promise<boolean> => {
       if (draft.hasUnsupportedAttachments) {
@@ -2672,6 +2470,18 @@ function HydratedThreadComposer({
       return false;
     }
     const preserveDraft = input.browserAnnotations !== undefined;
+    if (
+      !preserveDraft &&
+      pastedTextAttachments.some((attachment) => attachment.status === "failed")
+    ) {
+      toastUnsentMessage(
+        intl.formatMessage({
+          id: "conversation.localConversationThreadComposer.pastedTextNotSaved",
+          defaultMessage: "Some pasted text couldn’t be saved. Try again or remove it to send.",
+        }),
+      );
+      return false;
+    }
     const submitContext: typeof appModelContext.submit = (submit) =>
       preserveDraft ? submit([]) : appModelContext.submit(submit);
     const effectiveImageAttachments = preserveDraft
@@ -2716,7 +2526,6 @@ function HydratedThreadComposer({
       ...effectiveAttachmentState,
       fileAttachments: sendableComposerFiles(effectiveAttachmentState.fileAttachments, false),
     };
-    const submittedPastedTextFiles = preserveDraft ? [] : readSubmittedPastedTextFiles();
     const nextPrompt = preserveDraft
       ? input.prompt
       : (input.imageEditIntent?.promptRaw ??
@@ -2873,7 +2682,6 @@ function HydratedThreadComposer({
             }),
           );
           if (!preserveDraft) await finalizeEditedQueuedFollowUp();
-          await cleanupSubmittedPastedTextAttachments(submittedPastedTextFiles);
           completeSuccessfulSubmission(sideChatPrompt);
           return true;
         },
@@ -3040,7 +2848,6 @@ function HydratedThreadComposer({
               });
           }
           await finalizeEditedQueuedFollowUp();
-          await cleanupSubmittedPastedTextAttachments(submittedPastedTextFiles);
         },
         (error: unknown) => {
           if (error instanceof CodexTurnDeliveryError && error.delivery.stage === "outcome-unknown")
@@ -3307,9 +3114,6 @@ function HydratedThreadComposer({
             }
           }
           if (!preserveDraft) await finalizeEditedQueuedFollowUp();
-        }
-        if (target?.runInTarget !== "newWorktree") {
-          await cleanupSubmittedPastedTextAttachments(submittedPastedTextFiles);
         }
         if (isImageEditFollowUp) {
           if (input.imageEditIntent) {
@@ -3834,80 +3638,6 @@ function HydratedThreadComposer({
       setAppshotContexts((current) => current.filter((context) => context.id !== contextId));
     },
     [incrementAttachmentGeneration, setAppshotContexts],
-  );
-
-  const handleRemovePastedTextAttachment = useCallback(
-    (attachmentId: string) => {
-      const attachment = pastedTextAttachmentsRef.current.find((item) => item.id === attachmentId);
-      if (!attachment) return;
-
-      pastedTextOperationGenerationRef.current.delete(attachmentId);
-      pastedTextSourcesRef.current.delete(attachmentId);
-      incrementAttachmentGeneration();
-      setPastedTextAttachments((current) =>
-        current.filter((attachment) => attachment.id !== attachmentId),
-      );
-      if (attachment.status === "ready") {
-        void removePastedTextAttachment({ file: attachment.attachment.file }).catch(
-          (error: unknown) => {
-            toastFailure(
-              getIntl().formatMessage({
-                id: "conversation.localConversationThreadComposer.removePastedTextFailed",
-                defaultMessage: "Couldn’t remove the pasted text",
-              }),
-              error,
-            );
-          },
-        );
-      }
-    },
-    [incrementAttachmentGeneration, setPastedTextAttachments],
-  );
-
-  const handleShowPastedTextInField = useCallback(
-    (attachmentId: string) => {
-      const item = pastedTextAttachmentsRef.current.find(
-        (attachment) => attachment.id === attachmentId,
-      );
-      if (!item || item.status !== "ready") return;
-
-      void readPastedTextAttachment({ file: item.attachment.file })
-        .then(async (text) => {
-          if (
-            text.length >= COMPOSER_LARGE_PASTE_CHAR_THRESHOLD &&
-            !window.confirm(
-              getIntl().formatMessage({
-                id: "conversation.localConversationThreadComposer.showLargePastedText",
-                defaultMessage:
-                  "This pasted text is large and may make the editor slower. Show it anyway?",
-              }),
-            )
-          ) {
-            return;
-          }
-
-          const editor = promptEditorRef.current;
-          if (editor) {
-            editor.setText(text);
-          } else {
-            setPrompt(text);
-          }
-          setPastedTextAttachments((current) =>
-            current.filter((attachment) => attachment.id !== attachmentId),
-          );
-          await removePastedTextAttachment({ file: item.attachment.file });
-        })
-        .catch((error: unknown) => {
-          toastFailure(
-            getIntl().formatMessage({
-              id: "conversation.localConversationThreadComposer.showPastedTextFailed",
-              defaultMessage: "Couldn’t show the pasted text",
-            }),
-            error,
-          );
-        });
-    },
-    [setPastedTextAttachments, setPrompt],
   );
 
   const handleRemoveCommentAttachment = useCallback(
@@ -4849,7 +4579,8 @@ function HydratedThreadComposer({
           setPrompt(nextPrompt);
         }}
         onKeyDown={handleKeyDown}
-        onLargeTextPaste={handleLargeTextPaste}
+        onLargeTextPaste={pastedTexts.add}
+        onPastedTextChange={pastedTexts.setAttached}
         onPasteFiles={handlePasteFiles}
         onSuggestionStateChange={handleSuggestionStateChange}
         onSuggestionAction={handleSuggestionAction}
@@ -5102,82 +4833,7 @@ function HydratedThreadComposer({
                         </div>
                       </NodexTooltip>
                     ))}
-                    {pastedTextAttachments.map((attachment, index) => (
-                      <NodexTooltip
-                        key={attachment.id}
-                        tooltipContent={
-                          attachment.status === "failed" ? attachment.error : attachment.preview
-                        }
-                      >
-                        <div className="inline-flex max-w-72 items-center gap-1 rounded-full bg-token-foreground/5 py-1 pr-1 pl-2 text-xs text-token-foreground">
-                          {attachment.status === "pending" ? (
-                            <ActivitySpinnerIcon className="size-3 text-token-description-foreground" />
-                          ) : (
-                            <ComposerAddFilesIcon className="size-3 text-token-description-foreground" />
-                          )}
-                          <span className="min-w-0 truncate">
-                            {attachment.status === "pending"
-                              ? intl.formatMessage({
-                                  id: "conversation.localConversationThreadComposer.addingPastedText",
-                                  defaultMessage: "Adding pasted text…",
-                                })
-                              : attachment.status === "failed"
-                                ? intl.formatMessage({
-                                    id: "conversation.localConversationThreadComposer.pastedTextFailed",
-                                    defaultMessage: "Pasted text failed",
-                                  })
-                                : "Pasted text.txt"}
-                          </span>
-                          <span className="shrink-0 text-token-description-foreground">
-                            {intl.formatMessage(
-                              {
-                                id: "conversation.localConversationThreadComposer.characterCount",
-                                defaultMessage: "{count, number} chars",
-                              },
-                              { count: attachment.characterCount },
-                            )}
-                          </span>
-                          {attachment.status === "failed" ? (
-                            <button
-                              type="button"
-                              className="rounded px-1 hover:bg-token-foreground/10"
-                              onClick={() => handleRetryPastedTextAttachment(attachment.id)}
-                            >
-                              {intl.formatMessage({
-                                id: "conversation.localConversationThreadComposer.retry",
-                                defaultMessage: "Retry",
-                              })}
-                            </button>
-                          ) : null}
-                          {attachment.status === "ready" ? (
-                            <button
-                              type="button"
-                              className="rounded px-1 hover:bg-token-foreground/10"
-                              onClick={() => handleShowPastedTextInField(attachment.id)}
-                            >
-                              {intl.formatMessage({
-                                id: "conversation.localConversationThreadComposer.showPastedText",
-                                defaultMessage: "Show in text field",
-                              })}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="rounded px-1 text-token-description-foreground hover:bg-token-foreground/10"
-                            onClick={() => handleRemovePastedTextAttachment(attachment.id)}
-                            aria-label={intl.formatMessage(
-                              {
-                                id: "conversation.localConversationThreadComposer.removePastedText",
-                                defaultMessage: "Remove pasted text {number}",
-                              },
-                              { number: index + 1 },
-                            )}
-                          >
-                            x
-                          </button>
-                        </div>
-                      </NodexTooltip>
-                    ))}
+                    <ComposerPastedTextCards pastedTexts={pastedTexts} hostId={model.hostId} />
                     <ComposerFileChips
                       files={fileAttachments}
                       audioSupported={audioInputSupported}

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "vite-plus/test";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import type { CodexPromptTextAttachmentInput } from "../shared/types";
+import type { CodexThreadGoalPastedTextAttachmentInput } from "../shared/types";
 import { COMPOSER_PASTED_TEXT_MAX_BYTES } from "../shared/pasted-text-attachments";
 import {
   getThreadGoalAttachmentsRoot,
@@ -55,13 +55,11 @@ describe("thread goal attachment materialization", () => {
   test("materializes each raw pasted source in its own UUID directory with the exact filename and preview", async () => {
     const attachmentsRoot = await createTempGoalRoot();
     const longText = `  ${"x".repeat(82)}  `;
+    const rawText = "\n ---\n  First\t pasted   request  \n and its second line";
 
     const materialized = await new PastedTextAttachmentManager({
       attachmentsRoot,
-    }).materializeSources([
-      { text: "  First\n\tpasted   request  ", hostId: "host-1" },
-      { text: longText },
-    ]);
+    }).materializeSources([{ text: rawText, hostId: "host-1" }, { text: longText }]);
 
     expect(materialized.attachments.length).toBe(2);
     expect(materialized.createdAttachmentPaths.length).toBe(2);
@@ -77,9 +75,9 @@ describe("thread goal attachment materialization", () => {
     expect(first?.file?.hostId).toBe(undefined);
     expect(first?.hostId).toBe("host-1");
     expect(first?.preview).toBe("First pasted request");
-    expect(first?.characterCount).toBe("  First\n\tpasted   request  ".length);
+    expect(first?.characterCount).toBe(rawText.length);
     expect(Object.prototype.hasOwnProperty.call(first ?? {}, "text")).toBe(false);
-    expect(await readFile(first?.file?.fsPath ?? "", "utf8")).toBe("  First\n\tpasted   request  ");
+    expect(await readFile(first?.file?.fsPath ?? "", "utf8")).toBe(rawText);
     expect(second?.preview).toBe(`${"x".repeat(79)}…`);
     expect(second?.characterCount).toBe(longText.length);
     expect(await readFile(second?.file?.fsPath ?? "", "utf8")).toBe(longText);
@@ -174,7 +172,7 @@ describe("thread goal attachment materialization", () => {
       get text(): string {
         throw new Error("original pasted source failure");
       },
-    } as CodexPromptTextAttachmentInput;
+    } as CodexThreadGoalPastedTextAttachmentInput;
     let errorMessage = "";
 
     try {
@@ -309,10 +307,12 @@ describe("thread goal attachment materialization", () => {
         {
           file: { label: "first", path: "/first.txt", fsPath: "/first.txt" },
           preview: "first",
+          characterCount: 6,
         },
         {
           file: { label: "second", path: "/second.txt", fsPath: "/second.txt" },
           preview: "second",
+          characterCount: 6,
         },
       ],
       imageAttachments: [],
@@ -397,7 +397,7 @@ describe("managed pasted text attachment lifecycle", () => {
 
     expect(attachment.file.label).toBe("Pasted text.txt");
     expect(attachment.file.path).toBe(attachment.file.fsPath);
-    expect(attachment.preview).toBe(`${"first line ".padEnd(79, "x")}…`);
+    expect(attachment.preview).toBe("first line");
     expect(attachment.characterCount).toBe(rawText.length);
     expect(attachment.hostId).toBe("local");
     expect(await readFile(attachment.file.fsPath, "utf8")).toBe(rawText);
@@ -666,6 +666,7 @@ describe("managed pasted text attachment lifecycle", () => {
         {
           file: { label: "unmanaged", path: unmanagedPath, fsPath: unmanagedPath },
           preview: "unmanaged",
+          characterCount: 6,
         },
       ],
       imageAttachments: [],

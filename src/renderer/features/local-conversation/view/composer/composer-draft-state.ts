@@ -46,6 +46,7 @@ import {
   type SavedComposerDraft,
   type SavedComposerDraftParts,
 } from "../../../../../shared/saved-composer-draft";
+import type { PastedTextInfo } from "../../../../../shared/pasted-text-attachments";
 import type { ThreadTextSelectionContext } from "../../../../../shared/thread-text-selection";
 import {
   readAuthoredTextAnnotations,
@@ -55,26 +56,23 @@ import {
 export type { ComposerImageAttachment } from "./image-attachments/composer-image-attachment-model";
 export type { ComposerFileAttachment } from "../../../../../shared/saved-composer-draft";
 
-interface ComposerPastedTextAttachmentBase {
-  readonly id: string;
-  readonly preview: string;
-  readonly characterCount: number;
-}
+/** Pasted text beside a draft's words. It keeps its text until it has a file of its own. */
+export type ComposerPastedTextAttachment = PastedTextInfo & { readonly id: string } & (
+    | { readonly status: "pending"; readonly text: string }
+    | { readonly status: "failed"; readonly text: string; readonly error: string }
+    | { readonly status: "ready"; readonly attachment: CodexPastedTextAttachment }
+  );
 
-export type ComposerPastedTextAttachment =
-  | (ComposerPastedTextAttachmentBase & {
-      readonly status: "pending";
-      readonly generation: number;
-    })
-  | (ComposerPastedTextAttachmentBase & {
-      readonly status: "ready";
-      readonly attachment: CodexPastedTextAttachment;
-    })
-  | (ComposerPastedTextAttachmentBase & {
-      readonly status: "failed";
-      readonly generation: number;
-      readonly error: string;
-    });
+export const readyComposerPastedText = (
+  id: string,
+  attachment: CodexPastedTextAttachment,
+): ComposerPastedTextAttachment => ({
+  id,
+  status: "ready",
+  preview: attachment.preview,
+  characterCount: attachment.characterCount,
+  attachment,
+});
 
 export const composerDraftsAtom = persistedAtom<ComposerDraftMap>({
   debugLabel: "composer-drafts",
@@ -253,6 +251,7 @@ type LiveComposerDraftParts = {
   readonly images: readonly ComposerImageAttachment[];
   readonly files: readonly ComposerFileAttachment[];
   readonly addedFiles: readonly ComposerFileAttachment[];
+  readonly pastedTexts: readonly ComposerPastedTextAttachment[];
   readonly reviewComments: readonly CodexReviewDiffCommentAttachment[];
   readonly textSelections: ThreadTextSelectionDraftSnapshot;
   readonly goalMode: boolean;
@@ -281,6 +280,9 @@ export function projectComposerDraftParts(live: LiveComposerDraftParts): SavedCo
     ),
     files: decodeComposerFiles(live.files),
     addedFiles: decodeComposerFiles(live.addedFiles),
+    pastedTexts: live.pastedTexts.flatMap((item) =>
+      item.status === "ready" ? [{ id: item.id, attachment: item.attachment }] : [],
+    ),
     reviewComments: decodeComposerReviewComments(live.reviewComments),
     textSelections: decodeSavedComposerTextSelections({
       textAnnotations: readAuthoredTextAnnotations(selections),
@@ -315,6 +317,11 @@ export function restoreComposerDraftParts(
     composer.set(composerFileAttachmentsAtom, draft.files);
   if (!composer.get(composerAddedFilesAtom).length && draft.addedFiles.length > 0)
     composer.set(composerAddedFilesAtom, draft.addedFiles);
+  if (!composer.get(composerPastedTextAttachmentsAtom).length && draft.pastedTexts.length > 0)
+    composer.set(
+      composerPastedTextAttachmentsAtom,
+      draft.pastedTexts.map(({ id, attachment }) => readyComposerPastedText(id, attachment)),
+    );
   if (draft.goalMode && !composer.get(composerGoalModeActiveAtom))
     composer.set(composerGoalModeActiveAtom, true);
   if (threadId && !getReviewDiffCommentAttachmentsSnapshot(threadId).length) {
@@ -344,6 +351,7 @@ export function readSessionComposerDraftExcerpt(
   const review = draft.reviewComments[0];
   return (
     firstNonBlankLine(draft.prompt) ??
+    draft.pastedTexts[0]?.attachment.preview ??
     firstNonBlankLine(annotation?.annotation) ??
     (quoted ? `“${quoted}”` : undefined) ??
     (review ? firstNonBlankLine(getReviewDiffCommentText(review)) : undefined) ??

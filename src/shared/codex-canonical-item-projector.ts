@@ -45,6 +45,7 @@ import { readWebSearchSources } from "./codex-web-search";
 import { projectNativeAutomationUpdate } from "./nodex-app-tools/automation-projection";
 import { AutomationTriggerSchema } from "./schemas/automation";
 import { parseCodexDelegationText } from "./codex-delegation";
+import { splitPastedTextNotes } from "./pasted-text-attachments";
 import { decodeUntrustedAppMessage } from "./codex-untrusted-app-input";
 import { projectCodexReasoningSummary } from "./codex-reasoning-projection";
 import {
@@ -545,9 +546,10 @@ function projectTurnParamsUserView(input: {
   const pageReferences = readPageReferencesAdditionalContext(input.params.additionalContext);
   const rawCommentAttachments = input.params.commentAttachments ?? [];
   const commentAttachments = rawCommentAttachments.filter(isReviewDiffCommentAttachment);
+  const { input: messageInput, pastedTexts } = splitPastedTextNotes(input.params.input);
   const rawMarkdownText = buildCodexSteeringCompareKey(
     withoutPageReferenceInput(
-      withoutThreadTextSelectionInput(input.params.input, textSelections),
+      withoutThreadTextSelectionInput(messageInput, textSelections),
       pageReferences,
     ).map((entry) => {
       const message = decodeUntrustedAppMessage(entry);
@@ -569,6 +571,8 @@ function projectTurnParamsUserView(input: {
       itemId,
       input.opening?.imageOriginals,
     ),
+    ...pastedTexts,
+    ...(input.opening?.pastedTexts ?? []),
     ...(input.opening?.recordings ?? []),
   ];
   // Turn params carry only sendable input; missing imported pictures live on the opening item.
@@ -633,13 +637,17 @@ function projectSteeringUserMessage(
   item: CodexCanonicalSteeringUserMessageItem,
   context: ItemProjectionContext,
 ): CodexItemView[] {
-  const rawText = projectUserMessageText(item.input);
+  const { input, pastedTexts } = splitPastedTextNotes(item.input);
+  const rawText = projectUserMessageText(input);
   const automation = projectUserAutomation(rawText);
   const questionReplies = questionRepliesFromUserInput(item.input, rawText);
   const markdownText = questionReplies
     ? formatCodexAsyncQuestionReplies(questionReplies)
     : automation.text;
-  const contentAttachments = buildCodexUserAttachmentsFromContent(item.input, item.id);
+  const contentAttachments = [
+    ...buildCodexUserAttachmentsFromContent(item.input, item.id),
+    ...pastedTexts,
+  ];
   if (markdownText.trim().length === 0 && contentAttachments.length === 0) return [];
 
   return [
@@ -1413,9 +1421,10 @@ function projectCanonicalItemViews(
     case "userMessage": {
       const textSelections = item.textSelections ?? EMPTY_THREAD_TEXT_SELECTION_CONTEXT;
       const pageReferences = item.pageReferences ?? [];
+      const { input, pastedTexts } = splitPastedTextNotes(item.content);
       const rawText = projectUserMessageText(
         withoutPageReferenceInput(
-          withoutThreadTextSelectionInput(item.content, textSelections),
+          withoutThreadTextSelectionInput(input, textSelections),
           pageReferences,
         ),
       );
@@ -1426,6 +1435,8 @@ function projectCanonicalItemViews(
         : automation.text;
       const userAttachments = [
         ...buildCodexUserAttachmentsFromContent(item.content, item.id, item.imageOriginals),
+        ...pastedTexts,
+        ...(item.pastedTexts ?? []),
         ...(item.recordings ?? []),
       ];
       const pendingSteer = item.inputIntent === "pendingSteer";

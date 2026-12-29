@@ -9,14 +9,14 @@ import {
   normalizeCodexManualThreadTitle,
   projectCodexMarkdownToPlainText,
 } from "../../shared/codex-thread-title";
-import type { CodexPromptTextAttachmentInput } from "../../shared/types";
+import type { CodexThreadGoalPastedTextAttachmentInput } from "../../shared/types";
 import { CodexAttachments } from "./CodexAttachments";
 import { CodexThreadTitlePersistence } from "./CodexThreadTitlePersistence";
 
 export interface CodexAutoThreadTitleInput {
   readonly threadId: string;
   readonly prompt: string;
-  readonly pastedTextAttachments?: readonly CodexPromptTextAttachmentInput[] | undefined;
+  readonly pastedTextAttachments?: readonly CodexThreadGoalPastedTextAttachmentInput[] | undefined;
   readonly skipAutoTitleGeneration?: boolean | undefined;
 }
 

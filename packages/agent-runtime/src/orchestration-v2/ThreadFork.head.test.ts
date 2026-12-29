@@ -828,6 +828,7 @@ it.effect.each(["switch Agent", "open as chat"] as const)(
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
+        attachmentsDir: "/attachments",
         persist: (next: typeof handoff) =>
           Effect.sync(() => {
             delivered = next;

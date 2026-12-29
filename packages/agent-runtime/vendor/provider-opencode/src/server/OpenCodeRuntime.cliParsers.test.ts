@@ -341,7 +341,7 @@ describe("toOpenCodeFileParts", () => {
       attachments: [
         {
           ...attachment("text/plain"),
-          source: { _tag: "pasted-text" as const },
+          source: { _tag: "pasted-text" as const, preview: "Log", characterCount: 12 },
         },
       ],
       resolveAttachmentPath: () => "/tmp/pasted-text.txt",

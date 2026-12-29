@@ -107,6 +107,7 @@ function PromptHistoryHarness({
       insertText: (text) => setText(`${textRef.current}${text}`),
       insertDictationText: (text) => setText(`${textRef.current} ${text.trim()}`.trim()),
       insertMention: () => textRef.current,
+      detachPastedText: () => {},
       replaceTextRange: ({ from, to, text }) => {
         const current = textRef.current;
         return setText(`${current.slice(0, from)}${text}${current.slice(to)}`);

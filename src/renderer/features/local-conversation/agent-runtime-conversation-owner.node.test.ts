@@ -195,6 +195,7 @@ function transport(initial: AgentRuntimeConversation, pages: readonly AgentHisto
               (attachment): attachment is Extract<typeof attachment, { readonly type: "image" }> =>
                 attachment.type === "image",
             ),
+            pastedTexts: [],
           }
         : null;
     }),
@@ -1543,11 +1544,10 @@ describe("Agent Runtime keyed transcript reads", () => {
     const template = initial.snapshot.projection.runs[0]!;
     const words = (index: number) => `Queued message ${index}${" text".repeat(600)}`;
     const selection = { id: "selection", text: "Keep the old schema" };
-    const edited = await prepareAgentMessage(
-      words(6),
-      { text: words(6), selectedTextAttachments: [selection] },
-      vi.fn(),
-    );
+    const edited = prepareAgentMessage(words(6), {
+      text: words(6),
+      selectedTextAttachments: [selection],
+    });
     const image = {
       type: "image" as const,
       id: "queue-image",
@@ -1626,6 +1626,7 @@ describe("Agent Runtime keyed transcript reads", () => {
               messageId: message.id,
               text: message.text.slice(0, 2048),
               images: message.attachments,
+              pastedTexts: [],
             }
           : null;
       },

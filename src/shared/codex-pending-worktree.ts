@@ -6,7 +6,7 @@ import type { CodexCanonicalWorktreeInitItem } from "./codex-conversation-state/
 import type {
   ConversationFirstSubmissionIdentity,
   CodexLiveFileAttachment,
-  CodexPromptTextAttachmentInput,
+  CodexPastedTextAttachment,
   CodexReviewDiffCommentAttachment,
   CodexReasoningEffort,
   CodexThreadGoalFrozenDraft,
@@ -87,7 +87,7 @@ export interface CodexPendingStartConversationParamsInput {
   readonly cwd: string;
   readonly fileAttachments: readonly CodexLiveFileAttachment[];
   readonly addedFiles: readonly CodexLiveFileAttachment[];
-  readonly pastedTextAttachments?: readonly CodexPromptTextAttachmentInput[];
+  readonly pastedTextAttachments?: readonly CodexPastedTextAttachment[];
 
   /** Keeps content-origin permission checks active after the Nodex Markdown sidecar is consumed. */
 

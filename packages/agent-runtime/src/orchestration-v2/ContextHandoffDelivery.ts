@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   contextHandoffDeliveredTo,
+  HISTORY_PASTED_TEXT_CONTEXT,
   historyCost,
   renderHistory,
   selectHistory,
@@ -31,6 +32,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
+    /** Where the pasted text files that history names are kept. */
+    readonly attachmentsDir: string;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
@@ -78,6 +81,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     // points to retrieval.
     const oldHandoffs = pending.filter((handoff) => handoff.history === undefined);
     const oldContext = oldHandoffs.map((handoff) => handoff.summaryText).join("\n\n");
+    if (
+      [oldContext, ...messages.map((message) => message.text)].some((text) =>
+        text.includes(HISTORY_PASTED_TEXT_CONTEXT.prefix),
+      )
+    )
+      coverage += `\nPasted text files named in this history are in ${input.attachmentsDir}.`;
     const oldContextFits = historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget;
     const fullCoverage = oldContext && oldContextFits ? `${coverage}\n${oldContext}` : coverage;
     const selected = selectHistory({

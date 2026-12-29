@@ -32,6 +32,7 @@
     "./messageContextProjection": "./src/messageContextProjection.ts",
     "./preview": "./src/preview.ts",
     "./filePreview": "./src/filePreview.ts",
+    "./pastedText": "./src/pastedText.ts",
     "./video": "./src/video.ts",
     "./image": "./src/image.ts",
     "./nodeRuntime": "./src/nodeRuntime.ts",

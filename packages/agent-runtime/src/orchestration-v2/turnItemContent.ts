@@ -1,5 +1,5 @@
-import type { OrchestrationV2TurnItem } from "@nodex/runtime-contracts";
-import { imageAvailabilityText } from "@nodex/provider-core/server/handoffBudget";
+import type { ChatAttachment, OrchestrationV2TurnItem } from "@nodex/runtime-contracts";
+import { attachmentAvailabilityText } from "@nodex/provider-core/server/handoffBudget";
 
 function jsonText(value: unknown): string {
   try {
@@ -9,10 +9,13 @@ function jsonText(value: unknown): string {
   }
 }
 
-export function turnItemText(item: OrchestrationV2TurnItem): string | null {
+export function turnItemText(
+  item: OrchestrationV2TurnItem,
+  resolveAttachmentPath?: (attachment: ChatAttachment) => string | null,
+): string | null {
   const text = turnItemContentText(item);
-  const images = imageAvailabilityText(item);
-  return images.length === 0 ? text : [text, ...images].filter(Boolean).join("\n");
+  const attachments = attachmentAvailabilityText(item, resolveAttachmentPath);
+  return attachments.length === 0 ? text : [text, ...attachments].filter(Boolean).join("\n");
 }
 
 function turnItemContentText(item: OrchestrationV2TurnItem): string | null {

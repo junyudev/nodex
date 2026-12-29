@@ -155,8 +155,11 @@ describe("remote codex stage actions", () => {
       turnId: "old-turn",
       message: "",
       images,
+      pastedTexts: ["/pasted/kept.txt"],
     });
-    expect(editUserTurn).toHaveBeenCalledExactlyOnceWith("remote-thread", "old-turn", "", images);
+    expect(editUserTurn).toHaveBeenCalledExactlyOnceWith("remote-thread", "old-turn", "", images, {
+      pastedTexts: ["/pasted/kept.txt"],
+    });
     await actions.onRemoveQueuedFollowUp("remote-thread", "queued-message");
     await expect(
       actions.onRemoveQueuedFollowUp("foreign-thread", "queued-message"),

@@ -450,11 +450,16 @@ describe("handoff delivery", () => {
     Effect.gen(function* () {
       const omittedBeforeDelivery = TurnItemId.make("item:omitted-during-preparation");
       const oversized = message("item:oversized", "user", "x".repeat(20_000));
+      const pasted = message(
+        "item:pasted",
+        "user",
+        '[Pasted text "Build log" (9000 characters) is saved at: file-1.txt]',
+      );
       let durable: OrchestrationV2ContextHandoff = {
         ...handoff,
         history: {
           ...handoff.history!,
-          messages: [...messages, oversized],
+          messages: [...messages, pasted, oversized],
           omittedItems: 1,
           omittedItemIds: [omittedBeforeDelivery],
         },
@@ -464,8 +469,13 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set(),
+        attachmentsDir: "/attachments",
         inject: (value) => {
           assert.include(value.context, "omitted 2 items");
+          assert.include(
+            value.context,
+            "Pasted text files named in this history are in /attachments.",
+          );
           assert.notInclude(
             value.messages.map((item) => item.itemId),
             oversized.itemId,
@@ -482,7 +492,7 @@ describe("handoff delivery", () => {
       assert.equal(durable.delivery?.status, native ? "injected" : "inline");
       assert.deepEqual(
         durable.delivery?.itemIds,
-        messages.map((item) => item.itemId),
+        [...messages, pasted].map((item) => item.itemId),
       );
       assert.deepEqual(durable.delivery?.omittedItemIds, [omittedBeforeDelivery, oversized.itemId]);
       assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
@@ -497,6 +507,7 @@ describe("handoff delivery", () => {
           providerThread,
           budget,
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           persist: () => Effect.void,
         });
       const fits = yield* deliver(16_000);
@@ -517,6 +528,7 @@ describe("handoff delivery", () => {
           return 16_000;
         }),
         alreadyDeliveredItemIds: new Set<string>(),
+        attachmentsDir: "/attachments",
         persist: () => Effect.void,
       };
       yield* deliverContextHandoffs({ ...input, handoffs: [] });
@@ -550,6 +562,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
+        attachmentsDir: "/attachments",
         inject: (value: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
           Effect.sync(() => {
             history.push(...historyResponseItems(value.messages, value.context));
@@ -582,6 +595,7 @@ describe("handoff delivery", () => {
           providerThread,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           inject: () => Effect.succeed(false),
           persist: (value) =>
             Effect.sync(() => {
@@ -610,6 +624,7 @@ describe("handoff delivery", () => {
           providerThread,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           deferInline: true,
           inject: () => Effect.succeed(false),
           persist,
@@ -622,6 +637,7 @@ describe("handoff delivery", () => {
           providerThread,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: "/attachments",
           inject: () => Effect.succeed(false),
           persist,
         });
@@ -643,6 +659,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 2_500,
         alreadyDeliveredItemIds: new Set(),
+        attachmentsDir: "/attachments",
         inject: (history) =>
           Effect.sync(() => {
             captured = history;
@@ -669,6 +686,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
+        attachmentsDir: "/attachments",
         inject: () =>
           Effect.sync(() => {
             calls++;
@@ -704,6 +722,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 2_500,
         alreadyDeliveredItemIds: new Set(["item:one"]),
+        attachmentsDir: "/attachments",
         inject: (value) =>
           Effect.sync(() => {
             delivered = historyResponseItems(value.messages, value.context);
@@ -730,6 +749,7 @@ describe("handoff delivery", () => {
             budget: 0,
             deferInline,
             alreadyDeliveredItemIds: new Set(),
+            attachmentsDir: "/attachments",
             inject: (history) =>
               Effect.sync(() => {
                 injected = history;

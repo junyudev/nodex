@@ -405,7 +405,7 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
         ...textAttachment,
         name: "pasted-text.txt",
         mimeType: "text/plain",
-        source: { _tag: "pasted-text" as const },
+        source: { _tag: "pasted-text" as const, preview: "Log", characterCount: 12 },
       } satisfies ChatAttachment;
       yield* fixture.write(pastedText, "A very large crash report");
 

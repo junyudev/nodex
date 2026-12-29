@@ -972,9 +972,9 @@ describe("ThreadComposer speed menu", () => {
       preview: "xxxxxxxx",
       characterCount: source.length,
     });
-    await waitFor(() => {
-      expect(view.getByText("Pasted text.txt")).toBeDefined();
-    });
+    expect(await view.findByText("1,000,000 characters")).toBeDefined();
+    // Too long to go back between the words without slowing the editor.
+    expect(view.queryByRole("button", { name: "Show in text field" })).toBeNull();
   });
 
   test("reuses a Send to chat managed image when New Chat submits Remove area", async () => {
@@ -1343,7 +1343,7 @@ describe("ThreadComposer speed menu", () => {
     );
   });
 
-  test("restores the exact owned paste in one editor replacement and cleans its source", async () => {
+  test("puts pasted text back at the cursor, and keeps its file for as long as undo can return it", async () => {
     resetStorage();
     const source = `  leading\n${"x".repeat(5_000)}\ntrailing  `;
     const file = {
@@ -1352,47 +1352,50 @@ describe("ThreadComposer speed menu", () => {
       fsPath: "/attachments/exact/pasted-text.txt",
     };
     const removedPaths: string[] = [];
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const view = await renderComposer(undefined, undefined, async (channel, ...args) => {
-      if (channel === "codex:pasted-text:create") {
+      if (channel === "codex:pasted-text:create")
         return { file, preview: "leading x", characterCount: source.length };
-      }
-      if (channel === "codex:pasted-text:read") return source;
-      if (channel === "codex:pasted-text:remove") {
+      if (channel === "read-file") return { contents: source };
+      if (channel === "codex:pasted-text:remove")
         removedPaths.push((args[0] as { file: { path: string } }).file.path);
-      }
       return undefined;
     });
     const composer = view.container.querySelector<HTMLElement>('[data-codex-composer="true"]');
     if (!composer) throw new Error("Expected composer editor");
-
-    try {
-      await act(async () => {
+    const paste = (text: string) =>
+      act(async () => {
         fireEvent.paste(composer, {
           clipboardData: {
             files: [],
             items: [],
-            getData: (format: string) => (format === "text/plain" ? source : ""),
+            getData: (format: string) => (format === "text/plain" ? text : ""),
           },
         });
         await Promise.resolve();
       });
-      const showInField = await view.findByRole("button", { name: "Show in text field" });
+    await paste("Explain:");
+    await paste(source);
+    await waitFor(() => expect(persistedThreadDraft()?.pastedTexts).toHaveLength(1));
 
-      await act(async () => {
-        fireEvent.click(showInField);
-        await Promise.resolve();
-      });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Show in text field" }));
+    });
+    await waitFor(() => expect(readComposerText(view)).toBe(`Explain:${source}`));
+    expect(view.queryByText("leading x")).toBeNull();
 
-      await waitFor(() => {
-        expect(readComposerText(view)).toBe(source);
-        expect(removedPaths).toEqual([file.path]);
-      });
-      expect(confirm).toHaveBeenCalledOnce();
-      expect(view.queryByText("Pasted text.txt")).toBe(null);
-    } finally {
-      confirm.mockRestore();
-    }
+    await act(async () => {
+      fireEvent.keyDown(composer, { key: "z", ctrlKey: true });
+    });
+    expect(readComposerText(view)).toBe("Explain:");
+    expect(view.getByText("leading x")).toBeDefined();
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Remove pasted text: leading x" }));
+    });
+    expect(view.queryByText("leading x")).toBeNull();
+    expect(removedPaths).toEqual([]);
+
+    view.unmount();
+    await waitFor(() => expect(removedPaths).toEqual([file.path]));
   });
 
   test("restores a failed New Chat submission for an explicit retry", async () => {
@@ -2017,7 +2020,6 @@ describe("ThreadComposer speed menu", () => {
         text: "",
         textAttachments: [
           {
-            text: "Exact pasted bytes",
             file: {
               label: "Pasted text.txt",
               path: "/attachments/id/pasted-text.txt",

@@ -43,6 +43,37 @@ describe("provider attachment prompts", () => {
     );
   });
 
+  it("hands over pasted text by path, even when the words fill the provider limit", () => {
+    const pasted = ChatFileAttachment.make({
+      id: ChatAttachmentId.make("file-pasted"),
+      type: "file",
+      name: "Pasted text.txt",
+      mimeType: "text/plain",
+      sizeBytes: 48_210,
+      source: { _tag: "pasted-text", preview: "Error: Cannot find module", characterCount: 48_210 },
+    });
+    const saved =
+      '[Pasted text "Error: Cannot find module" (48210 characters) is saved at: /attachments/file-pasted.txt. ';
+    const words = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+
+    assert.equal(
+      providerMessageTextWithAttachmentPaths({
+        text: words,
+        attachments: [pasted],
+        resolveAttachmentPath,
+      }),
+      `${words}\n\n${saved}The user pasted it as part of this message. Read it before you answer.]`,
+    );
+    assert.equal(
+      providerMessageTextWithAttachmentPaths({
+        text: "",
+        attachments: [pasted],
+        resolveAttachmentPath,
+      }),
+      `${saved}The user sent it as their message, so it holds their request. Read it before you answer.]`,
+    );
+  });
+
   it("frames captured-window context as escaped untrusted JSON", () => {
     const captured = ChatImageAttachment.make({
       ...image,

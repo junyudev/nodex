@@ -11,7 +11,12 @@ import {
   readTextAnnotationEntries,
   type ThreadTextSelectionContext,
 } from "./thread-text-selection";
-import type { CodexLiveFileAttachment, CodexReviewDiffCommentAttachment } from "./types";
+import { PastedTextInfoSchema } from "./schemas/pasted-text";
+import type {
+  CodexLiveFileAttachment,
+  CodexPastedTextAttachment,
+  CodexReviewDiffCommentAttachment,
+} from "./types";
 
 export const COMPOSER_DRAFTS_STORAGE_KEY = "composer-drafts-v2";
 
@@ -30,12 +35,19 @@ export interface ComposerFileAttachment {
   readonly attachment: CodexLiveFileAttachment;
 }
 
+export interface SavedComposerPastedText {
+  readonly id: string;
+  readonly attachment: CodexPastedTextAttachment;
+}
+
 export interface SavedComposerDraft {
   /** The editor's serialized text; mentions are Markdown links within it. */
   readonly prompt: string;
   readonly images: readonly PersistedComposerImage[];
   readonly files: readonly ComposerFileAttachment[];
   readonly addedFiles: readonly ComposerFileAttachment[];
+  /** Pasted text that has its own file. Text still being saved is not part of a draft yet. */
+  readonly pastedTexts: readonly SavedComposerPastedText[];
   readonly reviewComments: readonly CodexReviewDiffCommentAttachment[];
   readonly textSelections: ThreadTextSelectionContext;
   readonly goalMode: boolean;
@@ -49,6 +61,7 @@ export const EMPTY_COMPOSER_DRAFT: SavedComposerDraft = {
   images: [],
   files: [],
   addedFiles: [],
+  pastedTexts: [],
   reviewComments: [],
   textSelections: EMPTY_THREAD_TEXT_SELECTION_CONTEXT,
   goalMode: false,
@@ -56,17 +69,23 @@ export const EMPTY_COMPOSER_DRAFT: SavedComposerDraft = {
 
 const nonBlank = z.string().refine((value) => value.trim().length > 0);
 const line = z.number().int().positive();
-const fileAttachment = z.object({
-  uiId: nonBlank,
+const liveFile = z.object({
+  label: nonBlank,
+  path: nonBlank,
+  fsPath: nonBlank,
+  startLine: line.nullish(),
+  endLine: line.nullish(),
+  hostId: nonBlank.optional(),
+  dictation: z.object({ durationMs: z.number().int().nonnegative() }).optional(),
+  inText: z.boolean().optional(),
+});
+const fileAttachment = z.object({ uiId: nonBlank, attachment: liveFile });
+const pastedText = z.object({
+  id: nonBlank,
   attachment: z.object({
-    label: nonBlank,
-    path: nonBlank,
-    fsPath: nonBlank,
-    startLine: line.nullish(),
-    endLine: line.nullish(),
+    file: liveFile,
     hostId: nonBlank.optional(),
-    dictation: z.object({ durationMs: z.number().int().nonnegative() }).optional(),
-    inText: z.boolean().optional(),
+    ...PastedTextInfoSchema.shape,
   }),
 });
 const reviewSide = z.enum(["left", "right"]);
@@ -98,6 +117,7 @@ export function hasSavedComposerDraftContent(draft: SavedComposerDraft): boolean
     draft.images.length ||
     draft.files.length ||
     draft.addedFiles.length ||
+    draft.pastedTexts.length ||
     draft.reviewComments.length ||
     hasThreadTextSelections(draft.textSelections) ||
     draft.goalMode,
@@ -121,6 +141,7 @@ function decodeSavedComposerDraft(value: unknown): SavedComposerDraft {
     images: decodePersistedComposerImages(value.images),
     files: decodeComposerFiles(value.files),
     addedFiles: decodeComposerFiles(value.addedFiles),
+    pastedTexts: parseEntries(value.pastedTexts, pastedText),
     reviewComments: decodeComposerReviewComments(value.reviewComments),
     textSelections: decodeSavedComposerTextSelections(value.textSelections),
     goalMode: value.goalMode === true,

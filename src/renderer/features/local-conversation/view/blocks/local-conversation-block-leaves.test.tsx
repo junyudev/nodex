@@ -450,6 +450,7 @@ describe("UserMessageBubble collapse", () => {
       message: "Revised request",
       images: [],
       recordings: [],
+      pastedTexts: [],
     });
     expect((getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => {
@@ -538,6 +539,7 @@ describe("UserMessageBubble collapse", () => {
       message: "Rewritten request",
       images: [],
       recordings: [],
+      pastedTexts: [],
     });
     await waitFor(() => expect(queryByRole("textbox", { name: "Edit message" })).toBeNull());
     expect(editingTurnIds.at(-1)).toEqual([]);
@@ -632,6 +634,7 @@ describe("UserMessageBubble collapse", () => {
         message: "Compare with [Image #1]",
         images: [{ source: second }],
         recordings: ["spoken-second"],
+        pastedTexts: [],
       });
     });
 

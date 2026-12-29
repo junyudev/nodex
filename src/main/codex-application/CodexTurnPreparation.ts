@@ -43,7 +43,7 @@ import type {
   CodexLiveFileAttachment,
   CodexPreparedPrompt,
   CodexPromptInput,
-  CodexPromptTextAttachmentInput,
+  CodexThreadGoalPastedTextAttachmentInput,
   CodexQueuedFollowUp,
   CodexReasoningEffort,
   CodexReviewDiffCommentAttachment,
@@ -114,7 +114,7 @@ export interface CodexTurnStartPlan extends CodexPreparedTurnExecution {
   readonly serviceName?: string | null;
   readonly pendingWorkspace: CodexConversationWorkspace | null;
   readonly workspaceCommit: CodexTurnWorkspaceCommit;
-  readonly autoTitlePastedTextAttachments: readonly CodexPromptTextAttachmentInput[];
+  readonly autoTitlePastedTextAttachments: readonly CodexThreadGoalPastedTextAttachmentInput[];
   readonly isFirstTurn: boolean;
   readonly skipAutoTitleGeneration: boolean;
   readonly startedAtMs: number;
@@ -150,7 +150,7 @@ export interface CodexTurnStartPreparationInput {
 
     readonly responsesapiClientMetadata?: TurnStartParams["responsesapiClientMetadata"];
     /** Title-only pasted sources that must not be inserted into the actual turn twice. */
-    readonly autoTitlePastedTextAttachments?: readonly CodexPromptTextAttachmentInput[];
+    readonly autoTitlePastedTextAttachments?: readonly CodexThreadGoalPastedTextAttachmentInput[];
     readonly skipAutoTitleGeneration?: boolean;
     readonly worktreeInit?: CodexCanonicalWorktreeInitItem;
   };
@@ -259,7 +259,6 @@ export const make: Effect.Effect<
   const toolInvocations = yield* AppToolInvocationInbox;
   const core = yield* CoreModules;
   const agentConfig = yield* CodexAgentConfigRuntime;
-  const attachments = yield* CodexAttachments;
   const conversationContext = yield* CodexConversationContext;
   const projection = yield* CodexConversationProjection;
   const preferences = yield* CodexPreferences;
@@ -274,31 +273,14 @@ export const make: Effect.Effect<
     promptInput: CodexPromptInput | undefined,
     preparedInput?: CodexPreparedPrompt,
   ) {
-    const prepared = preparedInput
-      ? preparedInput
-      : yield* Effect.tryPromise(() =>
-          prepareCodexPrompt(prompt, promptInput, {
-            resolveImageInput: (source) => imageInput(source, assets.resolveAssetPath),
-          }),
-        );
-    const pasted = yield* Effect.forEach(prepared.pastedTextAttachments, (attachment) =>
-      "text" in attachment
-        ? Effect.succeed(attachment.text)
-        : attachments.readPastedText(attachment.file),
+    return (
+      preparedInput ??
+      (yield* Effect.tryPromise(() =>
+        prepareCodexPrompt(prompt, promptInput, {
+          resolveImageInput: (source) => imageInput(source, assets.resolveAssetPath),
+        }),
+      ))
     );
-    const pastedItems = pasted.flatMap((text) =>
-      text.trim() ? [{ type: "text" as const, text, text_elements: [] }] : [],
-    );
-    const first = prepared.inputItems[0];
-    const insertionIndex = first?.type === "text" && first.text === prepared.promptText ? 1 : 0;
-    return {
-      ...prepared,
-      inputItems: [
-        ...prepared.inputItems.slice(0, insertionIndex),
-        ...pastedItems,
-        ...prepared.inputItems.slice(insertionIndex),
-      ],
-    };
   });
 
   const start: CodexTurnPreparation["Service"]["start"] = (input) =>

@@ -30,8 +30,10 @@ import type {
   CodexUnavailableImage,
   CodexUserAttachment,
   CodexUserImageAttachment,
+  CodexUserPastedTextAttachment,
   CodexUserRecordingAttachment,
 } from "@/lib/types";
+import { PastedTextCard } from "@/components/conversation-media/pasted-text-card";
 import { RecordingPill } from "@/components/conversation-media/recording-pill";
 import { cn } from "@/lib/utils";
 
@@ -449,22 +451,26 @@ function EditableUserImage({
 }
 
 /**
- * The images and dictations of a message being rewritten, shown as a Composer shows a draft's:
- * they open or play in place and can be removed. One that cannot be read says so, and can still go.
+ * What a message being rewritten keeps beside its words, shown as a Composer shows a draft's: it
+ * opens or plays in place and can be removed. What cannot be read says so, and can still go.
  */
 export function UserMessageEditAttachmentRow({
   images,
   recordings,
+  pastedTexts,
   onRemove,
   onRemoveRecording,
+  onRemovePastedText,
 }: {
   images: readonly CodexUserImageAttachment[];
   recordings: readonly CodexUserRecordingAttachment[];
+  pastedTexts: readonly CodexUserPastedTextAttachment[];
   onRemove: (attachmentId: string) => void;
   onRemoveRecording: (attachmentId: string) => void;
+  onRemovePastedText: (attachmentId: string) => void;
 }) {
   const intl = useIntl();
-  if (images.length === 0 && recordings.length === 0) return null;
+  if (images.length === 0 && recordings.length === 0 && pastedTexts.length === 0) return null;
   return (
     <ComposerAttachmentStrip>
       {recordings.map((recording) => (
@@ -473,6 +479,15 @@ export function UserMessageEditAttachmentRow({
           source={recording.source}
           durationMs={recording.durationMs}
           onRemove={() => onRemoveRecording(recording.id)}
+        />
+      ))}
+      {pastedTexts.map(({ id, source, preview, characterCount }) => (
+        <PastedTextCard
+          key={id}
+          source={source}
+          preview={preview}
+          characterCount={characterCount}
+          onRemove={() => onRemovePastedText(id)}
         />
       ))}
       {images.map((image, index) => (
@@ -705,6 +720,13 @@ export function UserAttachmentStrip({
           <UserFileAttachmentChip key={key} attachment={attachment} />
         ) : attachment.type === "recording" ? (
           <RecordingPill key={key} source={attachment.source} durationMs={attachment.durationMs} />
+        ) : attachment.type === "pasted-text" ? (
+          <PastedTextCard
+            key={key}
+            source={attachment.source}
+            preview={attachment.preview}
+            characterCount={attachment.characterCount}
+          />
         ) : (
           <UserImageAttachment
             key={key}

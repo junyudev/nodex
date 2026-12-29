@@ -19,6 +19,7 @@ import type {
   CodexThreadGoalMaterializedDraft,
   CodexThreadGoalPastedTextAttachmentInput,
 } from "../../shared/types";
+import { describePastedText } from "../../shared/pasted-text-attachments";
 import { MAX_IMAGE_BYTES } from "../../shared/managed-assets";
 import { ScopedCallbackRuntime } from "../app/ScopedCallbackRuntime";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
@@ -27,6 +28,7 @@ import {
   PastedTextAttachmentManager,
   ThreadGoalAttachmentDirectoryManager,
   getThreadGoalAttachmentsRoot,
+  localAttachmentFileSystem,
   readThreadGoalEditableObjective,
   type MaterializedPastedTextAttachmentSources,
 } from "../thread-goal-attachments";
@@ -164,14 +166,13 @@ const hostAttachmentsRoot = (descriptor: ExecutionHostDescriptor): string =>
 const clonePastedTextAttachment = (
   attachment: CodexThreadGoalPastedTextAttachmentInput,
 ): CodexPastedTextAttachment | null => {
-  if (!("file" in attachment) || attachment.file === undefined) return null;
+  if (!attachment.file) return null;
+  const described = "text" in attachment ? describePastedText(attachment.text) : attachment;
   return {
     file: { ...attachment.file },
-    preview: attachment.preview ?? "Pasted text",
+    preview: attachment.preview ?? described.preview,
     ...(attachment.hostId === undefined ? {} : { hostId: attachment.hostId }),
-    ...(attachment.characterCount === undefined
-      ? {}
-      : { characterCount: attachment.characterCount }),
+    characterCount: attachment.characterCount ?? described.characterCount,
   };
 };
 
@@ -187,14 +188,7 @@ export const live: Layer.Layer<
     const callbacks = yield* ScopedCallbackRuntime;
     const managers = new Map<string, HostAttachmentManagers>();
 
-    const readHostFile = async (hostId: string, filePath: string): Promise<Buffer> => {
-      const response = await callbacks.runPromise(
-        gateway.requestOnHost(hostId, "fs/readFile", { path: filePath }),
-      );
-      return Buffer.from(response.dataBase64, "base64");
-    };
-
-    const makeHostFileSystem = (hostId: string): AttachmentFileSystem => ({
+    const makeRemoteFileSystem = (hostId: string): AttachmentFileSystem => ({
       createDirectory: async (directoryPath) => {
         await callbacks.runPromise(
           gateway.requestOnHost(hostId, "fs/createDirectory", {
@@ -203,7 +197,12 @@ export const live: Layer.Layer<
           }),
         );
       },
-      readFile: (filePath) => readHostFile(hostId, filePath),
+      readFile: async (filePath) => {
+        const response = await callbacks.runPromise(
+          gateway.requestOnHost(hostId, "fs/readFile", { path: filePath }),
+        );
+        return Buffer.from(response.dataBase64, "base64");
+      },
       writeFile: async (filePath, data) => {
         await callbacks.runPromise(
           gateway.requestOnHost(hostId, "fs/writeFile", {
@@ -228,6 +227,10 @@ export const live: Layer.Layer<
       },
     });
 
+    // Text pasted for any Agent is kept here, so on this computer it never waits for Codex to run.
+    const fileSystemOn = (hostId: string): AttachmentFileSystem =>
+      hostId === gateway.localHostId ? localAttachmentFileSystem : makeRemoteFileSystem(hostId);
+
     const forHost = async (hostId: string): Promise<HostAttachmentManagers> => {
       if (hostId === DURABLE_HOST_ID) {
         throw new Error("Durable goal attachments require cloud attachment materialization");
@@ -237,7 +240,7 @@ export const live: Layer.Layer<
       const existing = managers.get(hostId);
       if (existing?.attachmentsRoot === attachmentsRoot) return existing;
 
-      const fileSystem = makeHostFileSystem(hostId);
+      const fileSystem = fileSystemOn(hostId);
       const pastedText = new PastedTextAttachmentManager({
         attachmentsRoot,
         pathStyle: host.descriptor.kind === "ssh" ? "posix" : "native",
@@ -251,7 +254,7 @@ export const live: Layer.Layer<
         targetHostId: hostId,
         localHostId: gateway.localHostId,
         readSourceFile: (filePath, sourceHostId) =>
-          readHostFile(sourceHostId ?? gateway.localHostId, filePath),
+          fileSystemOn(sourceHostId ?? gateway.localHostId).readFile(filePath),
       });
       const next = {
         descriptor: host.descriptor,

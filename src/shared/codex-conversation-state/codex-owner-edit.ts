@@ -6,6 +6,11 @@ import {
   type PrepareCodexPromptOptions,
   type PreparedCodexPrompt,
 } from "../codex-prompt-preparation";
+import {
+  pastedTextAttachment,
+  pastedTextNotes,
+  splitPastedTextNotes,
+} from "../pasted-text-attachments";
 import type { CodexPromptImageInput } from "../types";
 import {
   mergeCodexCanonicalTurnStates,
@@ -20,6 +25,8 @@ export interface CanonicalEditOptions {
   readonly images: readonly CodexPromptImageInput[];
   /** Written images in occurrence order, with Library Files materialized before owner dispatch. */
   readonly writtenImages?: readonly CodexPromptImageInput[];
+  /** The files of the pasted texts the message keeps. */
+  readonly pastedTexts?: readonly string[];
 
   readonly serviceTier?: TurnStartParams["serviceTier"];
   readonly additionalContext?: TurnStartParams["additionalContext"];
@@ -90,6 +97,8 @@ export async function editCanonicalUserTurn(
   );
   const findOriginal = (source: string) =>
     originals.find((item) => codexImageInputSource(item) === source);
+  const { input: sentInput, pastedTexts } = splitPastedTextNotes(original.params.input);
+  const keptTexts = pastedTexts.filter(({ source }) => options.pastedTexts?.includes(source));
   // Resolve the entire replacement before reverting, retaining exact native image fields.
   const prepared = await prepareCodexPrompt(
     written.text,
@@ -99,11 +108,11 @@ export async function editCanonicalUserTurn(
       allowEmptyTextPlaceholder: true,
     },
   );
-  const textIndex = original.params.input.findIndex((item) => item.type === "text");
+  const textIndex = sentInput.findIndex((item) => item.type === "text");
   const input: TurnStartParams["input"] = (
     textIndex < 0
-      ? [{ type: "text" as const, text: written.text, text_elements: [] }, ...original.params.input]
-      : original.params.input.map((item, index) =>
+      ? [{ type: "text" as const, text: written.text, text_elements: [] }, ...sentInput]
+      : sentInput.map((item, index) =>
           item.type === "text" && index === textIndex
             ? {
                 ...item,
@@ -114,6 +123,10 @@ export async function editCanonicalUserTurn(
         )
   ).filter((item) => item.type !== "image" && item.type !== "localImage");
   input.push(
+    ...pastedTextNotes(
+      keptTexts.map((pasted) => pastedTextAttachment(pasted.source, pasted)),
+      !written.text.trim(),
+    ).map((text) => ({ type: "text" as const, text, text_elements: [] })),
     ...prepared.inputItems
       .filter((item) => item.type === "image" || item.type === "localImage")
       .map(

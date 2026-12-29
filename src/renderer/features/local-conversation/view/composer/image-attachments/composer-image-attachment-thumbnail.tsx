@@ -1,6 +1,7 @@
 import { useIntl } from "@/lib/i18n";
-import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
-import { ActivitySpinnerIcon, CloseIcon } from "@/components/shared/icons";
+import type { KeyboardEvent } from "react";
+import { AttachmentRemoveButton } from "@/components/composer/attachment-remove-button";
+import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { resolveImageDisplaySource } from "@/lib/content-image";
 import { cn } from "@/lib/utils";
 import type { ComposerImageAttachment } from "./composer-image-attachment-model";
@@ -22,13 +23,6 @@ export interface ComposerImageAttachmentThumbnailProps {
 /** What an attachment's thumbnail shows, wherever its bytes are. */
 export function composerImageDisplaySource({ src }: Pick<ComposerImageAttachment, "src">): string {
   return resolveImageDisplaySource(src, { allowLocalPath: true }) ?? src;
-}
-
-function stopRemoveEvent(
-  event: MouseEvent<HTMLButtonElement> | PointerEvent<HTMLButtonElement>,
-): void {
-  event.preventDefault();
-  event.stopPropagation();
 }
 
 export function ComposerImageAttachmentThumbnail({
@@ -138,25 +132,16 @@ export function ComposerImageAttachmentThumbnail({
           </span>
         ) : null}
       </span>
-      <button
-        type="button"
-        data-tab-preview-pin-exempt
-        aria-label={intl.formatMessage(
+      <AttachmentRemoveButton
+        label={intl.formatMessage(
           {
             id: "conversation.composerImageAttachmentThumbnail.remove",
             defaultMessage: "Remove {filename}",
           },
           { filename: attachment.filename },
         )}
-        className="absolute top-1 right-1 flex size-4 cursor-interaction items-center justify-center rounded-full bg-token-foreground text-token-dropdown-background shadow-sm"
-        onPointerDown={stopRemoveEvent}
-        onClick={(event) => {
-          stopRemoveEvent(event);
-          onRemove(attachment.id);
-        }}
-      >
-        <CloseIcon className="icon-xxs" aria-hidden="true" />
-      </button>
+        onRemove={() => onRemove(attachment.id)}
+      />
     </div>
   );
 }

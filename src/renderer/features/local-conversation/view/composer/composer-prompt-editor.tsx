@@ -37,6 +37,7 @@ import {
   type ComposerDictationEditor,
 } from "./composer-dictation-editor";
 import { readComposerEditorSelection } from "./composer-editor-selection";
+import { changePastedText, readPastedTextChanges } from "./composer-pasted-text-step";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { keymap } from "@tiptap/pm/keymap";
 import {
@@ -669,10 +670,12 @@ export function classifyComposerPaste(text: string): "inline" | "attachment" {
   return text.length >= COMPOSER_LARGE_PASTE_CHAR_THRESHOLD ? "attachment" : "inline";
 }
 
+/** Long text joins the message as a card beside its words, in place of what was selected. */
 function handleComposerLargeTextPaste(
+  view: EditorView,
   event: ClipboardEvent,
   text: string,
-  onLargeTextPaste: ((text: string) => boolean) | undefined,
+  onLargeTextPaste: ((text: string) => string | null) | undefined,
 ): boolean {
   const clipboard = event.clipboardData;
   if (!clipboard) return false;
@@ -682,8 +685,10 @@ function handleComposerLargeTextPaste(
   if (hasFiles) return false;
 
   if (classifyComposerPaste(text) !== "attachment") return false;
-  if (onLargeTextPaste?.(text) !== true) return false;
+  const id = onLargeTextPaste?.(text);
+  if (!id) return false;
   event.preventDefault();
+  view.dispatch(changePastedText(view.state.tr.deleteSelection(), id, true).scrollIntoView());
   return true;
 }
 
@@ -729,7 +734,7 @@ function handleComposerPaste(
   view: EditorView,
   event: ClipboardEvent,
   onPasteFiles: ((payload: ComposerPastedFiles) => boolean) | undefined,
-  onLargeTextPaste: ((text: string) => boolean) | undefined,
+  onLargeTextPaste: ((text: string) => string | null) | undefined,
 ): boolean {
   if (handleComposerFilePaste(event, onPasteFiles)) return true;
   const library = takeComposerLibraryImagePaste(event, onPasteFiles);
@@ -744,6 +749,7 @@ function handleComposerPaste(
       : null;
   return (
     handleComposerLargeTextPaste(
+      view,
       event,
       text ?? event.clipboardData?.getData("text/plain") ?? "",
       onLargeTextPaste,
@@ -804,6 +810,8 @@ export interface ComposerPromptEditorHandle {
   insertText: (text: string) => string;
   insertDictationText: (text: string) => string;
   insertMention: (mention: ComposerPromptMentionInput) => string;
+  /** Takes pasted text out of the message, or puts it at the cursor as words. Undo reverses it. */
+  detachPastedText: (id: string, words?: string) => void;
   completeSuggestionQuery: (query: string) => void;
   replaceTextRange: (range: { from: number; to: number; text: string }) => string;
   clearRange: (range: { from: number; to: number }) => string;
@@ -844,7 +852,10 @@ interface ComposerPromptEditorProps {
   onChange: (value: string) => void;
   onOpenSkill?: (skill: { readonly name: string; readonly path: string }) => void;
   onKeyDown: (event: KeyboardEvent) => boolean;
-  onLargeTextPaste?: (text: string) => boolean;
+  /** Takes text too long for the prompt, and names it for `onPastedTextChange`. */
+  onLargeTextPaste?: (text: string) => string | null;
+  /** Pasted text joined or left the message, by an edit or by undoing one. */
+  onPastedTextChange?: (id: string, attached: boolean) => void;
   onPasteFiles?: (payload: ComposerPastedFiles) => boolean;
   onSuggestionStateChange?: (state: ComposerSuggestionState) => void;
   onSuggestionAction?: (action: ComposerSuggestionAction) => boolean;
@@ -1160,6 +1171,7 @@ export const ComposerPromptEditor = forwardRef<
     onOpenSkill,
     onKeyDown,
     onLargeTextPaste,
+    onPastedTextChange,
     onPasteFiles,
     onSuggestionStateChange,
     onSuggestionAction,
@@ -1178,6 +1190,7 @@ export const ComposerPromptEditor = forwardRef<
   const onChangeRef = useRef(onChange);
   const onKeyDownRef = useRef(onKeyDown);
   const onLargeTextPasteRef = useRef(onLargeTextPaste);
+  const onPastedTextChangeRef = useRef(onPastedTextChange);
   const onPasteFilesRef = useRef(onPasteFiles);
   const onSuggestionStateChangeRef = useRef(onSuggestionStateChange);
   const onSuggestionActionRef = useRef(onSuggestionAction);
@@ -1203,6 +1216,7 @@ export const ComposerPromptEditor = forwardRef<
     onChangeRef.current = onChange;
     onKeyDownRef.current = onKeyDown;
     onLargeTextPasteRef.current = onLargeTextPaste;
+    onPastedTextChangeRef.current = onPastedTextChange;
     onPasteFilesRef.current = onPasteFiles;
     onSuggestionStateChangeRef.current = onSuggestionStateChange;
     onSuggestionActionRef.current = onSuggestionAction;
@@ -1481,6 +1495,18 @@ export const ComposerPromptEditor = forwardRef<
             view.focus();
             return readPromptDocText(view.state.doc);
           },
+          detachPastedText: (id, words = "") => {
+            const view = viewRef.current;
+            if (!view) {
+              if (words) onChangeRef.current(`${valueRef.current}${words}`);
+              onPastedTextChangeRef.current?.(id, false);
+              return;
+            }
+            const transaction = view.state.tr;
+            if (words) transaction.replaceSelection(buildPromptTextSlice(words));
+            view.dispatch(changePastedText(transaction, id, false).scrollIntoView());
+            view.focus();
+          },
           replaceTextRange,
           clearRange: (range) => replaceTextRange({ ...range, text: "" }),
           toggleContextSuggestions: () => {
@@ -1670,6 +1696,8 @@ export const ComposerPromptEditor = forwardRef<
         if (nextValue !== valueRef.current) {
           onChangeRef.current(nextValue);
         }
+        for (const change of readPastedTextChanges(transaction))
+          onPastedTextChangeRef.current?.(change.id, change.attached);
         emitSuggestionState(currentView);
       },
     });

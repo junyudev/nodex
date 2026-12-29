@@ -2471,6 +2471,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           format: input.input.format ?? "text",
           offset: input.input.textOffset ?? 0,
           maxChars: input.input.maxChars ?? 16_384,
+          attachmentsDir: configuration.attachmentsDir,
         });
       }
       case "sessions.search-native":

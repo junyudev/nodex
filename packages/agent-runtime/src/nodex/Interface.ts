@@ -1031,6 +1031,9 @@ export interface AgentRuntimeOperations
       readonly messageId: string;
       readonly text: string;
       readonly images: ReadonlyArray<AgentWire<Omit<ChatImageAttachment, "source">>>;
+      readonly pastedTexts: ReadonlyArray<
+        AgentWire<import("../orchestration-v2/ProjectionStore.ts").ProjectionQueuedPastedText>
+      >;
     } | null;
   };
   /** The user message that started a Run still in the conversation, queued or settled. */

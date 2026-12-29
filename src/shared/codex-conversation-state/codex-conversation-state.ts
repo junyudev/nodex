@@ -75,6 +75,7 @@ import type {
   CodexImportedMarkdownImage,
   CodexItemStatus,
   CodexUnavailableImage,
+  CodexUserPastedTextAttachment,
   CodexUserRecordingAttachment,
 } from "../types";
 import type { ConversationRecovery } from "../conversation-recovery";
@@ -518,6 +519,8 @@ export type CodexCanonicalUserMessageItem = Extract<ThreadItem, { type: "userMes
   readonly imageOriginals?: Readonly<Record<string, string>>;
   /** The recordings its dictated words were sent with. */
   readonly recordings?: readonly CodexUserRecordingAttachment[];
+  /** Text pasted into it, which its Agent reads from files. */
+  readonly pastedTexts?: readonly CodexUserPastedTextAttachment[];
 };
 
 /** Imported replies render owned copies in place of their original Markdown image files. */

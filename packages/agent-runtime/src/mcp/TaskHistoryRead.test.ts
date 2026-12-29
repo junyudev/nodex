@@ -121,6 +121,7 @@ const fixture = (initial = [item("a", "older"), item("b", "newer")]) => {
           }),
       },
       threadId,
+      "/attachments",
     );
   const readAdmitted = (request: Partial<HistoryInput> = {}, binding = "credential:a") =>
     readHistory({

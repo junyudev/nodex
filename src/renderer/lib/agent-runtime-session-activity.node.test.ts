@@ -214,7 +214,7 @@ describe("agent runtime prompt", () => {
                       },
                     }),
           };
-          return prepareAgentRuntimeMessage(input, vi.fn());
+          return prepareAgentRuntimeMessage(input);
         };
         await expect(prepare(textModel, "vision")).resolves.toHaveProperty("text");
         await expect(prepare(visionModel, "text")).rejects.toThrow("does not support image");
@@ -223,15 +223,12 @@ describe("agent runtime prompt", () => {
     it("keeps an explicit empty editor config list authoritative", async () => {
       const text = 'Look\n\n:agent-config{model="text"}';
       await expect(
-        prepareAgentRuntimeMessage(
-          {
-            model: model(["text", "image"]),
-            kind: "codex",
-            text,
-            promptInput: { text, images: [{ source: image }], agentConfigs: [] },
-          },
-          vi.fn(),
-        ),
+        prepareAgentRuntimeMessage({
+          model: model(["text", "image"]),
+          kind: "codex",
+          text,
+          promptInput: { text, images: [{ source: image }], agentConfigs: [] },
+        }),
       ).resolves.toEqual({ text });
     });
     it("sends whole local clips to a model that hears audio, and any model keeps a dictation", async () => {
@@ -250,10 +247,10 @@ describe("agent runtime prompt", () => {
           addedFiles: [file("/c/memo.mp3")],
         },
       };
-      const hearing = await prepareAgentRuntimeMessage(
-        { ...input, model: model(["text", "audio"]) },
-        vi.fn(),
-      );
+      const hearing = await prepareAgentRuntimeMessage({
+        ...input,
+        model: model(["text", "audio"]),
+      });
       expect(hearing.uploads).toEqual([
         {
           name: "/c/dictation.webm",
@@ -262,10 +259,7 @@ describe("agent runtime prompt", () => {
         },
         { name: "/c/memo.mp3", path: "/c/memo.mp3", audio: {} },
       ]);
-      const reading = await prepareAgentRuntimeMessage(
-        { ...input, model: model(["text"]) },
-        vi.fn(),
-      );
+      const reading = await prepareAgentRuntimeMessage({ ...input, model: model(["text"]) });
       expect(reading.uploads).toEqual(hearing.uploads?.slice(0, 1));
       expect(reading.text).toBe(hearing.text);
     });
@@ -290,21 +284,19 @@ describe("agent runtime prompt", () => {
     it.each(imageInputs)(
       "checks $name before preparing a message",
       async ({ promptInput, untrustedAppMessage }) => {
-        const read = vi.fn();
         const input = { kind: "opencode" as const, text: "Look", promptInput, untrustedAppMessage };
         await expect(
-          prepareAgentRuntimeMessage({ ...input, model: model(["text"]) }, read),
+          prepareAgentRuntimeMessage({ ...input, model: model(["text"]) }),
         ).rejects.toThrow("does not support image");
+        await expect(prepareAgentRuntimeMessage({ ...input, model: model() })).rejects.toThrow(
+          "has not reported image",
+        );
         await expect(
-          prepareAgentRuntimeMessage({ ...input, model: model() }, read),
-        ).rejects.toThrow("has not reported image");
-        await expect(
-          prepareAgentRuntimeMessage({ ...input, model: model(["text", "image"]) }, read),
+          prepareAgentRuntimeMessage({ ...input, model: model(["text", "image"]) }),
         ).resolves.toHaveProperty("text");
         expect(agentRuntimePromptImages(promptInput, untrustedAppMessage)).toEqual([
           expect.objectContaining({ source: image }),
         ]);
-        expect(read).not.toHaveBeenCalled();
       },
     );
   });

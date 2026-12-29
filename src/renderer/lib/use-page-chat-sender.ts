@@ -13,7 +13,6 @@ import type { EnsureDefaultDraftOptions } from "@/features/local-conversation/th
 import { agentRuntimePromptImages } from "@/lib/agent-runtime-prompt";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { agentRuntimeActivityStore } from "@/lib/agent-runtime-session-activity";
-import { readPastedTextAttachment } from "@/lib/api";
 import {
   captureCodexTurnPresentation,
   readCodexSubmissionPresentation,
@@ -235,15 +234,11 @@ export function usePageChatSender({
         if (target.threadId !== known.threadId)
           outgoingMessageOwner.update(outgoing.launchId, { threadId: target.threadId });
         // The Page is handed off only once its content can go; message admission checks the chat.
-        const [message] = await Promise.all([
-          prepareAgentMessage(
-            promptInput.text,
-            promptInput,
-            (file) => readPastedTextAttachment({ file }),
-            { images: true, agentConfigs: true },
-          ),
-          onHandOffPageToChat({ pageId: input.pageId, sessionId: target.id }),
-        ]);
+        const message = prepareAgentMessage(promptInput.text, promptInput, {
+          images: true,
+          agentConfigs: true,
+        });
+        await onHandOffPageToChat({ pageId: input.pageId, sessionId: target.id });
         const request = {
           sessionId: target.id,
           threadId: target.threadId,

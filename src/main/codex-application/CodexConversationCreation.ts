@@ -39,6 +39,7 @@ import { CodexThreadGoalRuntime } from "./CodexThreadGoalRuntime";
 import { CodexThreadLaunchCompletion } from "./CodexThreadLaunchCompletion";
 import { ThreadCreationRuntime } from "./ThreadCreationRuntime";
 import { CodexThreadTitlePersistence } from "./CodexThreadTitlePersistence";
+import { pastedTextNotes } from "../../shared/pasted-text-attachments";
 import { CodexTurnCommands } from "./CodexTurnCommands";
 import { CodexTurnPresentation } from "../../host/TurnPresentation";
 import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
@@ -79,13 +80,19 @@ const preparedPrompt = (
   const firstTextIndex = inputItems.findIndex((item) => item.type === "text");
   if (firstTextIndex < 0) inputItems.unshift(createCodexTextUserInput(prompt));
   else inputItems[firstTextIndex] = createCodexTextUserInput(prompt);
+  const pastedTextAttachments = [
+    ...(entry.startConversationParamsInput.pastedTextAttachments ?? []),
+  ];
+  inputItems.push(
+    ...pastedTextNotes(pastedTextAttachments, !prompt.trim()).map(createCodexTextUserInput),
+  );
   return {
     promptText: prompt,
     inputItems,
     pendingInputItems: [],
     fileAttachments: [...entry.startConversationParamsInput.fileAttachments],
     addedFiles: [...entry.startConversationParamsInput.addedFiles],
-    pastedTextAttachments: [...(entry.startConversationParamsInput.pastedTextAttachments ?? [])],
+    pastedTextAttachments,
     commentAttachments: [...entry.startConversationParamsInput.commentAttachments],
     agentConfigs: [],
   };

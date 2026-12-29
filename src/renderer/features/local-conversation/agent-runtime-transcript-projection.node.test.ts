@@ -1530,11 +1530,7 @@ describe("Runtime context compaction", () => {
 
 test("projects saved selected-text context even when the user sent no prose", async () => {
   const selection = { id: "selected", text: "Earlier response" };
-  const prepared = await prepareAgentMessage(
-    "",
-    { text: "", selectedTextAttachments: [selection] },
-    async () => "",
-  );
+  const prepared = prepareAgentMessage("", { text: "", selectedTextAttachments: [selection] });
   const canonical = projectAgentRuntimeItem(
     message({ text: prepared.text, context: prepared.context }),
   );
@@ -1823,7 +1819,7 @@ describe("Runtime question history", () => {
 
 test("Page reference-only messages project their chips without internal context markers", async () => {
   const pageReferences = [{ pageId: "page-a", titleSnapshot: "Plan", selectedBlockIds: ["b"] }];
-  const prepared = await prepareAgentMessage("", { text: "", pageReferences }, async () => "");
+  const prepared = prepareAgentMessage("", { text: "", pageReferences });
   const canonical = projectAgentRuntimeItem(
     message({ text: prepared.text, context: prepared.context }),
   );

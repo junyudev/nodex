@@ -12,6 +12,7 @@ import type {
 } from "@nodex/agent-runtime/contracts";
 
 import type { ItemPatch } from "@nodex/agent-runtime/item-patch";
+import type { PastedTextInfo } from "@nodex/agent-runtime/pasted-text";
 import type { AgentRuntimeAttachmentVariant } from "./agent-runtime-attachments";
 import type { AudioInput } from "./schemas/audio-input";
 export type { RuntimeMode } from "@nodex/agent-runtime/contracts";
@@ -43,6 +44,8 @@ export interface AgentRuntimeMessageUpload {
   readonly path: string;
   /** The chosen model hears this file. A dictation is the recording behind the message's words. */
   readonly audio?: AudioInput;
+  /** Text the person pasted, which their Agent reads from this file. */
+  readonly pastedText?: PastedTextInfo;
 }
 
 /** The Host rechecks this exact Automation attempt after preparation, immediately before dispatch. */
@@ -260,6 +263,7 @@ export interface AgentRuntimeOutgoingMessage {
   readonly text: string;
   readonly images: readonly import("./types").CodexPromptImageInput[];
   readonly files: readonly { readonly label: string; readonly path: string }[];
+  readonly pastedTexts: readonly import("./types").CodexPastedTextAttachment[];
   /** Why the chat refused it; null while it is still being delivered. */
   readonly refusal: string | null;
 }

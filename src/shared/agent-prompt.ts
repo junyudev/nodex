@@ -11,7 +11,8 @@ import {
 } from "./thread-text-selection";
 import { serializeBrowserAnnotationAttachmentForPrompt } from "./browser-annotation";
 import { serializeReviewDiffCommentAttachmentForPrompt } from "./review-diff-comments";
-import type { CodexLiveFileAttachment, CodexPromptInput } from "./types";
+import { pastedTextUploads } from "./pasted-text-attachments";
+import type { CodexPromptInput } from "./types";
 import {
   isAppContextJsonObject,
   prepareUntrustedAppInput,
@@ -142,11 +143,13 @@ export function retainAgentAppContext(
   return { ...revised, context: { version: 1, records: [...records, ...retained] } };
 }
 
-/** Compile the shared editor's text, local references and app context for an Agent message. */
-export async function prepareAgentMessage(
+/**
+ * Compile the shared editor's text, local references and app context for an Agent message. Text
+ * the person pasted goes along as files, so every sender hands it over the same way.
+ */
+export function prepareAgentMessage(
   prompt: string,
   input: CodexPromptInput | undefined,
-  readPastedText: (file: CodexLiveFileAttachment) => Promise<string>,
   capabilities?: {
     readonly images?: boolean;
     readonly nativeSkills?: boolean;
@@ -154,9 +157,9 @@ export async function prepareAgentMessage(
     readonly agentConfigs?: boolean;
     readonly untrustedAppMessage?: CodexUntrustedAppMessage;
   },
-): Promise<{ readonly text: string; readonly context?: AgentRuntimeMessage["context"] }> {
+): Pick<AgentRuntimeMessage, "text" | "context" | "uploads"> {
   const appContext = prepareAgentAppContext(input, capabilities?.untrustedAppMessage);
-  const text = await prepareAgentText(prompt, input, readPastedText, capabilities, appContext);
+  const text = prepareAgentText(prompt, input, capabilities, appContext);
   const appRecord = agentAppContextRecord(appContext.parts);
   const records = appRecord ? [appRecord] : [];
   const selections = ThreadTextSelectionContextSchema.parse(input ?? {});
@@ -178,16 +181,20 @@ export async function prepareAgentMessage(
       ),
     );
   }
-  return { text, ...(records.length ? { context: { version: 1, records } } : {}) };
+  const uploads = pastedTextUploads(input?.textAttachments);
+  return {
+    text,
+    ...(records.length ? { context: { version: 1, records } } : {}),
+    ...(uploads.length ? { uploads } : {}),
+  };
 }
 
-async function prepareAgentText(
+function prepareAgentText(
   prompt: string,
   input: CodexPromptInput | undefined,
-  readPastedText: (file: CodexLiveFileAttachment) => Promise<string>,
-  capabilities: Parameters<typeof prepareAgentMessage>[3],
+  capabilities: Parameters<typeof prepareAgentMessage>[2],
   appContext: ReturnType<typeof prepareAgentAppContext>,
-): Promise<string> {
+): string {
   if (!capabilities?.images && appContext.images.length)
     throw new Error(
       "This Agent connection does not support image attachments. Remove the images to send this message.",
@@ -231,12 +238,6 @@ async function prepareAgentText(
         item.type === "text" ? item.text : item.type === "skill" ? skill(item) : reference(item),
       )
       .join("") ?? input.text;
-  // The composer deletes temporary paste files after admission. Read their full contents first.
-  const pastedText = await Promise.all(
-    (input.textAttachments ?? []).map((attachment) =>
-      "text" in attachment ? attachment.text : readPastedText(attachment.file),
-    ),
-  );
   const context = [
     ...(input.documentItems
       ? []
@@ -254,7 +255,6 @@ async function prepareAgentText(
               (file.startLine ? `:${file.startLine}${file.endLine ? `-${file.endLine}` : ""}` : ""),
           ],
     ),
-    ...pastedText,
     ...(input.commentAttachments ?? []).map(serializeReviewDiffCommentAttachmentForPrompt),
     ...(input.browserAnnotationAttachments ?? []).map(
       serializeBrowserAnnotationAttachmentForPrompt,
