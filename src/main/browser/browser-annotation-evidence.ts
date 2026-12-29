@@ -9,11 +9,8 @@ export interface BrowserAnnotationEvidenceCrop {
 
 interface BrowserAnnotationEvidenceCropInput {
   anchors: readonly BrowserAnnotationAnchor[];
+  /** The picture of all that the page showed when it reported the anchors. */
   imageSize: {
-    width: number;
-    height: number;
-  };
-  viewport: {
     width: number;
     height: number;
   };
@@ -27,12 +24,13 @@ function isPositiveFinite(value: number): boolean {
 export function computeBrowserAnnotationEvidenceCrop(
   input: BrowserAnnotationEvidenceCropInput,
 ): BrowserAnnotationEvidenceCrop | null {
-  if (input.anchors.length === 0) return null;
+  const viewport = input.anchors[0]?.viewportSize;
   if (
+    !viewport ||
     !isPositiveFinite(input.imageSize.width) ||
     !isPositiveFinite(input.imageSize.height) ||
-    !isPositiveFinite(input.viewport.width) ||
-    !isPositiveFinite(input.viewport.height)
+    !isPositiveFinite(viewport.width) ||
+    !isPositiveFinite(viewport.height)
   ) {
     return null;
   }
@@ -51,8 +49,8 @@ export function computeBrowserAnnotationEvidenceCrop(
       bottom: Number.NEGATIVE_INFINITY,
     },
   );
-  const scaleX = input.imageSize.width / input.viewport.width;
-  const scaleY = input.imageSize.height / input.viewport.height;
+  const scaleX = input.imageSize.width / viewport.width;
+  const scaleY = input.imageSize.height / viewport.height;
   const padding = Math.max(0, input.padding ?? 24);
   const x = Math.max(0, Math.floor(union.left * scaleX - padding));
   const y = Math.max(0, Math.floor(union.top * scaleY - padding));
