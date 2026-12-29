@@ -121,6 +121,7 @@ async function setup(
   options?: Parameters<typeof makeDesktopTools>[2],
 ) {
   let running = true;
+  let endsAfterAdmission = false;
   let automaticPolicy = true;
   let attemptId = "attempt:test";
   const executionCwds = new Map<ThreadId, string>();
@@ -199,6 +200,7 @@ async function setup(
         const current = { ...identity(threadId), attemptId: RunAttemptId.make(attemptId) };
         if (automaticPolicy)
           tools.prepareRun({ ...current, cwd: executionCwds.get(threadId) ?? null }, mode, []);
+        if (endsAfterAdmission) running = false;
         return { identity: current, runtimeMode: mode };
       },
       observe: async (report) => {
@@ -232,6 +234,10 @@ async function setup(
     reports,
     setRunning: (value: boolean) => {
       running = value;
+    },
+    /** The next call is admitted just as its Run ends, so no retirement can name its turn. */
+    endAfterAdmission: () => {
+      endsAfterAdmission = true;
     },
     setMode: (value: RuntimeMode) => {
       mode = value;
@@ -728,6 +734,54 @@ describe("Desktop Tools", () => {
         expect((await call.js("same kernel")).content).toEqual(fixtureContent);
         await call.close();
       }),
+  );
+
+  const startedPids = async (context: TestContext) =>
+    (await readFile(context.trace, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { event: string; pid: number })
+      .flatMap(({ event, pid }) => (event === "started" ? [pid] : []));
+
+  it.live("starts a chat's REPL with its first call, not when the chat connects", () =>
+    fixture(async (context) => {
+      const a = await provision(context);
+      const chats = await Promise.all([
+        connect(a),
+        connect(a),
+        connect(await provision(context, threadB)),
+      ]);
+      for (const { client } of chats) expect((await client.listTools()).tools).toHaveLength(3);
+      // Every connection reads one shared listing, whose REPL ends once it is read.
+      const [listing, ...others] = await startedPids(context);
+      expect(others).toEqual([]);
+      await vi.waitFor(() => expect(isAlive(listing!)).toBe(false));
+      const { pid } = (await chats[0]!.js("ok")).structuredContent ?? {};
+      expect(await startedPids(context)).toEqual([listing, pid]);
+      await Promise.all(chats.map(({ client }) => client.close()));
+    }),
+  );
+
+  it.live.each(["declined", "overtaken by the end of its Run"] as const)(
+    "still releases an idle kernel after a later call was %s",
+    (outcome) =>
+      fixture(
+        async (context) => {
+          const { client, js } = await connect(await provision(context));
+          const pid = Number((await js("ok")).structuredContent?.pid);
+          context.setAttempt("attempt:later");
+          context.tools.retire(threadA, () => true, "completed");
+          if (outcome === "declined") {
+            context.setMode("approval-required");
+            context.setDecision("decline");
+          } else context.endAfterAdmission();
+          expect((await js("never runs")).isError).toBe(true);
+          await vi.waitFor(() => expect(isAlive(pid)).toBe(false));
+          await client.close();
+        },
+        undefined,
+        { replIdleReleaseMs: 250 },
+      ),
   );
 
   it.live("releases an idle chat's kernel and starts a fresh one on its next call", () =>

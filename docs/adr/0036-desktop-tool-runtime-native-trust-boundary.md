@@ -119,11 +119,16 @@ and execution failures as typed tool errors.
 
 ### Agent Runtime owns the REPL for local non-Codex Threads
 
-Each Thread has one lazily launched signed REPL. Local providers connect to the
-Runtime's `node_repl` MCP server on its loopback listener, using the Thread's
-existing MCP credential. The server hides lifecycle tools, removes read-only
-hints, and stamps calls with the Thread's Desktop session and active Run attempt.
-Main treats those ids as opaque when routing the Browser to its owning window.
+Each Thread has one signed REPL, launched by its first tool call and released
+after an idle period. Local providers connect to the Runtime's `node_repl` MCP
+server on its loopback listener, using the Thread's existing MCP credential.
+Every provider session connects and lists tools whether or not its chat uses
+them, so connecting never launches the Thread's REPL: the Runtime reads the
+launcher's instructions and tools once, through a short-lived REPL, and answers
+every Thread from that catalogue. The server hides lifecycle tools, removes
+read-only hints, and stamps calls with the Thread's Desktop session and active
+Run attempt. Main treats those ids as opaque when routing the Browser to its
+owning window.
 
 On macOS and Linux, a watchdog above the signed launcher leads the REPL process
 group. It ends the group when the Runtime's private IPC channel closes, including

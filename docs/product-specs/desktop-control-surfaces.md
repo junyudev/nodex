@@ -85,7 +85,8 @@ The Profile keeps its recovery receipts at `runtime/agent/chrome-control/windows
 
 ## JavaScript sessions
 
-Outside Codex, each chat has its own JavaScript session. While its kernel is live, bindings survive
+Outside Codex, each chat has its own JavaScript session. Its processes start with the chat's first
+JavaScript call; a chat that never makes one has none. While its kernel is live, bindings survive
 chat turns and provider restarts. A change to the effective execution policy or working directory starts
 a fresh kernel. Stopping a running JavaScript call resets its bindings. Host-managed kernels are
 released after 30 minutes without activity and when their Runtime closes. After a reset, the next

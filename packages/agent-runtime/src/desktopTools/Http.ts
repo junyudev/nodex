@@ -37,7 +37,7 @@ export const layer = Layer.unwrap(
     let initializing = 0;
 
     const makeSession = async (caller: DesktopCaller, credential: string, signal: AbortSignal) => {
-      const upstream = await tools.initialize(caller, signal);
+      const upstream = await tools.catalogue(caller, signal);
       signal.throwIfAborted();
       const controller = new AbortController();
       const requests = new Map<RequestId, AbortController>();
@@ -60,11 +60,10 @@ export const layer = Layer.unwrap(
         const signal = extra.authInfo?.extra?.socketSignal;
         return signal instanceof AbortSignal ? [signal] : [];
       };
-      server.setRequestHandler(ListToolsRequestSchema, (request, extra) => {
+      server.setRequestHandler(ListToolsRequestSchema, (_request, extra) => {
         const exposure = extra.requestInfo?.headers[MCP_TOOL_EXPOSURE_HEADER];
         return tools.list(
           caller,
-          request.params,
           AbortSignal.any([controller.signal, extra.signal, ...socketSignal(extra)]),
           parseMcpToolExposure(typeof exposure === "string" ? exposure : undefined),
         );

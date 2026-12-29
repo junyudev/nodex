@@ -14,13 +14,11 @@ import { isDeepStrictEqual } from "node:util";
 import {
   CallToolResultSchema,
   ErrorCode,
-  ListToolsResultSchema,
   McpError,
   type CallToolRequest,
   type CallToolResult,
   type ElicitRequest,
   type ElicitResult,
-  type ListToolsRequest,
   type Progress,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -49,6 +47,7 @@ import {
 } from "../provider/CodexMcpElicitation.ts";
 import { field } from "../orchestration-v2/unknownField.ts";
 import { makeCaptures, publicArguments } from "./Captures.ts";
+import { makeReplCatalogues } from "./Catalogue.ts";
 import { makeRepl } from "./Repl.ts";
 import { replSandboxMetadata, type ReplExecutionPolicy } from "./ReplSandboxState.ts";
 import { readDesktopToolSkills } from "./Skills.ts";
@@ -160,9 +159,9 @@ function hidden(tool: Tool): boolean {
 }
 
 /**
- * A chat keeps its JavaScript kernel, and the bindings its Agent built, while it is in use. A
- * kernel no turn has used for this long is released with its process tree; the chat's next
- * call starts a fresh one.
+ * A chat starts its JavaScript kernel with its first call and keeps it, and the bindings its
+ * Agent built, while it is in use. A kernel no turn has used for this long is released with its
+ * process tree; the chat's next call starts a fresh one.
  */
 const REPL_IDLE_RELEASE_MS = 30 * 60_000;
 
@@ -172,6 +171,10 @@ export function makeDesktopTools(
   options: { readonly replIdleReleaseMs?: number } = {},
 ) {
   const replIdleReleaseMs = options.replIdleReleaseMs ?? REPL_IDLE_RELEASE_MS;
+  // The provider's account, the workspace's setup and the person's Node options do not
+  // configure this launcher: it, `node_repl` and its kernels are Nodex's own programs.
+  const environment = withoutNodeOptions(ports.environment ?? process.env, process.platform);
+  const catalogues = makeReplCatalogues(home, environment);
   const captures = makeCaptures();
   const threads = new Map<ThreadId, Thread>();
   const javaScriptSessions = new Map<ThreadId, JavaScriptSession>();
@@ -222,7 +225,9 @@ export function makeDesktopTools(
     javaScriptSessions.set(threadId, session);
     const invocations = new Map<string, Invocation>();
     const turns = new Map<string, Turn>();
-    // Calls still running in the kernel after their caller stopped waiting. See `call`.
+    // JavaScript the kernel is running, and calls still running in it after their caller stopped
+    // waiting. See `call`.
+    const executing = new Set<Promise<void>>();
     const abandoned = new Set<Promise<void>>();
     const hooks = new Set<Promise<void>>();
     const retirements = new Set<Promise<void>>();
@@ -248,9 +253,7 @@ export function makeDesktopTools(
       sessionId: desktopSessionId(threadId),
       server: launch.tools.server,
       cwd: launch.cwd,
-      // The provider's account, the workspace's setup and the person's Node options do not
-      // configure this launcher: it, `node_repl` and its kernels are Nodex's own programs.
-      environment: withoutNodeOptions(ports.environment ?? process.env, process.platform),
+      environment,
       async elicit(params, signal) {
         // The REPL echoes the originating call ID. Its reverse request has its own progress token.
         const callId = params._meta?.callId;
@@ -350,7 +353,10 @@ export function makeDesktopTools(
       if (!turns.delete(turn.identity.attemptId)) return Promise.resolve();
       if (turn.runningJavaScript > 0) noteReset("stopped");
       turn.controller.abort();
-      if (!turn.started) return Promise.resolve();
+      if (!turn.started) {
+        releaseWhenIdle();
+        return Promise.resolve();
+      }
       const cleanup = Promise.resolve()
         .then(async () => {
           await repl.running()?.request(
@@ -384,6 +390,19 @@ export function makeDesktopTools(
       retirements.add(retiring);
       return retiring;
     };
+    const finish = (callId: string, turn: Turn) => {
+      invocations.delete(callId);
+      // A turn whose calls never reached the kernel, because they were declined or lost a race
+      // with its end, holds nothing. Its end may already have passed, so nothing else drops it.
+      const { attemptId } = turn.identity;
+      if (
+        !turn.started &&
+        turns.get(attemptId) === turn &&
+        ![...invocations.values()].some((entry) => entry.turn === turn)
+      )
+        turns.delete(attemptId);
+      releaseWhenIdle();
+    };
     const close = async () => {
       closing = true;
       keepKernel();
@@ -402,9 +421,11 @@ export function makeDesktopTools(
       useJavaScript,
       withResetNotice,
       invocations,
+      executing,
       abandoned,
       turns,
       end,
+      finish,
       close,
       whenRetired: () => Promise.all(retirements),
       closing: () => closing,
@@ -500,42 +521,31 @@ export function makeDesktopTools(
   const getClient = async (
     caller: DesktopCaller,
     expected: Thread,
-    signal?: AbortSignal,
-    policy?: ReplExecutionPolicy,
-    assertCurrent?: () => void,
+    signal: AbortSignal,
+    policy: ReplExecutionPolicy | undefined,
+    assertCurrent: () => void,
   ) => {
     // Prepare can publish the new launcher while the old process group is draining.
     await pendingCloses.get(caller.threadId);
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     if (lookup(caller) !== expected) throw new Error("Desktop tools are unavailable");
-    return await expected.client(policy, assertCurrent ?? (() => signal?.throwIfAborted()));
+    return await expected.client(policy, assertCurrent);
   };
 
-  const initialize = async (caller: DesktopCaller, signal?: AbortSignal) => {
+  const catalogue = async (caller: DesktopCaller, signal: AbortSignal) => {
     const thread = lookup(caller);
     if (!thread) throw new Error("Desktop tools are unavailable");
-    const client = await getClient(caller, thread, signal);
-    return {
-      version: client.getServerVersion()?.version ?? "1",
-      instructions: client.getInstructions(),
-    };
+    return await whileWaiting(catalogues.read(thread.launch.tools.server), signal);
   };
 
   const list = async (
     caller: DesktopCaller,
-    params: ListToolsRequest["params"],
     signal: AbortSignal,
     toolExposure: McpToolExposureMode | undefined,
   ) => {
-    const thread = lookup(caller);
-    if (!thread) throw new Error("Desktop tools are unavailable");
-    const client = await getClient(caller, thread, signal);
-    const result = await client.request({ method: "tools/list", params }, ListToolsResultSchema, {
-      signal,
-    });
+    const { tools } = await catalogue(caller, signal);
     return {
-      ...result,
-      tools: result.tools
+      tools: tools
         .filter((tool) => !hidden(tool))
         .map(({ annotations: _annotations, ...tool }) => ({
           ...tool,
@@ -622,26 +632,9 @@ export function makeDesktopTools(
       const live = await ports.admit(caller);
       if (live?.identity.attemptId !== identity.attemptId || signal.aborted)
         return toolError("Desktop tool call cancelled");
-      const discovery = await getClient(caller, thread, signal);
-      let cursor: string | undefined;
-      let visible = false;
-      const visited = new Set<string>();
-      do {
-        const page = await discovery.request(
-          { method: "tools/list", params: cursor === undefined ? undefined : { cursor } },
-          ListToolsResultSchema,
-          { signal },
-        );
-        const entry = page.tools.find((tool) => tool.name === params.name);
-        if (entry) {
-          visible = !hidden(entry);
-          break;
-        }
-        cursor = page.nextCursor;
-        if (cursor !== undefined && (visited.has(cursor) || visited.size === 32)) break;
-        if (cursor !== undefined) visited.add(cursor);
-      } while (cursor !== undefined);
-      if (!visible) return toolError("Desktop tool is unavailable");
+      const { tools } = await catalogue(caller, signal);
+      const tool = tools.find(({ name }) => name === params.name);
+      if (!tool || hidden(tool)) return toolError("Desktop tool is unavailable");
       if (!(await approveCode(invocation, params)))
         return toolError("Desktop tool execution was declined");
       if (turn.started === undefined) await thread.whenRetired();
@@ -651,9 +644,14 @@ export function makeDesktopTools(
       await turn.started;
       if (signal.aborted || lookup(caller) !== thread)
         return toolError("Desktop tool call cancelled");
-      // One kernel runs this Thread's calls, so a call its caller gave up on finishes first.
-      await whileWaiting(Promise.all(thread.abandoned), signal);
       const executesJavaScript = params.name === NODE_REPL_JS_TOOL;
+      // One kernel runs this Thread's calls, so a call its caller gave up on finishes first.
+      // JavaScript waits for all earlier JavaScript: the next call can arrive before the
+      // Runtime notices that the previous caller has gone.
+      await whileWaiting(
+        Promise.all([...thread.abandoned, ...(executesJavaScript ? thread.executing : [])]),
+        signal,
+      );
       const usesJavaScript = executesJavaScript || params.name === "js_add_node_module_dir";
       if (usesJavaScript) await thread.rememberSession();
       if (turn.executionPolicy) {
@@ -715,12 +713,16 @@ export function makeDesktopTools(
         .finally(() => {
           if (executesJavaScript) turn.runningJavaScript--;
         });
+      const settled = running.then(
+        () => {},
+        () => {},
+      );
+      if (executesJavaScript) {
+        thread.executing.add(settled);
+        void settled.then(() => thread.executing.delete(settled));
+      }
       const result = await whileWaiting(running, requestSignal).catch((error: unknown) => {
         if (!turn.controller.signal.aborted && requestSignal.aborted) {
-          const settled = running.then(
-            () => {},
-            () => {},
-          );
           thread.abandoned.add(settled);
           void settled.then(() => {
             thread.abandoned.delete(settled);
@@ -758,8 +760,7 @@ export function makeDesktopTools(
         });
       return result;
     } finally {
-      thread.invocations.delete(callId);
-      thread.releaseWhenIdle();
+      thread.finish(callId, turn);
     }
   };
 
@@ -767,7 +768,7 @@ export function makeDesktopTools(
     prepare,
     managesSandbox,
     prepareRun,
-    initialize,
+    catalogue,
     list,
     call,
     attachment: (caller: DesktopCaller) =>
@@ -799,7 +800,7 @@ export function makeDesktopTools(
       closed = true;
       runPolicies.clear();
       for (const threadId of threads.keys()) void remove(threadId);
-      await Promise.all(pendingCloses.values());
+      await Promise.all([catalogues.close(), ...pendingCloses.values()]);
     },
   };
 }

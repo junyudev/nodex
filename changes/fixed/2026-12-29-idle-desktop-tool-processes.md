@@ -1,0 +1,1 @@
+Nodex no longer keeps Browser and Computer Use helper processes for chats that are not using them. Every chat used to start its own set as soon as its Agent connected, and most of them stayed until Nodex quit, so memory use grew with each chat you opened. A chat now starts them when its Agent first uses a tool, and they close after 30 minutes without use.
