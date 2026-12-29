@@ -27,7 +27,21 @@ import {
   readPortableRichTextFromYText,
   type PortableRichText,
 } from "../../../shared/block-documents/portable-rich-text";
+import {
+  PAGE_TEXT_FORMAT_ICONS,
+  PAGE_TEXT_FORMAT_LABELS,
+  PageTextFormatTooltip,
+} from "@/components/shared/page-text-format-presentation";
+import { TextActionLinkIcon } from "@/components/shared/icons";
+import { NodexTooltip } from "@/components/ui/tooltip";
+import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
 import { yieldBoldAtTextStart } from "@/lib/keyboard-action-runtime";
+import {
+  PAGE_TEXT_FORMATS,
+  readPageTextFormat,
+  type PageTextFormat,
+} from "@/lib/page-text-formats";
+import { matchesKeyboardEventToAccelerator } from "../../../shared/command-keybindings";
 import { cn } from "@/lib/utils";
 import { PAGE_TITLE_TEXT_CLASS_NAME } from "./page-title-typography";
 import { selectEditableLeafContent } from "@/lib/editable-leaf-selection";
@@ -56,7 +70,6 @@ import {
   richTitleRangeHasFormat,
   setRichTitleLink,
   toggleRichTitleFormat,
-  type RichTitleFormatAttribute,
 } from "@/lib/rich-title-ytext-editing";
 
 type NativeTitleEditorProps = Omit<
@@ -104,7 +117,7 @@ const TITLE_CLASS_NAME = cn(
 
 const FORMAT_BUTTON_CLASS_NAME = cn(
   "flex size-6 items-center justify-center rounded-md",
-  "text-[11px] font-semibold text-token-description-foreground",
+  "text-token-description-foreground",
   "hover:bg-token-foreground/5 hover:text-token-text-primary",
   "aria-pressed:bg-token-foreground/10 aria-pressed:text-token-text-primary",
 );
@@ -520,7 +533,7 @@ export function CollaborativePageTitle({
     };
   }, []);
 
-  const toggleFormat = (attribute: RichTitleFormatAttribute): void => {
+  const toggleFormat = (attribute: PageTextFormat): void => {
     const editor = editorRef.current;
     if (!editor || disabled) return;
     const selection = readRichTitleDomSelection(editor);
@@ -575,29 +588,23 @@ export function CollaborativePageTitle({
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
     if (!(event.metaKey || event.ctrlKey)) return;
-    const key = event.key.toLowerCase();
-    if (key === "a" && !event.altKey && !event.shiftKey) {
+    const platform = resolveCodexRendererCommandPlatform();
+    const pressed = (accelerator: string) =>
+      matchesKeyboardEventToAccelerator(event.nativeEvent, accelerator, platform);
+    if (pressed("CmdOrCtrl+A")) {
       const editor = editorRef.current;
       if (!editor || !selectEditableLeafContent(editor)) return;
       event.preventDefault();
       return;
     }
-    if (!event.altKey && (key === "z" || (key === "y" && !event.shiftKey))) {
+    const redo = pressed("CmdOrCtrl+Shift+Z") || pressed("CmdOrCtrl+Y");
+    if (redo || pressed("CmdOrCtrl+Z")) {
       event.preventDefault();
       event.stopPropagation();
-      requestHistory(event.shiftKey || key === "y" ? "redo" : "undo");
+      requestHistory(redo ? "redo" : "undo");
       return;
     }
-    const format =
-      key === "b" || key === "i" || key === "u"
-        ? key === "b"
-          ? "bold"
-          : key === "i"
-            ? "italic"
-            : "underline"
-        : key === "e"
-          ? "code"
-          : null;
+    const format = readPageTextFormat(event.nativeEvent, platform);
     if (!format) return;
     event.preventDefault();
     toggleFormat(format);
@@ -666,6 +673,11 @@ export function CollaborativePageTitle({
     applyDomDraft();
   };
 
+  const linkLabel = intl.formatMessage({
+    id: "components.collaborativePageTitle.editLink",
+    defaultMessage: "Edit title link",
+  });
+
   return (
     <div ref={wrapperRef} className="relative w-full min-w-0">
       {selectedRange && !disabled ? (
@@ -720,51 +732,40 @@ export function CollaborativePageTitle({
             </form>
           ) : (
             <>
-              {(
-                [
-                  ["bold", "B"],
-                  ["italic", "I"],
-                  ["underline", "U"],
-                  ["code", "<>"],
-                ] as const
-              ).map(([attribute, label]) => (
+              {PAGE_TEXT_FORMATS.map((format) => {
+                const Icon = PAGE_TEXT_FORMAT_ICONS[format];
+                return (
+                  <PageTextFormatTooltip key={format} format={format}>
+                    <button
+                      type="button"
+                      className={FORMAT_BUTTON_CLASS_NAME}
+                      aria-label={intl.formatMessage(PAGE_TEXT_FORMAT_LABELS[format])}
+                      aria-pressed={richTitleRangeHasFormat(
+                        title,
+                        selectedRange.start,
+                        selectedRange.end,
+                        format,
+                      )}
+                      onClick={() => toggleFormat(format)}
+                    >
+                      <Icon className="size-4" />
+                    </button>
+                  </PageTextFormatTooltip>
+                );
+              })}
+              <NodexTooltip tooltipContent={linkLabel} side="top" delay={0}>
                 <button
-                  key={attribute}
                   type="button"
                   className={FORMAT_BUTTON_CLASS_NAME}
-                  aria-label={intl.formatMessage(
-                    {
-                      id: "components.collaborativePageTitle.toggleFormat",
-                      defaultMessage:
-                        "{format, select, bold {Toggle bold} italic {Toggle italic} underline {Toggle underline} other {Toggle code}}",
-                    },
-                    { format: attribute },
-                  )}
-                  aria-pressed={richTitleRangeHasFormat(
-                    title,
-                    selectedRange.start,
-                    selectedRange.end,
-                    attribute,
-                  )}
-                  onClick={() => toggleFormat(attribute)}
+                  aria-label={linkLabel}
+                  onClick={() => {
+                    setLinkDraft("");
+                    setLinkEditorOpen(true);
+                  }}
                 >
-                  {label}
+                  <TextActionLinkIcon className="size-4" />
                 </button>
-              ))}
-              <button
-                type="button"
-                className={FORMAT_BUTTON_CLASS_NAME}
-                aria-label={intl.formatMessage({
-                  id: "components.collaborativePageTitle.editLink",
-                  defaultMessage: "Edit title link",
-                })}
-                onClick={() => {
-                  setLinkDraft("");
-                  setLinkEditorOpen(true);
-                }}
-              >
-                ↗
-              </button>
+              </NodexTooltip>
             </>
           )}
         </div>

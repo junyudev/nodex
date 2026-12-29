@@ -33,17 +33,18 @@ import {
   NfmSideMenuToggleListBlockIcon,
   ActivitySpinnerIcon,
   AskAiIcon,
-  TextActionBoldIcon,
   TextActionClearFormatIcon,
   TextActionEllipsisIcon,
   TextActionEquationIcon,
-  TextActionItalicIcon,
   TextActionLinkIcon,
   TextActionCommentIcon,
-  TextActionStrikeIcon,
-  TextActionUnderlineIcon,
   UpArrowIcon,
 } from "@/components/shared/icons";
+import {
+  PAGE_TEXT_FORMAT_ICONS,
+  PAGE_TEXT_FORMAT_LABELS,
+  PageTextFormatTooltip,
+} from "@/components/shared/page-text-format-presentation";
 import {
   NodexDropdownContent,
   NodexDropdownItem,
@@ -59,6 +60,12 @@ import {
   type TextActionRecentColor,
   type TextActionRecentColorKind,
 } from "@/lib/text-action-color-recents";
+import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
+import {
+  PAGE_EQUATION_SHORTCUT,
+  PAGE_TEXT_FORMATS,
+  type PageTextFormat,
+} from "@/lib/page-text-formats";
 import { cn } from "@/lib/utils";
 import {
   applyTextActionBlockType,
@@ -86,15 +93,16 @@ import { useCommandShortcutLabel } from "@/lib/use-command-keymap-state";
 import {
   isBlockLevelSelection,
   shouldUseTextActionMenu,
-  TEXT_ACTION_BASIC_STYLES,
   TEXT_ACTION_NOTION_COLOR_ORDER,
   TEXT_ACTION_COLOR_VALUES,
-  type TextActionBasicStyle,
   type TextActionColorValue,
 } from "./nfm-text-action-menu-model";
 import { useNfmTextActionMenuRuntime } from "./nfm-text-action-menu-runtime";
 import { NfmChatSendTooltip } from "./nfm-chat-send-tooltip";
-import { ANNOTATE_COMMAND_ID } from "../../../../shared/command-keybindings";
+import {
+  ANNOTATE_COMMAND_ID,
+  formatAcceleratorLabel,
+} from "../../../../shared/command-keybindings";
 import { useNfmAskForChange } from "./nfm-ask-for-change";
 import { useNfmTextAnnotation } from "./nfm-text-annotation";
 import {
@@ -117,7 +125,8 @@ interface TextActionMenuSnapshot {
   currentBlockType: string | null;
   currentBlockTypeLabel: string;
   blockTypeItems: TextActionBlockTypeItem[];
-  activeStyles: Partial<Record<TextActionBasicStyle, boolean>>;
+  /** Whether the selection has each format; a format this document cannot hold is absent. */
+  activeStyles: Partial<Record<PageTextFormat, boolean>>;
   textColor: string;
   backgroundColor: string;
   canUseTextColor: boolean;
@@ -194,7 +203,8 @@ interface TextActionSnapshotEditor extends Pick<TextActionEditorAdapter, "schema
 export interface NfmTextActionMenuSurfaceProps {
   currentBlockTypeLabel: string;
   blockTypeItems: TextActionBlockTypeItem[];
-  activeStyles: Partial<Record<TextActionBasicStyle, boolean>>;
+  /** Whether the selection has each format; a format this document cannot hold is absent. */
+  activeStyles: Partial<Record<PageTextFormat, boolean>>;
   textColor: string;
   backgroundColor: string;
   canUseTextColor: boolean;
@@ -207,7 +217,7 @@ export interface NfmTextActionMenuSurfaceProps {
   onAskForChange?: () => void;
   onAnnotate?: () => void;
   onSelectBlockType: (item: TextActionBlockTypeItem) => void;
-  onToggleStyle: (style: TextActionBasicStyle) => void;
+  onToggleStyle: (style: PageTextFormat) => void;
   onSetTextColor: (color: TextActionColorValue) => void;
   onSetBackgroundColor: (color: TextActionColorValue) => void;
   onClearFormat: () => void;
@@ -283,14 +293,6 @@ const TEXT_ACTION_BLOCK_TYPE_DEFINITIONS = [
     type: "prompt",
   },
 ] as const;
-
-const TEXT_ACTION_STYLE_LABELS = defineMessages({
-  bold: { id: "editor.nfmTextActionMenu.bold", defaultMessage: "Bold" },
-  italic: { id: "editor.nfmTextActionMenu.italic", defaultMessage: "Italic" },
-  underline: { id: "editor.nfmTextActionMenu.underline", defaultMessage: "Underline" },
-  strike: { id: "editor.nfmTextActionMenu.strike", defaultMessage: "Strikethrough" },
-  code: { id: "editor.nfmTextActionMenu.code", defaultMessage: "Code" },
-});
 
 const TEXT_ACTION_COLOR_LABELS = defineMessages({
   default: {
@@ -450,20 +452,18 @@ function createTextActionMenuSnapshot(
     currentBlockType: typeof firstSelectedBlock?.type === "string" ? firstSelectedBlock.type : null,
     currentBlockTypeLabel: resolveBlockTypeLabel(blockTypeItems, intl),
     blockTypeItems,
-    activeStyles: {
-      bold: activeStyles.bold === true,
-      italic: activeStyles.italic === true,
-      underline: activeStyles.underline === true,
-      strike: activeStyles.strike === true,
-      code: activeStyles.code === true,
-    },
+    activeStyles: Object.fromEntries(
+      PAGE_TEXT_FORMATS.filter((format) => textActionHasBooleanStyle(editor, format)).map(
+        (format) => [format, activeStyles[format] === true],
+      ),
+    ),
     textColor: typeof activeStyles.textColor === "string" ? activeStyles.textColor : "default",
     backgroundColor:
       typeof activeStyles.backgroundColor === "string" ? activeStyles.backgroundColor : "default",
     canUseTextColor,
     canUseBackgroundColor,
     canClearFormat:
-      TEXT_ACTION_BASIC_STYLES.some((style) => textActionHasBooleanStyle(editor, style)) ||
+      PAGE_TEXT_FORMATS.some((style) => textActionHasBooleanStyle(editor, style)) ||
       canUseTextColor ||
       canUseBackgroundColor ||
       hasLinkInSchema(editor),
@@ -563,9 +563,24 @@ const TextActionButton = forwardRef<HTMLDivElement, TextActionButtonProps>(
   },
 );
 
-function TextActionButtonTooltip({ children, label }: { children: ReactNode; label: ReactNode }) {
+function TextActionButtonTooltip({
+  children,
+  label,
+  shortcut,
+}: {
+  children: ReactNode;
+  label: ReactNode;
+  shortcut?: string;
+}) {
   return (
-    <NodexTooltip tooltipContent={label} side="top" delay={0}>
+    <NodexTooltip
+      tooltipContent={label}
+      shortcutLabel={
+        shortcut && formatAcceleratorLabel(shortcut, resolveCodexRendererCommandPlatform())
+      }
+      side="top"
+      delay={0}
+    >
       {children}
     </NodexTooltip>
   );
@@ -1416,6 +1431,22 @@ export function NfmTextActionMenuSurface({
     [handleSelectionPresentationOwnerChange],
   );
 
+  const formatButton = (format: PageTextFormat) => {
+    const Icon = PAGE_TEXT_FORMAT_ICONS[format];
+    return (
+      <PageTextFormatTooltip format={format}>
+        <TextActionButton
+          label={intl.formatMessage(PAGE_TEXT_FORMAT_LABELS[format])}
+          selected={activeStyles[format]}
+          disabled={activeStyles[format] === undefined}
+          onActivate={() => onToggleStyle(format)}
+        >
+          <Icon />
+        </TextActionButton>
+      </PageTextFormatTooltip>
+    );
+  };
+
   return (
     <div className="pointer-events-none p-4" contentEditable={false}>
       <div
@@ -1488,33 +1519,9 @@ export function NfmTextActionMenuSurface({
               onSetBackgroundColor={onSetBackgroundColor}
               onOpenChange={handleColorOpenChange}
             />
-            <TextActionButtonTooltip label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.bold)}>
-              <TextActionButton
-                label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.bold)}
-                selected={activeStyles.bold}
-                onActivate={() => onToggleStyle("bold")}
-              >
-                <TextActionBoldIcon />
-              </TextActionButton>
-            </TextActionButtonTooltip>
-            <TextActionButtonTooltip label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.italic)}>
-              <TextActionButton
-                label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.italic)}
-                selected={activeStyles.italic}
-                onActivate={() => onToggleStyle("italic")}
-              >
-                <TextActionItalicIcon />
-              </TextActionButton>
-            </TextActionButtonTooltip>
-            <TextActionButtonTooltip label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.underline)}>
-              <TextActionButton
-                label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.underline)}
-                selected={activeStyles.underline}
-                onActivate={() => onToggleStyle("underline")}
-              >
-                <TextActionUnderlineIcon />
-              </TextActionButton>
-            </TextActionButtonTooltip>
+            {formatButton("bold")}
+            {formatButton("italic")}
+            {formatButton("underline")}
             <TextActionButtonTooltip
               label={intl.formatMessage({
                 id: "editor.nfmTextActionMenu.clearFormat",
@@ -1536,25 +1543,10 @@ export function NfmTextActionMenuSurface({
           </div>
           <div className="flex items-center gap-1">
             {linkControl}
-            <TextActionButtonTooltip label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.strike)}>
-              <TextActionButton
-                label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.strike)}
-                selected={activeStyles.strike}
-                onActivate={() => onToggleStyle("strike")}
-              >
-                <TextActionStrikeIcon />
-              </TextActionButton>
-            </TextActionButtonTooltip>
-            <TextActionButtonTooltip label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.code)}>
-              <TextActionButton
-                label={intl.formatMessage(TEXT_ACTION_STYLE_LABELS.code)}
-                selected={activeStyles.code}
-                onActivate={() => onToggleStyle("code")}
-              >
-                <CodeIcon />
-              </TextActionButton>
-            </TextActionButtonTooltip>
+            {formatButton("strike")}
+            {formatButton("code")}
             <TextActionButtonTooltip
+              shortcut={PAGE_EQUATION_SHORTCUT}
               label={intl.formatMessage({
                 id: "editor.nfmTextActionMenu.equation",
                 defaultMessage: "Equation",
@@ -1623,7 +1615,7 @@ export function NfmTextActionMenu() {
     );
   };
 
-  const toggleStyle = (style: TextActionBasicStyle) => {
+  const toggleStyle = (style: PageTextFormat) => {
     applyTextActionToggleStyle(editor as TextActionEditorAdapter, style);
   };
 
@@ -1648,7 +1640,7 @@ export function NfmTextActionMenu() {
   };
 
   const clearFormat = () => {
-    applyTextActionClearFormat(editor as TextActionEditorAdapter, TEXT_ACTION_BASIC_STYLES, {
+    applyTextActionClearFormat(editor as TextActionEditorAdapter, PAGE_TEXT_FORMATS, {
       canUseTextColor: snapshot.canUseTextColor,
       canUseBackgroundColor: snapshot.canUseBackgroundColor,
     });

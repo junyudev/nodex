@@ -11,6 +11,8 @@ import {
   readRichTitleDomSelection,
   restoreRichTitleDomSelection,
 } from "@/lib/rich-title-editor-dom";
+import { PAGE_TEXT_FORMATS, PAGE_TEXT_FORMAT_SHORTCUTS } from "@/lib/page-text-formats";
+import { keydownForChord, pressWorkbenchChords } from "@/test/workbench-chords";
 import { CollaborativePageTitle } from "./collaborative-page-title";
 
 const createTitle = (
@@ -114,7 +116,7 @@ describe("CollaborativePageTitle", () => {
     await act(async () => {
       editor.focus();
       restoreRichTitleDomSelection(editor, 0, 4);
-      fireEvent.keyDown(editor, { key: "b", metaKey: true });
+      fireEvent.keyDown(editor, keydownForChord("CmdOrCtrl+B"));
       await Promise.resolve();
     });
     expect(readPortableRichTextFromYText(title)[0]).toEqual({
@@ -122,6 +124,37 @@ describe("CollaborativePageTitle", () => {
       text: "Rich",
       styles: { bold: true, italic: true },
     });
+    document.destroy();
+  });
+
+  test("formats on the same keys as the body and leaves every other shortcut to the app", async () => {
+    const { document, title } = createTitle("Rich title");
+    const view = render(<CollaborativePageTitle title={title} />);
+    const editor = view.getByRole("textbox", { name: "Page title" }) as HTMLDivElement;
+    const select = () => restoreRichTitleDomSelection(editor, 0, 4);
+    const press = (init: KeyboardEventInit) =>
+      act(async () => {
+        editor.focus();
+        select();
+        fireEvent.keyDown(editor, init);
+        await Promise.resolve();
+      });
+
+    for (const format of PAGE_TEXT_FORMATS) {
+      await press(keydownForChord(PAGE_TEXT_FORMAT_SHORTCUTS[format]));
+      expect(title.toDelta()).toEqual([
+        { insert: "Rich", attributes: { [format]: true } },
+        { insert: " title" },
+      ]);
+      await press(keydownForChord(PAGE_TEXT_FORMAT_SHORTCUTS[format]));
+    }
+
+    let kept: string[] = [];
+    await act(async () => {
+      kept = pressWorkbenchChords(editor, select);
+      await Promise.resolve();
+    });
+    expect(kept).toEqual(["CmdOrCtrl+B"]);
     document.destroy();
   });
 
@@ -280,7 +313,7 @@ describe("CollaborativePageTitle", () => {
       editor.focus();
       replaceEditorDraft(editor, "Title local");
       document.transact(() => title.insert(0, "Remote "), "remote");
-      fireEvent.keyDown(editor, { key: "z", metaKey: true });
+      fireEvent.keyDown(editor, keydownForChord("CmdOrCtrl+Z"));
       await Promise.resolve();
     });
     expect(title.toString()).toBe("Remote Title");
@@ -333,7 +366,7 @@ describe("CollaborativePageTitle", () => {
     await act(async () => {
       secondEditor.focus();
       restoreRichTitleDomSelection(secondEditor, 0, 6);
-      fireEvent.keyDown(secondEditor, { key: "i", metaKey: true });
+      fireEvent.keyDown(secondEditor, keydownForChord("CmdOrCtrl+I"));
       Y.applyUpdate(
         first.document,
         Y.encodeStateAsUpdate(secondDocument, Y.encodeStateVector(first.document)),

@@ -23,9 +23,10 @@ work from local surfaces. The Terminal toggle works from inside the Terminal.
 Focused controls get the first chance to handle a key. Workbench shortcuts skip
 handled events, composition, and auto-repeat. Text input keeps AltGr and
 text-producing Option shortcuts. On Linux, `Ctrl+Shift+U` stays with Unicode
-entry while typing. Pages keep their formatting chords, including `⌘/Ctrl+B` for
-Bold, `⌘/Ctrl+Shift+X` for Strikethrough, `⌘/Ctrl+Shift+E` for inline equations,
-and `⌘/Ctrl+Alt+1`–`4` for headings.
+entry while typing. A Page keeps the chords listed under
+[Text Formatting](#text-formatting) and [Block Formatting](#block-formatting), plus
+`⌘/Ctrl+Shift+E` for inline equations. Each means that exact chord, so the same letter
+with Shift or Option still runs its workbench shortcut while the cursor is in a Page.
 
 A shortcut names the letter a key types, so on Dvorak or AZERTY it follows the layout.
 On a layout that types another script, such as Cyrillic, Greek or Bopomofo, it follows
@@ -258,10 +259,24 @@ Configure the Dictation shortcut directly in Settings → Voice and the optional
 | `Shift+Enter`    | Previous match (in find input)                                             |
 | `Escape`         | Close Workbench Find                                                       |
 
+### Text Formatting
+
+These work on the selection in a Page's title and in its body.
+
+| Shortcut         | Action        | Notes                                                                                   |
+| ---------------- | ------------- | --------------------------------------------------------------------------------------- |
+| `⌘/Ctrl+B`       | Bold          | Toggles the sidebar instead while the cursor is at the very start with nothing selected |
+| `⌘/Ctrl+I`       | Italic        |                                                                                         |
+| `⌘/Ctrl+U`       | Underline     |                                                                                         |
+| `⌘/Ctrl+Shift+X` | Strikethrough |                                                                                         |
+| `⌘/Ctrl+E`       | Code          |                                                                                         |
+| `⌘/Ctrl+K`       | Link          | Body only, while text is selected; otherwise it opens the command palette               |
+
 ### Block Formatting
 
 | Shortcut           | Action                                                  | Notes                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `⌘/Ctrl+Alt+0`     | Normal text                                             |                                                                                                                                                                                                                                                                                                                                                                 |
 | `⌘/Ctrl+Alt+1`–`4` | Heading level 1–4                                       |                                                                                                                                                                                                                                                                                                                                                                 |
 | `⌘/Ctrl+Enter`     | Modify current block                                    | Toggles the current checkbox, native toggle/toggle heading, or Page/Page-reference disclosure; opens an image preview; sends the Prompt holding the caret, including from its children. A Page reference toggles in place even while its live title is focused; its independently owned body keeps the shortcut for its own editor. Ordinary text is unhandled. |
 | `⌘/Ctrl+A`         | Progressively select the current block, then the editor | The first press selects the active rich-text or plain-source Block content—including Code Block source—or an embedded Page title. Pressing it again while that leaf remains fully selected expands the selection to the whole editor.                                                                                                                           |

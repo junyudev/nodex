@@ -8,6 +8,9 @@ import {
   defaultStyleSpecs,
 } from "@blocknote/core";
 import { createReactInlineMathSpec, createReactMathBlockSpec } from "@blocknote/math-block";
+import { Plugin } from "@tiptap/pm/state";
+import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
+import { readPageTextFormat, type PageTextFormat } from "@/lib/page-text-formats";
 import { editorCodeBlockOptions } from "./code-block-options";
 import { createNfmCodeBlockSpec } from "./nfm-code-block-spec";
 import { createAgentConfigInlineContentSpec } from "./agent-config-chip";
@@ -31,16 +34,36 @@ import {
   mathInlineContentConfig,
 } from "../../../../shared/block-documents/blocknote-schema-config";
 
-/** ⌘⇧S toggles the sidebar everywhere, Pages included, so Strikethrough answers to ⌘⇧X. */
-const strikeStyleSpec = createStyleSpecFromTipTapMark(
-  defaultStyleSpecs.strike.implementation.mark.extend({
-    addKeyboardShortcuts() {
-      const toggleStrike = () => this.editor.commands.toggleMark(this.name);
-      return { "Mod-Shift-x": toggleStrike, "Mod-Shift-X": toggleStrike };
-    },
-  }),
-  "boolean",
-);
+/**
+ * Each mark answers only to its own chord. The marks' stock keys also fire with Shift held, which
+ * would format text on chords the workbench uses.
+ */
+const pageTextFormatStyleSpec = (format: PageTextFormat) =>
+  createStyleSpecFromTipTapMark(
+    defaultStyleSpecs[format].implementation.mark.extend({
+      addKeyboardShortcuts: () => ({}),
+      addProseMirrorPlugins() {
+        return [
+          new Plugin({
+            props: {
+              handleKeyDown: (_view, event) =>
+                readPageTextFormat(event, resolveCodexRendererCommandPlatform(), [format]) !==
+                  null && this.editor.commands.toggleMark(this.name),
+            },
+          }),
+        ];
+      },
+    }),
+    "boolean",
+  );
+
+const pageTextFormatStyleSpecs = {
+  bold: pageTextFormatStyleSpec("bold"),
+  italic: pageTextFormatStyleSpec("italic"),
+  underline: pageTextFormatStyleSpec("underline"),
+  strike: pageTextFormatStyleSpec("strike"),
+  code: pageTextFormatStyleSpec("code"),
+} satisfies Record<PageTextFormat, unknown>;
 
 export const nfmSchema = BlockNoteSchema.create({
   blockChildrenRules: BLOCK_CHILDREN_RULES,
@@ -78,7 +101,7 @@ export const nfmSchema = BlockNoteSchema.create({
     threadMention: createThreadMentionInlineContentSpec(),
     math: createReactInlineMathSpec(mathInlineContentConfig),
   },
-  styleSpecs: { ...defaultStyleSpecs, strike: strikeStyleSpec },
+  styleSpecs: { ...defaultStyleSpecs, ...pageTextFormatStyleSpecs },
 });
 
 /** File drafts share Page block rendering but cannot create Library blocks or inline atoms. */
@@ -89,9 +112,9 @@ export const nfmFileSchema = BlockNoteSchema.create({
   ),
   inlineContentSpecs: defaultInlineContentSpecs,
   styleSpecs: {
-    bold: defaultStyleSpecs.bold,
-    italic: defaultStyleSpecs.italic,
-    strike: strikeStyleSpec,
-    code: defaultStyleSpecs.code,
+    bold: pageTextFormatStyleSpecs.bold,
+    italic: pageTextFormatStyleSpecs.italic,
+    strike: pageTextFormatStyleSpecs.strike,
+    code: pageTextFormatStyleSpecs.code,
   },
 });

@@ -4,16 +4,7 @@ export {
   type TextActionColorValue,
 } from "@/lib/text-action-color-recents";
 
-export type TextActionBasicStyle = "bold" | "italic" | "underline" | "strike" | "code";
 export type TextActionStringStyle = "textColor" | "backgroundColor";
-
-export const TEXT_ACTION_BASIC_STYLES = [
-  "bold",
-  "italic",
-  "underline",
-  "strike",
-  "code",
-] as const satisfies readonly TextActionBasicStyle[];
 
 export interface TextActionMenuEligibilityInput {
   isEditable: boolean;

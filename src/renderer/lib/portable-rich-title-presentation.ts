@@ -35,8 +35,10 @@ export const portableRichTitleStyleClass = (styles: PortableRichTextStyles): str
   cn(
     styles.bold && "font-bold",
     styles.italic && "italic",
-    styles.underline && "underline",
-    styles.strikethrough && "line-through",
+    // One class for both lines, because the later of two would replace the earlier.
+    styles.underline && styles.strikethrough
+      ? "[text-decoration-line:underline_line-through]"
+      : [styles.underline && "underline", styles.strikethrough && "line-through"],
     styles.code && "rounded-sm bg-token-foreground/5 px-0.5 font-mono text-[0.9em]",
     titleColorClass(styles.color),
   );

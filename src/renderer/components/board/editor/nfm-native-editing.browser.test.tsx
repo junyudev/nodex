@@ -15,13 +15,18 @@ import type { applyLibraryModule } from "../../../lib/api";
 import { EditorSurfaceLease } from "../../../lib/document-session-registry";
 import { createNfmEditorModeOptions } from "./nfm-editor-source";
 import { nfmSchema } from "./nfm-schema";
+import { createNfmEditorExtensions, NFM_DISABLED_EXTENSIONS } from "./nfm-editor-extensions";
 import { isCaretAtTextStart } from "./nfm-text-start";
+import { PAGE_TEXT_FORMATS, PAGE_TEXT_FORMAT_SHORTCUTS } from "@/lib/page-text-formats";
+import { keydownForChord, pressWorkbenchChords } from "@/test/workbench-chords";
 import { NfmStructuralEditingSession } from "./nfm-structural-editing-extension";
 import { availableHistoryReconciliation } from "./testing/nfm-history-reconciliation";
 
-test("Strikethrough leaves Mod+Shift+S to the sidebar, and only a caret at the start yields Bold", async () => {
+test("a Page body keeps only its own chords, and only a caret at the start yields Bold", async () => {
   const editor = BlockNoteEditor.create({
     schema: nfmSchema,
+    extensions: createNfmEditorExtensions(),
+    disableExtensions: [...NFM_DISABLED_EXTENSIONS],
     initialContent: [
       { id: "alpha", type: "paragraph", content: "Alpha" },
       { id: "omega", type: "paragraph", content: "Omega" },
@@ -30,9 +35,12 @@ test("Strikethrough leaves Mod+Shift+S to the sidebar, and only a caret at the s
   const host = document.createElement("div");
   document.body.append(host);
   editor.mount(host);
-  const modifier = /Mac/u.test(navigator.platform) ? "Meta" : "Control";
-  const strikeKey = (key: string) =>
-    act(() => userEvent.keyboard(`{${modifier}>}{Shift>}${key}{/Shift}{/${modifier}}`));
+  const surface = editor.prosemirrorView!.dom;
+  const press = (chord: string) =>
+    act(async () => {
+      surface.dispatchEvent(new KeyboardEvent("keydown", keydownForChord(chord)));
+      await Promise.resolve();
+    });
   try {
     editor.focus();
     editor.setTextCursorPosition("alpha", "start");
@@ -42,10 +50,22 @@ test("Strikethrough leaves Mod+Shift+S to the sidebar, and only a caret at the s
 
     editor.setSelection("alpha", "omega");
     expect(isCaretAtTextStart(editor.prosemirrorState)).toBe(false);
-    await strikeKey("s");
-    expect(editor.getActiveStyles().strike).toBeUndefined();
-    await strikeKey("x");
-    expect(editor.getActiveStyles().strike).toBe(true);
+    for (const format of PAGE_TEXT_FORMATS) {
+      await press(PAGE_TEXT_FORMAT_SHORTCUTS[format]);
+      expect(editor.getActiveStyles()).toEqual({ [format]: true });
+      await press(PAGE_TEXT_FORMAT_SHORTCUTS[format]);
+    }
+
+    let kept: string[] = [];
+    await act(async () => {
+      kept = pressWorkbenchChords(surface, () => {
+        editor.replaceBlocks(editor.document, [{ id: "text", type: "paragraph", content: "Text" }]);
+        editor.setTextCursorPosition("text", "end");
+        selectCurrentBlockContent(editor);
+      });
+      await Promise.resolve();
+    });
+    expect(kept.toSorted()).toEqual(["CmdOrCtrl+Alt+0", "CmdOrCtrl+B", "CmdOrCtrl+Shift+E"]);
   } finally {
     editor.unmount();
     host.remove();

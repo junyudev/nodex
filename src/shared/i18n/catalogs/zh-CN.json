@@ -1802,7 +1802,6 @@
   "components.collaborativePageTitle.linkPlaceholder": "粘贴链接，留空则移除链接",
   "components.collaborativePageTitle.linkUrl": "标题链接 URL",
   "components.collaborativePageTitle.titleLabel": "页面标题",
-  "components.collaborativePageTitle.toggleFormat": "{format, select, bold {切换粗体} italic {切换斜体} underline {切换下划线} other {切换代码格式}}",
   "components.collaborativePageTitle.untitled": "无标题",
   "components.contentIssuesControl.actionError": "无法完成此操作。",
   "components.contentIssuesControl.attentionCount": "{count, plural, other {# 个内容问题需要处理}}",

@@ -2,7 +2,7 @@ import { useIntl } from "@/lib/i18n";
 import { snapshotLinkActivation } from "@/lib/link-activation";
 import { useNodexReferenceRouter } from "@/lib/nodex-reference-router";
 import { useEditorReferenceSource } from "@/components/nodex-reference/editor-reference-source";
-import { formatKeyboardShortcut, isTableCellSelection } from "@blocknote/core";
+import { isTableCellSelection } from "@blocknote/core";
 import { FormattingToolbarExtension, LinkToolbarExtension } from "@blocknote/core/extensions";
 import {
   useCallback,
@@ -15,6 +15,12 @@ import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { FormattingToolbarLinkIcon } from "@/components/shared/icons";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
+import { PAGE_LINK_SHORTCUT } from "@/lib/page-text-formats";
+import {
+  formatAcceleratorLabel,
+  matchesKeyboardEventToAccelerator,
+} from "../../../../shared/command-keybindings";
 import { useCopyFeedback } from "@/lib/use-copy-feedback";
 import { cn } from "@/lib/utils";
 import {
@@ -303,9 +309,9 @@ function NfmCreateLinkPopover({
     <NodexPopover open={showPopover} onOpenChange={setShowPopover}>
       <NodexTooltip
         tooltipContent={dict.formatting_toolbar.link.tooltip}
-        shortcutLabel={formatKeyboardShortcut(
-          dict.formatting_toolbar.link.secondary_tooltip,
-          dict.generic.ctrl_shortcut,
+        shortcutLabel={formatAcceleratorLabel(
+          PAGE_LINK_SHORTCUT,
+          resolveCodexRendererCommandPlatform(),
         )}
         side="top"
         delay={0}
@@ -413,10 +419,10 @@ function NfmCreateLinkButton({ renderTrigger }: NfmCreateLinkButtonProps) {
 
   useEffect(() => {
     const callback = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key === "k") {
-        setShowPopover(true);
-        event.preventDefault();
-      }
+      const platform = resolveCodexRendererCommandPlatform();
+      if (!matchesKeyboardEventToAccelerator(event, PAGE_LINK_SHORTCUT, platform)) return;
+      setShowPopover(true);
+      event.preventDefault();
     };
 
     const domElement = editor.domElement;

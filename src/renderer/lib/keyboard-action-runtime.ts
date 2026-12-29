@@ -8,6 +8,11 @@ import {
   type KeyboardShortcutEventLike,
 } from "../../shared/command-keybindings";
 import type { RuntimePlatform } from "../../shared/runtime-platform";
+import {
+  PAGE_EQUATION_SHORTCUT,
+  PAGE_TEXT_FORMAT_SHORTCUTS,
+  readPageTextFormat,
+} from "./page-text-formats";
 
 export type { KeyboardActionPolicy } from "../../shared/command-keybindings";
 
@@ -191,12 +196,11 @@ function isEditableTextEntry(event: KeyboardShortcutEventLike, platform: Runtime
   );
 }
 
-const BOLD_SHORTCUT = "CmdOrCtrl+B";
-const ITALIC_SHORTCUT = "CmdOrCtrl+I";
-
+/** The chords a Page's body keeps for text formats, equations, plain text and headings. */
 const PAGE_EDITOR_SHORTCUTS = [
-  BOLD_SHORTCUT,
-  "CmdOrCtrl+Shift+E",
+  ...Object.values(PAGE_TEXT_FORMAT_SHORTCUTS),
+  PAGE_EQUATION_SHORTCUT,
+  "CmdOrCtrl+Alt+0",
   "CmdOrCtrl+Alt+1",
   "CmdOrCtrl+Alt+2",
   "CmdOrCtrl+Alt+3",
@@ -241,17 +245,15 @@ export function yieldBoldAtTextStart(
   return registerShortcutYield(
     surface,
     (event, platform) =>
-      matchesKeyboardEventToAccelerator(event, BOLD_SHORTCUT, platform) &&
-      atTextStart(event.target),
+      readPageTextFormat(event, platform, ["bold"]) !== null && atTextStart(event.target),
   );
 }
 
 /** A plain-text editor formats nothing, though its engine keeps Bold and Italic for itself. */
 export function yieldUnusedFormatting(surface: HTMLElement): () => void {
-  return registerShortcutYield(surface, (event, platform) =>
-    [BOLD_SHORTCUT, ITALIC_SHORTCUT].some((accelerator) =>
-      matchesKeyboardEventToAccelerator(event, accelerator, platform),
-    ),
+  return registerShortcutYield(
+    surface,
+    (event, platform) => readPageTextFormat(event, platform, ["bold", "italic"]) !== null,
   );
 }
 

@@ -7,11 +7,8 @@ import {
   buildTextActionClearFormatStyles,
   type TextActionEditorAdapter,
 } from "./nfm-text-action-menu-actions";
-import {
-  TEXT_ACTION_BASIC_STYLES,
-  isBlockLevelSelection,
-  shouldUseTextActionMenu,
-} from "./nfm-text-action-menu-model";
+import { PAGE_TEXT_FORMATS } from "../../../lib/page-text-formats";
+import { isBlockLevelSelection, shouldUseTextActionMenu } from "./nfm-text-action-menu-model";
 
 describe("nfm text action menu actions", () => {
   function createFakeEditor() {
@@ -107,14 +104,14 @@ describe("nfm text action menu actions", () => {
     test("builds and applies schema-filtered clear-format operations", () => {
       const { calls, editor } = createFakeEditor();
 
-      const styles = buildTextActionClearFormatStyles(editor, TEXT_ACTION_BASIC_STYLES, {
+      const styles = buildTextActionClearFormatStyles(editor, PAGE_TEXT_FORMATS, {
         canUseTextColor: true,
         canUseBackgroundColor: true,
       });
 
       expect(Object.keys(styles).sort().join(",")).toBe("backgroundColor,bold,italic,textColor");
       expect(
-        applyTextActionClearFormat(editor, TEXT_ACTION_BASIC_STYLES, {
+        applyTextActionClearFormat(editor, PAGE_TEXT_FORMATS, {
           canUseTextColor: true,
           canUseBackgroundColor: true,
         }),
@@ -127,7 +124,7 @@ describe("nfm text action menu actions", () => {
       editor.schema.styleSchema = {};
 
       expect(
-        applyTextActionClearFormat(editor, TEXT_ACTION_BASIC_STYLES, {
+        applyTextActionClearFormat(editor, PAGE_TEXT_FORMATS, {
           canUseTextColor: false,
           canUseBackgroundColor: false,
         }),

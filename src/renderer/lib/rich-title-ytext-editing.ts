@@ -1,8 +1,7 @@
 import * as Y from "yjs";
 import { MAX_PAGE_TITLE_LENGTH } from "../../shared/page-limits";
 import { PORTABLE_RICH_TEXT_ATOM_CHARACTER } from "../../shared/block-documents/portable-rich-text";
-
-export type RichTitleFormatAttribute = "bold" | "italic" | "underline" | "code";
+import type { PageTextFormat } from "./page-text-formats";
 
 const TITLE_ATTRIBUTE_NAMES = new Set([
   "bold",
@@ -174,7 +173,7 @@ export const richTitleRangeHasFormat = (
   title: Y.Text,
   start: number,
   end: number,
-  attribute: RichTitleFormatAttribute,
+  attribute: PageTextFormat,
 ): boolean => {
   const expected = richTitleFormatRanges(title, start, end).reduce(
     (length, range) => length + range.length,
@@ -204,7 +203,7 @@ export const toggleRichTitleFormat = (input: {
   readonly title: Y.Text;
   readonly start: number;
   readonly end: number;
-  readonly attribute: RichTitleFormatAttribute;
+  readonly attribute: PageTextFormat;
   readonly origin: unknown;
 }): boolean => {
   const document = input.title.doc;

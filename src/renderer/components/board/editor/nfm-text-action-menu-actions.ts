@@ -1,8 +1,5 @@
-import type {
-  TextActionBasicStyle,
-  TextActionColorValue,
-  TextActionStringStyle,
-} from "./nfm-text-action-menu-model";
+import type { PageTextFormat } from "@/lib/page-text-formats";
+import type { TextActionColorValue, TextActionStringStyle } from "./nfm-text-action-menu-model";
 
 export type TextActionStyleSchemaEntry = {
   propSchema?: "boolean" | "string";
@@ -72,10 +69,7 @@ export function applyTextActionBlockType(
   return true;
 }
 
-export function applyTextActionToggleStyle(
-  editor: TextActionEditorAdapter,
-  style: TextActionBasicStyle,
-) {
+export function applyTextActionToggleStyle(editor: TextActionEditorAdapter, style: PageTextFormat) {
   if (!textActionHasBooleanStyle(editor, style)) return false;
 
   editor.focus();
@@ -104,7 +98,7 @@ export function applyTextActionStringStyle(
 
 export function buildTextActionClearFormatStyles(
   editor: Pick<TextActionEditorAdapter, "schema">,
-  basicStyles: readonly TextActionBasicStyle[],
+  basicStyles: readonly PageTextFormat[],
   options: {
     canUseTextColor: boolean;
     canUseBackgroundColor: boolean;
@@ -126,7 +120,7 @@ export function buildTextActionClearFormatStyles(
 
 export function applyTextActionClearFormat(
   editor: TextActionEditorAdapter,
-  basicStyles: readonly TextActionBasicStyle[],
+  basicStyles: readonly PageTextFormat[],
   options: {
     canUseTextColor: boolean;
     canUseBackgroundColor: boolean;
