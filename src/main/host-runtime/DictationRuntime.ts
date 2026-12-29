@@ -54,9 +54,9 @@ import { captureMacBareModifier } from "../platform/electron/MacBareModifierCapt
 import { compileWindowsDictationHotkey } from "../dictation/windows-dictation-native-helper-client";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
 import {
-  allowsDevice,
+  allowsAccess,
   ElectronPrivacy,
-  type DeviceAccess,
+  type SystemAccess,
 } from "../platform/electron/ElectronPrivacy";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import { RendererClientRuntime } from "./RendererClientRuntime";
@@ -174,8 +174,8 @@ const attemptPromise = <A>(operation: string, run: () => Promise<A>) =>
     catch: (cause) => new DictationRuntimeError({ operation, cause }),
   });
 
-const microphoneAccessResult = (access: DeviceAccess): MicrophoneAccessResult => {
-  if (allowsDevice(access)) return { kind: "granted" };
+const microphoneAccessResult = (access: SystemAccess): MicrophoneAccessResult => {
+  if (allowsAccess(access)) return { kind: "granted" };
   if (access !== "not-determined") return { kind: "blocked", status: access };
   return {
     kind: "failed",
@@ -421,10 +421,10 @@ export const live = (options: {
             globalManager?.handleWebContentsGone(webContentsId);
           }).pipe(Effect.andThen(hotkeyCapture.cancel(webContentsId)), Effect.asVoid),
         requestMicrophoneAccess: privacy
-          .requestDeviceAccess("microphone")
+          .requestAccess("microphone")
           .pipe(Effect.map(microphoneAccessResult)),
         openMicrophoneSettings: privacy
-          .openDeviceSettings("microphone")
+          .openSettings("microphone")
           .pipe(
             Effect.mapError(
               (cause) =>

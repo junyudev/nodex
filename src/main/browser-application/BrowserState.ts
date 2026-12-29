@@ -437,14 +437,10 @@ export class BrowserState {
     this.saveBrowserImage = deps.saveBrowserImage;
     this.siteStatus = deps.siteStatus;
     this.sounds = new BrowserPageSounds(deps.fork, (key) => void this.syncSound(key));
-    this.devices = new BrowserPageDevices(
-      deps.privacy,
-      deps.fork,
-      (webContentsId, devicesInUse) => {
-        const key = this.webContentsTabIds.get(webContentsId);
-        if (key && this.tabs.has(key)) this.updateTab(key, { devicesInUse });
-      },
-    );
+    this.devices = new BrowserPageDevices(deps.fork, (webContentsId, devicesInUse) => {
+      const key = this.webContentsTabIds.get(webContentsId);
+      if (key && this.tabs.has(key)) this.updateTab(key, { devicesInUse });
+    });
     this.permissions = new BrowserSessionPermissions(
       {
         findPage: (id) => this.getPermissionPage(id),
@@ -452,11 +448,11 @@ export class BrowserState {
           const key = browserTabKey(identity);
           if (this.tabs.has(key)) this.updateTab(key, { permissionPrompts });
         },
-        admitDevices: (id, origin, devices, answer) => {
+        followDevices: (id, origin) => {
           const contents = this.electron.webContentsFromId(id);
-          if (contents) this.devices.admit(contents, origin, devices, answer);
-          else answer(false);
+          return contents ? this.devices.follow(contents, origin) : Effect.succeed(false);
         },
+        fork: deps.fork,
       },
       deps.privacy,
       deps.permissionStore,

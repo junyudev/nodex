@@ -8,6 +8,7 @@ import { BrowserApplication } from "../browser-application/BrowserApplication";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { assert, it } from "@effect/vitest";
 import type { Session } from "electron";
+import { makeTestPrivacy } from "../platform/electron/ElectronPrivacy.test-support";
 import { ElectronSessionHost } from "../platform/electron/ElectronSessionHost";
 import { testLayer as mainConfigLayer } from "../app/MainConfig";
 import { live } from "./SessionPolicyRuntime";
@@ -17,9 +18,10 @@ const permissions = () =>
     {
       findPage: () => null,
       publish: () => undefined,
-      admitDevices: (_id, _origin, _devices, answer) => answer(true),
+      followDevices: () => Effect.succeed(false),
+      fork: () => undefined,
     },
-    { deviceAccess: () => "unknown", openDeviceSettings: () => Effect.void },
+    makeTestPrivacy().privacy,
   );
 
 const fakeSession = () => {

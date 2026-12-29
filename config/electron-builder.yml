@@ -128,6 +128,8 @@ mac:
       to: native/nodex-notifications.node
     - from: .generated/devicecheck-runtime/${arch}/nodex-devicecheck.node
       to: native/nodex-devicecheck.node
+    - from: .generated/location-runtime/${arch}/nodex-location.node
+      to: native/nodex-location.node
   extraFiles:
     - from: resources/macos/app.jyu.nodex.background-service.core.plist
       to: Helpers/Nodex Service.app/Contents/Library/LaunchAgents/app.jyu.nodex.background-service.core.plist
@@ -154,6 +156,7 @@ mac:
     - Contents/Resources/native/nodex-clipboard.node
     - Contents/Resources/native/nodex-notifications.node
     - Contents/Resources/native/nodex-devicecheck.node
+    - Contents/Resources/native/nodex-location.node
     - Contents/Resources/bin/nodex
     - Contents/Resources/bin/nodex-appshot-helper
     - Contents/Resources/bin/nodex-dictation-helper
@@ -164,6 +167,7 @@ mac:
   entitlementsInherit: resources/entitlements.mac.inherit.plist
   extendInfo:
     NSCameraUsageDescription: Nodex uses your camera on web pages you allow.
+    NSLocationUsageDescription: Nodex uses your location on web pages you allow.
     NSMicrophoneUsageDescription: Nodex uses your microphone for dictation, voice chats and web pages you allow.
     SUPublicEDKey: YNySLZ74gjVAOpEdMo9OOEPvuTEMZf8fMnI+oQD7Ifs=
     SURequireSignedFeed: true

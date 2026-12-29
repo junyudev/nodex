@@ -1632,24 +1632,33 @@ it.effect("shows the devices a page uses from the moment it is handed one", () =
   }),
 );
 
-it.effect("hands a page a device only once the system allows it as well", () =>
+it.effect("gives a page a device or the location only once the system allows it as well", () =>
   Effect.gen(function* () {
     const pageOn = Effect.fn(function* (system: ReturnType<typeof makeTestPrivacy>) {
       const { contents, state } = yield* pageBehindFixture({
         permissionStore: { get: () => "allow" } as unknown as BrowserPermissionStore,
         privacy: system.privacy,
       });
+      const request = (
+        permission: "geolocation" | "media",
+        mediaTypes?: readonly ("audio" | "video")[],
+      ) =>
+        Effect.callback<boolean>((resume) =>
+          state.permissions.request(
+            contents as never,
+            permission,
+            (allowed) => resume(Effect.succeed(allowed)),
+            {
+              isMainFrame: true,
+              requestingUrl: "https://call.example/",
+              ...(mediaTypes ? { mediaTypes: [...mediaTypes] } : {}),
+            },
+          ),
+        );
       return {
         state,
-        use: (...mediaTypes: ("audio" | "video")[]) =>
-          Effect.callback<boolean>((resume) =>
-            state.permissions.request(
-              contents as never,
-              "media",
-              (allowed) => resume(Effect.succeed(allowed)),
-              { isMainFrame: true, mediaTypes, requestingUrl: "https://call.example/" },
-            ),
-          ),
+        locate: request("geolocation"),
+        use: (...mediaTypes: ("audio" | "video")[]) => request("media", mediaTypes),
       };
     });
 
@@ -1671,6 +1680,20 @@ it.effect("hands a page a device only once the system allows it as well", () =>
       readTab(page.state).permissionPrompts?.map(({ variant }) => variant),
       ["os-system-settings"],
     );
+
+    for (const [answer, given] of [
+      ["granted", true],
+      ["denied", false],
+      // The system could not ask, and the page is told so rather than kept waiting.
+      ["not-determined", false],
+    ] as const) {
+      const locating = makeTestPrivacy({
+        access: { geolocation: "not-determined" },
+        answers: { geolocation: answer },
+      });
+      assert.strictEqual(yield* (yield* pageOn(locating)).locate, given);
+      assert.deepEqual(locating.asked, ["geolocation"]);
+    }
 
     const refusing = makeTestPrivacy({
       access: { camera: "not-determined", microphone: "not-determined" },

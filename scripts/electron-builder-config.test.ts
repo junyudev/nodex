@@ -5,7 +5,7 @@ import { load } from "js-yaml";
 import { describe, expect, test } from "vite-plus/test";
 
 import { NATIVE_BRIDGES, packagedNativeBridgePath } from "../src/shared/native-bridges.mjs";
-import { MAC_DEVICE_RIGHTS, MAC_LANGUAGES } from "./macos-device-rights";
+import { MAC_LANGUAGES, MAC_PRIVACY_RIGHTS } from "./macos-privacy-rights";
 
 type ElectronBuilderConfig = import("electron-builder").Configuration;
 
@@ -175,7 +175,7 @@ describe("electron-builder runtime resources", () => {
     expect(mainEntitlements).not.toHaveProperty("com.apple.security.device.microphone");
     expect(inheritedEntitlements).not.toHaveProperty("com.apple.security.device.microphone");
 
-    const rights = Object.values(MAC_DEVICE_RIGHTS);
+    const rights = Object.values(MAC_PRIVACY_RIGHTS);
     for (const { entitlement, purpose } of rights) {
       expect(mainEntitlements[entitlement]).toBe(true);
       expect(inheritedEntitlements).not.toHaveProperty(entitlement);

@@ -974,9 +974,10 @@ provides attribution, and removing it drops Agent authorship.
   requests. Site information reports effective permissions and can reset one or all
   decisions for its current origin. Native input activation permits sanitized
   clipboard writes without a prompt; there is no blanket main-frame grant. Device
-  and display capture remain blocked without a chooser. A camera or microphone also
-  needs [the operating system's permission](#camera-and-microphone); stock Electron
-  exposes neither location OS status nor geolocation accuracy selection.
+  and display capture remain blocked without a chooser. A camera, a microphone and the
+  location also need
+  [the operating system's permission](#camera-microphone-and-location); stock Electron
+  exposes no geolocation accuracy selection.
 - Main hands a page an allowed camera or microphone only once it can follow what the
   page does with it, and then shows the device on the page's tab, and in the
   navigation rail while the page is out of sight, until the page lets it go. Electron
@@ -1425,24 +1426,27 @@ provides attribution, and removing it drops Agent authorship.
   the companion contract. Its in-process grant cannot authorize phone operations or
   register for push.
 
-### Camera and microphone
+### Camera, microphone and location
 
-- A web page and Nodex's own voice features each need two answers before they get a
-  device: Nodex's, by the rules of that feature, and the operating system's.
-  `ElectronPrivacy` in Main alone speaks to the system. Electron never has macOS ask,
-  so Main asks before it hands anyone a device. macOS asks its person once for each
-  device, and Nodex goes by what macOS holds afterwards, not by what the request
-  returned. A refusal is not asked about again, and only the system's settings change
-  it. A page that wants both devices gets both or neither.
-- Only macOS decides this for each app. Elsewhere the device answers when it is opened.
-- macOS lets an app ask only when its signature carries the device's entitlement and its
-  bundle says what the device is for. The signed main app carries both for every device
-  a page can use, with the purpose in each language of Nodex. `scripts/macos-device-rights.ts`
-  lists them, and a new device or language fails the type check until it is there. Nested
-  Electron code uses a separate inherit entitlement set with its required runtime
-  allowances and no device; native helpers are signed without the Electron runtime
-  entitlements. The staged and final app are both checked; source plist presence is not
-  release evidence.
+- A web page needs two answers before it gets any of these, and Nodex's own voice
+  features need them for the microphone: Nodex's, by the rules of that feature, and the
+  operating system's. `ElectronPrivacy` in Main alone speaks to the system. Electron
+  never has macOS ask, so Main asks before it lets anyone go on. macOS asks its person
+  once for each of the three, and Nodex goes by what macOS holds afterwards, not by what
+  the request returned. A refusal is not asked about again, and only the system's
+  settings change it. A page that wants both devices gets both or neither.
+- Only macOS decides this for each app beforehand. Elsewhere the system answers once the
+  device or the location is used.
+- Nodex never reads the location. A page that may have it gets it from the system through
+  Chromium; Nodex's own native module only knows what macOS allows, and has it ask.
+- macOS lets an app ask only when its signature carries the entitlement for it and its
+  bundle says what it is for. The signed main app carries both for everything of the kind
+  a page can use, with the purpose in each language of Nodex.
+  `scripts/macos-privacy-rights.ts` lists them, and a new permission or language fails the
+  type check until it is there. Nested Electron code uses a separate inherit entitlement
+  set with its required runtime allowances and none of these; native helpers are signed
+  without the Electron runtime entitlements. The staged and final app are both checked;
+  source plist presence is not release evidence.
 
 ### Dictation and microphone controls
 
