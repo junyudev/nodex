@@ -7,7 +7,7 @@ import type {
   BrowserSitePermissionName,
 } from "./browser/browser-permissions";
 import type { BrowserPageDialog } from "./browser/browser-page-dialogs";
-import { defineMessages, type MessageDescriptor } from "./i18n/messages";
+import type { BrowserDeviceToolbar, BrowserPageSize } from "./browser/browser-page-viewport";
 
 export const BROWSER_SIDEBAR_PARTITION = "persist:codex-browser-app";
 export const BROWSER_SIDEBAR_ROUTE_PARTITION_PREFIX = "persist:codex-browser-app-route:";
@@ -15,18 +15,6 @@ export const BROWSER_SIDEBAR_ROUTE_PARTITION_PREFIX = "persist:codex-browser-app
 export const BROWSER_SIDEBAR_ZOOM_OPTIONS = [
   25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
 ] as const;
-
-export interface BrowserSidebarViewport {
-  width: number;
-  height: number;
-  zoomPercent: number;
-  presetId: string;
-}
-
-export interface BrowserSidebarSize {
-  width: number;
-  height: number;
-}
 
 export interface BrowserSidebarTabIdentity {
   browserConversationId: string;
@@ -198,51 +186,6 @@ export function parseBrowserSidebarHostRoutePartition(
   }
 }
 
-export interface BrowserSidebarDeviceToolbarState {
-  responsiveViewportSize: BrowserSidebarSize | null;
-  toolbarState: {
-    isEnabled: boolean;
-    presetId: string;
-    width: number;
-    height: number;
-  };
-}
-
-export interface BrowserSidebarDevicePreset {
-  id: string;
-  label: string;
-  width: number;
-  height: number;
-}
-
-export const BROWSER_SIDEBAR_DEVICE_PRESETS: readonly BrowserSidebarDevicePreset[] = [
-  { id: "responsive", label: "Responsive", width: 390, height: 844 },
-  { id: "4k", label: "4K", width: 2560, height: 1440 },
-  { id: "laptop-l", label: "Laptop L", width: 1440, height: 900 },
-  { id: "laptop", label: "Laptop", width: 1024, height: 768 },
-  { id: "surface-pro-7", label: "Surface Pro 7", width: 912, height: 1368 },
-  { id: "ipad-air", label: "iPad Air", width: 820, height: 1180 },
-  { id: "ipad-mini", label: "iPad Mini", width: 768, height: 1024 },
-  { id: "surface-duo", label: "Surface Duo", width: 540, height: 720 },
-  { id: "iphone-15-pro-max", label: "iPhone 15 Pro Max", width: 430, height: 932 },
-  { id: "pixel-8", label: "Pixel 8", width: 412, height: 915 },
-  { id: "iphone-15-pro", label: "iPhone 15 Pro", width: 393, height: 852 },
-  { id: "samsung-galaxy-s24-ultra", label: "Samsung Galaxy S24 Ultra", width: 384, height: 824 },
-  { id: "iphone-se", label: "iPhone SE", width: 375, height: 667 },
-];
-
-export const BROWSER_SIDEBAR_DEVICE_LABEL_MESSAGES: Readonly<
-  Partial<Record<string, MessageDescriptor>>
-> = defineMessages({
-  responsive: {
-    id: "shared.browserSidebar.responsive",
-    defaultMessage: "Responsive",
-    description: "Device preview that resizes with the browser panel",
-  },
-  "laptop-l": { id: "shared.browserSidebar.laptopLarge", defaultMessage: "Laptop L" },
-  laptop: { id: "shared.browserSidebar.laptop", defaultMessage: "Laptop" },
-});
-
 export type BrowserSidebarInteractionMode = "browse" | "comment";
 
 export interface BrowserSidebarFindState {
@@ -312,9 +255,7 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
   canGoBack: boolean;
   canGoForward: boolean;
   zoomPercent: number;
-  deviceToolbarVisible: boolean;
-  viewport: BrowserSidebarViewport;
-  deviceToolbarState: BrowserSidebarDeviceToolbarState;
+  deviceToolbar: BrowserDeviceToolbar;
   interactionMode: BrowserSidebarInteractionMode;
   findState: BrowserSidebarFindState;
   hasBrowserPage: boolean;
@@ -422,7 +363,8 @@ export interface BrowserUseTabState extends BrowserSidebarTabIdentity {
   title: string;
   url: string;
   webContentsId: number | null;
-  viewport: BrowserSidebarViewport;
+  /** The size the Agent holds the page at, while it controls it. */
+  viewportSize: BrowserPageSize | null;
   captureActive: boolean;
   released: boolean;
   updatedAt: number;
@@ -468,12 +410,8 @@ export interface BrowserSidebarRuntimeSnapshot {
   presentationRequests: BrowserUsePresentationRequest[];
 }
 
-export interface BrowserSidebarBrowserUseViewportEvent extends BrowserSidebarTabIdentity {
-  viewportSize: BrowserSidebarSize | null;
-}
-
 export interface BrowserSidebarBrowserUseCaptureSurfaceEvent extends BrowserSidebarTabIdentity {
-  surfaceSize: BrowserSidebarSize | null;
+  surfaceSize: BrowserPageSize | null;
   /** Viewport screenshots use this size only when the host has no usable bounds. */
   preferExistingBounds?: true;
 }
@@ -561,8 +499,7 @@ export type BrowserSidebarCommand =
       initialUrl?: string;
       title?: string;
       faviconUrl?: string;
-      deviceToolbarVisible?: boolean;
-      deviceToolbarState?: BrowserSidebarDeviceToolbarState;
+      deviceToolbar?: BrowserDeviceToolbar;
       browserStorageId?: string;
     }>
   | BrowserSidebarTargetedCommand<{
@@ -620,8 +557,10 @@ export type BrowserSidebarCommand =
       showBanner?: boolean;
     }>
   | BrowserSidebarTargetedCommand<{ type: "reset-zoom"; showBanner?: boolean }>
-  | BrowserSidebarTargetedCommand<{ type: "set-device-toolbar-visible"; visible: boolean }>
-  | BrowserSidebarTargetedCommand<{ type: "set-viewport"; viewport: BrowserSidebarViewport }>
+  | BrowserSidebarTargetedCommand<{
+      type: "set-device-toolbar";
+      deviceToolbar: BrowserDeviceToolbar;
+    }>
   | BrowserSidebarTargetedCommand<{
       type: "set-interaction-mode";
       mode: BrowserSidebarInteractionMode;
@@ -668,7 +607,11 @@ export type BrowserSidebarCommand =
       result: BrowserUsePresentationResult;
     }
   | { type: "browser-use-set-cursor"; cursor: BrowserUseCursorState }
-  | { type: "browser-use-set-viewport"; event: BrowserSidebarBrowserUseViewportEvent }
+  | BrowserSidebarTargetedCommand<{
+      type: "browser-use-set-viewport";
+      /** Null gives the page back its usual size. */
+      viewportSize: BrowserPageSize | null;
+    }>
   | { type: "browser-use-set-capture-surface"; event: BrowserSidebarBrowserUseCaptureSurfaceEvent };
 
 export type BrowserSidebarCommandResult =

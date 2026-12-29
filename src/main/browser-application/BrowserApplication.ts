@@ -14,7 +14,6 @@ import type {
   BrowserBrowsingDataKind,
   BrowserSidebarBrowserUseCaptureSurfaceEvent,
   BrowserSidebarBrowserUseStateSnapshot,
-  BrowserSidebarBrowserUseViewportEvent,
   BrowserSidebarCommand,
   BrowserSidebarCommandResult,
   BrowserSidebarPhysicalHostIdentity,
@@ -159,7 +158,6 @@ export interface BrowserAutomationHost {
   ) => void;
   readonly setCaptureSurface: (event: BrowserSidebarBrowserUseCaptureSurfaceEvent) => void;
   readonly setCursor: (cursor: BrowserUseCursorState) => boolean;
-  readonly setViewport: (event: BrowserSidebarBrowserUseViewportEvent) => void;
   readonly setVisible: (
     route: BrowserUseRouteIdentity,
     browserTabId: string,
@@ -341,7 +339,6 @@ export const live = (
           state.setActiveBrowserUseTab(identity, browserTabId),
         setCaptureSurface: (event) => state.setBrowserUseCaptureSurface(event),
         setCursor: (cursor) => state.setBrowserUseCursor(cursor),
-        setViewport: (event) => state.setBrowserUseViewport(event),
         setVisible: (route, browserTabId, visible) =>
           state.setBrowserVisibleForBrowserUse(route, browserTabId, visible),
         tabInFront: (browserConversationId, browserViewScopeId) =>

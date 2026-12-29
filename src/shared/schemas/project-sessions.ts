@@ -8,6 +8,7 @@ import { gitHubThreadSurfaceConfigSchema } from "../github-thread";
 import { WorkbenchSkillSurfaceConfigSchema } from "./workbench-skill";
 import { WorkbenchPageFileSurfaceConfigSchema } from "./workbench-page-file";
 import { AgentBackendBindingSchema } from "./agent-backend";
+import { BrowserDeviceToolbarSchema } from "../browser/browser-schemas";
 import { z } from "zod";
 import { uniqueScalarValues } from "../schema-constraints";
 import { WorkbenchFileHostIdSchema } from "../workbench-resource-identity";
@@ -82,7 +83,7 @@ export const WorkbenchProjectionBrowserTabConfigSchema = z
     url: z.string().optional(),
     title: z.string().optional(),
     faviconUrl: z.string().optional(),
-    deviceToolbarVisible: z.boolean().optional(),
+    deviceToolbar: BrowserDeviceToolbarSchema.optional(),
   })
   .strict() satisfies z.ZodType<WorkbenchProjectionBrowserTabConfig>;
 

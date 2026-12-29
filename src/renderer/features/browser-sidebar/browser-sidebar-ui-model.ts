@@ -6,7 +6,6 @@ import {
   type BrowserLocalServerSortMode,
   type BrowserSidebarLocalServer,
   type BrowserSidebarLocalServersSnapshot,
-  type BrowserSidebarViewport,
 } from "../../../shared/browser-sidebar";
 import { isBlankBrowserUrl } from "../../../shared/browser-url";
 import { normalizeBrowserAddressInput } from "../../../shared/browser-address-input";
@@ -104,28 +103,6 @@ export function resolveBrowserZoomOptions(current: number): number[] {
   if (BROWSER_SIDEBAR_ZOOM_OPTIONS.some((option) => option === clamped))
     return [...BROWSER_SIDEBAR_ZOOM_OPTIONS];
   return [...BROWSER_SIDEBAR_ZOOM_OPTIONS, clamped].sort((a, b) => a - b);
-}
-
-export function rotateBrowserViewport(viewport: BrowserSidebarViewport): BrowserSidebarViewport {
-  return {
-    ...viewport,
-    width: Math.max(160, viewport.height),
-    height: Math.max(240, viewport.width),
-    presetId: "responsive",
-  };
-}
-
-export function updateBrowserViewportDimension(
-  viewport: BrowserSidebarViewport,
-  dimension: "width" | "height",
-  value: number,
-): BrowserSidebarViewport {
-  const minimum = dimension === "width" ? 240 : 160;
-  return {
-    ...viewport,
-    [dimension]: Math.max(minimum, Math.round(value)),
-    presetId: "responsive",
-  };
 }
 
 function sortLocalServers(

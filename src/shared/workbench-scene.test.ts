@@ -934,6 +934,50 @@ describe("WorkbenchScene", () => {
     expect(WorkbenchSceneSnapshotSchema.parse(migrated)).toEqual(migrated);
   });
 
+  test.each([
+    {
+      saved: {
+        deviceToolbarVisible: true,
+        deviceToolbarState: {
+          responsiveViewportSize: { width: 500.4, height: 600 },
+          toolbarState: { isEnabled: true, presetId: "responsive", width: 390, height: 844 },
+        },
+      },
+      deviceToolbar: { visible: true, presetId: "responsive", size: { width: 500, height: 600 } },
+    },
+    {
+      saved: {
+        deviceToolbarState: {
+          responsiveViewportSize: { width: 500, height: 600 },
+          toolbarState: { isEnabled: false, presetId: "iphone-se", width: 375, height: 667 },
+        },
+      },
+      deviceToolbar: { visible: false, presetId: "iphone-se", size: { width: 375, height: 667 } },
+    },
+    {
+      saved: { deviceToolbarVisible: true },
+      deviceToolbar: { visible: true, presetId: "responsive", size: { width: 390, height: 844 } },
+    },
+  ])("a saved Browser tab keeps the size its page was tried at ($deviceToolbar)", (input) => {
+    const browser = browserSurface();
+    const scene = createWorkbenchSceneSurface(projectScene(), {
+      panelId: "right",
+      surface: browser,
+    });
+    const restored = WorkbenchSceneSnapshotSchema.parse({
+      ...scene,
+      panelSurfacesById: {
+        [browser.id]: { ...browser, config: { ...browser.config, ...input.saved } },
+      },
+    });
+
+    expect(restored.panelSurfacesById[browser.id]?.config).toEqual({
+      ...browser.config,
+      deviceToolbar: input.deviceToolbar,
+    });
+    expect(WorkbenchSceneSnapshotSchema.parse(restored)).toEqual(restored);
+  });
+
   test("new-window clone remints presentation and Browser identities", () => {
     const original = createWorkbenchSceneSurface(
       {

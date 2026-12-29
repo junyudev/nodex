@@ -3291,7 +3291,7 @@ export function WorkbenchRuntime({
           download: false,
           ...(request.openInNewWindow ? { presentationIntent: "new-window" as const } : {}),
         },
-        request.browserTabId,
+        request,
       );
     },
     [linkPresenterForOwner, windowSessionId],

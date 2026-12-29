@@ -28,12 +28,7 @@ function surfaceFromProjection(
         ...(tab.config.url ? { url: tab.config.url } : {}),
         ...(tab.config.title ? { title: tab.config.title } : {}),
         ...(tab.config.faviconUrl ? { faviconUrl: tab.config.faviconUrl } : {}),
-        ...(tab.config.deviceToolbarVisible === undefined
-          ? {}
-          : { deviceToolbarVisible: tab.config.deviceToolbarVisible }),
-        ...("deviceToolbarState" in tab.config && tab.config.deviceToolbarState !== undefined
-          ? { deviceToolbarState: tab.config.deviceToolbarState }
-          : {}),
+        ...(tab.config.deviceToolbar ? { deviceToolbar: tab.config.deviceToolbar } : {}),
       },
     };
   }

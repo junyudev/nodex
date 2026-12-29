@@ -10,7 +10,7 @@ import type { AgentsMapScope } from "./agents-map";
 import { pluginAppBindingKey, type PluginAppBinding } from "./agent-plugins/app-entrypoints";
 import type { WorkbenchSkillSurfaceConfig } from "./schemas/workbench-skill";
 import { workbenchFilesResourceKey } from "./workbench-resource-identity";
-import type { BrowserSidebarDeviceToolbarState } from "./browser-sidebar";
+import type { BrowserDeviceToolbar } from "./browser/browser-page-viewport";
 import { createSecureRuntimeId } from "./secure-runtime-id";
 import { areStructurallyEqual } from "./structural-equality";
 import { contentRoutingContextKey, type ContentRoutingContext } from "./content-routing-context";
@@ -278,8 +278,7 @@ export interface WorkbenchBrowserSurfaceConfig {
   readonly url?: string;
   readonly title?: string;
   readonly faviconUrl?: string;
-  readonly deviceToolbarVisible?: boolean;
-  readonly deviceToolbarState?: BrowserSidebarDeviceToolbarState;
+  readonly deviceToolbar?: BrowserDeviceToolbar;
 }
 
 export type WorkbenchReviewSurfaceConfig = WorkbenchReviewConfig;

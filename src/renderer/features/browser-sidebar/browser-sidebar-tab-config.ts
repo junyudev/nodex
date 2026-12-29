@@ -1,5 +1,5 @@
-import type { BrowserSidebarDeviceToolbarState } from "../../../shared/browser-sidebar";
-import { BrowserSidebarDeviceToolbarStateSchema } from "../../../shared/browser/browser-schemas";
+import type { BrowserDeviceToolbar } from "../../../shared/browser/browser-page-viewport";
+import { BrowserDeviceToolbarSchema } from "../../../shared/browser/browser-schemas";
 
 interface BrowserTabConfigCarrier {
   config: unknown;
@@ -25,18 +25,10 @@ export function readBrowserConfigFavicon(tab: BrowserTabConfigCarrier): string |
   return typeof config.faviconUrl === "string" ? config.faviconUrl : undefined;
 }
 
-export function readBrowserConfigDeviceToolbarVisible(tab: BrowserTabConfigCarrier): boolean {
-  const config = readBrowserConfig(tab);
-  return config.deviceToolbarVisible === true;
-}
-
-export function readBrowserConfigDeviceToolbarState(
+export function readBrowserConfigDeviceToolbar(
   tab: BrowserTabConfigCarrier,
-): BrowserSidebarDeviceToolbarState | undefined {
-  const result = BrowserSidebarDeviceToolbarStateSchema.safeParse(
-    readBrowserConfig(tab).deviceToolbarState,
-  );
-  return result.success ? result.data : undefined;
+): BrowserDeviceToolbar | undefined {
+  return BrowserDeviceToolbarSchema.safeParse(readBrowserConfig(tab).deviceToolbar).data;
 }
 
 export function readBrowserConfigStorageId(tab: BrowserTabConfigCarrier): string | undefined {

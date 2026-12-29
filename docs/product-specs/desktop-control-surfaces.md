@@ -130,6 +130,8 @@ An Agent sees every page open in the built-in Browser beside its chat, whoever o
 
 An Agent controls a page from the first thing it does in it until the Turn ends. Meanwhile **Annotate** is paused for the page and the chat's pages stay with the window they are in. When the Turn ends, a page the Agent opened closes unless the Agent kept it, and a page the user opened stays. A page that stays is an ordinary page again: nothing the Agent set up in it is left. One the Agent kept to continue in a later Turn closes with the Turn that works in it again, unless it is kept once more.
 
+An Agent can ask for a page size, such as a phone's. The pages it controls then have that size, on screen or in the background, until it resets the size or its control ends; after that each page has the size its user gave it again. The size shows in the page's device toolbar as `Set by Agent`, and what the user changes there takes over. Without such a size, a page in the background keeps the one it was last shown at, and one nobody has shown yet measures 1280 × 720.
+
 If the process running the Agent stops before the Turn ends, because it crashed, was restarted or its configuration changed, control ends at that moment and every page stays open as a tab of the chat. A script that outlives its Turn cannot take a page over.
 
 ## Built-in Browser screenshots

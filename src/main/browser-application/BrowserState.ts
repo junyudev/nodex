@@ -45,7 +45,6 @@ import {
   type BrowserBrowsingDataKind,
   type BrowserSidebarBrowserUseCaptureSurfaceEvent,
   type BrowserSidebarBrowserUseStateSnapshot,
-  type BrowserSidebarBrowserUseViewportEvent,
   type BrowserSidebarCommand,
   type BrowserSidebarCommandResult,
   type BrowserImageAttachment,
@@ -57,7 +56,6 @@ import {
   type BrowserSidebarTabSnapshot,
   type BrowserSidebarTabIdentity,
   type BrowserSidebarThemeVariant,
-  type BrowserSidebarViewport,
   type BrowserSidebarWebviewDestroyed,
   type BrowserUsePageClosedEvent,
   type BrowserUsePresentationRequest,
@@ -65,6 +63,11 @@ import {
   type BrowserUseCursorState,
   type BrowserUseTabState,
 } from "../../shared/browser-sidebar";
+import {
+  DEFAULT_BROWSER_DEVICE_TOOLBAR,
+  effectiveBrowserDeviceToolbar,
+  resolveBrowserPageViewport,
+} from "../../shared/browser/browser-page-viewport";
 import { isBlankBrowserUrl } from "../../shared/browser-url";
 import type { BrowserDownloadDoneStatus } from "../browser/browser-download-service";
 import {
@@ -107,7 +110,6 @@ type BrowserUseCommand = Extract<
       | "browser-use-resolve-presentation"
       | "browser-use-set-active-tab"
       | "browser-use-set-cursor"
-      | "browser-use-set-viewport"
       | "browser-use-set-capture-surface";
   }
 >;
@@ -228,13 +230,6 @@ const PAGE_AT_REST = {
   mediaActive: false,
 } satisfies Partial<BrowserSidebarTabSnapshot>;
 
-const DEFAULT_VIEWPORT: BrowserSidebarViewport = {
-  width: 390,
-  height: 844,
-  zoomPercent: 100,
-  presetId: "responsive",
-};
-
 function browserIdentity(input: BrowserSidebarTabIdentity): BrowserSidebarTabIdentity {
   return {
     browserConversationId: input.browserConversationId,
@@ -251,62 +246,6 @@ function browserConversationScopeKey(
 
 function browserTabKey(input: BrowserSidebarTabIdentity): string {
   return makeBrowserSidebarTabKey(browserIdentity(input));
-}
-
-function makeDefaultDeviceToolbarState(
-  isEnabled: boolean,
-): BrowserSidebarTabSnapshot["deviceToolbarState"] {
-  return {
-    responsiveViewportSize: null,
-    toolbarState: {
-      isEnabled,
-      presetId: DEFAULT_VIEWPORT.presetId,
-      width: DEFAULT_VIEWPORT.width,
-      height: DEFAULT_VIEWPORT.height,
-    },
-  };
-}
-
-function updateDeviceToolbarState(
-  current: BrowserSidebarTabSnapshot["deviceToolbarState"],
-  input: {
-    readonly isEnabled?: boolean;
-    readonly viewport?: BrowserSidebarViewport;
-  },
-): BrowserSidebarTabSnapshot["deviceToolbarState"] {
-  const viewport = input.viewport;
-  return {
-    responsiveViewportSize:
-      viewport?.presetId === "responsive"
-        ? { width: viewport.width, height: viewport.height }
-        : current.responsiveViewportSize,
-    toolbarState: {
-      ...current.toolbarState,
-      ...(input.isEnabled === undefined ? {} : { isEnabled: input.isEnabled }),
-      ...(viewport === undefined
-        ? {}
-        : {
-            presetId: viewport.presetId,
-            width: viewport.width,
-            height: viewport.height,
-          }),
-    },
-  };
-}
-
-function viewportFromDeviceToolbarState(
-  deviceToolbarState: BrowserSidebarTabSnapshot["deviceToolbarState"],
-  zoomPercent: number,
-): BrowserSidebarViewport {
-  const toolbar = deviceToolbarState.toolbarState;
-  const responsive = deviceToolbarState.responsiveViewportSize;
-  return {
-    width: toolbar.presetId === "responsive" ? (responsive?.width ?? toolbar.width) : toolbar.width,
-    height:
-      toolbar.presetId === "responsive" ? (responsive?.height ?? toolbar.height) : toolbar.height,
-    presetId: toolbar.presetId,
-    zoomPercent,
-  };
 }
 
 const BROWSER_CONTEXT_MENU_MEDIA_TYPES = new Set([
@@ -874,13 +813,6 @@ export class BrowserState {
       },
     });
     return isPresented && cursor.visible;
-  }
-
-  setBrowserUseViewport(event: BrowserSidebarBrowserUseViewportEvent): void {
-    this.handleBrowserUseCommand({
-      type: "browser-use-set-viewport",
-      event,
-    });
   }
 
   setBrowserUseCaptureSurface(event: BrowserSidebarBrowserUseCaptureSurfaceEvent): void {
@@ -1654,12 +1586,6 @@ export class BrowserState {
             });
             return { ok: true, snapshot };
           }
-          const deviceToolbarVisible =
-            command.deviceToolbarState?.toolbarState.isEnabled ??
-            command.deviceToolbarVisible === true;
-          const deviceToolbarState =
-            command.deviceToolbarState ?? makeDefaultDeviceToolbarState(deviceToolbarVisible);
-          const viewport = viewportFromDeviceToolbarState(deviceToolbarState, 100);
           const browserStorageId =
             command.browserStorageId ?? `browser:legacy:${command.browserTabId}`;
           this.invalidatedPageStorageIds.delete(browserStorageId);
@@ -1680,9 +1606,7 @@ export class BrowserState {
             canGoBack: false,
             canGoForward: false,
             zoomPercent: 100,
-            deviceToolbarVisible,
-            viewport,
-            deviceToolbarState,
+            deviceToolbar: command.deviceToolbar ?? DEFAULT_BROWSER_DEVICE_TOOLBAR,
             interactionMode: "browse",
             findState: DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
             hasBrowserPage: !isBlankBrowserUrl(initialUrl),
@@ -1731,6 +1655,12 @@ export class BrowserState {
             return { ok: false, message: "This URL cannot be opened externally" };
           }
           yield* tryPlatformPromise("open-external", () => this.electron.openExternal(externalUrl));
+          return { ok: true };
+        }
+
+        if (command.type === "browser-use-set-viewport") {
+          this.setBrowserUseViewportSize(command, command.viewportSize);
+          yield* this.syncPageViewport(browserTabKey(command));
           return { ok: true };
         }
 
@@ -1935,10 +1865,7 @@ export class BrowserState {
           const zoomPercent = stepZoomPercent(tab.zoomPercent, command.delta);
           const contents = this.getAttachedWebContents(tab);
           if (contents && !contents.isDestroyed()) contents.setZoomFactor(zoomPercent / 100);
-          const snapshot = this.updateTab(key, {
-            zoomPercent,
-            viewport: { ...tab.viewport, zoomPercent },
-          });
+          const snapshot = this.updateTab(key, { zoomPercent });
           return { ok: true, snapshot };
         }
 
@@ -1946,51 +1873,22 @@ export class BrowserState {
           const zoomPercent = clampZoomPercent(command.zoomPercent);
           const contents = this.getAttachedWebContents(tab);
           if (contents && !contents.isDestroyed()) contents.setZoomFactor(zoomPercent / 100);
-          const snapshot = this.updateTab(key, {
-            zoomPercent,
-            viewport: { ...tab.viewport, zoomPercent },
-          });
+          const snapshot = this.updateTab(key, { zoomPercent });
           return { ok: true, snapshot };
         }
 
         if (command.type === "reset-zoom") {
           const contents = this.getAttachedWebContents(tab);
           if (contents && !contents.isDestroyed()) contents.setZoomFactor(1);
-          const snapshot = this.updateTab(key, {
-            zoomPercent: 100,
-            viewport: { ...tab.viewport, zoomPercent: 100 },
-          });
+          const snapshot = this.updateTab(key, { zoomPercent: 100 });
           return { ok: true, snapshot };
         }
 
-        if (command.type === "set-device-toolbar-visible") {
-          const deviceToolbarState = updateDeviceToolbarState(tab.deviceToolbarState, {
-            isEnabled: command.visible,
-          });
-          const snapshot = this.updateTab(key, {
-            deviceToolbarVisible: command.visible,
-            deviceToolbarState,
-          });
-          const contents = this.getAttachedWebContents(snapshot);
-          if (contents && !contents.isDestroyed()) {
-            this.fork(this.syncDeviceEmulation(snapshot, contents));
-          }
-          return { ok: true, snapshot };
-        }
-
-        if (command.type === "set-viewport") {
-          const deviceToolbarState = updateDeviceToolbarState(tab.deviceToolbarState, {
-            viewport: command.viewport,
-          });
-          const snapshot = this.updateTab(key, {
-            viewport: command.viewport,
-            deviceToolbarState,
-          });
-          const contents = this.getAttachedWebContents(snapshot);
-          if (snapshot.deviceToolbarVisible && contents && !contents.isDestroyed()) {
-            this.fork(this.syncDeviceEmulation(snapshot, contents));
-          }
-          this.syncBrowserUseViewport(command, command.viewport);
+        if (command.type === "set-device-toolbar") {
+          const snapshot = this.updateTab(key, { deviceToolbar: command.deviceToolbar });
+          // Whoever sized the page last decides, and now that is its person.
+          this.setBrowserUseViewportSize(command, null);
+          this.fork(this.syncPageViewport(key));
           return { ok: true, snapshot };
         }
 
@@ -2516,7 +2414,6 @@ export class BrowserState {
         title: derived.title,
         url: derived.url,
         webContentsId: derived.webContentsId,
-        viewport: derived.viewport,
         updatedAt: derived.updatedAt,
       });
       this.emitBrowserUseState();
@@ -2957,7 +2854,7 @@ export class BrowserState {
     });
   }
 
-  /** Gives a page's debugger session what its tab asks for: the color scheme and the device. */
+  /** Gives a page's debugger session what its tab asks for: the color scheme and the size. */
   private syncPageEmulation(key: string, contents: BrowserWebContentsLike): Effect.Effect<void> {
     return Effect.gen(
       function* (this: BrowserState) {
@@ -2968,35 +2865,39 @@ export class BrowserState {
           contents,
           this.themeVariantsByViewScope.get(tab.browserViewScopeId) ?? "light",
         );
-        if (contents.isDestroyed()) return;
-        yield* this.syncDeviceEmulation(this.tabs.get(key) ?? tab, contents);
+        yield* this.syncPageViewport(key);
       }.bind(this),
     );
   }
 
-  private syncDeviceEmulation(
-    tab: BrowserSidebarTabSnapshot,
-    contents: BrowserWebContentsLike,
-  ): Effect.Effect<void> {
-    return (
-      tab.deviceToolbarVisible
-        ? this.pageEmulation.syncDeviceMetrics(contents, tab.viewport)
-        : this.pageEmulation.clearDeviceMetrics(contents)
-    ).pipe(
-      Effect.tap((result) =>
-        result.ok ||
-        result.reason === "debugger-unavailable" ||
-        result.reason === "target-destroyed"
-          ? Effect.void
-          : Effect.sync(() =>
-              this.logger.warn("Browser device emulation could not be synchronized", {
-                ...browserIdentity(tab),
-                reason: result.reason,
-              }),
-            ),
-      ),
-      Effect.asVoid,
-    );
+  /** Holds a tab's page at the size it was given, or lets it take the size it is shown at. */
+  private syncPageViewport(key: string): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const tab = this.tabs.get(key);
+      const contents = tab && this.getAttachedWebContents(tab);
+      if (!contents || contents.isDestroyed()) return Effect.void;
+      const viewport = resolveBrowserPageViewport(
+        effectiveBrowserDeviceToolbar(
+          tab.deviceToolbar,
+          this.browserUseTabs.get(key)?.viewportSize,
+        ),
+      );
+      return this.pageEmulation.syncViewport(contents, viewport).pipe(
+        Effect.tap((result) =>
+          result.ok ||
+          result.reason === "debugger-unavailable" ||
+          result.reason === "target-destroyed"
+            ? Effect.void
+            : Effect.sync(() =>
+                this.logger.warn("Browser page size could not be synchronized", {
+                  ...browserIdentity(tab),
+                  reason: result.reason,
+                }),
+              ),
+        ),
+        Effect.asVoid,
+      );
+    });
   }
 
   private syncPageColorScheme(
@@ -3434,7 +3335,10 @@ export class BrowserState {
 
     if (command.type === "browser-use-release-tab") {
       const key = browserTabKey(command);
-      if (!this.browserUseTabs.delete(key)) return;
+      const released = this.browserUseTabs.get(key);
+      if (!released) return;
+      this.browserUseTabs.delete(key);
+      if (released.viewportSize) this.fork(this.syncPageViewport(key));
       const cursor = this.browserUseCursors.get(key);
       if (cursor) {
         this.events.publish({
@@ -3499,11 +3403,6 @@ export class BrowserState {
       return;
     }
 
-    if (command.type === "browser-use-set-viewport") {
-      this.events.publish({ kind: "browserUseViewport", value: command.event });
-      return;
-    }
-
     if (command.type === "browser-use-set-capture-surface") {
       const key = browserTabKey(command.event);
       if (command.event.surfaceSize) this.browserUseCaptureSurfaces.set(key, command.event);
@@ -3514,26 +3413,15 @@ export class BrowserState {
     }
   }
 
-  private syncBrowserUseViewport(
+  /** The size an Agent holds a page at is part of its control, and ends with it. */
+  private setBrowserUseViewportSize(
     identity: BrowserSidebarTabIdentity,
-    viewport: BrowserSidebarViewport,
+    viewportSize: BrowserUseTabState["viewportSize"],
   ): void {
     const key = browserTabKey(identity);
-    const browserUseTab = this.browserUseTabs.get(key);
-    if (!browserUseTab) return;
-    this.browserUseTabs.set(key, {
-      ...browserUseTab,
-      viewport,
-      updatedAt: Date.now(),
-    });
-    const event: BrowserSidebarBrowserUseViewportEvent = {
-      ...browserIdentity(identity),
-      viewportSize:
-        viewport.width > 0 && viewport.height > 0
-          ? { width: viewport.width, height: viewport.height }
-          : null,
-    };
-    this.events.publish({ kind: "browserUseViewport", value: event });
+    const tab = this.browserUseTabs.get(key);
+    if (!tab || tab.viewportSize === viewportSize) return;
+    this.browserUseTabs.set(key, { ...tab, viewportSize, updatedAt: Date.now() });
     this.emitBrowserUseState();
   }
 }
@@ -3579,7 +3467,6 @@ function isBrowserUseCommand(command: BrowserSidebarCommand): command is Browser
     command.type === "browser-use-set-active-tab" ||
     command.type === "browser-use-resolve-presentation" ||
     command.type === "browser-use-set-cursor" ||
-    command.type === "browser-use-set-viewport" ||
     command.type === "browser-use-set-capture-surface"
   );
 }

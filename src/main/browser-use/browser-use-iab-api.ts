@@ -7,8 +7,12 @@ import {
   type BrowserSidebarTabSnapshot,
   type BrowserSidebarCommand,
   type BrowserSidebarCommandResult,
-  type BrowserSidebarViewport,
 } from "../../shared/browser-sidebar";
+import {
+  clampBrowserPageSize,
+  DEFAULT_BROWSER_PAGE_SIZE,
+  type BrowserPageSize,
+} from "../../shared/browser/browser-page-viewport";
 import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
 import { isBrowserUseNavigationUrl } from "../../shared/browser-url-policy";
 import type { BrowserAutomationHost } from "../browser-application/BrowserApplication";
@@ -36,9 +40,6 @@ const DEFAULT_CURSOR_ARRIVAL_TIMEOUT_MS = 1_500;
 const DEFAULT_SCREENSHOT_TIMEOUT_MS = 5_000;
 const CAPTURE_SURFACE_READY_TIMEOUT_MS = 1_000;
 const CAPTURE_SURFACE_POLL_INTERVAL_MS = 16;
-const MIN_BROWSER_USE_VIEWPORT_WIDTH = 240;
-const MIN_BROWSER_USE_VIEWPORT_HEIGHT = 160;
-const MAX_BROWSER_USE_VIEWPORT_DIMENSION = 4_096;
 /**
  * The answer to a command for an open page the Agent is not attached to. The browser client knows it
  * by its first words: it attaches to the page, sets up its session there and repeats the command.
@@ -173,19 +174,6 @@ export interface BrowserUseIabApi {
   readonly turnEnded: (rawParams: unknown) => Promise<void>;
 }
 
-function clampDimension(value: number, minimum: number): number {
-  return Math.min(MAX_BROWSER_USE_VIEWPORT_DIMENSION, Math.max(minimum, Math.round(value)));
-}
-
-function makeBrowserUseViewport(width = 1_280, height = 720): BrowserSidebarViewport {
-  return {
-    width: clampDimension(width, MIN_BROWSER_USE_VIEWPORT_WIDTH),
-    height: clampDimension(height, MIN_BROWSER_USE_VIEWPORT_HEIGHT),
-    presetId: "browser-use",
-    zoomPercent: 100,
-  };
-}
-
 function toIdentity(route: BrowserUseRoute, browserTabId: string): BrowserSidebarTabIdentity {
   return {
     browserConversationId: route.browserConversationId,
@@ -292,7 +280,8 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private readonly handedOffTabs = new Set<string>();
   private nextCursorMoveSequence = 1;
   private pendingVisibility = false;
-  private pendingViewport: BrowserSidebarViewport | null = null;
+  /** The size the Agent asked its browser for. Every page it works in is held at it. */
+  private viewportSize: BrowserPageSize | null = null;
   private selectedTabId: number | null = null;
   private recordedTurnId: string | null = null;
   private disposed = false;
@@ -443,7 +432,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
         failures.push(error);
       }
     }
-    this.clearPendingCapabilityIntents();
+    this.resetCapabilities();
     try {
       this.browser.setActiveTab(this.route, null);
     } catch (error) {
@@ -564,7 +553,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       title: BROWSER_NEW_TAB_TITLE,
       url: "about:blank",
       webContentsId: null,
-      viewport: makeBrowserUseViewport(),
     });
     await this.waitForLiveTab(tab);
     return this.describeTab(browserTabId);
@@ -588,7 +576,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private async takeTab(
     browserTabId: string,
     origin: ControlledBrowserUseTab["origin"],
-    snapshot: Pick<BrowserSidebarTabSnapshot, "title" | "url" | "webContentsId" | "viewport">,
+    snapshot: Pick<BrowserSidebarTabSnapshot, "title" | "url" | "webContentsId">,
   ): Promise<ControlledBrowserUseTab> {
     const tab: ControlledBrowserUseTab = {
       browserTabId,
@@ -603,7 +591,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       title: snapshot.title,
       url: snapshot.url,
       webContentsId: snapshot.webContentsId,
-      viewport: snapshot.viewport,
+      viewportSize: null,
       captureActive: false,
       released: false,
       updatedAt: Date.now(),
@@ -611,7 +599,11 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.controlledTabs.set(tab.id, tab);
     this.selectedTabId = tab.id;
     this.browser.setActiveTab(this.route, browserTabId);
-    await this.applyPendingCapabilityIntents(tab);
+    if (this.viewportSize) await this.applyViewportSize(tab);
+    if (this.pendingVisibility) {
+      this.pendingVisibility = false;
+      this.browser.setVisible(this.route, browserTabId, true);
+    }
     return tab;
   }
 
@@ -899,12 +891,11 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     }
     const identity = toIdentity(this.route, tab.browserTabId);
     const captureSize = readCaptureSurfaceSize(commandParams);
-    const viewportSize = this.browser.getTab(identity)?.viewport ?? makeBrowserUseViewport();
     this.capturingTabs.add(tab.id);
     try {
       this.browser.setCaptureSurface({
         ...identity,
-        surfaceSize: captureSize ?? { width: viewportSize.width, height: viewportSize.height },
+        surfaceSize: captureSize ?? DEFAULT_BROWSER_PAGE_SIZE,
         ...(captureSize === null ? { preferExistingBounds: true } : {}),
       });
       const viewport = await this.waitForCaptureSurface(debuggerPort, captureSize, deadline);
@@ -1006,23 +997,11 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     if (type === "browser_viewport_set") {
       const width = z.number().finite().parse(params.width);
       const height = z.number().finite().parse(params.height);
-      const viewport = makeBrowserUseViewport(width, height);
-      if (!selected) {
-        this.pendingViewport = viewport;
-        return {};
-      }
-      await this.applyViewport(selected, viewport);
+      await this.setViewportSize(clampBrowserPageSize({ width, height }));
       return {};
     }
     if (type === "browser_viewport_reset") {
-      if (!selected) {
-        this.pendingViewport = null;
-        return {};
-      }
-      this.browser.setViewport({
-        ...toIdentity(this.route, selected.browserTabId),
-        viewportSize: null,
-      });
+      await this.setViewportSize(null);
       return {};
     }
     throw new Error(`Unsupported Browser Use command: ${type}`);
@@ -1124,7 +1103,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       this.releaseControlledTab(tab);
     }
     this.browser.setActiveTab(this.route, null);
-    this.clearPendingCapabilityIntents();
+    this.resetCapabilities();
     this.recordedTurnId = null;
   }
 
@@ -1345,37 +1324,24 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     }
   }
 
-  private async applyPendingCapabilityIntents(tab: ControlledBrowserUseTab): Promise<void> {
-    const viewport = this.pendingViewport;
-    this.pendingViewport = null;
-    if (viewport) await this.applyViewport(tab, viewport);
-    if (!this.pendingVisibility) return;
-    this.pendingVisibility = false;
-    this.browser.setVisible(this.route, tab.browserTabId, true);
+  private async setViewportSize(size: BrowserPageSize | null): Promise<void> {
+    this.viewportSize = size;
+    for (const tab of this.tabsInControl()) await this.applyViewportSize(tab);
   }
 
-  private async applyViewport(
-    tab: ControlledBrowserUseTab,
-    viewport: BrowserSidebarViewport,
-  ): Promise<void> {
-    const identity = toIdentity(this.route, tab.browserTabId);
-    this.browser.setViewport({
-      ...identity,
-      viewportSize: {
-        width: viewport.width,
-        height: viewport.height,
-      },
+  /** Holds a page at the size the Agent asked for. It has that size once this is done. */
+  private async applyViewportSize(tab: ControlledBrowserUseTab): Promise<void> {
+    const result = await this.applyCommand({
+      type: "browser-use-set-viewport",
+      ...toIdentity(this.route, tab.browserTabId),
+      viewportSize: this.viewportSize,
     });
-    await this.applyCommand({
-      type: "set-viewport",
-      ...identity,
-      viewport,
-    });
+    if (!result.ok) throw new Error(result.message);
   }
 
-  private clearPendingCapabilityIntents(): void {
+  private resetCapabilities(): void {
     this.pendingVisibility = false;
-    this.pendingViewport = null;
+    this.viewportSize = null;
   }
 
   private async closeControlledTab(tab: ControlledBrowserUseTab): Promise<void> {

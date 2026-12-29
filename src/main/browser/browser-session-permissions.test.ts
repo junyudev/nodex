@@ -43,6 +43,7 @@ import {
   filterBrowserStateForViewScope,
   filterBrowserUseStateForViewScope,
 } from "./browser-event-routing";
+import { DEFAULT_BROWSER_DEVICE_TOOLBAR } from "../../shared/browser/browser-page-viewport";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import { makeBrowserPageEmulationRuntime } from "./browser-page-emulation";
@@ -948,22 +949,7 @@ describe("browser-event-routing", () => {
     canGoBack: false,
     canGoForward: false,
     zoomPercent: 100,
-    deviceToolbarVisible: false,
-    viewport: {
-      width: 390,
-      height: 844,
-      zoomPercent: 100,
-      presetId: "responsive",
-    },
-    deviceToolbarState: {
-      responsiveViewportSize: null,
-      toolbarState: {
-        isEnabled: false,
-        presetId: "responsive",
-        width: 390,
-        height: 844,
-      },
-    },
+    deviceToolbar: DEFAULT_BROWSER_DEVICE_TOOLBAR,
     interactionMode: "browse",
     findState: {
       open: false,
@@ -989,12 +975,7 @@ describe("browser-event-routing", () => {
     title: "Tab",
     url: "https://example.com/",
     webContentsId: null,
-    viewport: {
-      width: 390,
-      height: 844,
-      zoomPercent: 100,
-      presetId: "responsive",
-    },
+    viewportSize: null,
     captureActive: false,
     released: false,
     updatedAt: 1,
@@ -1101,11 +1082,10 @@ describe("browser-page-emulation", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const runtime = yield* makeBrowserPageEmulationRuntime;
-            const result = yield* runtime.syncDeviceMetrics(fixture.target, {
+            const result = yield* runtime.syncViewport(fixture.target, {
               width: 393,
               height: 852,
-              zoomPercent: 100,
-              presetId: "iphone-15-pro",
+              mobile: true,
             });
             assert.deepEqual(result, { ok: true });
             assert.isTrue(fixture.target.debugger.isAttached());
@@ -1143,7 +1123,7 @@ describe("browser-page-emulation", () => {
           const colorScheme = yield* Effect.forkChild(
             runtime.syncColorScheme(fixture.target, "light"),
           );
-          const metrics = yield* Effect.forkChild(runtime.clearDeviceMetrics(fixture.target));
+          const metrics = yield* Effect.forkChild(runtime.syncViewport(fixture.target, null));
           yield* Effect.promise(() => firstCommandStarted);
           assert.deepEqual(
             fixture.commands.map(([method]) => method),
@@ -1228,7 +1208,7 @@ describe("browser-page-emulation", () => {
           assert.deepEqual(yield* runtime.retainDebugger(guest), { ok: true });
 
           destroyed = true;
-          assert.deepEqual(yield* runtime.clearDeviceMetrics(guest), {
+          assert.deepEqual(yield* runtime.syncViewport(guest, null), {
             ok: false,
             reason: "target-destroyed",
           });

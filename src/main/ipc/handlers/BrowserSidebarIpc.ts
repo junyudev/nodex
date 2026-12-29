@@ -518,13 +518,6 @@ export const live: Layer.Layer<
             ),
           );
         if (event.kind === "browserUseState") return sendFilteredBrowserUseState(event.value);
-        if (event.kind === "browserUseViewport") {
-          return sendToScope(
-            "browser-sidebar-browser-use-viewport",
-            event.value.browserViewScopeId,
-            event.value,
-          );
-        }
         if (event.kind === "browserUseCaptureSurface") {
           return sendToScope(
             "browser-sidebar-browser-use-capture-surface",

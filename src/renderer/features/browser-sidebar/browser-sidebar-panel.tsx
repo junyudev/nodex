@@ -35,8 +35,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
-  type RefObject,
   type ReactNode,
   type Ref,
 } from "react";
@@ -45,18 +43,21 @@ import {
   ContactRound,
   KeyRound,
   LockKeyhole,
-  Maximize2,
   Minus,
   Printer,
   Puzzle,
-  RotateCcw,
   Sparkles,
   Smartphone,
   WifiOff,
 } from "@/components/shared/icons/generic-icons";
 import {
-  BROWSER_SIDEBAR_DEVICE_LABEL_MESSAGES,
-  BROWSER_SIDEBAR_DEVICE_PRESETS,
+  DEFAULT_BROWSER_DEVICE_TOOLBAR,
+  effectiveBrowserDeviceToolbar,
+  resolveBrowserPageViewport,
+  type BrowserDeviceToolbar,
+  type BrowserPageSize,
+} from "../../../shared/browser/browser-page-viewport";
+import {
   DEFAULT_BROWSER_LOCAL_SERVER_PREFERENCES,
   DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
   makeBrowserSidebarTabKey,
@@ -68,7 +69,6 @@ import {
   type BrowserLocalServerPreferencesUpdate,
   type BrowserLocalServerShowMode,
   type BrowserLocalServerSortMode,
-  type BrowserSidebarBrowserUseViewportEvent,
   type BrowserSidebarBrowserUseStateSnapshot,
   type BrowserSidebarCommand,
   type BrowserSidebarCommandResult,
@@ -81,7 +81,6 @@ import {
   type BrowserSidebarOpenSurfaceRequest,
   type BrowserPageFailure,
   type BrowserSidebarTabSnapshot,
-  type BrowserSidebarViewport,
   type BrowserUseCursorState,
 } from "../../../shared/browser-sidebar";
 import type {
@@ -110,6 +109,7 @@ import { openLink } from "@/lib/link-opening";
 import { useLinkOpening } from "@/lib/web-link-navigation";
 import { BrowserPageDialogOverlay, type BrowserPageDialogAnswer } from "./browser-page-dialog";
 import { BrowserPageOverlay } from "./browser-page-overlay";
+import { BrowserPageStage } from "./browser-page-stage";
 import {
   browserSidebarRendererWebviewManager,
   type BrowserSidebarHostClaimInput,
@@ -117,10 +117,8 @@ import {
 } from "./browser-sidebar-webview-manager";
 import { BrowserUseCursorPortal } from "./browser-use-cursor-portal";
 import { useBrowserSidebarRendererState } from "./browser-sidebar-renderer-state-store";
-import { computeBrowserViewportLayout } from "./browser-viewport-layout";
 import {
-  readBrowserConfigDeviceToolbarState,
-  readBrowserConfigDeviceToolbarVisible,
+  readBrowserConfigDeviceToolbar,
   readBrowserConfigFavicon,
   readBrowserConfigStorageId,
   readBrowserConfigTitle,
@@ -131,19 +129,13 @@ import {
   resolveBrowserLocalServerSettings,
   resolveBrowserZoomOptions,
   resolveVisibleLocalServers,
-  rotateBrowserViewport,
   shouldCommitBrowserAddressEdit,
-  updateBrowserViewportDimension,
   type BrowserLocalServerSettings,
 } from "./browser-sidebar-ui-model";
 import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 import { useRegisterContentSearchBrowserTarget } from "@/features/content-search/content-search-context";
-import {
-  RIGHT_PANEL_COMPOSER_OVERLAY_SCROLL_RESERVE_STYLE,
-  RIGHT_PANEL_COMPOSER_OVERLAY_ZERO_RESERVE_VALUE,
-} from "@/lib/right-panel-composer-overlay-reserve";
-import { usePointerDrag } from "@/lib/pointer-drag";
+import { RIGHT_PANEL_COMPOSER_OVERLAY_ZERO_RESERVE_VALUE } from "@/lib/right-panel-composer-overlay-reserve";
 import { cn } from "@/lib/utils";
 import {
   applyBrowserAnnotationAnchorUpdate,
@@ -193,7 +185,6 @@ import {
 import { BrowserAddressField, type BrowserAddressWorkspaceOption } from "./browser-address-field";
 import { BrowserNewTabList, type BrowserNewTabSuggestions } from "./browser-new-tab-list";
 import {
-  NodexDropdownButtonTrigger,
   NodexDropdownItem,
   NodexDropdownMenu,
   NodexDropdownSeparator,
@@ -256,22 +247,7 @@ const DEFAULT_BROWSER_SNAPSHOT: Omit<
   canGoBack: false,
   canGoForward: false,
   zoomPercent: 100,
-  deviceToolbarVisible: false,
-  viewport: {
-    width: 390,
-    height: 844,
-    zoomPercent: 100,
-    presetId: "responsive",
-  },
-  deviceToolbarState: {
-    responsiveViewportSize: null,
-    toolbarState: {
-      isEnabled: false,
-      presetId: "responsive",
-      width: 390,
-      height: 844,
-    },
-  },
+  deviceToolbar: DEFAULT_BROWSER_DEVICE_TOOLBAR,
   interactionMode: "browse",
   findState: DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
   hasBrowserPage: false,
@@ -290,9 +266,27 @@ export interface BrowserAddressSuggestionsSource {
   ) => readonly BrowserAddressWorkspaceOption[];
 }
 
+/** What a panel says about the page it shows, beyond where that is. */
+interface PanelPagePresentation {
+  readonly isVisible: boolean;
+  readonly pageSize: BrowserPageSize | null;
+  readonly themeVariant: BrowserSidebarThemeVariant;
+}
+
 const EMPTY_ADDRESS_SUGGESTIONS: BrowserAddressSuggestionsSource = {
   useWorkspaceSuggestions: () => [],
 };
+
+/** The size a page is held at: the same object for as long as neither side changes. */
+function useHeldPageSize(deviceToolbar: BrowserDeviceToolbar): BrowserPageSize | null {
+  const held = resolveBrowserPageViewport(deviceToolbar);
+  const width = held?.width ?? null;
+  const height = held?.height ?? null;
+  return useMemo(
+    () => (width === null || height === null ? null : { width, height }),
+    [height, width],
+  );
+}
 
 export function BrowserSidebarPanel({
   tab,
@@ -331,11 +325,9 @@ export function BrowserSidebarPanel({
   const annotationComposerRef = useRef<HTMLDivElement>(null);
   const webviewHostRef = useRef<HTMLDivElement | null>(null);
   const syncWebviewPresentationRef = useRef<
-    | ((presentation?: { isVisible: boolean; themeVariant: BrowserSidebarThemeVariant }) => void)
-    | null
+    ((presentation?: PanelPagePresentation) => void) | null
   >(null);
   const webviewHostLeaseRef = useRef<BrowserSidebarHostLease | null>(null);
-  const readPresentation = useEffectEvent(() => ({ isVisible, themeVariant }));
   const [snapshot, setSnapshot] = useState<BrowserSidebarTabSnapshot>(() =>
     makeInitialSnapshot(tab, browserConversationId, browserViewScopeId),
   );
@@ -357,8 +349,6 @@ export function BrowserSidebarPanel({
   const [eventBrowserUseState, setEventBrowserUseState] =
     useState<BrowserSidebarBrowserUseStateSnapshot | null>(null);
   const [browserUseCursor, setBrowserUseCursor] = useState<BrowserUseCursorState | null>(null);
-  const [browserUseViewport, setBrowserUseViewport] =
-    useState<BrowserSidebarBrowserUseViewportEvent | null>(null);
   const [registeredBrowserKey, setRegisteredBrowserKey] = useState<string | null>(null);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [profileImportOpen, setProfileImportOpen] = useState(false);
@@ -425,8 +415,7 @@ export function BrowserSidebarPanel({
     initialUrl: readBrowserConfigUrl(tab),
     title: tab.title,
     faviconUrl: readBrowserConfigFavicon(tab),
-    deviceToolbarVisible: readBrowserConfigDeviceToolbarVisible(tab),
-    deviceToolbarState: readBrowserConfigDeviceToolbarState(tab),
+    deviceToolbar: readBrowserConfigDeviceToolbar(tab),
   }));
   const browserStorageId = readBrowserConfigStorageId(tab) ?? `browser:legacy:${browserTabId}`;
   const tabProjectId = tab.projectId;
@@ -481,6 +470,10 @@ export function BrowserSidebarPanel({
     null;
   const activeBrowserUseTab =
     activeBrowserUseTabId === browserIdentity.browserTabId ? exactBrowserUseTab : null;
+  const agentPageSize = exactBrowserUseTab?.viewportSize ?? null;
+  const deviceToolbar = effectiveBrowserDeviceToolbar(snapshot.deviceToolbar, agentPageSize);
+  const pageSize = useHeldPageSize(deviceToolbar);
+  const readPresentation = useEffectEvent(() => ({ isVisible, pageSize, themeVariant }));
   const codexSessionId =
     exactBrowserUseTab?.codexSessionId ??
     (tab.kind === "browser" ? tab.config.browserUseSource?.codexSessionId : null) ??
@@ -1197,14 +1190,6 @@ export function BrowserSidebarPanel({
         matchesBrowserSidebarTabIdentity(current, browserIdentity) ? null : current,
       );
     });
-    const unsubscribeBrowserUseViewport = window.api?.on(
-      "browser-sidebar-browser-use-viewport",
-      (payload) => {
-        const next = payload as BrowserSidebarBrowserUseViewportEvent | undefined;
-        if (!matchesBrowserSidebarTabIdentity(next, browserIdentity)) return;
-        setBrowserUseViewport(next);
-      },
-    );
     const unsubscribeBrowserUseCursor = window.api?.on(
       "browser-sidebar-browser-use-cursor-state",
       (payload) => {
@@ -1222,7 +1207,6 @@ export function BrowserSidebarPanel({
       unsubscribeState?.();
       unsubscribeLocalServers?.();
       unsubscribeBrowserUse?.();
-      unsubscribeBrowserUseViewport?.();
       unsubscribeBrowserUseCursor?.();
       unsubscribeOpenSurface?.();
     };
@@ -1244,7 +1228,7 @@ export function BrowserSidebarPanel({
 
     let disposed = false;
     const makeClaimInput = (presentation = readPresentation()): BrowserSidebarHostClaimInput => {
-      const { isVisible: visible, themeVariant } = presentation;
+      const { isVisible: visible, pageSize: size, themeVariant } = presentation;
       return {
         ...browserIdentity,
         browserStorageId,
@@ -1256,16 +1240,14 @@ export function BrowserSidebarPanel({
           ...(visible ? readWebviewHostPlacement(container) : { bounds: null }),
           isVisible: visible,
           shouldPaint: visible,
+          size,
         },
         themeVariant,
       };
     };
     const lease = browserSidebarRendererWebviewManager.claimHost(makeClaimInput());
     webviewHostLeaseRef.current = lease;
-    const syncCurrentPresentation = (presentation?: {
-      isVisible: boolean;
-      themeVariant: BrowserSidebarThemeVariant;
-    }) => {
+    const syncCurrentPresentation = (presentation?: PanelPagePresentation) => {
       if (disposed) return;
       lease.update(makeClaimInput(presentation));
     };
@@ -1297,8 +1279,8 @@ export function BrowserSidebarPanel({
   ]);
 
   useLayoutEffect(() => {
-    syncWebviewPresentationRef.current?.({ isVisible, themeVariant });
-  }, [isVisible, themeVariant]);
+    syncWebviewPresentationRef.current?.({ isVisible, pageSize, themeVariant });
+  }, [isVisible, pageSize, themeVariant]);
 
   // The toolbar's field and a New tab's search replace each other, and neither takes over the
   // other's draft. Replacing the input can remove focus without a blur event.
@@ -1400,7 +1382,6 @@ export function BrowserSidebarPanel({
     setSnapshot((current) => ({
       ...current,
       zoomPercent,
-      viewport: { ...current.viewport, zoomPercent },
       updatedAt: Date.now(),
     }));
     void command({ type: "set-zoom-percent", ...browserIdentity, zoomPercent, showBanner: true });
@@ -1414,25 +1395,14 @@ export function BrowserSidebarPanel({
     void command({ type: "reset-zoom", ...browserIdentity, showBanner: true });
   };
 
-  const toggleDeviceToolbar = () => {
-    const visible = !snapshot.deviceToolbarVisible;
-    setSnapshot((current) => ({
-      ...current,
-      deviceToolbarVisible: visible,
-      updatedAt: Date.now(),
-    }));
-    void command({ type: "set-device-toolbar-visible", ...browserIdentity, visible });
+  const setDeviceToolbar = (next: BrowserDeviceToolbar) => {
+    setSnapshot((current) => ({ ...current, deviceToolbar: next, updatedAt: Date.now() }));
+    void command({ type: "set-device-toolbar", ...browserIdentity, deviceToolbar: next });
   };
 
-  const updateViewport = (viewport: BrowserSidebarViewport) => {
-    setSnapshot((current) => ({
-      ...current,
-      viewport,
-      zoomPercent: viewport.zoomPercent,
-      updatedAt: Date.now(),
-    }));
-    void command({ type: "set-viewport", ...browserIdentity, viewport });
-  };
+  /** Shows or puts away the person's own toolbar. An Agent's size goes with the toolbar that shows it. */
+  const showDeviceToolbar = (visible: boolean) =>
+    setDeviceToolbar({ ...snapshot.deviceToolbar, visible });
 
   const clearBrowsingData = async (kind: BrowserBrowsingDataKind) => {
     showClearBrowsingDataResult(kind, await clearBrowserData(kind));
@@ -1507,20 +1477,6 @@ export function BrowserSidebarPanel({
       : browserUseState.cursors.find((candidate) =>
           matchesBrowserSidebarTabIdentity(candidate, browserIdentity),
         )) ?? null;
-  const reportedBrowserUseViewportSize = matchesBrowserSidebarTabIdentity(
-    browserUseViewport,
-    browserIdentity,
-  )
-    ? browserUseViewport.viewportSize
-    : null;
-  const browserUseViewportSize =
-    reportedBrowserUseViewportSize ??
-    (activeBrowserUseTab
-      ? {
-          width: activeBrowserUseTab.viewport.width,
-          height: activeBrowserUseTab.viewport.height,
-        }
-      : null);
   const activeDownloadCount = downloadsSnapshot.downloads.filter(
     (download) => download.status === "progressing" || download.status === "paused",
   ).length;
@@ -1906,7 +1862,8 @@ export function BrowserSidebarPanel({
               onHardReload={() => {
                 void command({ type: "reload", ...browserIdentity, ignoreCache: true });
               }}
-              onToggleDeviceToolbar={toggleDeviceToolbar}
+              deviceToolbarVisible={deviceToolbar.visible}
+              onToggleDeviceToolbar={() => showDeviceToolbar(!deviceToolbar.visible)}
               onSetZoom={setZoom}
               onStepZoom={stepZoom}
               onResetZoom={resetZoom}
@@ -2023,15 +1980,14 @@ export function BrowserSidebarPanel({
             />
           </BrowserNewTabSurface>
         ) : (
-          <BrowserWebviewStage
-            activeSessionId={browserConversationId}
-            tabId={tab.id}
-            deviceToolbarVisible={snapshot.deviceToolbarVisible}
-            viewport={snapshot.viewport}
-            browserIdentity={browserIdentity}
+          <BrowserPageStage
+            identity={browserIdentity}
+            deviceToolbar={deviceToolbar}
+            sizedByAgent={agentPageSize !== null}
             webviewHostRef={webviewHostRef}
-            onViewportChange={updateViewport}
-            onCloseDeviceToolbar={toggleDeviceToolbar}
+            onDeviceToolbarChange={(next) =>
+              next.visible ? setDeviceToolbar(next) : showDeviceToolbar(false)
+            }
           >
             {commentMode && !snapshot.annotationSuspended && !annotationAgentControlled ? (
               <BrowserCommentOverlay identity={browserIdentity} composerRef={annotationComposerRef}>
@@ -2119,8 +2075,9 @@ export function BrowserSidebarPanel({
             ) : null}
             <BrowserUseCursorPortal
               cursor={cursor}
-              fallbackViewportSize={browserUseViewportSize}
               identity={browserIdentity}
+              pageSize={pageSize}
+              zoomPercent={snapshot.zoomPercent}
               isVisible={isVisible && activeBrowserUseTab !== null}
               onArrived={handleBrowserUseCursorArrived}
             />
@@ -2129,7 +2086,7 @@ export function BrowserSidebarPanel({
               dialog={snapshot.pageDialog ?? null}
               onRespond={respondToPageDialog}
             />
-          </BrowserWebviewStage>
+          </BrowserPageStage>
         )}
       </div>
       <BrowserProfileImportDialog open={profileImportOpen} onOpenChange={setProfileImportOpen} />
@@ -2587,6 +2544,7 @@ function BrowserCredentialSavePrompt({
 
 function BrowserOverflowMenu({
   snapshot,
+  deviceToolbarVisible,
   disabled,
   onHardReload,
   onToggleDeviceToolbar,
@@ -2600,6 +2558,7 @@ function BrowserOverflowMenu({
   onPrint,
 }: {
   snapshot: BrowserSidebarTabSnapshot;
+  deviceToolbarVisible: boolean;
   disabled: boolean;
   onHardReload: () => void;
   onToggleDeviceToolbar: () => void;
@@ -2647,7 +2606,7 @@ function BrowserOverflowMenu({
         leftSlot={<Smartphone className="icon-xs" />}
         onSelect={onToggleDeviceToolbar}
       >
-        {snapshot.deviceToolbarVisible
+        {deviceToolbarVisible
           ? intl.formatMessage({
               id: "browser.browserSidebarPanel.hideDeviceToolbar",
               defaultMessage: "Hide device toolbar",
@@ -3256,388 +3215,6 @@ function formatBytes(value: number, intl: IntlShape = getIntl()): string {
     return `${format(value / 1_048_576, 1)} MB`;
   }
   return `${format(value / 1_073_741_824, 1)} GB`;
-}
-
-export function BrowserDeviceToolbar({
-  viewport,
-  onViewportChange,
-  onClose,
-}: {
-  viewport: BrowserSidebarViewport;
-  onViewportChange: (viewport: BrowserSidebarViewport) => void;
-  onClose: () => void;
-}) {
-  const intl = useIntl();
-  const selectedPreset =
-    BROWSER_SIDEBAR_DEVICE_PRESETS.find((preset) => preset.id === viewport.presetId) ??
-    BROWSER_SIDEBAR_DEVICE_PRESETS[0];
-  const zoomOptions = resolveBrowserZoomOptions(viewport.zoomPercent);
-  const presetLabel = (preset: (typeof BROWSER_SIDEBAR_DEVICE_PRESETS)[number]) => {
-    const descriptor = BROWSER_SIDEBAR_DEVICE_LABEL_MESSAGES[preset.id];
-    return descriptor ? intl.formatMessage(descriptor) : preset.label;
-  };
-
-  return (
-    <div className="absolute inset-x-0 top-0 z-30 flex h-[34px] items-center gap-2 border-b border-token-border bg-token-bg-secondary px-2.5 text-sm text-token-foreground">
-      <NodexDropdownMenu
-        align="start"
-        contentWidth="menuWide"
-        triggerButton={
-          <NodexDropdownButtonTrigger
-            size="xs"
-            chrome="transparent"
-            className="h-6 min-w-[138px] justify-between rounded-lg text-token-foreground"
-          >
-            {presetLabel(selectedPreset)}
-          </NodexDropdownButtonTrigger>
-        }
-      >
-        {BROWSER_SIDEBAR_DEVICE_PRESETS.map((preset) => (
-          <NodexDropdownItem
-            key={preset.id}
-            rightSlot={
-              preset.id === selectedPreset.id ? <CheckmarkIcon className="icon-xs" /> : null
-            }
-            onSelect={() =>
-              onViewportChange({
-                width: preset.width,
-                height: preset.height,
-                zoomPercent: viewport.zoomPercent,
-                presetId: preset.id,
-              })
-            }
-          >
-            {presetLabel(preset)}
-          </NodexDropdownItem>
-        ))}
-      </NodexDropdownMenu>
-      <DimensionInput
-        label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.width",
-          defaultMessage: "Width",
-        })}
-        value={viewport.width}
-        placeholder={intl.formatMessage({
-          id: "browser.browserSidebarPanel.auto",
-          defaultMessage: "auto",
-        })}
-        onChange={(width) =>
-          onViewportChange(updateBrowserViewportDimension(viewport, "width", width))
-        }
-      />
-      <span className="text-token-description-foreground">x</span>
-      <DimensionInput
-        label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.height",
-          defaultMessage: "Height",
-        })}
-        value={viewport.height}
-        placeholder={intl.formatMessage({
-          id: "browser.browserSidebarPanel.auto",
-          defaultMessage: "auto",
-        })}
-        onChange={(height) =>
-          onViewportChange(updateBrowserViewportDimension(viewport, "height", height))
-        }
-      />
-      <button
-        type="button"
-        className="inline-flex size-6 items-center justify-center rounded-lg hover:bg-token-list-hover-background"
-        aria-label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.rotate",
-          defaultMessage: "Rotate",
-        })}
-        onClick={() => onViewportChange(rotateBrowserViewport(viewport))}
-      >
-        <RotateCcw className="icon-xs" />
-      </button>
-      <button
-        type="button"
-        className="inline-flex size-6 items-center justify-center rounded-lg hover:bg-token-list-hover-background"
-        aria-label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.responsive",
-          defaultMessage: "Responsive",
-        })}
-        onClick={() =>
-          onViewportChange({ width: 0, height: 0, zoomPercent: 100, presetId: "responsive" })
-        }
-      >
-        <Maximize2 className="icon-xs" />
-      </button>
-      <select
-        aria-label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.viewportZoom",
-          defaultMessage: "Viewport zoom",
-        })}
-        className="ml-auto h-6 rounded-lg border border-transparent bg-token-foreground/5 px-2 text-center text-xs font-semibold text-token-foreground tabular-nums outline-none hover:bg-token-list-hover-background focus:border-token-focus-border focus:bg-token-bg-primary"
-        value={viewport.zoomPercent}
-        onChange={(event) =>
-          onViewportChange({ ...viewport, zoomPercent: Number.parseInt(event.target.value, 10) })
-        }
-      >
-        {zoomOptions.map((zoom) => (
-          <option key={zoom} value={zoom}>
-            {intl.formatNumber(zoom / 100, { style: "percent" })}
-          </option>
-        ))}
-      </select>
-      <button
-        type="button"
-        className="inline-flex size-6 items-center justify-center rounded-lg hover:bg-token-list-hover-background"
-        aria-label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.closeToolbar",
-          defaultMessage: "Close device toolbar",
-        })}
-        onClick={onClose}
-      >
-        <CloseIcon className="icon-xs" />
-      </button>
-    </div>
-  );
-}
-
-function DimensionInput({
-  label,
-  value,
-  placeholder,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  placeholder?: string;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <label className="flex items-center gap-1">
-      <span className="sr-only">{label}</span>
-      <input
-        className="h-6 w-[72px] rounded-lg border border-transparent bg-token-foreground/5 px-2 text-center text-xs font-semibold text-token-foreground tabular-nums outline-none hover:bg-token-list-hover-background focus:border-token-focus-border focus:bg-token-bg-primary"
-        value={value || ""}
-        placeholder={placeholder}
-        onChange={(event) => {
-          const next = Number.parseInt(event.target.value, 10);
-          if (!Number.isFinite(next)) return;
-          onChange(next);
-        }}
-      />
-    </label>
-  );
-}
-
-export function BrowserWebviewStage({
-  activeSessionId,
-  tabId,
-  deviceToolbarVisible,
-  viewport,
-  browserIdentity,
-  webviewHostRef,
-  onViewportChange,
-  onCloseDeviceToolbar,
-  children,
-}: {
-  activeSessionId: string;
-  tabId: string;
-  browserIdentity: BrowserSidebarTabIdentity;
-  deviceToolbarVisible: boolean;
-  viewport: BrowserSidebarViewport;
-  webviewHostRef: RefObject<HTMLDivElement | null>;
-  onViewportChange: (viewport: BrowserSidebarViewport) => void;
-  onCloseDeviceToolbar: () => void;
-  children: ReactNode;
-}) {
-  const viewportAreaRef = useRef<HTMLDivElement | null>(null);
-  const [viewportAreaSize, setViewportAreaSize] = useState({
-    width: 0,
-    height: 0,
-  });
-  useLayoutEffect(() => {
-    const element = viewportAreaRef.current;
-    if (!element) return undefined;
-    const update = () => {
-      const rect = element.getBoundingClientRect();
-      setViewportAreaSize({ width: rect.width, height: rect.height });
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  const viewportLayout = computeBrowserViewportLayout({
-    containerWidth: viewportAreaSize.width,
-    containerHeight: viewportAreaSize.height,
-    deviceToolbarVisible,
-    composerReserve: 0,
-    viewport,
-    windowZoom: 1,
-  });
-  const showDeviceFrame =
-    deviceToolbarVisible && viewportAreaSize.width > 0 && viewportAreaSize.height > 0;
-  const visualFrameStyle: CSSProperties | undefined = showDeviceFrame
-    ? {
-        width: viewportLayout.visualWidth,
-        height: viewportLayout.visualHeight,
-      }
-    : undefined;
-  const logicalFrameStyle: CSSProperties | undefined = showDeviceFrame
-    ? {
-        width: viewportLayout.logicalWidth,
-        height: viewportLayout.logicalHeight,
-        transform: `scale(${viewportLayout.scale})`,
-        transformOrigin: "top left",
-      }
-    : undefined;
-
-  return (
-    <div className="absolute inset-0 min-h-0 min-w-0 overflow-hidden bg-token-main-surface-primary">
-      {deviceToolbarVisible ? (
-        <BrowserDeviceToolbar
-          viewport={viewport}
-          onViewportChange={onViewportChange}
-          onClose={onCloseDeviceToolbar}
-        />
-      ) : null}
-      <div
-        className={cn(
-          "relative h-full min-h-0 min-w-0 overflow-hidden",
-          deviceToolbarVisible && "pt-[34px]",
-          deviceToolbarVisible && "bg-token-bg-secondary/40",
-        )}
-      >
-        <div
-          ref={viewportAreaRef}
-          className={cn(
-            "relative h-full w-full overflow-hidden",
-            deviceToolbarVisible && "flex items-center justify-center overflow-auto p-6",
-          )}
-          style={
-            deviceToolbarVisible ? RIGHT_PANEL_COMPOSER_OVERLAY_SCROLL_RESERVE_STYLE : undefined
-          }
-        >
-          <div
-            className={cn(
-              "relative shrink-0 overflow-hidden bg-token-main-surface-primary",
-              deviceToolbarVisible ? "shadow-sm ring-[0.5px] ring-token-border" : "h-full w-full",
-            )}
-            style={visualFrameStyle}
-          >
-            <div
-              className={cn(
-                "relative h-full w-full overflow-hidden",
-                showDeviceFrame && "absolute left-0 top-0",
-              )}
-              style={logicalFrameStyle}
-            >
-              <div
-                ref={webviewHostRef}
-                className="absolute inset-0 overflow-hidden"
-                data-browser-sidebar-webview-host-root
-                data-browser-sidebar-conversation-id={activeSessionId}
-                data-browser-sidebar-browser-tab-id={tabId}
-              />
-              {children}
-              {deviceToolbarVisible && viewport.presetId === "responsive" ? (
-                <BrowserPageOverlay identity={browserIdentity}>
-                  <BrowserViewportResizeHandles
-                    viewport={viewport}
-                    onViewportChange={onViewportChange}
-                  />
-                </BrowserPageOverlay>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function BrowserViewportResizeHandles({
-  viewport,
-  onViewportChange,
-}: {
-  viewport: BrowserSidebarViewport;
-  onViewportChange: (viewport: BrowserSidebarViewport) => void;
-}) {
-  const intl = useIntl();
-  const startPointerDrag = usePointerDrag();
-  const bump = (dimension: "width" | "height", delta: number) => {
-    const current = dimension === "width" ? viewport.width || 1024 : viewport.height || 768;
-    onViewportChange(updateBrowserViewportDimension(viewport, dimension, current + delta));
-  };
-  const beginDrag =
-    (dimension: "width" | "height", direction: -1 | 1) =>
-    (event: React.PointerEvent<HTMLButtonElement>) => {
-      const startPointer = dimension === "width" ? event.clientX : event.clientY;
-      const startValue = dimension === "width" ? viewport.width : viewport.height;
-      let latestPointer = startPointer;
-      let frame: number | null = null;
-      const commit = () => {
-        frame = null;
-        const delta = (latestPointer - startPointer) * direction;
-        onViewportChange(updateBrowserViewportDimension(viewport, dimension, startValue + delta));
-      };
-      startPointerDrag(event, {
-        onMove: (moveEvent) => {
-          latestPointer = dimension === "width" ? moveEvent.clientX : moveEvent.clientY;
-          if (frame === null) frame = window.requestAnimationFrame(commit);
-        },
-        onEnd: (end) => {
-          if (frame === null) return;
-          window.cancelAnimationFrame(frame);
-          if (end !== "dispose") commit();
-        },
-      });
-    };
-  const onResizeKeyDown =
-    (dimension: "width" | "height", direction: -1 | 1) =>
-    (event: React.KeyboardEvent<HTMLButtonElement>) => {
-      if (
-        event.key !== "ArrowLeft" &&
-        event.key !== "ArrowRight" &&
-        event.key !== "ArrowUp" &&
-        event.key !== "ArrowDown"
-      ) {
-        return;
-      }
-      event.preventDefault();
-      bump(dimension, direction * 10);
-    };
-
-  return (
-    <>
-      <button
-        type="button"
-        className="pointer-events-auto absolute inset-y-8 left-0 w-1 cursor-ew-resize opacity-0 focus-visible:opacity-100"
-        aria-label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.narrowViewport",
-          defaultMessage: "Narrow viewport",
-        })}
-        onPointerDown={beginDrag("width", -1)}
-        onKeyDown={onResizeKeyDown("width", -1)}
-      />
-      <button
-        type="button"
-        className="pointer-events-auto absolute inset-y-8 right-0 w-1 cursor-ew-resize opacity-0 focus-visible:opacity-100"
-        aria-label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.widenViewport",
-          defaultMessage: "Widen viewport",
-        })}
-        onPointerDown={beginDrag("width", 1)}
-        onKeyDown={onResizeKeyDown("width", 1)}
-      />
-      <button
-        type="button"
-        className="pointer-events-auto absolute inset-x-8 bottom-0 h-1 cursor-ns-resize opacity-0 focus-visible:opacity-100"
-        aria-label={intl.formatMessage({
-          id: "browser.browserSidebarPanel.tallerViewport",
-          defaultMessage: "Taller viewport",
-        })}
-        onPointerDown={beginDrag("height", 1)}
-        onKeyDown={onResizeKeyDown("height", 1)}
-      />
-    </>
-  );
 }
 
 export interface BrowserNewTabSections {
@@ -4579,10 +4156,6 @@ function makeInitialSnapshot(
 ): BrowserSidebarTabSnapshot {
   const initialUrl = readBrowserConfigUrl(tab);
   const url = isBlankBrowserUrl(initialUrl) ? "about:blank" : initialUrl;
-  const persistedDeviceToolbarState = readBrowserConfigDeviceToolbarState(tab);
-  const deviceToolbarVisible =
-    persistedDeviceToolbarState?.toolbarState.isEnabled ??
-    readBrowserConfigDeviceToolbarVisible(tab);
   return {
     ...DEFAULT_BROWSER_SNAPSHOT,
     browserConversationId,
@@ -4592,30 +4165,7 @@ function makeInitialSnapshot(
     url,
     title: readBrowserConfigTitle(tab) || tab.title || "New tab",
     faviconUrl: readBrowserConfigFavicon(tab),
-    deviceToolbarVisible,
-    deviceToolbarState: persistedDeviceToolbarState ?? {
-      ...DEFAULT_BROWSER_SNAPSHOT.deviceToolbarState,
-      toolbarState: {
-        ...DEFAULT_BROWSER_SNAPSHOT.deviceToolbarState.toolbarState,
-        isEnabled: deviceToolbarVisible,
-      },
-    },
-    viewport: persistedDeviceToolbarState
-      ? {
-          width:
-            persistedDeviceToolbarState.toolbarState.presetId === "responsive"
-              ? (persistedDeviceToolbarState.responsiveViewportSize?.width ??
-                persistedDeviceToolbarState.toolbarState.width)
-              : persistedDeviceToolbarState.toolbarState.width,
-          height:
-            persistedDeviceToolbarState.toolbarState.presetId === "responsive"
-              ? (persistedDeviceToolbarState.responsiveViewportSize?.height ??
-                persistedDeviceToolbarState.toolbarState.height)
-              : persistedDeviceToolbarState.toolbarState.height,
-          presetId: persistedDeviceToolbarState.toolbarState.presetId,
-          zoomPercent: 100,
-        }
-      : DEFAULT_BROWSER_SNAPSHOT.viewport,
+    deviceToolbar: readBrowserConfigDeviceToolbar(tab) ?? DEFAULT_BROWSER_SNAPSHOT.deviceToolbar,
     hasBrowserPage: !isBlankBrowserUrl(url),
     pageActionsDisabled: isBlankBrowserUrl(url),
     updatedAt: Date.now(),

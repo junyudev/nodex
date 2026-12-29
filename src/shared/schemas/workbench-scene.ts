@@ -45,7 +45,7 @@ import {
   type WorkbenchSurfaceDescriptor,
   type WorkbenchSurfaceDescriptorV3,
 } from "../workbench-scene";
-import { BrowserSidebarDeviceToolbarStateSchema } from "../browser/browser-schemas";
+import { storedBrowserTabConfigSchema } from "./workbench-browser-tab";
 import { WorkbenchViewSchema } from "./workbench";
 import { InboxScopeSchema } from "./inbox-scope";
 import { inboxScopeKey, LIBRARY_INBOX, projectInbox } from "../inbox";
@@ -209,23 +209,19 @@ const WorkbenchTerminalSurfaceConfigSchema = z
   })
   .strict();
 
-const WorkbenchBrowserSurfaceConfigSchema = z
-  .object({
-    browserTabId: idSchema,
-    browserUseSource: z
-      .object({
-        codexSessionId: idSchema,
-      })
-      .strict()
-      .optional(),
-    browserStorageId: idSchema.optional(),
-    url: z.string().optional(),
-    title: titleSchema.optional(),
-    faviconUrl: z.string().optional(),
-    deviceToolbarVisible: z.boolean().optional(),
-    deviceToolbarState: BrowserSidebarDeviceToolbarStateSchema.optional(),
-  })
-  .strict();
+const WorkbenchBrowserSurfaceConfigSchema = storedBrowserTabConfigSchema({
+  browserTabId: idSchema,
+  browserUseSource: z
+    .object({
+      codexSessionId: idSchema,
+    })
+    .strict()
+    .optional(),
+  browserStorageId: idSchema.optional(),
+  url: z.string().optional(),
+  title: titleSchema.optional(),
+  faviconUrl: z.string().optional(),
+});
 
 const WorkbenchReviewSurfaceConfigSchema = WorkbenchReviewConfigSchema;
 

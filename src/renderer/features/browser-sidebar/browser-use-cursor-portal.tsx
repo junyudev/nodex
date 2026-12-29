@@ -4,6 +4,8 @@ import type {
   BrowserSidebarTabIdentity,
   BrowserUseCursorState,
 } from "../../../shared/browser-sidebar";
+import type { BrowserPageSize } from "../../../shared/browser/browser-page-viewport";
+import { readWindowZoomFactor } from "@/lib/window-zoom-factor";
 import {
   createBrowserAgentCursorController,
   type BrowserAgentCursorController,
@@ -15,38 +17,37 @@ interface BrowserUseCursorOverlayProps {
   isVisible?: boolean;
   onArrived?: (moveSequence: number) => void;
   turnKey: string;
-  viewportSize: {
-    height: number;
-    width: number;
-  };
+  viewportSize: BrowserPageSize;
 }
 
-interface CursorSurfaceSize {
-  height: number;
-  width: number;
-}
-
+/** Shows where in a page its Agent points. */
 export function BrowserUseCursorPortal({
   cursor,
-  fallbackViewportSize,
   identity,
   isVisible,
   onArrived,
+  pageSize,
+  zoomPercent,
 }: {
+  /** Its place is in the page's CSS pixels. */
   cursor: BrowserUseCursorState | null;
-  fallbackViewportSize: CursorSurfaceSize | null;
   identity: BrowserSidebarTabIdentity;
   isVisible: boolean;
   onArrived?: (moveSequence: number) => void;
+  /** The size the page is held at and scaled down from, or null while it fills its place. */
+  pageSize: BrowserPageSize | null;
+  zoomPercent: number;
 }) {
   const overlayHost = useBrowserPageOverlayHost(identity);
-  const presentationSize = useCursorPresentationSize(overlayHost);
-  const viewportSize = presentationSize ?? fallbackViewportSize;
-  if (!overlayHost || !viewportSize) return null;
+  const place = usePagePlace(overlayHost);
+  if (!overlayHost || !place) return null;
 
+  const { windowZoom, ...viewportSize } = place;
+  const pageWidth = pageSize?.width ?? place.width * windowZoom;
+  const scale = ((place.width / pageWidth) * zoomPercent) / 100;
   return createPortal(
     <BrowserUseCursorOverlay
-      cursor={cursor}
+      cursor={cursor && { ...cursor, x: cursor.x * scale, y: cursor.y * scale }}
       isVisible={isVisible}
       onArrived={onArrived}
       turnKey={`${identity.browserConversationId}:${isVisible ? "active" : "inactive"}`}
@@ -56,27 +57,32 @@ export function BrowserUseCursorPortal({
   );
 }
 
-function useCursorPresentationSize(overlayHost: HTMLElement | null): CursorSurfaceSize | null {
+/** Where a page shows, in CSS pixels of the app. */
+interface PagePlace extends BrowserPageSize {
+  readonly windowZoom: number;
+}
+
+function usePagePlace(overlayHost: HTMLElement | null): PagePlace | null {
   const [observed, setObserved] = useState<{
     host: HTMLElement;
-    size: CursorSurfaceSize | null;
+    place: PagePlace | null;
   } | null>(null);
-  const size =
-    observed?.host === overlayHost ? observed.size : readCursorPresentationSize(overlayHost);
+  const place = observed?.host === overlayHost ? observed.place : readPagePlace(overlayHost);
 
   useLayoutEffect(() => {
     if (!overlayHost) return undefined;
     const update = () => {
-      const next = readCursorPresentationSize(overlayHost);
+      const next = readPagePlace(overlayHost);
       setObserved((current) => {
         if (
           current?.host === overlayHost &&
-          current.size?.height === next?.height &&
-          current.size?.width === next?.width
+          current.place?.height === next?.height &&
+          current.place?.width === next?.width &&
+          current.place?.windowZoom === next?.windowZoom
         ) {
           return current;
         }
-        return { host: overlayHost, size: next };
+        return { host: overlayHost, place: next };
       });
     };
     update();
@@ -89,12 +95,10 @@ function useCursorPresentationSize(overlayHost: HTMLElement | null): CursorSurfa
     };
   }, [overlayHost]);
 
-  return size;
+  return place;
 }
 
-export function readCursorPresentationSize(
-  overlayHost: HTMLElement | null,
-): CursorSurfaceSize | null {
+function readPagePlace(overlayHost: HTMLElement | null): PagePlace | null {
   if (!overlayHost) return null;
   const rect = overlayHost.getBoundingClientRect();
   const parent = overlayHost.parentElement;
@@ -110,7 +114,7 @@ export function readCursorPresentationSize(
     readPixelSize(parent?.style.height),
   );
   if (width === null || height === null) return null;
-  return { width, height };
+  return { width, height, windowZoom: readWindowZoomFactor() };
 }
 
 function firstPositiveFinite(...values: Array<number | undefined>): number | null {
