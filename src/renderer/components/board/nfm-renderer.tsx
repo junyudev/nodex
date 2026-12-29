@@ -28,6 +28,7 @@ import {
 import { formatDateMentionPlainText } from "../../../shared/rich-text/date-mention";
 import { cn } from "@/lib/utils";
 import { classifyNfmTable } from "@/lib/nfm-table-layout";
+import { finishedTaskClassName, taskCheckboxClassName, taskCheckMark } from "@/lib/task-checkbox";
 import { NfmReadonlyTable } from "@/components/shared/nfm-readonly-table";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { DateMentionInlineVisual } from "./date-mention-inline-visual";
@@ -294,29 +295,21 @@ function BlockComponent({
             <span
               aria-checked={block.props?.checked === true}
               role="checkbox"
-              className={cn(
-                "mt-0.75 inline-block h-4 w-4 min-w-4 shrink-0 rounded-sm border-[calc(var(--spacing)*0.375)]",
-                block.props?.checked === true
-                  ? "border-transparent bg-primary-solid text-primary-solid"
-                  : "border-(--foreground-tertiary) bg-transparent",
-              )}
-              style={block.props?.checked === true ? { position: "relative" } : undefined}
+              className={cn("mt-0.75 size-4", taskCheckboxClassName)}
             >
-              {block.props?.checked === true && (
-                <svg viewBox="0 0 14 14" fill="none" className="h-full w-full">
-                  <path
-                    d="M3 7.5L5.5 10L11 4"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              )}
+              <svg viewBox={taskCheckMark.viewBox} fill="none" className={taskCheckMark.className}>
+                <path
+                  d={taskCheckMark.path}
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </span>
             <span
               className={cn(
-                block.props?.checked === true && "line-through opacity-60",
+                block.props?.checked === true && finishedTaskClassName,
                 density === "message" && MESSAGE_STYLES.text,
               )}
             >
