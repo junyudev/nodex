@@ -374,6 +374,12 @@ subagent leaves running, with start times when available. It retries
 the handoff when a local read or write fails and rechecks unsettled tasks every minute and
 whenever an Agent process stops.
 
+Quitting, updating or losing Nodex cuts the replies under way. When Nodex opens again, each one
+goes on in its own chat, whichever Agent works there and however many were running: Nodex asks the
+Agent to continue the same conversation from where it stopped. A reply stays stopped when its chat
+is archived, settled or snoozed, when it waits for the person's answer, or once Nodex has
+continued it three times in a row.
+
 Continue on the latest failed reply submits a new follow-up asking the Agent to
 continue from where it left off, with the existing conversation context. It does not
 rewind history or replay the original request. Only the current conversation owner
@@ -2051,13 +2057,17 @@ other logs. Each entry covers the gap from the last heartbeat, with process CPU 
 context switches, system load and the queue at detection. On recovery it includes the control
 thread's own CPU time. A fixed operation name, when available, identifies what was in progress
 when the gap was detected without logging arguments or content. That sample alone cannot
-establish why the loop stalled. While
+establish why the loop stalled. An entry with the phase `killed` records a process that took too
+long to end. While
 unresponsive, other requests are still sent, passive reads such as Session rows pause, and
 surfaces read again and retry what failed once the process answers. Neither lag nor silence ever
 ends the process, because the Agents it serves may still be working. Every window shows "Agent
 execution isn't responding" with a Restart action for as long as this lasts. Restart is the
 person's explicit decision: it replaces the process, ends its pending requests, lets its replies
 recover as they do when any shared process stops, and spends none of the recovery budget.
+
+The process always ends with Nodex. Quitting gives it 15 seconds, and it keeps the same limit by
+itself when Nodex is force-quit or crashes, even while its loop is stuck.
 
 The process runs only while needed. It stops after three quiet minutes once it reports no
 active Run, pending question, live delegated or background task, delegated result waiting to

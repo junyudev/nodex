@@ -15886,7 +15886,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       ),
-      Effect.forkDetach,
+      Effect.forkScoped,
     );
 
   // A running Run alone is not steerable. Observe the committed root provider Turn
@@ -16093,7 +16093,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             stored.event.payload.status === "rolled_back"),
       ),
       Stream.runForEach(handleTerminalRun),
-      Effect.forkDetach,
+      Effect.forkScoped,
     );
 
   // Resume durable maintenance only after restart reconciliation, before the effect worker.

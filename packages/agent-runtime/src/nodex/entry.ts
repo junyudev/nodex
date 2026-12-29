@@ -19,4 +19,7 @@ if (workerData?.kind === "session-search-index") {
 } else {
   const { runAgentRuntimeProcess } = await import("./Daemon.ts");
   await runAgentRuntimeProcess();
+  // The Runtime closed everything it owns. A timer or connection a library left behind must not
+  // keep the process running with nobody to answer to.
+  process.exit();
 }

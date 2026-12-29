@@ -792,8 +792,8 @@ export const layer = Layer.effect(
         },
       );
       if (claimed.owner) {
-        // Detached so an interrupted first caller cannot cancel the pass that
-        // other callers are already awaiting.
+        // The registry owns the pass, so an interrupted first caller cannot cancel
+        // what other callers are already awaiting.
         yield* getLiveSources.pipe(
           Effect.flatMap((sources) =>
             Effect.forEach(sources, (source) => refreshOneSource(source), {
@@ -807,7 +807,7 @@ export const layer = Layer.effect(
               Effect.andThen(Deferred.done(claimed.completion, exit)),
             ),
           ),
-          Effect.forkDetach,
+          Effect.forkIn(serviceScope),
         );
       }
       return yield* Deferred.await(claimed.completion);

@@ -34,9 +34,9 @@ it.live(
           customModels: ["model-a"],
         },
         environment: [
-          { name: "ACP_QUEUE_LOG", value: log, sensitive: false },
-          { name: "ACP_QUEUE_RELEASE", value: release, sensitive: false },
-          { name: "ACP_QUEUE_VERSION", value: "old", sensitive: false },
+          { name: "QUEUE_LOG", value: log, sensitive: false },
+          { name: "QUEUE_RELEASE", value: release, sensitive: false },
+          { name: "QUEUE_VERSION", value: "old", sensitive: false },
         ],
       };
       yield* Effect.gen(function* () {
@@ -170,7 +170,7 @@ it.live(
           ...provider,
           enabled: false,
           environment: provider.environment.map((entry) =>
-            entry.name === "ACP_QUEUE_VERSION" ? { ...entry, value: "new" } : entry,
+            entry.name === "QUEUE_VERSION" ? { ...entry, value: "new" } : entry,
           ),
         };
         const configured = yield* call("providers.configure", {

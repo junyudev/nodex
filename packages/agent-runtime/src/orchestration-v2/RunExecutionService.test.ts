@@ -79,6 +79,12 @@ it("keeps recoverable turn failures reusable and reserves error for broken threa
   assert.equal(RunExecutionService.finalProviderThreadStatus("broken"), "error");
 });
 
+/** A reply is followed only while its service lives, so the service lives as long as the test. */
+const provideForTest =
+  <ROut, E2, RIn>(layer: Layer.Layer<ROut, E2, RIn>) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>) =>
+    Layer.build(layer).pipe(Effect.flatMap((services) => Effect.provide(self, services)));
+
 it.effect("routes shared-runtime events only to their owning root run", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -1591,7 +1597,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
           cwd: process.cwd(),
         },
       });
-    }).pipe(Effect.provide(layerTest));
+    }).pipe(provideForTest(layerTest));
 
     const observed = yield* Deferred.await(childMessageIngested).pipe(
       Effect.timeoutOption(ASYNC_WAIT_TIMEOUT_MS),
@@ -1718,7 +1724,7 @@ it.effect("ends a nested native subagent and its thread when the root run is int
           cwd: process.cwd(),
         },
       });
-    }).pipe(Effect.provide(layerTest));
+    }).pipe(provideForTest(layerTest));
 
     const ended = (yield* Deferred.await(finalized)).flatMap((event) =>
       event.type === "subagent.updated" || event.type === "node.updated"
@@ -2129,7 +2135,7 @@ it.effect(
             cwd: process.cwd(),
           },
         });
-      }).pipe(Effect.provide(layerTest));
+      }).pipe(provideForTest(layerTest));
 
       const closed = yield* Deferred.await(ingestionDone).pipe(
         Effect.timeoutOption(ASYNC_WAIT_TIMEOUT_MS),
@@ -2343,7 +2349,7 @@ it.effect("drops late root provider-thread writes from a superseded attempt", ()
           cwd: process.cwd(),
         },
       });
-    }).pipe(Effect.provide(layerTest));
+    }).pipe(provideForTest(layerTest));
 
     const closed = yield* Deferred.await(ingestionDone).pipe(
       Effect.timeoutOption(ASYNC_WAIT_TIMEOUT_MS),
@@ -2524,7 +2530,7 @@ it.effect(
             cwd: process.cwd(),
           },
         });
-      }).pipe(Effect.provide(layerTest));
+      }).pipe(provideForTest(layerTest));
 
       const closed = yield* Deferred.await(ingestionDone).pipe(
         Effect.timeoutOption(ASYNC_WAIT_TIMEOUT_MS),
@@ -2692,7 +2698,7 @@ it.effect(
             cwd: process.cwd(),
           },
         });
-      }).pipe(Effect.provide(layerTest));
+      }).pipe(provideForTest(layerTest));
 
       const closed = yield* Deferred.await(ingestionDone).pipe(
         Effect.timeoutOption(ASYNC_WAIT_TIMEOUT_MS),
@@ -4193,7 +4199,7 @@ function runBackgroundItemScenario(
           cwd: process.cwd(),
         },
       });
-    }).pipe(Effect.provide(layerTest));
+    }).pipe(provideForTest(layerTest));
 
     const closed = yield* Deferred.await(ingestionDone).pipe(
       Effect.timeoutOption(ASYNC_WAIT_TIMEOUT_MS),

@@ -50,6 +50,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Recovery from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessions from "../orchestration-v2/ProviderSessionManager.ts";
+import * as RunExecution from "../orchestration-v2/RunExecutionService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -267,6 +268,7 @@ export const acquireExecution = Effect.gen(function* () {
   const recovery = yield* Recovery.ProviderRuntimeRecoveryService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessions.ProviderSessionManagerV2;
+  const execution = yield* RunExecution.RunExecutionServiceV2;
   yield* ImportedExecution.consume((yield* ServerConfig.ServerConfig).baseDir);
   yield* settings.start;
   yield* recovery.recover;
@@ -277,6 +279,7 @@ export const acquireExecution = Effect.gen(function* () {
   yield* Effect.addFinalizer(() =>
     Fiber.interrupt(worker).pipe(
       Effect.andThen(recovery.prepareForShutdown),
+      Effect.ensuring(execution.shutdown),
       Effect.ensuring(sessions.shutdown),
       Effect.andThen(recovery.reconcile("shutdown")),
       Effect.ignoreCause,

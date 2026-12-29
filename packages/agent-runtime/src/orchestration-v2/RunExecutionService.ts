@@ -53,6 +53,7 @@ import {
   UNREACHABLE_AGENT_MS,
 } from "./ProviderObservation.ts";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -900,6 +901,12 @@ interface OwnedRunObserver extends RunObserver {
 }
 
 export interface RunExecutionServiceV2Shape {
+  /**
+   * Stops following every reply and follows no other. It comes before any session closes: a reply
+   * whose session closes while it is followed is recorded as ended, and an ended reply does not go
+   * on after a restart.
+   */
+  readonly shutdown: Effect.Effect<void>;
   readonly stopObserving: (
     runId: OrchestrationV2Run["id"],
     attemptId: RunAttemptId,
@@ -940,6 +947,8 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const modelPolicy = yield* RuntimeModelPolicy;
 
+    // Every observer works in this scope, never beyond it.
+    const observation = yield* Scope.fork(yield* Effect.scope, "parallel");
     const observers = yield* Ref.make(new Map<OrchestrationV2Run["id"], OwnedRunObserver>());
     const releaseObserverIfIdle = (owner: OwnedRunObserver) =>
       Ref.update(observers, (current) => {
@@ -1197,6 +1206,7 @@ export const layer: Layer.Layer<
       });
 
     return RunExecutionServiceV2.of({
+      shutdown: Scope.close(observation, Exit.void),
       stopObserving: (runId, attemptId) =>
         Ref.get(observers).pipe(
           Effect.flatMap((current) => {
@@ -2364,7 +2374,7 @@ export const layer: Layer.Layer<
                   return releaseObserverIfIdle(owner);
                 }),
               ),
-              Effect.forkDetach,
+              Effect.forkIn(observation),
             );
             stream.fiber = fiber;
             return fiber;

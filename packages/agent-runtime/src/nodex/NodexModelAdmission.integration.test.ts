@@ -249,9 +249,9 @@ it.live("account retirement cancels active and queued work without dispatching t
                   customModels: ["model-a"],
                 },
                 environment: [
-                  { name: "ACP_QUEUE_LOG", value: log, sensitive: false },
-                  { name: "ACP_QUEUE_RELEASE", value: `${home}/release`, sensitive: false },
-                  { name: "ACP_QUEUE_VERSION", value: "managed", sensitive: false },
+                  { name: "QUEUE_LOG", value: log, sensitive: false },
+                  { name: "QUEUE_RELEASE", value: `${home}/release`, sensitive: false },
+                  { name: "QUEUE_VERSION", value: "managed", sensitive: false },
                 ],
               },
             },

@@ -291,6 +291,14 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     );
   });
 
+  /**
+   * Tells the Host what a session does or lets go of. A Runtime that is ending no longer reads
+   * the Host's answers, and its lease ends with it, so nothing is told then and nothing waits.
+   */
+  const ending = yield* Deferred.make<void>();
+  const report = (message: WithoutRequestId<AgentHostRequest>) =>
+    Effect.raceFirst(Deferred.await(ending), exchange(message));
+
   const prepareTurn = Effect.fn("AgentRuntime.prepareHostTurn")(function* (
     turn: ExecutionHost.HostTurnIdentity,
   ) {
@@ -348,7 +356,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     const attachmentId = yield* crypto.randomUUIDv4().pipe(Effect.orDie);
     const identity = { runtimeId, runtimeGeneration };
     yield* Effect.addFinalizer(() =>
-      exchange({ type: "host.request", operation: "plugins.close", identity, attachmentId }).pipe(
+      report({ type: "host.request", operation: "plugins.close", identity, attachmentId }).pipe(
         Effect.timeout("5 seconds"),
         Effect.interruptible,
         Effect.ignore,
@@ -469,7 +477,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     if (configuration.host === undefined) return;
     // Leave room in the 16 MiB host frame for escaped identifiers and the authority envelope.
     // An oversized raster still reports open tabs and session closure.
-    let report = input;
+    let observation = input;
     if (input.phase === "activity" && input.activity.kind === "browser-use") {
       const { screenshot, ...surface } = input.activity.surface;
       if (
@@ -477,10 +485,10 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
         (screenshot.url.length > 12 * 1024 * 1024 ||
           !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/u.test(screenshot.url))
       )
-        report = { ...input, activity: { ...input.activity, surface } };
+        observation = { ...input, activity: { ...input.activity, surface } };
     }
-    yield* exchange({
-      ...report,
+    yield* report({
+      ...observation,
       type: "host.request",
       operation: "turn.native",
       identity: { ...input.identity, runtimeId, runtimeGeneration },
@@ -612,6 +620,8 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     runtimeId,
     runtimeGeneration,
     accept,
+    /** The Runtime starts to end. */
+    leave: Deferred.succeed(ending, undefined).pipe(Effect.asVoid),
     captureNativeToolCall: Effect.fn("AgentRuntime.captureNativeToolCall")(function* (input: {
       readonly identity: ExecutionHost.HostTurnIdentity;
       readonly nativeCallId: string;
