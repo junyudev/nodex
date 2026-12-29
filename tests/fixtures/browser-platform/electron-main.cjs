@@ -1,6 +1,6 @@
 const { app, BrowserWindow, session, dialog } = require("electron");
 const path = require("node:path");
-const { runFork, succeed } = require("effect/Effect");
+const { runFork, runPromise } = require("effect/Effect");
 const { BrowserPageDevices } = require("../../../src/main/browser/browser-page-devices.ts");
 const {
   installBrowserPageDialogAdapter,
@@ -22,7 +22,6 @@ dialog.showMessageBox = async () => {
 const pageDevices = { inUse: [] };
 globalThis.browserPlatformPageDevices = pageDevices;
 const devices = new BrowserPageDevices(
-  { requestDeviceAccess: () => succeed("granted") },
   (effect) => void runFork(effect),
   (_webContentsId, inUse) => {
     pageDevices.inUse = inUse;
@@ -49,7 +48,7 @@ void app.whenReady().then(async () => {
     (webContents, permission, callback, details) => {
       if (permission === "media") {
         const { origin } = new URL(details.requestingUrl);
-        devices.admit(webContents, origin, ["camera", "microphone"], callback);
+        void runPromise(devices.follow(webContents, origin)).then(callback);
         return;
       }
       callback(shouldGrantPermission(permission, details));

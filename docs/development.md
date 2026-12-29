@@ -1042,6 +1042,10 @@ even when both use equivalent Profiles. The Electron notification API requires a
 correctly signed app bundle for delivery; a development permission or signing failure
 must not be diagnosed through browser permissions.
 
+macOS asks about the location only for an app whose bundle says what it uses it for. The
+development Electron app's does not, so a web page that asks for the location there is
+refused, and the log says why. Only a signed Nodex app can show macOS's question.
+
 `vp run native-bridges:build` builds every in-process native bridge that
 `src/shared/native-bridges.mjs` lists, and development, build and package
 preparation include it. Packaging, signing, provenance and the packaged checks go by

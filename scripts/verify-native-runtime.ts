@@ -57,7 +57,7 @@ import {
   parseOtoolMinimumMacosVersion,
 } from "./agent-runtime-macos-platform-contract";
 import { cleanupIsolatedCore } from "./isolated-core-cleanup";
-import { MAC_DEVICE_RIGHTS, MAC_LANGUAGES } from "./macos-device-rights";
+import { MAC_LANGUAGES, MAC_PRIVACY_RIGHTS } from "./macos-privacy-rights";
 import { verifyPackagedAgentSkills } from "./verify-packaged-agent-skills";
 import { layer as mainShutdownLive } from "../src/main/app/MainShutdown";
 import { createOperationId } from "../src/main/core-runtime/operation-identity";
@@ -144,7 +144,7 @@ export interface PackagedMacCodeObjectEntitlements {
   readonly role: PackagedMacCodeObjectRole;
 }
 
-const MAC_DEVICE_ENTITLEMENTS: readonly string[] = Object.values(MAC_DEVICE_RIGHTS).map(
+const MAC_PRIVACY_ENTITLEMENTS: readonly string[] = Object.values(MAC_PRIVACY_RIGHTS).map(
   ({ entitlement }) => entitlement,
 );
 const MAC_SANDBOX_MICROPHONE_ENTITLEMENT = "com.apple.security.device.microphone";
@@ -195,14 +195,14 @@ export function assertPackagedMacCodeObjectEntitlements(
     }
 
     if (codeObject.role === "main-app") {
-      const missing = MAC_DEVICE_ENTITLEMENTS.find((key) => codeObject.entitlements[key] !== true);
+      const missing = MAC_PRIVACY_ENTITLEMENTS.find((key) => codeObject.entitlements[key] !== true);
       if (missing) {
         throw new Error(`Packaged main app lacks ${missing}: ${codeObject.artifactPath}`);
       }
       continue;
     }
 
-    const leaked = MAC_DEVICE_ENTITLEMENTS.find((key) =>
+    const leaked = MAC_PRIVACY_ENTITLEMENTS.find((key) =>
       Object.hasOwn(codeObject.entitlements, key),
     );
     if (leaked) {
@@ -1534,10 +1534,10 @@ const launchAppSmoke = async (
   }
 };
 
-/** Electron comes with purposes of its own, which name neither Nodex nor what it wants a device for. */
-const assertDevicePurposes = (files: readonly string[]): void => {
+/** Electron comes with purposes of its own, which name neither Nodex nor what it wants of a person. */
+const assertPrivacyPurposes = (files: readonly string[]): void => {
   for (const file of files) {
-    for (const { purpose } of Object.values(MAC_DEVICE_RIGHTS)) {
+    for (const { purpose } of Object.values(MAC_PRIVACY_RIGHTS)) {
       const text = run(
         "/usr/bin/plutil",
         ["-extract", purpose, "raw", "-o", "-", file],
@@ -1595,7 +1595,7 @@ export function verifyPackagedNativeRuntimeStructure(
       `Packaged app bundle version is ${bundleVersion}, expected build version ${options.expectedBuildVersion}`,
     );
   }
-  assertDevicePurposes([
+  assertPrivacyPurposes([
     infoPlist,
     ...Object.values(MAC_LANGUAGES)
       .flat()

@@ -6,6 +6,7 @@ export const NATIVE_BRIDGES = Object.freeze([
   "browser-peer",
   "clipboard",
   "devicecheck",
+  "location",
   "notifications",
 ]);
 

@@ -34,9 +34,10 @@ import {
 const temporaryDirectories: string[] = [];
 
 /** What the main app must hold, written out so that the check is not measured by its own table. */
-const mainAppDevices: Readonly<Record<string, true>> = {
+const mainAppRights: Readonly<Record<string, true>> = {
   "com.apple.security.device.audio-input": true,
   "com.apple.security.device.camera": true,
+  "com.apple.security.personal-information.location": true,
 };
 
 afterEach(() => {
@@ -146,12 +147,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     });
   });
 
-  test("accepts devices only on the main app while preserving Electron helper runtime needs", () => {
+  test("lets only the main app ask its person for anything, and keeps what Electron helpers need", () => {
     expect(() =>
       assertPackagedMacCodeObjectEntitlements([
         {
           artifactPath: "/Applications/Nodex.app",
-          entitlements: mainAppDevices,
+          entitlements: mainAppRights,
           role: "main-app",
         },
         {
@@ -173,10 +174,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     ).not.toThrow();
   });
 
-  test.each(Object.keys(mainAppDevices))(
+  test.each(Object.keys(mainAppRights))(
     "rejects a main app without %s and any child role with it",
     (entitlement) => {
-      const { [entitlement]: _, ...others } = mainAppDevices;
+      const { [entitlement]: _, ...others } = mainAppRights;
       expect(() =>
         assertPackagedMacCodeObjectEntitlements([
           { artifactPath: "/Applications/Nodex.app", entitlements: others, role: "main-app" },
@@ -188,7 +189,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           assertPackagedMacCodeObjectEntitlements([
             {
               artifactPath: "/Applications/Nodex.app",
-              entitlements: mainAppDevices,
+              entitlements: mainAppRights,
               role: "main-app",
             },
             {
@@ -207,7 +208,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       assertPackagedMacCodeObjectEntitlements([
         {
           artifactPath: "/Applications/Nodex.app",
-          entitlements: { ...mainAppDevices, "com.apple.security.device.microphone": true },
+          entitlements: { ...mainAppRights, "com.apple.security.device.microphone": true },
           role: "main-app",
         },
       ]),
@@ -224,7 +225,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           assertPackagedMacCodeObjectEntitlements([
             {
               artifactPath: "/Applications/Nodex.app",
-              entitlements: mainAppDevices,
+              entitlements: mainAppRights,
               role: "main-app",
             },
             {

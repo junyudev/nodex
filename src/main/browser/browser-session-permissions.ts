@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import {
   BROWSER_PAGE_DEVICES,
   BROWSER_SITE_PERMISSION_NAMES,
-  type BrowserPageDevice,
+  SYSTEM_PERMISSIONS,
   type BrowserPermissionDescriptor,
   type BrowserPermissionPrompt,
   type BrowserSitePermissionName,
   type BrowserSitePermissionState,
+  type SystemPermission,
 } from "../../shared/browser/browser-permissions";
 import {
   makeBrowserSidebarTabKey,
@@ -17,7 +19,11 @@ import {
   type BrowserSidebarTabIdentity,
   type BrowserSidebarHostRouteIdentity,
 } from "../../shared/browser-sidebar";
-import type { ElectronPrivacy, ElectronPrivacyError } from "../platform/electron/ElectronPrivacy";
+import {
+  allowsAccess,
+  type ElectronPrivacy,
+  type ElectronPrivacyError,
+} from "../platform/electron/ElectronPrivacy";
 import {
   permissionOrigin,
   type BrowserPermissionStore,
@@ -131,13 +137,9 @@ export interface BrowserPermissionHost {
     identity: BrowserSidebarTabIdentity,
     prompts: BrowserPermissionPrompt[],
   ) => void;
-  /** Hands a page the devices its person allowed it, if the system allows them as well. */
-  readonly admitDevices: (
-    webContentsId: number,
-    origin: string,
-    devices: readonly BrowserPageDevice[],
-    answer: (allowed: boolean) => void,
-  ) => void;
+  /** Follows what a page does with the devices it is about to be handed, unless it is gone. */
+  readonly followDevices: (webContentsId: number, origin: string) => Effect.Effect<boolean>;
+  readonly fork: (effect: Effect.Effect<void>) => void;
 }
 
 /** Electron callback adapter. BrowserState owns its lifetime and identity evidence. */
@@ -150,10 +152,7 @@ export class BrowserSessionPermissions {
 
   constructor(
     private readonly host: BrowserPermissionHost,
-    private readonly privacy: Pick<
-      ElectronPrivacy["Service"],
-      "deviceAccess" | "openDeviceSettings"
-    >,
+    private readonly privacy: ElectronPrivacy["Service"],
     private readonly store?: BrowserPermissionStore,
   ) {}
 
@@ -190,11 +189,9 @@ export class BrowserSessionPermissions {
     const origin = requestOrigin(details);
     const permissions = descriptors(permission, details);
     if (!origin || permissions.length === 0) return answer(false);
-    const devices = devicesIn(permissions);
     const callback = (allowed: boolean) => {
-      if (allowed && devices.length > 0)
-        this.host.admitDevices(webContentsId, origin, devices, answer);
-      else answer(allowed);
+      if (allowed) this.admit(webContentsId, origin, permissions, answer);
+      else answer(false);
     };
     const states = permissions.map(({ name }) => this.state(page.webContentsId, origin, name));
     if (states.includes("block")) return callback(false);
@@ -303,9 +300,9 @@ export class BrowserSessionPermissions {
       ): Effect.fn.Return<BrowserSidebarCommandResult, ElectronPrivacyError> {
         const pending = this.current(command, ownerWebContentsId);
         if (!pending || pending.prompt.variant !== "os-system-settings") return rejected();
-        const device = this.blockedBySystem(pending.prompt.permissions);
-        if (!device) return rejected();
-        yield* this.privacy.openDeviceSettings(device);
+        const blocked = this.blockedBySystem(pending.prompt.permissions);
+        if (!blocked) return rejected();
+        yield* this.privacy.openSettings(blocked);
         return { ok: true };
       }.bind(this),
     );
@@ -377,14 +374,43 @@ export class BrowserSessionPermissions {
     return temporary?.origins.get(origin)?.has(permission) ? "allow" : "ask";
   }
 
-  /** A device among these that only the person can free, in the system's own settings. */
+  /** One of these that only the person can free, in the system's own settings. */
   private blockedBySystem(
     permissions: readonly BrowserPermissionDescriptor[],
-  ): BrowserPageDevice | undefined {
-    return devicesIn(permissions).find((device) => {
-      const access = this.privacy.deviceAccess(device);
+  ): SystemPermission | undefined {
+    return among(permissions, SYSTEM_PERMISSIONS).find((permission) => {
+      const access = this.privacy.access(permission);
       return access === "denied" || access === "restricted";
     });
+  }
+
+  /**
+   * Gives a page what its person allowed it, once the system allows it as well. Electron would
+   * hand it over without having the system ask, and the page would get nothing or never hear back.
+   */
+  private admit(
+    webContentsId: number,
+    origin: string,
+    permissions: readonly BrowserPermissionDescriptor[],
+    answer: (allowed: boolean) => void,
+  ): void {
+    const guarded = among(permissions, SYSTEM_PERMISSIONS);
+    if (guarded.length === 0) return answer(true);
+    this.host.fork(
+      Effect.gen(
+        function* (this: BrowserSessionPermissions) {
+          // The page gets all of them or none, so a refusal spares the person the next question.
+          for (const permission of guarded) {
+            if (!allowsAccess(yield* this.privacy.requestAccess(permission))) return false;
+          }
+          if (among(permissions, BROWSER_PAGE_DEVICES).length === 0) return true;
+          return yield* this.host.followDevices(webContentsId, origin);
+        }.bind(this),
+      ).pipe(
+        Effect.onExit((exit) => Effect.sync(() => answer(Exit.isSuccess(exit) && exit.value))),
+        Effect.asVoid,
+      ),
+    );
   }
 
   private current(
@@ -442,8 +468,10 @@ const policyFor = (permission: string): Policy =>
   Object.hasOwn(BROWSER_PERMISSION_POLICY, permission)
     ? BROWSER_PERMISSION_POLICY[permission as ElectronPermission]
     : "deny";
-const devicesIn = (permissions: readonly BrowserPermissionDescriptor[]) =>
-  BROWSER_PAGE_DEVICES.filter((device) => permissions.some(({ name }) => name === device));
+const among = <Name extends BrowserSitePermissionName>(
+  permissions: readonly BrowserPermissionDescriptor[],
+  names: readonly Name[],
+) => names.filter((name) => permissions.some((permission) => permission.name === name));
 const requestOrigin = (details: RequestDetails): string | null =>
   permissionOrigin(
     "securityOrigin" in details && details.securityOrigin

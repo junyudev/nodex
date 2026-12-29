@@ -20,7 +20,7 @@ import { CodexPlatform } from "../../host/ProviderPlatform";
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import type { MicrophoneAccessResult } from "../../shared/dictation";
-import { ElectronPrivacy, type DeviceAccess } from "../platform/electron/ElectronPrivacy";
+import { ElectronPrivacy, type SystemAccess } from "../platform/electron/ElectronPrivacy";
 import { makeTestPrivacy } from "../platform/electron/ElectronPrivacy.test-support";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
 import { ApplicationWindowRuntime } from "../window-runtime/ApplicationWindowRuntime";
@@ -241,8 +241,9 @@ it.effect("asks for the microphone when the system has not, and goes by what it 
       const result = yield* dictation.requestMicrophoneAccess;
       return { asked: system.asked.length, result };
     }, Effect.scoped);
-    const holding = (microphone: DeviceAccess) => makeTestPrivacy({ access: { microphone } });
-    const answering = (microphone: DeviceAccess) =>
+    type MacAnswer = Exclude<SystemAccess, "unknown">;
+    const holding = (microphone: MacAnswer) => makeTestPrivacy({ access: { microphone } });
+    const answering = (microphone: MacAnswer) =>
       makeTestPrivacy({ access: { microphone: "not-determined" }, answers: { microphone } });
 
     const granted: MicrophoneAccessResult = { kind: "granted" };

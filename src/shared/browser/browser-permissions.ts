@@ -32,6 +32,14 @@ export const BROWSER_PAGE_DEVICES = [
 ] as const satisfies readonly BrowserSitePermissionName[];
 
 export type BrowserPageDevice = (typeof BROWSER_PAGE_DEVICES)[number];
+
+/** What a person guards from whole apps in their system's privacy settings, as well as from sites. */
+export const SYSTEM_PERMISSIONS = [
+  ...BROWSER_PAGE_DEVICES,
+  "geolocation",
+] as const satisfies readonly BrowserSitePermissionName[];
+
+export type SystemPermission = (typeof SYSTEM_PERMISSIONS)[number];
 export type BrowserSitePermissionState = "allow" | "block" | "ask";
 export type BrowserPermissionAction = "allow" | "allow-this-time" | "deny" | "dismiss";
 export type BrowserGeolocationAccuracy = "approximate" | "precise";

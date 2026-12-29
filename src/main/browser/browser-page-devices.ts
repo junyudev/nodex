@@ -9,7 +9,6 @@ import type {
   BrowserPageFrame,
   BrowserWebContentsLike,
 } from "../platform/electron/BrowserElectronPlatform";
-import { allowsDevice, type ElectronPrivacy } from "../platform/electron/ElectronPrivacy";
 
 const LOOK_EVERY = "1 second";
 /** A page busy with its own work answers late; the next look asks it again. */
@@ -30,7 +29,7 @@ interface Watch {
 
 /**
  * Which of its person's devices each page is using. Electron does not report it, so the page is
- * asked: Main hands over every device, and looks into the page from that moment until it lets go.
+ * asked: Main looks into it from the moment it is handed a device until it lets go of all of them.
  * Pages that never ask for a device are left alone.
  *
  * This tells a person about a page they use. A page that sets out to hide what it records can;
@@ -40,42 +39,29 @@ export class BrowserPageDevices {
   private readonly watches = new Map<number, Watch>();
 
   constructor(
-    private readonly privacy: Pick<ElectronPrivacy["Service"], "requestDeviceAccess">,
     private readonly fork: (effect: Effect.Effect<void>) => void,
     private readonly changed: (webContentsId: number, inUse: readonly BrowserPageDevice[]) => void,
   ) {}
 
   /**
-   * Lets the page have the devices its person allowed it, once the system allows them as well and
-   * its use of them can be seen. Electron would hand them over without having the system ask.
+   * Follows a page that is about to be handed a device. By the time this answers, its use of the
+   * device can be seen; a page that has closed meanwhile is not to get one.
    */
-  admit(
-    contents: BrowserWebContentsLike,
-    origin: string,
-    devices: readonly BrowserPageDevice[],
-    answer: (allowed: boolean) => void,
-  ): void {
-    const { id } = contents;
-    this.fork(
-      Effect.gen(
-        function* (this: BrowserPageDevices) {
-          // The page gets all of them or none, so a refusal spares the person the next question.
-          for (const device of devices) {
-            if (!allowsDevice(yield* this.privacy.requestDeviceAccess(device)))
-              return answer(false);
-          }
-          // A page can close while its person is still being asked.
-          if (contents.isDestroyed()) return answer(false);
-          const frames = (contents.mainFrame?.framesInSubtree ?? []).filter(
-            (frame) => frame.origin === origin,
-          );
-          yield* Effect.forEach(frames, (frame) => ask(frame, REMEMBER), {
-            concurrency: "unbounded",
-            discard: true,
-          }).pipe(Effect.ensuring(Effect.sync(() => answer(true))));
-          yield* this.watch(id, frames);
-        }.bind(this),
-      ),
+  follow(contents: BrowserWebContentsLike, origin: string): Effect.Effect<boolean> {
+    return Effect.gen(
+      function* (this: BrowserPageDevices) {
+        if (contents.isDestroyed()) return false;
+        const { id } = contents;
+        const frames = (contents.mainFrame?.framesInSubtree ?? []).filter(
+          (frame) => frame.origin === origin,
+        );
+        yield* Effect.forEach(frames, (frame) => ask(frame, REMEMBER), {
+          concurrency: "unbounded",
+          discard: true,
+        });
+        this.fork(this.watch(id, frames));
+        return true;
+      }.bind(this),
     );
   }
 

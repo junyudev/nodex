@@ -18,8 +18,8 @@ import { selectBrowserTabsToSuspend, type BrowserTabBudgetEntry } from "./browse
 import type {
   BrowserPermissionAction,
   BrowserPermissionPrompt,
-  BrowserSitePermissionName,
 } from "../../shared/browser/browser-permissions";
+import { makeTestPrivacy } from "../platform/electron/ElectronPrivacy.test-support";
 import { allowsBrowserSessionRequest } from "./browser-session-request-policy";
 import {
   makeBrowserRuntimeRegistry,
@@ -44,6 +44,7 @@ import {
   filterBrowserUseStateForViewScope,
 } from "./browser-event-routing";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import { makeBrowserPageEmulationRuntime } from "./browser-page-emulation";
 
 describe("browser-session-permissions", () => {
@@ -54,7 +55,11 @@ describe("browser-session-permissions", () => {
       browserTabId: "tab",
     };
     const origin = "https://example.com";
-    const makeFixture = (store: BrowserPermissionStore) => {
+    const makeFixture = Effect.fnUntraced(function* (
+      store: BrowserPermissionStore,
+      system = makeTestPrivacy(),
+    ) {
+      const runBackground = yield* FiberSet.makeRuntime<never, void, never>();
       let page: BrowserPermissionPage | null = {
         ...identity,
         rendererInstanceId: "renderer",
@@ -69,20 +74,16 @@ describe("browser-session-permissions", () => {
       };
       let prompts: BrowserPermissionPrompt[] = [];
       const results: boolean[] = [];
-      const opened: BrowserSitePermissionName[] = [];
-      const osDenied = new Set<BrowserSitePermissionName>();
       const runtime = new BrowserSessionPermissions(
         {
           findPage: (id) => (id === page?.webContentsId ? page : null),
           publish: (_identity, values) => {
             prompts = values;
           },
-          admitDevices: (_id, _origin, _devices, answer) => answer(true),
+          followDevices: () => Effect.succeed(true),
+          fork: (effect) => void runBackground(effect),
         },
-        {
-          deviceAccess: (device) => (osDenied.has(device) ? "denied" : "granted"),
-          openDeviceSettings: (device) => Effect.sync(() => void opened.push(device)),
-        },
+        system.privacy,
         store,
       );
       const request = (
@@ -123,15 +124,13 @@ describe("browser-session-permissions", () => {
         prompt,
         response,
         results,
-        opened,
-        osDenied,
         patchPage,
         losePage: () => {
           page = null;
         },
         prompts: () => prompts,
       };
-    };
+    });
 
     const withStore = <A, E, R>(
       run: (store: BrowserPermissionStore, filePath: string) => Effect.Effect<A, E, R>,
@@ -151,8 +150,8 @@ describe("browser-session-permissions", () => {
         "combines camera and microphone in one origin-attributed prompt and holds the callback",
         () =>
           withStore((store) =>
-            Effect.sync(() => {
-              const fixture = makeFixture(store);
+            Effect.gen(function* () {
+              const fixture = yield* makeFixture(store);
               fixture.request("media", {
                 mediaTypes: ["video", "audio"],
                 securityOrigin: "https://frame.example",
@@ -176,8 +175,8 @@ describe("browser-session-permissions", () => {
         "grants browser-default categories without prompting and requires activation for clipboard auto-grants",
         () =>
           withStore((store) =>
-            Effect.sync(() => {
-              const fixture = makeFixture(store);
+            Effect.gen(function* () {
+              const fixture = yield* makeFixture(store);
               for (const permission of [
                 "fullscreen",
                 "pointerLock",
@@ -208,8 +207,8 @@ describe("browser-session-permissions", () => {
 
       it.effect("denies device and display capture requests without a chooser", () =>
         withStore((store) =>
-          Effect.sync(() => {
-            const fixture = makeFixture(store);
+          Effect.gen(function* () {
+            const fixture = yield* makeFixture(store);
             for (const permission of [
               "hid",
               "serial",
@@ -230,7 +229,7 @@ describe("browser-session-permissions", () => {
         it.effect(`${action} resolves once and applies the correct persistence lifetime`, () =>
           withStore((store, filePath) =>
             Effect.gen(function* () {
-              const fixture = makeFixture(store);
+              const fixture = yield* makeFixture(store);
               fixture.request("media", { mediaTypes: ["video", "audio"] });
               const response = fixture.response(action);
               assert.deepEqual(yield* fixture.runtime.respond(response, 7), { ok: true });
@@ -270,7 +269,7 @@ describe("browser-session-permissions", () => {
         () =>
           withStore((store) =>
             Effect.gen(function* () {
-              const fixture = makeFixture(store);
+              const fixture = yield* makeFixture(store);
               fixture.request("notifications");
               const response = fixture.response("allow");
               for (const invalid of [
@@ -315,8 +314,8 @@ describe("browser-session-permissions", () => {
         "dismisses pending callbacks on navigation, close and teardown without remembering a block",
         () =>
           withStore((store) =>
-            Effect.sync(() => {
-              const fixture = makeFixture(store);
+            Effect.gen(function* () {
+              const fixture = yield* makeFixture(store);
               fixture.request("notifications");
               fixture.runtime.navigation(101, `${origin}/next`);
               fixture.request("geolocation");
@@ -337,7 +336,7 @@ describe("browser-session-permissions", () => {
             Effect.gen(function* () {
               yield* store.set(origin, ["camera", "notifications"], "allow");
               yield* store.set(origin, ["microphone"], "block");
-              const fixture = makeFixture(store);
+              const fixture = yield* makeFixture(store);
               assert.isTrue(fixture.check("media", "video"));
               assert.isFalse(fixture.check("media", "audio"));
               assert.isFalse(fixture.check("media", "unknown"));
@@ -359,7 +358,7 @@ describe("browser-session-permissions", () => {
       it.effect("reports real site permission state and resets one or all decisions", () =>
         withStore((store) =>
           Effect.gen(function* () {
-            const fixture = makeFixture(store);
+            const fixture = yield* makeFixture(store);
             const site = makeBrowserSiteInfoRuntime(
               { getTabSnapshot: () => ({ url: `${origin}/page`, webContentsId: 101 }) },
               { get: async () => [] },
@@ -398,8 +397,8 @@ describe("browser-session-permissions", () => {
         () =>
           withStore((store) =>
             Effect.gen(function* () {
-              const fixture = makeFixture(store);
-              fixture.osDenied.add("camera");
+              const mac = makeTestPrivacy({ access: { camera: "denied" } });
+              const fixture = yield* makeFixture(store, mac);
               fixture.request("media", { mediaTypes: ["video"] });
               const response = fixture.response("allow");
               assert.strictEqual(fixture.prompt().variant, "os-system-settings");
@@ -413,7 +412,9 @@ describe("browser-session-permissions", () => {
               };
               assert.isFalse((yield* fixture.runtime.openSystemSettings(settings, 8)).ok);
               assert.isTrue((yield* fixture.runtime.openSystemSettings(settings, 7)).ok);
-              assert.deepEqual(fixture.opened, ["camera"]);
+              assert.deepEqual(mac.openedSettings, [
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+              ]);
               yield* fixture.runtime.respond({ ...response, action: "dismiss" }, 7);
               fixture.request("geolocation");
               assert.isFalse(

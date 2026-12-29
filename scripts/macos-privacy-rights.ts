@@ -1,12 +1,12 @@
-import type { BrowserPageDevice } from "../src/shared/browser/browser-permissions";
+import type { SystemPermission } from "../src/shared/browser/browser-permissions";
 import type { AppLocale } from "../src/shared/i18n/locales";
 
 /**
- * What macOS wants of the signed app before it asks a person about a device: the right to use it,
- * and a purpose to show with the question. An app without them is refused as if its person had
- * said no, so every device the Browser can hand to a page is listed here with both.
+ * What macOS wants of the signed app before it asks a person for something of theirs: the right to
+ * use it, and a purpose to show with the question. An app without them is refused as if its person
+ * had said no, so everything of the kind that the Browser can give a page is listed with both.
  */
-export const MAC_DEVICE_RIGHTS = {
+export const MAC_PRIVACY_RIGHTS = {
   camera: {
     entitlement: "com.apple.security.device.camera",
     purpose: "NSCameraUsageDescription",
@@ -15,8 +15,12 @@ export const MAC_DEVICE_RIGHTS = {
     entitlement: "com.apple.security.device.audio-input",
     purpose: "NSMicrophoneUsageDescription",
   },
+  geolocation: {
+    entitlement: "com.apple.security.personal-information.location",
+    purpose: "NSLocationUsageDescription",
+  },
 } as const satisfies Record<
-  BrowserPageDevice,
+  SystemPermission,
   { readonly entitlement: string; readonly purpose: string }
 >;
 
