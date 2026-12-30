@@ -152,3 +152,24 @@ export function setTextCursorPosition(
     setTextCursorPosition(tr, getNodeId(child, tr.doc), placement);
   }
 }
+
+/**
+ * Takes a selection that begins or ends in a Block's children to the end of
+ * the Block's own text. Whoever hides the children calls this: nobody can see
+ * a caret that stays there, nor what the next key changes around it.
+ */
+export function moveSelectionOutOfChildren(
+  tr: Transaction,
+  targetBlock: BlockIdentifier,
+) {
+  const id = typeof targetBlock === "string" ? targetBlock : targetBlock.id;
+  const posInfo = getNodeById(id, tr.doc);
+  const children = posInfo && getBlockInfo(posInfo).childContainer;
+  if (!children) return;
+
+  const isInside = (pos: number) =>
+    pos > children.beforePos && pos < children.afterPos;
+  if (isInside(tr.selection.anchor) || isInside(tr.selection.head)) {
+    setTextCursorPosition(tr, id, "end");
+  }
+}

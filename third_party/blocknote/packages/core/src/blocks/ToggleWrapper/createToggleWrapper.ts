@@ -1,5 +1,6 @@
 import { ViewMutationRecord } from "@tiptap/pm/view";
 
+import { moveSelectionOutOfChildren } from "../../api/blockManipulation/selections/textCursorPosition.js";
 import { BlockNoteEditor } from "../../editor/BlockNoteEditor.js";
 import { Block } from "../defaultBlocks.js";
 
@@ -86,6 +87,7 @@ export const createToggleWrapper = (
     }
 
     if (toggleWrapper.getAttribute("data-show-children") === "true") {
+      editor.transact((tr) => moveSelectionOutOfChildren(tr, currentBlock));
       toggleWrapper.setAttribute("data-show-children", "false");
       toggledState.set(currentBlock, false);
 
