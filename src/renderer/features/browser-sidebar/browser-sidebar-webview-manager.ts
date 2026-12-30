@@ -179,7 +179,7 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   private presented = false;
 
   constructor(
-    private readonly input: ResolvedSyncWebviewInput,
+    input: ResolvedSyncWebviewInput,
     /** The page has another document, which can be told things from now on. */
     private readonly onDocument: () => void,
     /** The page has come on screen or started running, so it may be able to take the keyboard. */

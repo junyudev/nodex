@@ -1681,7 +1681,6 @@ test("queued clipboard gestures register immediately and cancel without capture"
   const pending = new Promise<void>((resolve) => {
     complete = resolve;
   });
-  let preparations = 0;
   let submissions = 0;
   const errors: string[] = [];
   const presentations: (readonly string[])[] = [];
@@ -1698,7 +1697,6 @@ test("queued clipboard gestures register immediately and cancel without capture"
         operation.observe((state) => presentationStates.push(state.status));
       },
       prepareAndFence: async () => {
-        preparations += 1;
         await pending;
         return {
           documentId: "document:test",

@@ -2212,8 +2212,6 @@ export class CodexAppServerManager {
     string,
     { readonly turnId: string; readonly operation: Promise<unknown> }
   >();
-  private readonly ownerHistoryOperationsByThread = new Map<string, Promise<void>>();
-  private readonly ownerHistoryReadBarriers = new Set<string>();
   private readonly historyPageLoadsInFlightByTarget = new Map<
     string,
     { readonly threadId: string; readonly promise: Promise<LocalHistoryPageResult> }
@@ -6839,7 +6837,6 @@ export class CodexAppServerManager {
     lifetime.assertCurrent();
     await this.enqueueCapturedFollowUp(threadId, message, lifetime.assertCurrent);
   }
-  private enqueueQueuedFollowUpAsOwner = this.enqueueQueuedFollowUp.bind(this);
 
   /** Captured app follow-ups share queue admission and native execution with ordinary submissions. */
   async sendCapturedFollowUp(
@@ -7147,7 +7144,6 @@ export class CodexAppServerManager {
     );
     return before.some((message) => message.id === followUpId);
   }
-  private replaceQueuedFollowUpAsOwner = this.replaceQueuedFollowUp.bind(this);
 
   async reorderQueuedFollowUps(threadId: string, orderedFollowUpIds: string[]): Promise<void> {
     using lifetime = this.observeOwnerActionLifetime(threadId, "queue reorder", true);
@@ -7171,7 +7167,6 @@ export class CodexAppServerManager {
       return [...ordered, ...byId.values()];
     });
   }
-  private reorderQueuedFollowUpsAsOwner = this.reorderQueuedFollowUps.bind(this);
 
   async resumeQueuedFollowUps(threadId: string): Promise<void> {
     using lifetime = this.observeOwnerActionLifetime(threadId, "queue resume");
@@ -7187,7 +7182,6 @@ export class CodexAppServerManager {
       messages.map(resumeInterruptedQueuedMessage),
     );
   }
-  private resumeQueuedFollowUpsAsOwner = this.resumeQueuedFollowUps.bind(this);
 
   async resolveQueuedFollowUpsAfterFreshStart(
     threadId: string,
@@ -7279,7 +7273,6 @@ export class CodexAppServerManager {
     });
     return sent;
   }
-  private sendQueuedFollowUpNowAsOwner = this.sendQueuedFollowUpNow.bind(this);
 
   async editUserTurn(
     threadId: string,
@@ -7478,8 +7471,6 @@ export class CodexAppServerManager {
         await runConversationOperation("codex:thread:native-fork:release", prepared.receiptId);
     }
   }
-
-  private forkConversationFromTurnAsOwner = this.forkConversationFromTurn.bind(this);
 
   async compactThread(threadId: string): Promise<void> {
     const nativeRevision = this.nativeHostContextRevision;

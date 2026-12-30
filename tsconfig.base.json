@@ -3,6 +3,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
+    "noUnusedLocals": true,
     "paths": {
       "@/*": ["./src/renderer/*"]
     }
