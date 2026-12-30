@@ -164,13 +164,10 @@ export const live: Layer.Layer<
                   }
                 : {}),
             };
-            const result = await mini.withDialog(event.sender.id, () =>
-              owner
-                ? desktop.dialog.showOpenDialog(owner, dialogOptions)
-                : desktop.dialog.showOpenDialog(dialogOptions),
+            const paths = await mini.withDialog(event.sender.id, () =>
+              desktop.chooseFiles(owner, dialogOptions),
             );
-            if (result.canceled || result.filePaths.length === 0) return [];
-            return prepareComposerPickedFiles(result.filePaths);
+            return paths.length === 0 ? [] : prepareComposerPickedFiles(paths);
           }),
         ),
       ),

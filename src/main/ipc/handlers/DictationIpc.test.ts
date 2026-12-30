@@ -13,7 +13,6 @@ import type {
   BrowserWindow,
   IpcMainInvokeEvent,
   OpenDialogOptions,
-  OpenDialogReturnValue,
   IpcMainEvent,
   MessagePortMain,
   WebContents,
@@ -65,12 +64,11 @@ describe("DictationIpc", () => {
           fs.writeFileSync(selected, bytes);
           const handlers = new Map<string, Handler>();
           const imports: DictationRecordingImportInput[] = [];
-          let selection: OpenDialogReturnValue = { canceled: true, filePaths: [] };
-          const showOpenDialog = vi.fn(
-            async (_owner: BrowserWindow, _options: OpenDialogOptions) => selection,
+          let selection: readonly string[] = [];
+          const chooseFiles = vi.fn(
+            async (_owner: BrowserWindow | null, _options: OpenDialogOptions) => selection,
           );
-          let destroyed = false;
-          const owner = { isDestroyed: () => destroyed } as BrowserWindow;
+          const owner = { isDestroyed: () => false } as BrowserWindow;
           const ipc = makeTestElectronIpc({
             handle: (channel, handler) =>
               Effect.acquireRelease(
@@ -111,7 +109,7 @@ describe("DictationIpc", () => {
                       }),
                   } as unknown as DictationRuntime["Service"]),
                   Layer.succeed(ElectronDesktop, {
-                    dialog: { showOpenDialog },
+                    chooseFiles,
                   } as unknown as ElectronDesktop["Service"]),
                   Layer.succeed(WindowRuntime, {
                     get: (id: number) => (id === 7 ? owner : null),
@@ -127,29 +125,22 @@ describe("DictationIpc", () => {
             } as IpcMainInvokeEvent);
           assert.isTrue(Exit.isFailure(yield* Effect.exit(invoke(9))));
           assert.isTrue(Exit.isFailure(yield* Effect.exit(invoke(8))));
-          assert.strictEqual(showOpenDialog.mock.calls.length, 0);
+          assert.strictEqual(chooseFiles.mock.calls.length, 0);
           assert.strictEqual(yield* invoke(7), null);
           assert.strictEqual(imports.length, 0);
-          selection = { canceled: false, filePaths: [selected] };
+          selection = [selected];
           const imported = (yield* invoke(7)) as DictationRecordingMetadata;
           assert.strictEqual(imported.fileName, "Interview.webm");
           assert.strictEqual(imported.surface, "file");
           assert.match(imported.id, /^[a-f0-9-]{36}$/u);
           assert.deepStrictEqual(imports[0]?.bytes, bytes);
           assert.deepStrictEqual(Object.keys(imports[0]!).sort(), ["bytes", "fileName", "id"]);
-          assert.strictEqual(showOpenDialog.mock.calls[0]?.[0], owner);
+          assert.strictEqual(chooseFiles.mock.calls[0]?.[0], owner);
           const invalid = path.join(root, "NotAudio.webm");
           fs.writeFileSync(invalid, new Uint8Array([1, 2, 3]));
-          selection = { canceled: false, filePaths: [invalid] };
+          selection = [invalid];
           assert.isTrue(Exit.isFailure(yield* Effect.exit(invoke(7))));
-          selection = { canceled: false, filePaths: [selected, invalid] };
-          assert.isTrue(Exit.isFailure(yield* Effect.exit(invoke(7))));
-          assert.strictEqual(imports.length, 1);
-          selection = { canceled: false, filePaths: [selected] };
-          showOpenDialog.mockImplementationOnce(async () => {
-            destroyed = true;
-            return selection;
-          });
+          selection = [selected, invalid];
           assert.isTrue(Exit.isFailure(yield* Effect.exit(invoke(7))));
           assert.strictEqual(imports.length, 1);
         } finally {
@@ -200,7 +191,8 @@ describe("DictationIpc", () => {
         cancelHotkeyCapture: (webContentsId: number) => Effect.succeed(webContentsId === 7),
       } as unknown as DictationRuntime["Service"]);
       const desktop = ElectronDesktop.of({
-        dialog: null as never,
+        chooseFiles: async () => [],
+        chooseDestination: async () => null,
         menu: null as never,
         nativeTheme: null as never,
         safeStorage: null as never,

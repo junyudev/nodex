@@ -104,12 +104,10 @@ export const live = Layer.effectDiscard(
                   },
                 ],
               };
-              const choice = window
-                ? await desktop.dialog.showSaveDialog(window, options)
-                : await desktop.dialog.showSaveDialog(options);
-              if (choice.canceled || !choice.filePath) return { status: "cancelled" as const };
+              const destination = await desktop.chooseDestination(window, options);
+              if (!destination) return { status: "cancelled" as const };
               await NodeFSP.writeFile(
-                choice.filePath,
+                destination,
                 Buffer.from(pngDataUrl.slice(PNG_PREFIX.length), "base64"),
               );
               return { status: "saved" as const };

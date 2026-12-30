@@ -252,7 +252,7 @@ it.effect("owns Project and Project Session ingress with the Main Scope", () =>
                 setPinned: () => Effect.die("unused"),
               }),
             ),
-            Layer.succeed(ElectronDesktop, { dialog: {} } as unknown as ElectronDesktop["Service"]),
+            Layer.succeed(ElectronDesktop, {} as unknown as ElectronDesktop["Service"]),
             Layer.succeed(WindowRuntime, {
               has: (id: number) => id === 17,
               hasAppRenderer: (id: number) => id === 17,

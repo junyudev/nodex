@@ -206,21 +206,11 @@ export const live: Layer.Layer<
         }),
       );
     const pickDirectories = (event: IpcMainInvokeEvent, dialogOptions: OpenDialogOptions) =>
-      run("pick-directories", async () => {
-        const owner = windows.get(event.sender.id);
-        const result = owner
-          ? await desktop.dialog.showOpenDialog(owner, dialogOptions)
-          : await desktop.dialog.showOpenDialog(dialogOptions);
-        return result.canceled ? [] : result.filePaths;
-      });
+      run("pick-directories", () =>
+        desktop.chooseFiles(windows.get(event.sender.id), dialogOptions),
+      );
     const pickDirectory = (event: IpcMainInvokeEvent, dialogOptions: OpenDialogOptions) =>
-      run("pick-directory", async () => {
-        const owner = windows.get(event.sender.id);
-        const result = owner
-          ? await desktop.dialog.showOpenDialog(owner, dialogOptions)
-          : await desktop.dialog.showOpenDialog(dialogOptions);
-        return result.canceled ? null : (result.filePaths[0] ?? null);
-      });
+      pickDirectories(event, dialogOptions).pipe(Effect.map(([directory]) => directory ?? null));
     yield* invokeEffectQuery("projects:bootstrap", () => projects.readProjectBootstrap);
     yield* invokeEffectQuery("projects:list", (_, input) => projects.listProjectWindow(input));
     yield* invokeEffectQuery("projects:get", (_, projectId) => projects.getProject(projectId));

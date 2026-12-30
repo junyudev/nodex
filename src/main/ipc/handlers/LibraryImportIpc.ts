@@ -157,13 +157,11 @@ export const live = Layer.effectDiscard(
         if (!owner || owner.isDestroyed()) {
           return yield* Effect.fail(new Error("Importing notes requires an open Nodex window."));
         }
-        const result = yield* Effect.tryPromise({
-          try: () =>
-            desktop.dialog.showOpenDialog(owner, sourceDialogOptions(kind, config.platform)),
+        const [selected] = yield* Effect.tryPromise({
+          try: () => desktop.chooseFiles(owner, sourceDialogOptions(kind, config.platform)),
           catch: (cause) => new Error("Nodex could not open the import picker.", { cause }),
         });
-        const selected = result.filePaths[0];
-        if (result.canceled || selected === undefined) return null;
+        if (selected === undefined) return null;
         return yield* decode(
           sourcePathSchema,
           selected,

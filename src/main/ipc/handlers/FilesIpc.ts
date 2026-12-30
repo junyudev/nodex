@@ -171,15 +171,9 @@ export const live: Layer.Layer<
                   ? ["openDirectory"]
                   : ["openFile", "multiSelections"],
             };
-            const picked = yield* run("pick", () =>
-              owner
-                ? desktop.dialog.showOpenDialog(owner, options)
-                : desktop.dialog.showOpenDialog(options),
-            );
-            if (picked.canceled || picked.filePaths.length === 0) {
-              return { cancelled: true, files: [] } as const;
-            }
-            const files = yield* prepareLocalSelection(access, input.operationId, picked.filePaths);
+            const paths = yield* run("pick", () => desktop.chooseFiles(owner, options));
+            if (paths.length === 0) return { cancelled: true, files: [] } as const;
+            const files = yield* prepareLocalSelection(access, input.operationId, paths);
             return { cancelled: false, files } as const;
           }),
         ),
@@ -292,15 +286,13 @@ export const live: Layer.Layer<
               }),
               defaultPath: path.basename(input.defaultName),
             };
-            const save = yield* run("choose-destination", () =>
-              owner
-                ? desktop.dialog.showSaveDialog(owner, options)
-                : desktop.dialog.showSaveDialog(options),
+            const destination = yield* run("choose-destination", () =>
+              desktop.chooseDestination(owner, options),
             );
-            if (save.canceled || !save.filePath) return { status: "cancelled" } as const;
+            if (!destination) return { status: "cancelled" } as const;
             const { defaultName: _name, ...read } = input;
             const blob = yield* library.readFileBlob(access, read);
-            yield* run("write", () => writeRegularFile(save.filePath!, blob.bytes));
+            yield* run("write", () => writeRegularFile(destination, blob.bytes));
             return { status: "saved" } as const;
           }),
         ),

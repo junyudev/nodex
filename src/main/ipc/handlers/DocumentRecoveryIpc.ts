@@ -158,16 +158,10 @@ export const live = Layer.effectDiscard(
             },
           ],
         };
-        const save = yield* run(() =>
-          window
-            ? desktop.dialog.showSaveDialog(window, options)
-            : desktop.dialog.showSaveDialog(options),
-        );
-        if (save.canceled || !save.filePath)
-          return { ok: true as const, status: "cancelled" as const };
+        const destination = yield* run(() => desktop.chooseDestination(window, options));
+        if (!destination) return { ok: true as const, status: "cancelled" as const };
         if (event.sender.isDestroyed() || !windows.has(owner))
           return failure("The recovery window closed", "invalid_input");
-        const destination = save.filePath;
         if (!watchedSenders.has(event.sender)) {
           const listener = () => {
             watchedSenders.delete(event.sender);

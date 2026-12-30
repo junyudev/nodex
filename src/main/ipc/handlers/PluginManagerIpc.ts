@@ -254,7 +254,7 @@ export const live = Layer.effectDiscard(
       const owner = windows.getRegisteredWindow(event.sender.id);
       if (!owner) return null;
       return yield* Effect.tryPromise(() =>
-        desktop.dialog.showOpenDialog(owner, {
+        desktop.chooseFiles(owner, {
           title: getMainIntl().formatMessage({
             id: "main.filePicker.plugin.title",
             defaultMessage: "Choose plugin folder",
@@ -262,7 +262,7 @@ export const live = Layer.effectDiscard(
           properties: ["openDirectory"],
         }),
       ).pipe(
-        Effect.map((result) => (result.canceled ? null : (result.filePaths[0] ?? null))),
+        Effect.map(([folder]) => folder ?? null),
         Effect.mapError(() =>
           pluginError("service_unavailable", "Could not open the folder picker."),
         ),

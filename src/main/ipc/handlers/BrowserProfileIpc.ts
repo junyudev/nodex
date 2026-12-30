@@ -343,24 +343,15 @@ export const live: Layer.Layer<
       Effect.gen(function* () {
         yield* trusted(event, "Browser extension loading");
         const window = yield* windows.fromWebContents(event.sender);
-        const result = yield* attempt("pick-browser-extension", () =>
-          window
-            ? desktop.dialog.showOpenDialog(window, {
-                title: getMainIntl().formatMessage({
-                  id: "main.filePicker.browserExtension.title",
-                  defaultMessage: "Load unpacked Browser extension",
-                }),
-                properties: ["openDirectory"],
-              })
-            : desktop.dialog.showOpenDialog({
-                title: getMainIntl().formatMessage({
-                  id: "main.filePicker.browserExtension.title",
-                  defaultMessage: "Load unpacked Browser extension",
-                }),
-                properties: ["openDirectory"],
-              }),
+        const [extensionPath] = yield* attempt("pick-browser-extension", () =>
+          desktop.chooseFiles(window, {
+            title: getMainIntl().formatMessage({
+              id: "main.filePicker.browserExtension.title",
+              defaultMessage: "Load unpacked Browser extension",
+            }),
+            properties: ["openDirectory"],
+          }),
         );
-        const extensionPath = result.canceled ? undefined : result.filePaths[0];
         if (!extensionPath) return null;
         return yield* extensions
           .load(extensionPath)

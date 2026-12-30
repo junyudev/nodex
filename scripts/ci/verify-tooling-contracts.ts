@@ -247,6 +247,11 @@ async function main(): Promise<void> {
       filename: "scripts/fixtures/tooling/nodex/bare-rename-invalid.ts",
     },
     {
+      code: "nodex(no-direct-file-panel)",
+      count: 2,
+      filename: "scripts/fixtures/tooling/nodex/file-panel-invalid.ts",
+    },
+    {
       code: "nodex(no-native-title-tooltip)",
       filename: "scripts/fixtures/tooling/nodex/native-title-invalid.tsx",
     },
@@ -273,6 +278,7 @@ async function main(): Promise<void> {
     "scripts/fixtures/tooling/nodex/profile-settings-authority-valid.ts",
     "scripts/fixtures/tooling/nodex/native-title-valid.tsx",
     "scripts/fixtures/tooling/nodex/bare-rename-valid.ts",
+    "scripts/fixtures/tooling/nodex/file-panel-valid.ts",
     "scripts/fixtures/tooling/nodex/testing-library-wait-in-act-valid.test.tsx",
   ]);
 

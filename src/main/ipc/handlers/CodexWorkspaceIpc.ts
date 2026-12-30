@@ -45,6 +45,7 @@ import { CodexGateway } from "../../codex-runtime/CodexGateway";
 import { codexRequestCanRetainOutcome } from "../../../shared/codex-renderer-request";
 import * as Fiber from "effect/Fiber";
 import { makeCodexRendererRequestLifetimes } from "../../codex-runtime/CodexRendererRequestLifetimes";
+import { ElectronDesktop } from "../../platform/electron/ElectronDesktop";
 import { WebContentsDestructionSubscriptions } from "../../platform/electron/WebContentsDestructionSubscriptions";
 import {
   CodexRendererRequestOrigin,
@@ -56,13 +57,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import {
-  BrowserWindow,
-  dialog,
-  shell,
-  type IpcMainInvokeEvent,
-  type OpenDialogOptions,
-} from "electron";
+import { shell, type IpcMainInvokeEvent } from "electron";
 import { MainConfig } from "../../app/MainConfig";
 import { isDevelopmentFeatureEnabled } from "../../../shared/development-features";
 import { AgentImportRuntime } from "../../codex-application/AgentImportRuntime";
@@ -190,18 +185,6 @@ export function codexRendererNativeRequestAdmission(
   return "allowed";
 }
 
-async function showDirectoryPicker(
-  event: IpcMainInvokeEvent,
-  options: OpenDialogOptions,
-): Promise<string | null> {
-  const window = BrowserWindow.fromWebContents(event.sender);
-  const result = window
-    ? await dialog.showOpenDialog(window, options)
-    : await dialog.showOpenDialog(options);
-  if (result.canceled || result.filePaths.length === 0) return null;
-  return result.filePaths[0] ?? null;
-}
-
 export class CodexIpcError extends Schema.TaggedError<CodexIpcError>()("CodexIpcError", {
   operation: Schema.String,
   cause: Schema.Defect(),
@@ -231,6 +214,7 @@ export const live = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* MainConfig;
     const ipc = yield* ElectronIpc;
+    const desktop = yield* ElectronDesktop;
     const windows = yield* WindowRuntime;
     const managedWorktreeCatalog = yield* ManagedWorktreeCatalog;
     const threadGoals = yield* CodexThreadGoalRuntime;
@@ -694,7 +678,7 @@ export const live = Layer.effectDiscard(
         Effect.flatMap((sourceKind) =>
           Effect.tryPromise({
             try: () =>
-              showDirectoryPicker(event, {
+              desktop.chooseFiles(windows.get(event.sender.id), {
                 buttonLabel: getMainIntl().formatMessage({
                   id: "main.filePicker.importAgent.scan",
                   defaultMessage: "Scan",
@@ -715,7 +699,7 @@ export const live = Layer.effectDiscard(
             catch: (cause) =>
               new CodexIpcError({ operation: "agent-import:scan-picked-home", cause }),
           }).pipe(
-            Effect.flatMap((sourceHome) =>
+            Effect.flatMap(([sourceHome]) =>
               sourceHome ? agentImport.scan(sourceKind, sourceHome) : Effect.succeed(null),
             ),
           ),

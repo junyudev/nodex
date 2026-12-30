@@ -126,14 +126,8 @@ describe("FilesIpc", () => {
                 mainConfigLayer({ nodexHome: home }),
                 Layer.succeed(LibraryModule, library as unknown as LibraryModule["Service"]),
                 Layer.succeed(ElectronDesktop, {
-                  dialog: {
-                    showOpenDialog: async () => ({
-                      canceled: false,
-                      filePaths: [selected],
-                      bookmarks: [],
-                    }),
-                    showSaveDialog: async () => ({ canceled: false, filePath: destination }),
-                  },
+                  chooseFiles: async () => [selected],
+                  chooseDestination: async () => destination,
                 } as unknown as ElectronDesktop["Service"]),
                 Layer.succeed(WindowRuntime, {
                   has: (id: number) => id === 41,
@@ -321,12 +315,7 @@ describe("WorkspaceFileIpc", () => {
             Layer.mergeAll(
               Layer.succeed(ElectronIpc, ipc),
               Layer.succeed(ElectronDesktop, {
-                dialog: {
-                  showSaveDialog: async () => ({
-                    canceled: saveDestination === null,
-                    filePath: saveDestination ?? undefined,
-                  }),
-                },
+                chooseDestination: async () => saveDestination,
               } as unknown as ElectronDesktop["Service"]),
               Layer.succeed(WorkspaceFileQueries, {
                 directory: () => Effect.die("unused"),
@@ -358,6 +347,7 @@ describe("WorkspaceFileIpc", () => {
               Layer.succeed(WindowRuntime, {
                 has: () => true,
                 hasAppRenderer: () => true,
+                get: () => null,
               } as unknown as WindowRuntime["Service"]),
             ),
           ),

@@ -19,6 +19,7 @@ import { ScopedCallbackRuntime } from "../../app/ScopedCallbackRuntime";
 import { makeNativeNotificationDelivery } from "./NativeNotificationDelivery";
 import { getLogger } from "../../logging/logger";
 import { NativeNotificationAuthorization } from "./NativeNotificationAuthorization";
+import { makeElectronFilePanels, type ElectronFilePanels } from "./ElectronFilePanels";
 
 export interface ElectronNotificationInput {
   readonly title: string;
@@ -30,8 +31,7 @@ export interface ElectronNotificationInput {
 
 export class ElectronDesktop extends Context.Service<
   ElectronDesktop,
-  {
-    readonly dialog: typeof dialog;
+  ElectronFilePanels & {
     readonly menu: typeof Menu;
     readonly nativeTheme: typeof nativeTheme;
     readonly safeStorage: typeof safeStorage;
@@ -72,7 +72,7 @@ export const live: Layer.Layer<
       logger: getLogger({ component: "native-notification-delivery" }),
     });
     return ElectronDesktop.of({
-      dialog,
+      ...makeElectronFilePanels(dialog),
       menu: Menu,
       nativeTheme,
       safeStorage,

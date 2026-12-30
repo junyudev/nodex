@@ -463,9 +463,9 @@ export const live = (
               cause: new Error("Dictation file import requires an owned window"),
             });
           }
-          const result = yield* Effect.tryPromise({
+          const paths = yield* Effect.tryPromise({
             try: () =>
-              desktop.dialog.showOpenDialog(owner, {
+              desktop.chooseFiles(owner, {
                 title: getMainIntl().formatMessage({
                   id: "main.filePicker.dictation.transcribeTitle",
                   defaultMessage: "Transcribe WebM file",
@@ -487,19 +487,16 @@ export const live = (
               }),
             catch: (cause) => new DictationIpcError({ operation: "choose-dictation-file", cause }),
           });
-          if (result.canceled || result.filePaths.length === 0) return null;
-          if (
-            result.filePaths.length !== 1 ||
-            owner.isDestroyed() ||
-            windows.get(event.sender.id) !== owner
-          ) {
+          const [file, ...others] = paths;
+          if (!file) return null;
+          if (others.length > 0) {
             return yield* new DictationIpcError({
               operation: "resolve-import-selection",
-              cause: new Error("Dictation file import requires one file in its owned window"),
+              cause: new Error("Dictation file import requires one file"),
             });
           }
           const selected = yield* Effect.tryPromise({
-            try: (signal) => readDictationWebmFile(result.filePaths[0]!, signal),
+            try: (signal) => readDictationWebmFile(file, signal),
             catch: (cause) => new DictationIpcError({ operation: "read-dictation-file", cause }),
           });
           return yield* dictation.importRecording({ id: randomUUID(), ...selected });
@@ -571,7 +568,7 @@ export const live = (
             }
             return Effect.tryPromise({
               try: () =>
-                desktop.dialog.showSaveDialog(owner, {
+                desktop.chooseDestination(owner, {
                   defaultPath: `dictation-${new Date(audio.recording.createdAtMs).toISOString().replaceAll(":", "-")}.${saveExtension(audio.recording.mimeType)}`,
                   title: getMainIntl().formatMessage({
                     id: "main.filePicker.dictation.saveTitle",
@@ -582,13 +579,11 @@ export const live = (
             }).pipe(
               Effect.flatMap(
                 (
-                  result,
+                  destination,
                 ): Effect.Effect<{ readonly status: "cancelled" | "saved" }, DictationIpcError> => {
-                  if (result.canceled || !result.filePath) {
-                    return Effect.succeed({ status: "cancelled" as const });
-                  }
+                  if (!destination) return Effect.succeed({ status: "cancelled" as const });
                   return Effect.tryPromise({
-                    try: () => writeFile(result.filePath, audio.bytes, { mode: 0o600 }),
+                    try: () => writeFile(destination, audio.bytes, { mode: 0o600 }),
                     catch: (cause) =>
                       new DictationIpcError({ operation: "write-dictation-download", cause }),
                   }).pipe(Effect.as({ status: "saved" as const }));

@@ -268,23 +268,22 @@ export const live = (
           return await writeWorkspaceFile(request);
         }),
       );
-      const selectSaveDestination = async (defaultPath: string) => {
-        const result = await desktop.dialog.showSaveDialog({ defaultPath });
-        return result.canceled ? null : (result.filePath ?? null);
-      };
+      const selectSaveDestination = (sender: WebContents) => (defaultPath: string) =>
+        desktop.chooseDestination(windows.get(sender.id), { defaultPath });
       const saveFileCopy = Effect.fnUntraced(function* (
         request: WorkspaceFileRequest,
-        isCurrent: () => boolean,
+        sender: WebContents,
       ) {
+        const isCurrent = () => !sender.isDestroyed();
         if (!request.hostId || request.hostId === "local")
           return yield* Effect.tryPromise({
-            try: () => saveWorkspaceFileCopy(request, selectSaveDestination),
+            try: () => saveWorkspaceFileCopy(request, selectSaveDestination(sender)),
             catch: (cause) => mapError("save-file-copy", cause),
           });
         const fileName =
           basename(request.path.replaceAll("\\", "/")) || win32.basename(request.path);
         const destination = yield* Effect.tryPromise({
-          try: () => selectSaveDestination(fileName),
+          try: () => selectSaveDestination(sender)(fileName),
           catch: (cause) => mapError("select-file-copy-destination", cause),
         });
         if (!destination) return { path: null };
@@ -304,7 +303,7 @@ export const live = (
         run("save-file-data", event, () =>
           saveWorkspaceFileDataCopy(
             WorkspaceFileSaveDataInputSchema.parse(input),
-            selectSaveDestination,
+            selectSaveDestination(event.sender),
           ),
         ),
       );
@@ -322,7 +321,7 @@ export const live = (
           "save-file-copy",
           event,
           decode(WorkspaceFileRequestSchema, input).pipe(
-            Effect.flatMap((request) => saveFileCopy(request, () => !event.sender.isDestroyed())),
+            Effect.flatMap((request) => saveFileCopy(request, event.sender)),
           ),
         ),
       );
