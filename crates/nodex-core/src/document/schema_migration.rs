@@ -192,12 +192,7 @@ pub(crate) fn migrate_nodex_markdown_contract(
     connection.execute("UPDATE page_read_model SET document_schema_version = (SELECT schema_version FROM documents WHERE id = page_read_model.document_id) WHERE document_id IN (SELECT id FROM documents WHERE readiness = 'pending_genesis' AND sync_engine = 'yjs')", [])?;
     let evidence = prepared.evidence;
     if context.legacy_column || evidence.changed_documents > 0 || evidence.changed_versions > 0 {
-        let epoch = crate::domain::identity::random_uuid_v7()
-            .map_err(|_| internal("Markdown migration epoch entropy failed"))?;
-        connection.execute(
-            "UPDATE block_store_metadata SET store_epoch = ?1, updated_at = ?2 WHERE id=1",
-            params![format!("epoch:{epoch}"), timestamp],
-        )?;
+        crate::infrastructure::store_epoch::rotate(connection, &timestamp)?;
     }
     rebuild_retained_projection_indexes(connection)?;
     Ok(evidence)
@@ -1270,6 +1265,17 @@ mod tests {
         );
     }
 
+    /// Runs the upgrade inside a transaction, as every Store migration does.
+    fn upgrade_nodex_markdown(
+        connection: &Connection,
+        at: i64,
+    ) -> Result<DocumentSchemaMigrationEvidence, StoreError> {
+        let transaction = connection.unchecked_transaction()?;
+        let evidence = migrate_nodex_markdown_contract(&transaction, at)?;
+        transaction.commit()?;
+        Ok(evidence)
+    }
+
     fn retained_legacy_store(
         content_type: &str,
         include_child: bool,
@@ -1653,7 +1659,7 @@ mod tests {
                         params![name, schema_key, source_version, format, bytes, vector, hash_bytes(&bytes), bytes.len() as i64],
                     ).unwrap();
                 }
-                let evidence = migrate_nodex_markdown_contract(&connection, 1_777_000_000_000)
+                let evidence = upgrade_nodex_markdown(&connection, 1_777_000_000_000)
                     .expect("Nodex Markdown migration");
                 assert_eq!(evidence.removed_prompt_markers, 4);
                 assert_eq!(evidence.changed_versions, 3);
@@ -1720,8 +1726,7 @@ mod tests {
                     assert_eq!(connection.query_row("SELECT checkpoint_hash FROM document_version_file_index WHERE version_id = ?1", [&row.version_id], |row| row.get::<_, String>(0)).unwrap(), row.checkpoint_hash);
                 }
                 let before = snapshot.snapshot_update;
-                let repeat =
-                    migrate_nodex_markdown_contract(&connection, 1_777_000_000_001).unwrap();
+                let repeat = upgrade_nodex_markdown(&connection, 1_777_000_000_001).unwrap();
                 assert_eq!(repeat.changed_documents, 0);
                 assert_eq!(repeat.removed_prompt_markers, 0);
                 assert_eq!(
@@ -1841,7 +1846,7 @@ mod tests {
                 ["0".repeat(64)],
             )
             .unwrap();
-        assert!(migrate_nodex_markdown_contract(&connection, 1_777_000_000_000).is_err());
+        assert!(upgrade_nodex_markdown(&connection, 1_777_000_000_000).is_err());
         assert_eq!(
             repository
                 .document_head("document-1")
@@ -1862,16 +1867,13 @@ mod tests {
 
     #[test]
     fn nodex_markdown_rolls_back_head_and_checkpoint_rewrites_on_projection_failure() {
-        let mut connection = retained_legacy_store("threadSection", true, true);
+        let connection = retained_legacy_store("threadSection", true, true);
         let before = DocumentReadRepository::new(&connection)
             .latest_snapshot("document-1", 1, 0)
             .unwrap()
             .unwrap();
         connection.execute_batch("CREATE TRIGGER reject_migration_projection BEFORE UPDATE ON document_materializations BEGIN SELECT RAISE(ABORT, 'projection failure'); END;").unwrap();
-        let result = crate::infrastructure::sqlite::with_immediate_transaction(
-            &mut connection,
-            |transaction| migrate_nodex_markdown_contract(transaction, 1_777_000_000_000),
-        );
+        let result = upgrade_nodex_markdown(&connection, 1_777_000_000_000);
         assert!(result.is_err());
         let repository = DocumentReadRepository::new(&connection);
         assert_eq!(
@@ -1909,7 +1911,7 @@ mod tests {
             ("nodex.reusable-template", 2, 3),
         ] {
             connection.execute("INSERT INTO documents(id,library_id,schema_key,schema_version,readiness,authority,created_at,updated_at) VALUES (?1,'library-1',?1,?2,'pending_genesis','legacy_shadow','2026-08-25T00:00:00.000Z','2026-08-25T00:00:00.000Z')", params![key, old_version]).unwrap();
-            migrate_nodex_markdown_contract(&connection, 1_777_000_000_000).unwrap();
+            upgrade_nodex_markdown(&connection, 1_777_000_000_000).unwrap();
             let head = DocumentReadRepository::new(&connection)
                 .document_head(key)
                 .unwrap()

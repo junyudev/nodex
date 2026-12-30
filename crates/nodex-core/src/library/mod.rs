@@ -715,133 +715,82 @@ impl LibraryModule {
         let Some(writer) = &self.writer else {
             return Ok(false);
         };
-        let profile_id = self.profile_id.clone();
-        let library_id = self.library_id.clone();
         let reap_cursor = Arc::clone(&self.editor_history_reap_cursor);
-        let discovered = writer
-            .call(move |connection| {
-                let mut cursor = reap_cursor.lock().map_err(|_| {
-                    StoreError::new(
-                        StoreErrorCode::Internal,
-                        "History cleanup cursor is unavailable",
-                        false,
-                    )
-                })?;
-                let (released, next_pid) =
-                    crate::infrastructure::sqlite::with_immediate_transaction(
-                        connection,
-                        |transaction| {
-                            structural_edit::history_owner::reap(
-                                transaction,
-                                &profile_id,
-                                &library_id,
-                                *cursor,
-                                is_process_alive,
-                            )
-                        },
-                    )?;
-                *cursor = next_pid;
-                Ok(released)
-            })
-            .map_err(core_error)?;
-        let backfill_pending = writer
-            .call(move |connection| {
-                crate::infrastructure::sqlite::with_immediate_transaction(
-                    connection,
-                    |transaction| structural_edit::history_payload::backfill_one(transaction),
+        let (profile_id, library_id) = (self.profile_id.clone(), self.library_id.clone());
+        let discovered = maintenance_stage(writer, move |transaction| {
+            let mut cursor = reap_cursor.lock().map_err(|_| {
+                StoreError::new(
+                    StoreErrorCode::Internal,
+                    "History cleanup cursor is unavailable",
+                    false,
                 )
-            })
-            .map_err(core_error)?;
-        let transfer_import = writer
-            .call(|connection| {
-                crate::infrastructure::sqlite::with_immediate_transaction(
-                    connection,
-                    |transaction| block_transfer::history::import_one(transaction),
-                )
-            })
-            .map_err(core_error)?;
-        // Discovery, payload backfill, and release have separate writer admissions.
-        // Interactive work can run between them, including during a large close.
-        let profile_id = self.profile_id.clone();
-        let library_id = self.library_id.clone();
-        let slice = writer
-            .call(move |connection| {
-                crate::infrastructure::sqlite::with_immediate_transaction(
-                    connection,
-                    |transaction| {
-                        structural_edit::history_owner::drain_cleanup(
-                            transaction,
-                            &profile_id,
-                            &library_id,
-                        )
-                    },
-                )
-            })
-            .map_err(core_error)?;
-        tracing::debug!(
-            subsystem = "editor_history",
-            recipes = slice.recipes,
-            roots = slice.roots,
-            local_sets = slice.local_sets,
-            bytes = slice.bytes,
-            pending = slice.pending,
-            "History cleanup slice committed"
-        );
-        let payload = writer
-            .call(move |connection| {
-                crate::infrastructure::sqlite::with_immediate_transaction(
-                    connection,
-                    |transaction| {
-                        let now_ms = transaction.query_row(
-                            "SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER)",
-                            [],
-                            |row| row.get(0),
-                        )?;
-                        structural_edit::history_payload::collect_one(transaction, now_ms)
-                    },
-                )
-            })
-            .map_err(core_error)?;
-        tracing::debug!(
-            subsystem = "editor_history",
-            bytes = payload.bytes,
-            "History payload cleanup slice committed"
-        );
-        let ledger_backfill = writer
-            .call(|connection| {
-                crate::infrastructure::sqlite::with_immediate_transaction(
-                    connection,
-                    |transaction| mutation_ledger::backfill_one(transaction),
-                )
-            })
-            .map_err(core_error)?;
-        let ledger = writer
-            .call(|connection| {
-                crate::infrastructure::sqlite::with_immediate_transaction(
-                    connection,
-                    |transaction| {
-                        let now_ms = transaction.query_row(
-                            "SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER)",
-                            [],
-                            |row| row.get(0),
-                        )?;
-                        mutation_ledger::collect_one(transaction, now_ms)
-                    },
-                )
-            })
-            .map_err(core_error)?;
-        tracing::debug!(
-            subsystem = "editor_history",
-            bytes = ledger.bytes,
-            "Legacy ledger body cleanup committed"
-        );
-        Ok(discovered != 0
-            || slice.pending
-            || backfill_pending
-            || transfer_import
-            || payload.pending
-            || ledger_backfill
-            || ledger.pending)
+            })?;
+            let (released, next_pid) = structural_edit::history_owner::reap(
+                transaction,
+                &profile_id,
+                &library_id,
+                *cursor,
+                is_process_alive,
+            )?;
+            *cursor = next_pid;
+            Ok(released != 0)
+        });
+        let backfill = maintenance_stage(writer, structural_edit::history_payload::backfill_one);
+        let transfer_import = maintenance_stage(writer, block_transfer::history::import_one);
+        let (profile_id, library_id) = (self.profile_id.clone(), self.library_id.clone());
+        let cleanup = maintenance_stage(writer, move |transaction| {
+            let slice = structural_edit::history_owner::drain_cleanup(
+                transaction,
+                &profile_id,
+                &library_id,
+            )?;
+            tracing::debug!(
+                subsystem = "editor_history",
+                recipes = slice.recipes,
+                roots = slice.roots,
+                local_sets = slice.local_sets,
+                bytes = slice.bytes,
+                pending = slice.pending,
+                "History cleanup slice applied"
+            );
+            Ok(slice.pending)
+        });
+        let payload = maintenance_stage(writer, |transaction| {
+            let payload = structural_edit::history_payload::collect_one(
+                transaction,
+                sqlite_now_ms(transaction)?,
+            )?;
+            tracing::debug!(
+                subsystem = "editor_history",
+                bytes = payload.bytes,
+                "History payload cleanup slice applied"
+            );
+            Ok(payload.pending)
+        });
+        let ledger_backfill = maintenance_stage(writer, mutation_ledger::backfill_one);
+        let ledger = maintenance_stage(writer, |transaction| {
+            let ledger = mutation_ledger::collect_one(transaction, sqlite_now_ms(transaction)?)?;
+            tracing::debug!(
+                subsystem = "editor_history",
+                bytes = ledger.bytes,
+                "Legacy ledger body cleanup applied"
+            );
+            Ok(ledger.pending)
+        });
+        // Every stage has run by now: one that cannot progress is reported, but never keeps the
+        // others from releasing what they own.
+        [
+            discovered,
+            backfill,
+            transfer_import,
+            cleanup,
+            payload,
+            ledger_backfill,
+            ledger,
+        ]
+        .into_iter()
+        .try_fold(false, |more, stage| Ok(stage? || more))
+        .map_err(core_error)
     }
 
     pub fn prepared_agent_operation_registry(&self) -> PreparedAgentOperationRegistry {
@@ -863,6 +812,27 @@ impl LibraryModule {
             recovery: CoreErrorRecovery::None,
         })
     }
+}
+
+/// One independently committed maintenance slice. Each stage asks for the writer separately, so
+/// interactive work can run between them, including during a large close.
+fn maintenance_stage(
+    writer: &StoreWriter,
+    stage: impl FnOnce(&rusqlite::Connection) -> Result<bool, StoreError> + Send + 'static,
+) -> Result<bool, StoreError> {
+    writer.call(move |connection| {
+        crate::infrastructure::sqlite::with_immediate_transaction(connection, |transaction| {
+            stage(transaction)
+        })
+    })
+}
+
+fn sqlite_now_ms(connection: &rusqlite::Connection) -> Result<i64, StoreError> {
+    Ok(connection.query_row(
+        "SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER)",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 /// An offline replacement must publish every dormant source before ending old

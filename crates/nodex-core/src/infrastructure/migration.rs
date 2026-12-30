@@ -4299,22 +4299,13 @@ fn migrate_v179_to_v180(
     connection: &Connection,
     context: &MigrationContext,
 ) -> Result<(), StoreError> {
-    while crate::library::prepare_editor_history_replacement_step(connection)? {}
     connection.execute_batch(include_str!("../../schema/migrations/v179_to_v180.sql"))?;
-    let next_epoch = format!(
-        "epoch:{}",
-        random_uuid_v7().map_err(|_| internal("Store epoch entropy is unavailable"))?
-    );
-    connection.execute(
-        "UPDATE block_store_metadata SET store_epoch=?1,updated_at=?2 WHERE id=1",
-        params![
-            next_epoch,
-            chrono::DateTime::from_timestamp_millis(context.completed_at_unix_ms)
-                .ok_or_else(|| internal("Migration timestamp is invalid"))?
-                .to_rfc3339_opts(SecondsFormat::Millis, true)
-        ],
+    super::store_epoch::rotate(
+        connection,
+        &chrono::DateTime::from_timestamp_millis(context.completed_at_unix_ms)
+            .ok_or_else(|| internal("Migration timestamp is invalid"))?
+            .to_rfc3339_opts(SecondsFormat::Millis, true),
     )?;
-    crate::library::discard_replaced_editor_history(connection)?;
     connection.execute("INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![context.source_revision,context.target_revision,context.source_schema_fingerprint,context.target_schema_fingerprint,context.backup_name,context.completed_at_unix_ms,r#"{"profile_access":true,"delivery_epoch_replaced":true}"#])?;
     connection.pragma_update(None, "user_version", context.target_revision)?;
     Ok(())
@@ -13063,8 +13054,23 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
+        connection
+            .execute(
+                "INSERT INTO editor_history_owners(owner_id,library_id,store_epoch,peer_pid,state)
+                 SELECT 'former-window',id,?1,42,'closed' FROM libraries LIMIT 1",
+                [&old_epoch],
+            )
+            .unwrap();
         let prepared = prepare_profile_store(&mut connection, profile.path()).unwrap();
         assert_eq!(prepared.migrated_from_version, Some(191));
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM editor_history_owners", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "a replaced epoch leaves no lifetime behind"
+        );
         let backup_name: String = connection.query_row(
             "SELECT backup_name FROM core_store_migration_history WHERE source_revision=191 AND target_revision=192",
             [],

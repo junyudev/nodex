@@ -303,17 +303,12 @@ pub(super) fn rotate_installed_store_epoch(
                 [],
                 |row| row.get::<_, String>(0),
             )?;
-            let changed = transaction.execute(
-                "UPDATE block_store_metadata SET store_epoch = ?1, updated_at = ?2 \
-                 WHERE id = 1 AND store_epoch = ?3",
-                params![installed_epoch, now, expected_candidate_epoch],
-            )?;
-            if changed != 1 {
+            if read_store_epoch(transaction)? != expected_candidate_epoch {
                 return Err(corrupt(
                     "Installed restore candidate epoch changed during rotation",
                 ));
             }
-            crate::library::discard_replaced_editor_history(transaction)?;
+            crate::infrastructure::store_epoch::replace(transaction, installed_epoch, &now)?;
             crate::workspace::discard_replaced_inbox_dispatches(transaction)?;
             transaction.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
             transaction.execute_batch("DROP TRIGGER change_log_is_immutable")?;

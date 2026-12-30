@@ -104,15 +104,7 @@ pub(crate) fn migrate_v151_to_v152(
     // Target tables now exist. Normalize published Yjs schemas before the
     // current history and File-baseline readers inspect their Documents.
     crate::document::migrate_block_document_baselines(connection, completed_at_unix_ms)?;
-    let next_epoch = format!(
-        "epoch:{}",
-        crate::domain::identity::random_uuid_v7()
-            .map_err(|_| internal("Migrated Store epoch entropy failed"))?
-    );
-    connection.execute(
-        "UPDATE block_store_metadata SET store_epoch = ?1, updated_at = ?2 WHERE id = 1",
-        params![next_epoch, now],
-    )?;
+    super::store_epoch::rotate(connection, &now)?;
     let baselines = crate::document::insert_migrated_file_baselines(connection, &now)?;
 
     drop_legacy_tables(connection)?;
