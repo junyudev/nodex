@@ -1,1 +1,0 @@
-You can choose a reasoning level for every model on a custom gateway that doesn't check levels. Nodex used to hide the choice for these models, which could leave them answering without thinking. The menu now offers the standard levels and notes that some may have no effect.
