@@ -8,7 +8,7 @@ catalog:
   # Nodex and Mermaid share the sanitizer for diagram previews and exports.
   dompurify: 3.5.1
   # CI's bootstrap and every workspace importer resolve the same toolchain.
-  vite-plus: 1.8.0
+  vite-plus: 1.12.0
   vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
   vitest: 5.1.1
   "@vitest/browser-playwright": 5.1.1
