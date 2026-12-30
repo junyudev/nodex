@@ -136,6 +136,9 @@ function buildLockedAgentRuntime(
             "--format=esm",
             "--target=node24",
             ...nodeBuildOptimizationArguments(mode),
+            // Authors' names in licence comments are not always ASCII, and one such character
+            // would double what a chunk takes in memory. The notices ship beside the chunks.
+            "--legal-comments=external",
             "--external:@anthropic-ai/claude-agent-sdk",
             "--external:@ff-labs/fff-node",
             "--external:node-pty",
