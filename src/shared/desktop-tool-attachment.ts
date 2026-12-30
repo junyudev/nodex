@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { windowsJobEnvironment } from "./windows-job-command.ts";
 
 export const desktopToolAttachmentSchema = z.strictObject({
   browserBackends: z.array(z.enum(["iab", "chrome"])),
@@ -7,24 +8,35 @@ export const desktopToolAttachmentSchema = z.strictObject({
 
 export type DesktopToolAttachment = z.infer<typeof desktopToolAttachmentSchema>;
 
+const environmentSchema = z.record(z.string(), z.string());
 const replConfigSchema = z.object({
   enabled: z.boolean().optional(),
-  env: z.record(z.string(), z.string()),
+  args: z.array(z.string()).optional(),
+  env: environmentSchema,
 });
 
-function trustsComputerUse(services: string | undefined): boolean {
+function parseJson(text: string | undefined): unknown {
   try {
-    const parsed: unknown = JSON.parse(services ?? "{}");
-    return typeof parsed === "object" && parsed !== null && "sky" in parsed;
+    return JSON.parse(text ?? "{}");
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+function trustsComputerUse(services: string | undefined): boolean {
+  const parsed = parseJson(services);
+  return typeof parsed === "object" && parsed !== null && "sky" in parsed;
 }
 
 export function desktopToolAttachmentFromRepl(config: unknown): DesktopToolAttachment | null {
   const result = replConfigSchema.safeParse(config);
   if (!result.success || result.data.enabled === false) return null;
-  const { env } = result.data;
+  // Windows starts the REPL in a closed environment that travels in the launcher's arguments.
+  const closed = windowsJobEnvironment(result.data.args ?? []);
+  const env =
+    closed === undefined
+      ? result.data.env
+      : (environmentSchema.safeParse(parseJson(closed)).data ?? {});
   if (env.NODE_REPL_TRUSTED_RPC_ENABLED !== "1") return null;
   const browserBackends = env.BROWSER_USE_AVAILABLE_BACKENDS?.split(",") ?? [];
   return {

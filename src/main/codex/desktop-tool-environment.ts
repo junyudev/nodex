@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import { dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
-import { windowsJobCommand } from "../platform/node/WindowsDesktopTools";
+import { windowsJobCommand } from "../../shared/windows-job-command";
 
 /**
  * A desktop host configures its Desktop Tool runtime (Node REPL, Browser, Chrome, Computer Use)
