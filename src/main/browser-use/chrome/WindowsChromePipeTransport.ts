@@ -68,13 +68,16 @@ export function createWindowsChromePipeTransport(options: {
         if (!present.has(endpoint)) foreignPipes.delete(endpoint);
       }
       return {
-        endpoints: [...present].filter(
-          (endpoint) =>
-            endpoint.toLowerCase().startsWith(prefix) &&
-            /^[a-z0-9_.-]*$/iu.test(endpoint.slice(prefix.length)) &&
-            (!names || names.has(path.win32.basename(endpoint))) &&
-            !foreignPipes.has(endpoint),
-        ),
+        // Windows removes a pipe with its process, and each host names its own.
+        endpoints: [...present]
+          .filter(
+            (endpoint) =>
+              endpoint.toLowerCase().startsWith(prefix) &&
+              /^[a-z0-9_.-]*$/iu.test(endpoint.slice(prefix.length)) &&
+              (!names || names.has(path.win32.basename(endpoint))) &&
+              !foreignPipes.has(endpoint),
+          )
+          .map((endpoint) => ({ path: endpoint, identity: endpoint })),
       };
     },
     withPeer: (endpoint, signal, use) =>

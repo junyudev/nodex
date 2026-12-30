@@ -25,6 +25,10 @@ const MAX_HANDSHAKE_BYTES = 64 * 1024;
 const MAX_STDERR_BYTES = 4 * 1024;
 const WATCH_DEBOUNCE_MS = 25;
 
+export interface ChromeHostProcess {
+  readonly isRunning: () => boolean;
+}
+
 export interface MacChromePipeTransportOptions {
   /** The verified OpenAI-signed Codex Desktop Tools Node image the extension host trusts. */
   readonly nodePath: string;
@@ -32,11 +36,11 @@ export interface MacChromePipeTransportOptions {
   readonly bridgeScriptPath: string;
   readonly expectedPeerIdentity: ChromeNativeHostPeerIdentity;
   readonly directory?: string;
-  /** True only after full validation, false for foreign peers, null when unreadable. */
-  readonly matchesHostPeer: (
+  /** The host's process only after full validation, false for foreign peers, null when unreadable. */
+  readonly verifyHostPeer: (
     socket: Socket,
     expected: ChromeNativeHostPeerIdentity,
-  ) => boolean | null;
+  ) => ChromeHostProcess | false | null;
 }
 
 export function isSafeChromeExtensionSocketDirectoryMetadata(
@@ -120,7 +124,14 @@ async function validateSocketPath(
   }
 }
 
-type Verdict = "host" | "foreign" | "stale" | { readonly retryAt: number; readonly delay: number };
+type Verdict =
+  | ChromeHostProcess
+  | "foreign"
+  | "stale"
+  | { readonly retryAt: number; readonly delay: number };
+
+const isHost = (verdict: Verdict | Promise<Verdict> | undefined): verdict is ChromeHostProcess =>
+  typeof verdict === "object" && "isRunning" in verdict;
 
 async function classifySocket(
   endpoint: string,
@@ -135,8 +146,8 @@ async function classifySocket(
     await once(socket, "connect", {
       signal: AbortSignal.any([signal, AbortSignal.timeout(ATTESTATION_TIMEOUT_MS)]),
     });
-    const matches = options.matchesHostPeer(socket, options.expectedPeerIdentity);
-    if (matches !== null) return matches ? "host" : "foreign";
+    const host = options.verifyHostPeer(socket, options.expectedPeerIdentity);
+    if (host !== null) return host || "foreign";
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof Error && "code" in error && isGone(error.code)) return "stale";
@@ -404,6 +415,12 @@ export function createMacChromePipeTransport(
     const cached = cache.get(endpoint);
     const previous = cached?.identity === identity ? cached.verdict : undefined;
     if (typeof previous === "string" || previous instanceof Promise) return previous;
+    if (isHost(previous)) {
+      if (previous.isRunning()) return previous;
+      // A host that ends often leaves its socket behind.
+      cache.set(endpoint, { identity, verdict: "stale" });
+      return "stale";
+    }
     if (previous && previous.retryAt > Date.now()) return previous;
     const delay = previous ? Math.min(MAX_RETRY_MS, previous.delay * 2) : INITIAL_RETRY_MS;
     const pending = classifySocket(endpoint, options, signal, delay);
@@ -449,16 +466,16 @@ export function createMacChromePipeTransport(
       signal.throwIfAborted();
       return {
         endpoints: sockets
-          .filter((_, index) => verdicts[index] === "host")
-          .map(({ endpoint }) => endpoint),
-        retryPending: verdicts.some((verdict) => typeof verdict !== "string"),
+          .filter((_, index) => isHost(verdicts[index]))
+          .map(({ endpoint, identity }) => ({ path: endpoint, identity })),
+        retryPending: verdicts.some((verdict) => typeof verdict !== "string" && !isHost(verdict)),
       };
     },
     subscribe: (listener) => watchPipeDirectory(directory, listener),
     withPeer: async (endpoint, signal, use) => {
       signal.throwIfAborted();
       const host = cache.get(endpoint);
-      if (host?.verdict !== "host") {
+      if (!isHost(host?.verdict)) {
         throw new ChromeExtensionPipeError(
           "not-extension-host",
           "Chrome extension host is no longer available",

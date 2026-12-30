@@ -136,9 +136,10 @@ testOnWindows("binds the outgoing pipe transport to the OS-reported server image
           },
         });
       const wrong = transport(process.execPath);
-      expect(
-        (yield* Effect.promise(() => wrong.discover(AbortSignal.timeout(5000), null))).endpoints,
-      ).toContain(listener.endpoint);
+      const { endpoints } = yield* Effect.promise(() =>
+        wrong.discover(AbortSignal.timeout(5000), null),
+      );
+      expect(endpoints.map((host) => host.path)).toContain(listener.endpoint);
       const accepted = yield* listener.accept.pipe(Effect.forkScoped);
       try {
         yield* Effect.promise(() =>

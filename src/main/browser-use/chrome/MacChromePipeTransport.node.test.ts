@@ -20,6 +20,7 @@ const roots: string[] = [];
 const servers: Server[] = [];
 const expectedPeerIdentity = { signingIdentifier: "extension-host", teamId: "TEAM" };
 const bridgeScriptPath = path.resolve(process.cwd(), "resources/browser-peer-bridge.cjs");
+const running = { isRunning: () => true };
 
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -182,7 +183,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
-      matchesHostPeer: () => true,
+      verifyHostPeer: () => running,
     });
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
@@ -191,7 +192,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
 
     expect((await registry.refresh()).providerReady).toBe(true);
     expect((await registry.refresh()).providerReady).toBe(true);
-    expect(connections.count).toBe(3);
+    expect(connections.count).toBe(2);
   });
 
   test("runs the signed-node bridge and reports the host and browser identities", async () => {
@@ -204,7 +205,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
-      matchesHostPeer: () => true,
+      verifyHostPeer: () => running,
     });
 
     await Promise.all([
@@ -242,7 +243,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
-      matchesHostPeer: () => true,
+      verifyHostPeer: () => running,
     });
 
     await transport.discover(AbortSignal.timeout(5_000), null);
@@ -265,7 +266,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
         directory: root,
         expectedPeerIdentity,
         nodePath: process.execPath,
-        matchesHostPeer: () => trusted,
+        verifyHostPeer: () => trusted && running,
       }),
     });
     expect((await registry.refresh()).probeFailure).toBeUndefined();
@@ -290,7 +291,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
         directory: root,
         expectedPeerIdentity,
         nodePath: process.execPath,
-        matchesHostPeer: () => (readable ? true : null),
+        verifyHostPeer: () => (readable ? running : null),
       }),
     });
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -311,6 +312,28 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("disconnects a browser once its host has ended, though the socket is still there", async () => {
+    const root = await makeRoot();
+    await makeBackend(root);
+    let alive = true;
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      transport: createMacChromePipeTransport({
+        addonPath: await makeAddon(expectedPeerIdentity),
+        bridgeScriptPath,
+        directory: root,
+        expectedPeerIdentity,
+        nodePath: process.execPath,
+        verifyHostPeer: () => ({ isRunning: () => alive }),
+      }),
+    });
+    expect((await registry.refresh()).providerReady).toBe(true);
+    alive = false;
+    const ended = await registry.refresh();
+    expect(ended.providerReady).toBe(false);
+    expect(ended.probeFailure).toBeUndefined();
   });
 
   test("a host that exits without unlinking its socket disappears without a fault", async () => {
@@ -334,10 +357,10 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
         directory: root,
         expectedPeerIdentity,
         nodePath: process.execPath,
-        matchesHostPeer: () => true,
+        verifyHostPeer: () => running,
       });
-      expect((await transport.discover(AbortSignal.timeout(5_000), null)).endpoints).toEqual([
-        socketPath,
+      expect((await transport.discover(AbortSignal.timeout(5_000), null)).endpoints).toMatchObject([
+        { path: socketPath },
       ]);
       await exited;
       expect((await fs.lstat(socketPath)).isSocket()).toBe(true);
@@ -369,7 +392,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
-      matchesHostPeer: () => true,
+      verifyHostPeer: () => running,
     });
     await transport.discover(AbortSignal.timeout(5_000), null);
     await expect(
@@ -389,7 +412,7 @@ describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe trans
       directory: root,
       expectedPeerIdentity,
       nodePath: process.execPath,
-      matchesHostPeer: () => true,
+      verifyHostPeer: () => running,
     });
     await transport.discover(AbortSignal.timeout(5_000), new Set(["other.sock"]));
     expect(connections.count).toBe(0);

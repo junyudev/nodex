@@ -46,7 +46,10 @@ async function makeBackend(
 interface TestTransportOptions {
   readonly browser?: () => ChromeBrowserPeerIdentity | null;
   readonly directory: string;
+  /** Changes when another host takes the paths of the previous ones. */
+  readonly generation?: () => number;
   readonly onConnection?: () => void;
+  readonly subscribe?: ChromeExtensionPipeTransport["subscribe"];
 }
 
 function makeTransport(options: TestTransportOptions): ChromeExtensionPipeTransport {
@@ -54,8 +57,12 @@ function makeTransport(options: TestTransportOptions): ChromeExtensionPipeTransp
     discover: async (_signal, names) => ({
       endpoints: (await fs.readdir(options.directory))
         .filter((name) => !names || names.has(name))
-        .map((name) => path.join(options.directory, name)),
+        .map((name) => ({
+          path: path.join(options.directory, name),
+          identity: String(options.generation?.() ?? 0),
+        })),
     }),
+    subscribe: options.subscribe,
     withPeer: async (endpoint, signal, use) => {
       options.onConnection?.();
       const socket = net.createConnection(endpoint);
@@ -137,11 +144,13 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
     let bundleId = "company.thebrowser.dia";
     let teamId = "S6N382Y83G";
     let connections = 0;
+    let generation = 0;
     const registry = new ChromeExtensionPipeRegistry({
       authority: withMacChromiumFamilies(TEST_CHROME_AUTHORITY),
       transport: makeTransport({
         browser: () => ({ bundleId, teamId, iconPath: "/AppIcon.icns" }),
         directory,
+        generation: () => generation,
         onConnection: () => {
           connections += 1;
         },
@@ -152,6 +161,7 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
       { family: "chrome", extensionInstanceId: "profile", application: { family: "dia" } },
     ]);
     bundleId = "company.thebrowser.Browser";
+    generation += 1;
     expect((await registry.refresh()).instances).toMatchObject([
       { family: "chrome", extensionInstanceId: "profile", application: { family: "arc" } },
     ]);
@@ -168,7 +178,74 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
     expect(requests.at(-1)?.method).toBe("getInfo");
 
     teamId = "WRONGTEAM";
+    generation += 1;
     expect((await registry.refresh()).instances[0]?.application).toBeUndefined();
+  });
+
+  test("asks a host once and keeps it connected while it runs, however late it answers", async () => {
+    const directory = await makeDirectory();
+    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
+    let reachable = true;
+    const socketPath = await makeBackend(
+      directory,
+      "extension.sock",
+      { closeOnConnect: () => !reachable },
+      requests,
+    );
+    let application = false;
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      transport: makeTransport({
+        browser: () =>
+          application
+            ? { bundleId: "com.google.Chrome", teamId: "EQHXZ8M8AV", iconPath: "/AppIcon.icns" }
+            : null,
+        directory,
+      }),
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const connected = await registry.refresh();
+      expect(connected).toMatchObject({ providerReady: true, revision: 1 });
+      reachable = false;
+      expect(await registry.refresh()).toEqual(connected);
+      expect(requests).toHaveLength(1);
+
+      // The system could not name its browser at first. It is asked again, but not at each check.
+      vi.advanceTimersByTime(60_000);
+      expect(await registry.refresh()).toEqual(connected);
+      reachable = true;
+      application = true;
+      expect(await registry.refresh()).toEqual(connected);
+      vi.advanceTimersByTime(60_000);
+      const identified = await registry.refresh();
+      expect(identified.instances).toMatchObject([{ application: { family: "chrome" } }]);
+      vi.advanceTimersByTime(600_000);
+      expect(await registry.refresh()).toEqual(identified);
+      expect(requests).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await fs.rm(socketPath);
+    expect(await registry.refresh()).toMatchObject({ instances: [], providerReady: false });
+  });
+
+  test("follows an extension that connects again while its previous host is still ending", async () => {
+    const directory = await makeDirectory();
+    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
+    let ending = false;
+    await makeBackend(directory, "first.sock", { closeOnConnect: () => ending }, requests);
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      transport: makeTransport({ directory }),
+    });
+    const connected = await registry.refresh();
+    expect(connected.providerReady).toBe(true);
+
+    ending = true;
+    await makeBackend(directory, "second.sock", {}, requests);
+    expect((await registry.refresh()).instances).toEqual(connected.instances);
   });
 
   test("finds a browser opened later where the platform does not tell of new hosts", async () => {
@@ -182,6 +259,48 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
       expect((await registry.start()).providerReady).toBe(false);
       await makeBackend(directory, "extension.sock", {}, []);
       await expect.poll(() => registry.snapshot().providerReady).toBe(true);
+    } finally {
+      registry.stop();
+    }
+  });
+
+  test("finds a host that starts while a check is under way", async () => {
+    const directory = await makeDirectory();
+    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
+    let started = () => {};
+    let asked = () => {};
+    let reachable = Promise.resolve();
+    const transport = makeTransport({
+      directory,
+      subscribe: (listener) => ((started = listener), () => {}),
+    });
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      healthCheckIntervalMs: 3_600_000,
+      transport: {
+        ...transport,
+        withPeer: async (...input) => {
+          asked();
+          await reachable;
+          return await transport.withPeer(...input);
+        },
+      },
+    });
+    await registry.start();
+    try {
+      let release = () => {};
+      reachable = new Promise((resolve) => (release = resolve));
+      await makeBackend(directory, "first.sock", { extensionInstanceId: "first" }, requests);
+      const asking = new Promise<void>((resolve) => (asked = resolve));
+      const check = registry.refresh();
+      await asking;
+      await makeBackend(directory, "second.sock", { extensionInstanceId: "second" }, requests);
+      started();
+      release();
+      await check;
+      await expect
+        .poll(() => registry.snapshot().instances.map((one) => one.extensionInstanceId))
+        .toEqual(["first", "second"]);
     } finally {
       registry.stop();
     }
@@ -329,7 +448,9 @@ test("only host failures reach diagnostics and clear when the host disappears", 
     authority: TEST_CHROME_AUTHORITY,
     onDiagnostic: ({ code }) => diagnostics.push(code),
     transport: {
-      discover: async () => ({ endpoints: ["other", "host"] }),
+      discover: async () => ({
+        endpoints: ["other", "host"].map((name) => ({ path: name, identity: name })),
+      }),
       withPeer: async (endpoint) => {
         if (endpoint === "host" && present)
           throw new ChromeExtensionPipeError("peer-rejected", "Signature changed");

@@ -8,13 +8,18 @@ export interface MacBrowserPeerPlatform {
   readonly addonPath: string;
   readonly bridgeScriptPath: string;
   readonly isBrowserRunning: (bundleId: string) => boolean | null;
-  readonly matchesHostPeer: MacChromePipeTransportOptions["matchesHostPeer"];
+  readonly verifyHostPeer: MacChromePipeTransportOptions["verifyHostPeer"];
 }
 
 interface NativeMacBrowserPeerAddon {
   isBrowserRunning(bundleId: string): boolean | null;
-  matchesPeerIdentity(fd: number, identifier: string, teamId: string): boolean | null;
+  isProcessRunning(pid: number, startedAt: number): boolean;
   readPeerIdentity(fd: number): ChromeNativeHostPeerIdentity | null;
+  verifyPeerProcess(
+    fd: number,
+    identifier: string,
+    teamId: string,
+  ): { readonly pid: number; readonly startedAt: number } | false | null;
 }
 
 export function loadMacBrowserPeer(host: NativeBridgeHost): MacBrowserPeerPlatform | undefined {
@@ -26,8 +31,9 @@ export function loadMacBrowserPeer(host: NativeBridgeHost): MacBrowserPeerPlatfo
     const addon = loadNativeBridge<NativeMacBrowserPeerAddon>("browser-peer", host);
     if (
       typeof addon.isBrowserRunning !== "function" ||
-      typeof addon.matchesPeerIdentity !== "function" ||
-      typeof addon.readPeerIdentity !== "function"
+      typeof addon.isProcessRunning !== "function" ||
+      typeof addon.readPeerIdentity !== "function" ||
+      typeof addon.verifyPeerProcess !== "function"
     ) {
       return undefined;
     }
@@ -35,11 +41,12 @@ export function loadMacBrowserPeer(host: NativeBridgeHost): MacBrowserPeerPlatfo
       addonPath: nativeBridgePath("browser-peer", host),
       bridgeScriptPath,
       isBrowserRunning: (bundleId) => addon.isBrowserRunning(bundleId),
-      matchesHostPeer: (socket, expected) => {
+      verifyHostPeer: (socket, expected) => {
         const fd = readSocketFileDescriptor(socket);
         if (fd === null) return null;
         try {
-          return addon.matchesPeerIdentity(fd, expected.signingIdentifier, expected.teamId);
+          const host = addon.verifyPeerProcess(fd, expected.signingIdentifier, expected.teamId);
+          return host && { isRunning: () => addon.isProcessRunning(host.pid, host.startedAt) };
         } catch {
           return null;
         }

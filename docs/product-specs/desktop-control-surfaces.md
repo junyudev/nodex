@@ -11,6 +11,9 @@ releases its files the next time it starts.
 
 The built-in Browser is available to local Agents on macOS and Windows when the verified runtime and its transport are ready. Control of an existing browser profile additionally requires a supported browser family, the installed native host, and a connected allowed extension instance. Browser Settings reports the live provider state as checking, unavailable, not registered, registered elsewhere, needs repair, waiting for extension, or ready. Agents can select the existing-browser backend only in the ready state.
 
+A browser's host says once which browser it serves. The browser then counts as connected until that
+host ends, so a host that answers late or a busy computer never looks like a disconnected browser.
+
 On macOS, Nodex needs a reachable browser host with the trusted signature. It
 does not need to own the browser's registration. The installed app registers
 the host for the personal Profile in each browser that has no registration, and
