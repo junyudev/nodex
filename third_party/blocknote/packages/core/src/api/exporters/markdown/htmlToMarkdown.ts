@@ -6,6 +6,8 @@
  * Output: GFM-compatible markdown string
  */
 
+import { detachedDocument } from "../../../util/browser.js";
+
 /**
  * Convert an HTML string (from BlockNote's external HTML exporter) to markdown.
  */
@@ -13,7 +15,7 @@ export function htmlToMarkdown(html: string): string {
   // Use a temporary element to parse HTML. This works in both browser and
   // server (JSDOM) environments, unlike `new DOMParser()` which may not be
   // globally available in Node.js.
-  const container = document.createElement("div");
+  const container = detachedDocument().createElement("div");
   container.innerHTML = html;
   const result = serializeChildren(container, {
     indent: "",

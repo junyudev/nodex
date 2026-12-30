@@ -4,6 +4,15 @@ export const isAppleOS = () =>
     (/AppleWebKit/.test(navigator.userAgent) &&
       /Mobile\/\w+/.test(navigator.userAgent)));
 
+let detached: Document | undefined;
+
+/**
+ * A document nobody looks at. Markup that is parsed or put together in it runs nothing and loads
+ * nothing, so copying, dragging or exporting Blocks does not fetch the images they show.
+ */
+export const detachedDocument = (): Document =>
+  (detached ??= document.implementation.createHTMLDocument(""));
+
 export function formatKeyboardShortcut(shortcut: string, ctrlText = "Ctrl") {
   if (isAppleOS()) {
     return shortcut.replace("Mod", "⌘");

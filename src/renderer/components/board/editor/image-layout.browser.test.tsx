@@ -122,6 +122,24 @@ describe("image layout", () => {
       expect(image.getBoundingClientRect().width).toBe(120);
       expect(image.getBoundingClientRect().height).toBe(300);
     });
+
+    test("writing an image down as HTML or Markdown does not fetch it", async () => {
+      const { editor } = mountImage({ url: "data:image/png;base64," });
+      const source = new URL("/written-down.png", location.href).href;
+      const written = [{ type: "image" as const, props: { url: source } }];
+      // The page's own modules may have filled the record of what was loaded.
+      performance.clearResourceTimings();
+
+      await act(async () => {
+        expect(editor.blocksToHTMLLossy(written)).toContain(source);
+        expect(editor.blocksToMarkdownLossy(written)).toContain(source);
+      });
+
+      // Whatever was asked for before this has been answered by then.
+      await fetch(`${source}?later`);
+      await waitFor(() => expect(performance.getEntriesByName(`${source}?later`)).toHaveLength(1));
+      expect(performance.getEntriesByName(source)).toEqual([]);
+    });
   });
 });
 

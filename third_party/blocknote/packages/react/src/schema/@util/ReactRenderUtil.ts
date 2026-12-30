@@ -1,4 +1,4 @@
-import { BlockNoteEditor } from "@blocknote/core";
+import { BlockNoteEditor, detachedDocument } from "@blocknote/core";
 import { flushSync } from "react-dom";
 import { Root, createRoot } from "react-dom/client";
 
@@ -7,7 +7,7 @@ export function renderToDOMSpec(
   editor: BlockNoteEditor<any, any, any> | undefined,
 ) {
   let contentDOM: HTMLElement | undefined;
-  const div = document.createElement("div");
+  const div = detachedDocument().createElement("div");
 
   let root: Root | undefined;
 
