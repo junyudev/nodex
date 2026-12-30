@@ -125,10 +125,7 @@ import {
 import { updateWorkbenchPageFileConfig } from "@/lib/workbench-page-file-surface-state";
 import { orderWorkbenchScenePreview } from "@/lib/workbench-scene-preview";
 import { WorkspaceFilesPanel, type WorkspaceFilesTab } from "@/features/workspace-files";
-import {
-  ContentSearchWorkbenchRequests,
-  type ContentSearchOpenRequest,
-} from "@/features/content-search/content-search-context";
+import { ContentSearchWorkbenchRequests } from "@/features/content-search/content-search-context";
 import {
   buildAgentSettingsPath,
   buildSettingsAnchorPath,
@@ -569,7 +566,6 @@ import {
   TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandInvocation,
 } from "../../../shared/workbench-commands";
-import { navigateContentSearch } from "@/features/content-search/content-search-keyboard";
 import {
   commandTitleMessage,
   createCommandKeymapState,
@@ -680,7 +676,6 @@ export interface WorkbenchRuntimeProps {
   onSetProjectPinned: (projectId: string, input: ProjectPinnedInput) => Promise<Project | null>;
   onSetPinnedProjectOrder: (input: ProjectPinnedOrderInput) => Promise<void>;
   threadSearchOpenTick: number;
-  contentSearchOpenRequest?: ContentSearchOpenRequest | null;
   setSidebarCollapsed?: (collapsed: boolean) => void;
   setSidebarWidth?: (width: number) => void;
   setSidebarCollapsibleSectionCollapsed?: (
@@ -746,7 +741,6 @@ export function WorkbenchRuntime({
   onSetPinnedProjectOrder,
   taskSearchOpenTick = 0,
   threadSearchOpenTick,
-  contentSearchOpenRequest = null,
   setSidebarCollapsed,
   setSidebarWidth,
   setSidebarCollapsibleSectionCollapsed,
@@ -1358,8 +1352,6 @@ export function WorkbenchRuntime({
     mode: "root" as CommandMenuMode,
     initialQuery: undefined as string | undefined,
   });
-  const [commandContentSearchOpenRequest, setCommandContentSearchOpenRequest] =
-    useState<ContentSearchOpenRequest | null>(null);
   const workbenchRootRef = useRef<HTMLDivElement | null>(null);
   const firstRun = useFirstRunPresentation({
     settingsOpen: workbenchWindow.location.kind === "settings",
@@ -3474,7 +3466,6 @@ export function WorkbenchRuntime({
     commandKeymapState,
     setCommandPaletteOpen,
     setCommandPaletteOpenRequest,
-    setCommandContentSearchOpenRequest,
     setLocalEnvironmentSettingsInitial,
     setProcessManagerOpen,
   });
@@ -3496,7 +3487,6 @@ export function WorkbenchRuntime({
     startNewChatWithPrompt,
     openSidebarCommandPalette,
     openCommandPalette,
-    requestContentSearchOpen,
     activateReviewTab,
     openSubagentsPanelTab,
     openAttachedThreadSession,
@@ -4738,9 +4728,6 @@ export function WorkbenchRuntime({
     renameThread: () => {
       if (!activeSession) return;
       openRenameSessionDialog(activeSession);
-    },
-    openContentSearch: (source, preferredDomain) => {
-      requestContentSearchOpen(source, preferredDomain);
     },
     cyclePanelTab: (direction) => {
       cycleFocusedPanelTab(panelTabCycleRequestDirectionToOffset(direction), null, {
@@ -7020,7 +7007,6 @@ export function WorkbenchRuntime({
               >
                 <>
                   <ContentSearchWorkbenchRequests
-                    openRequest={contentSearchOpenRequest ?? commandContentSearchOpenRequest}
                     chatReveal={chatSearchReveal}
                     chatSessionId={activeSessionId}
                   />

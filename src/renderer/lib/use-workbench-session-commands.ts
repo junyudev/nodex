@@ -90,11 +90,6 @@ import type {
 import type { createThreadScopeIdentityRegistry } from "./workbench-ui-scopes";
 import type { CommandMenuMode, CommandMenuOpenRequest } from "./command-palette";
 import { snoozeCommandQuery } from "./snooze-palette-commands";
-import type {
-  ContentSearchDomain,
-  ContentSearchOpenRequest,
-  ContentSearchOpenSource,
-} from "@/features/content-search/content-search-context";
 import type { CodexBackgroundTerminalProcessRow } from "./codex-background-terminal-processes";
 import { buildPagePromptContext, loadPagePromptContext } from "./page-prompt-context";
 import { usePageChatSender } from "./use-page-chat-sender";
@@ -280,9 +275,6 @@ interface WorkbenchSessionCommandsInput {
       initialQuery: string | undefined;
     }>
   >;
-  readonly setCommandContentSearchOpenRequest: Dispatch<
-    SetStateAction<ContentSearchOpenRequest | null>
-  >;
   readonly setLocalEnvironmentSettingsInitial: Dispatch<
     SetStateAction<{
       projectId: string | null;
@@ -460,7 +452,6 @@ export function useWorkbenchSessionCommands({
   commandKeymapState,
   setCommandPaletteOpen,
   setCommandPaletteOpenRequest,
-  setCommandContentSearchOpenRequest,
   setLocalEnvironmentSettingsInitial,
   setProcessManagerOpen,
 }: WorkbenchSessionCommandsInput) {
@@ -1032,17 +1023,6 @@ export function useWorkbenchSessionCommands({
       setCommandPaletteOpen(true);
     },
     [setCommandPaletteOpen, setCommandPaletteOpenRequest],
-  );
-
-  const requestContentSearchOpen = useCallback(
-    (source: ContentSearchOpenSource, preferredDomain?: ContentSearchDomain) => {
-      setCommandContentSearchOpenRequest((current) => ({
-        tick: (current?.tick ?? 0) + 1,
-        source,
-        preferredDomain,
-      }));
-    },
-    [setCommandContentSearchOpenRequest],
   );
 
   useEffect(() => {
@@ -1983,7 +1963,6 @@ export function useWorkbenchSessionCommands({
     addToChatComposer,
     openSidebarCommandPalette,
     openCommandPalette,
-    requestContentSearchOpen,
     createManualTab,
     activateReviewTab,
     openSubagentsPanelTab,

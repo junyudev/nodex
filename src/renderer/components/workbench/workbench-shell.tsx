@@ -14,6 +14,7 @@ import {
   useWorkbenchShortcuts,
 } from "@/lib/use-workbench-shortcuts";
 import { useCommandKeymapState } from "@/lib/use-command-keymap-state";
+import { useOpenContentSearch } from "@/features/content-search/content-search-context";
 import {
   openWorkbenchWindow,
   type OpenPageInNewWindowHandler,
@@ -337,6 +338,7 @@ export function WorkbenchShell({
     await openWorkbenchWindow({});
   }, [flushBeforeWindowClone]);
 
+  const openContentSearch = useOpenContentSearch();
   const workbenchCommands = useWorkbenchCommandIngress({
     onReminderOpen: handleReminderOpen,
     onPageDeepLinkOpen: handlePageDeepLinkOpen,
@@ -345,6 +347,7 @@ export function WorkbenchShell({
     onRequestNewWindow: () => {
       void handleRequestNewWindow();
     },
+    onOpenContentSearch: openContentSearch,
   });
 
   const handleOpenPageInNewWindow = useCallback<OpenPageInNewWindowHandler>(
@@ -364,10 +367,6 @@ export function WorkbenchShell({
     },
     [flushBeforeWindowClone],
   );
-
-  const handleOpenContentSearch = useCallback(() => {
-    workbenchCommands.openContentSearch("keyboard_shortcut");
-  }, [workbenchCommands]);
 
   const handleOpenProjectSessionInNewWindow = useCallback(
     async (session: { id: string; projectId: string | null }) => {
@@ -395,7 +394,7 @@ export function WorkbenchShell({
     onRequestGoToSettled: workbenchCommands.goToSettled,
     onRequestGoToSettings: workbenchCommands.goToSettings,
     onRequestLatestToastAction: toast.runLatestAction,
-    onRequestContentSearch: handleOpenContentSearch,
+    onRequestContentSearch: openContentSearch,
     onRequestSettingsToggle: workbenchCommands.toggleSettings,
     onRequestKeyboardShortcuts: workbenchCommands.openKeyboardShortcuts,
     onRequestInboxCapture: () =>

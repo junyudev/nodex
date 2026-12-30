@@ -185,12 +185,11 @@ export function parseBrowserSidebarHostRoutePartition(
 
 export type BrowserSidebarInteractionMode = "browse" | "comment";
 
+/** What a page's own search found for `query`; the count is null until the page has answered. */
 export interface BrowserSidebarFindState {
-  open: boolean;
   query: string;
   activeMatchOrdinal: number | null;
   matchCount: number | null;
-  caseSensitive: boolean;
 }
 
 export type BrowserPageLifecycleState =
@@ -221,11 +220,9 @@ export type BrowserPageFailure =
     };
 
 export const DEFAULT_BROWSER_SIDEBAR_FIND_STATE: BrowserSidebarFindState = {
-  open: false,
   query: "",
   activeMatchOrdinal: null,
   matchCount: null,
-  caseSensitive: false,
 };
 
 export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
@@ -563,13 +560,8 @@ export type BrowserSidebarCommand =
         y: number;
       };
     }>
-  | BrowserSidebarTargetedCommand<{ type: "open-find" }>
   | BrowserSidebarTargetedCommand<{ type: "close-find" }>
-  | BrowserSidebarTargetedCommand<{
-      type: "set-find-query";
-      query: string;
-      caseSensitive?: boolean;
-    }>
+  | BrowserSidebarTargetedCommand<{ type: "set-find-query"; query: string }>
   | BrowserSidebarTargetedCommand<{ type: "find-next" }>
   | BrowserSidebarTargetedCommand<{ type: "find-previous" }>
   | BrowserSidebarTargetedCommand<{ type: "capture-screenshot" }>

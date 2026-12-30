@@ -1,16 +1,19 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { BlockNoteViewRaw } from "@blocknote/react";
 import { act, fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
-import { useMemo, useLayoutEffect, type ReactNode } from "react";
+import { useMemo, useLayoutEffect, useRef, type ReactNode } from "react";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
   ContentSearchProvider,
   useContentSearch,
   useRegisterContentSearchSource,
   type ContentSearchController,
+  type ContentSearchLocalSource,
 } from "@/features/content-search/content-search-context";
 import { ContentSearchSurface } from "@/features/content-search/content-search-surface";
 import { handleWorkbenchShortcut } from "@/lib/use-workbench-shortcuts";
+import { beginWorkbenchFocus } from "@/lib/workbench-focus-landing";
+import { embedPage, enterEmbeddedPage, leaveEmbeddedPage } from "@/test/embedded-page";
 import { nfmSchema } from "./nfm-schema";
 import { nfmSearchExtension, getNfmSearchState } from "./search-extension";
 import { createPageContentSearchSource } from "./page-content-search-source";
@@ -22,6 +25,62 @@ afterEach(() => {
   cleanup();
   for (const editor of editors.splice(0)) editor._tiptapEditor.destroy();
 });
+
+function useFindSource(source: ContentSearchLocalSource) {
+  useRegisterContentSearchSource(source);
+  const controller = useContentSearch();
+  useLayoutEffect(() => {
+    find = controller;
+  }, [controller]);
+}
+
+/** A chat as Find knows it: messages to search, above the composer that is written in. */
+function Chat({ name }: { readonly name: string }) {
+  const messages = useRef<HTMLDivElement>(null);
+  const source = useMemo<ContentSearchLocalSource>(
+    () => ({
+      domain: "conversation",
+      contextId: name,
+      root: () => messages.current,
+      search: (query) => ({
+        query,
+        matches: [{ id: name, contextId: name, domain: "conversation", ordinal: 0 }],
+        totalMatches: 1,
+        capped: false,
+      }),
+      activate: () => {},
+      returnFocus: () => messages.current?.focus(),
+      clear: () => {},
+    }),
+    [name],
+  );
+  useFindSource(source);
+  return (
+    <>
+      <div ref={messages} tabIndex={-1} data-testid={`${name} messages`}>
+        Hello from {name}
+      </div>
+      <textarea aria-label={`Message ${name}`} />
+    </>
+  );
+}
+
+function ChatsBesideEachOther({ children }: { readonly children?: ReactNode }) {
+  return (
+    <ContentSearchProvider>
+      <ContentSearchSurface />
+      <section data-workbench-primary-hidden="false">
+        <Chat name="main" />
+      </section>
+      <aside data-app-shell-focus-area="right-panel">
+        <div data-panel-group-leaf-id="group">
+          <Chat name="side" />
+        </div>
+      </aside>
+      {children}
+    </ContentSearchProvider>
+  );
+}
 
 function Editor({
   editor,
@@ -36,11 +95,7 @@ function Editor({
     () => createPageContentSearchSource(editor, contextId),
     [editor, contextId],
   );
-  useRegisterContentSearchSource(source);
-  const controller = useContentSearch();
-  useLayoutEffect(() => {
-    find = controller;
-  }, [controller]);
+  useFindSource(source);
   return (
     <div className="nfm-editor">
       <BlockNoteViewRaw
@@ -272,4 +327,83 @@ test("Find stays inside a dialog's Page editor and read-only Pages omit Replace"
   await waitFor(() => expect(getNfmSearchState(editor).totalMatches).toBe(2));
   expect(input.closest('[role="dialog"]')).toBe(view.getByRole("dialog", { name: "Page" }));
   expect(screen.queryByRole("button", { name: "Show replace controls" })).toBeNull();
+
+  // Repeating the shortcut has nowhere else to go, and what the dialog showed leaves with it.
+  await act(async () => find.requestOpen());
+  expect(find.state.domain).toBe("page");
+  expect(input).toHaveFocus();
+  await act(async () => {
+    view.rerender(
+      <ContentSearchProvider>
+        <ContentSearchSurface />
+      </ContentSearchProvider>,
+    );
+  });
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
 });
+
+test("Find searches the chat with the keyboard and gives the keyboard back", async () => {
+  render(<ChatsBesideEachOther />);
+  for (const name of ["main", "side", "main"]) {
+    const composer = screen.getByRole("textbox", { name: `Message ${name}` });
+    await act(async () => {
+      composer.focus();
+      find.requestOpen({ query: "Hello" });
+    });
+    const field = screen.getByPlaceholderText("Search chat…");
+    expect(field).toHaveFocus();
+    await waitFor(() =>
+      expect(find.state.resultByDomain.conversation?.matches[0]?.contextId).toBe(name),
+    );
+    // A search leaves the reader at what it found.
+    await act(async () => fireEvent.keyDown(field, { key: "Escape" }));
+    expect(screen.getByTestId(`${name} messages`)).toHaveFocus();
+
+    // Without one, Find leaves no trace.
+    await act(async () => {
+      composer.focus();
+      find.requestOpen();
+      find.setQuery("");
+    });
+    await act(async () =>
+      fireEvent.keyDown(screen.getByPlaceholderText("Search chat…"), { key: "Escape" }),
+    );
+    await waitFor(() => expect(composer).toHaveFocus());
+  }
+});
+
+test.each(["a message", "an embedded page"])(
+  "Find chosen in a dialog over %s is for what lies behind it, and waits for it to close",
+  async (place) => {
+    // The window follows the keyboard from its start on.
+    beginWorkbenchFocus();
+    const view = render(<ChatsBesideEachOther />);
+    const composer = screen.getByRole("textbox", { name: "Message main" });
+    const page = embedPage(composer.parentElement!, 1);
+    await act(async () => (place === "a message" ? composer.focus() : enterEmbeddedPage(page)));
+    view.rerender(
+      <ChatsBesideEachOther>
+        <div data-slot="codex-dialog-overlay" />
+        <div role="dialog" aria-label="Commands">
+          <input aria-label="Command" />
+        </div>
+      </ChatsBesideEachOther>,
+    );
+    await act(async () => {
+      leaveEmbeddedPage(page);
+      screen.getByRole("textbox", { name: "Command" }).focus();
+      find.requestOpen({ query: "Hello" });
+    });
+    expect(screen.queryByPlaceholderText("Search chat…")).toBeNull();
+    await act(async () => {
+      // Closing takes a dialog a few frames.
+      for (let frame = 0; frame < 3; frame += 1)
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    await act(async () => view.rerender(<ChatsBesideEachOther />));
+    await waitFor(() => expect(screen.getByPlaceholderText("Search chat…")).toHaveFocus());
+    await waitFor(() =>
+      expect(find.state.resultByDomain.conversation?.matches[0]?.contextId).toBe("main"),
+    );
+  },
+);

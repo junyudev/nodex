@@ -9,6 +9,7 @@ import type {
   BrowserPageFrame,
   BrowserWebContentsLike,
 } from "../platform/electron/BrowserElectronPlatform";
+import { askFrame } from "./browser-page-frames";
 
 const LOOK_EVERY = "1 second";
 /** A page busy with its own work answers late; the next look asks it again. */
@@ -55,7 +56,7 @@ export class BrowserPageDevices {
         const frames = contents.mainFrame.framesInSubtree.filter(
           (frame) => frame.origin === origin,
         );
-        yield* Effect.forEach(frames, (frame) => ask(frame, REMEMBER), {
+        yield* Effect.forEach(frames, (frame) => askFrame(frame, REMEMBER, ANSWER_WITHIN), {
           concurrency: "unbounded",
           discard: true,
         });
@@ -112,7 +113,8 @@ export class BrowserPageDevices {
 const look = Effect.fn("BrowserPageDevices.look")(function* (frames: Set<BrowserPageFrame>) {
   const answers = yield* Effect.forEach(
     [...frames],
-    (frame) => ask(frame, READ).pipe(Effect.map((answer) => ({ answer, frame }))),
+    (frame) =>
+      askFrame(frame, READ, ANSWER_WITHIN).pipe(Effect.map((answer) => ({ answer, frame }))),
     { concurrency: "unbounded" },
   );
   const inUse = new Set<unknown>();
@@ -124,13 +126,6 @@ const look = Effect.fn("BrowserPageDevices.look")(function* (frames: Set<Browser
   }
   return BROWSER_PAGE_DEVICES.filter((device) => inUse.has(device));
 });
-
-/** A frame that is gone answers with nothing; one that is busy does not answer. */
-const ask = (frame: BrowserPageFrame, script: string): Effect.Effect<Option.Option<unknown>> =>
-  Effect.tryPromise(() => frame.executeJavaScript(script)).pipe(
-    Effect.orElseSucceed(() => undefined),
-    Effect.timeoutOption(ANSWER_WITHIN),
-  );
 
 /**
  * Runs in the page that is about to be handed a device. A page keeps its streams to itself, and

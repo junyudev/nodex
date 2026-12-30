@@ -17,10 +17,6 @@ export function registerContentSearchNavigation(handler: FindNavigation): () => 
   };
 }
 
-export function navigateContentSearch(direction: "next" | "previous"): boolean {
-  return navigate?.(direction) ?? false;
-}
-
 /** Open Find claims its navigation chords before the workbench opens another surface. */
 export function handleContentSearchNavigationShortcut(
   event: KeyboardActionEventLike,
@@ -31,7 +27,7 @@ export function handleContentSearchNavigationShortcut(
       continue;
     return (
       keyboardActionMayRun(event, FIND_MATCH_SHORTCUT_POLICY, platform) &&
-      navigateContentSearch(direction)
+      (navigate?.(direction) ?? false)
     );
   }
   return false;

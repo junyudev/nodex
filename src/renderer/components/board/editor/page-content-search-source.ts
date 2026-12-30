@@ -23,12 +23,7 @@ export function createPageContentSearchSource(
   return {
     domain: "page",
     contextId,
-    isFocused: () =>
-      document.activeElement?.closest(".ProseMirror") === editor.prosemirrorView?.dom,
-    findHost: () =>
-      editor.domElement?.closest<HTMLElement>(
-        '[data-slot="codex-dialog-content"], [role="dialog"]',
-      ) ?? null,
+    root: () => editor.domElement ?? null,
     subscribe: (listener) => editor.onChange(() => listener()),
     search: (query, _limit, options) => {
       const reveal = options?.pageReveal !== consumedReveal ? options?.pageReveal : undefined;

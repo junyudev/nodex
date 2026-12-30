@@ -13,7 +13,9 @@ import { getMainIntl } from "../../i18n/main-intl";
 import type { BrowserPageEmulationTarget } from "../../browser/browser-page-emulation";
 import { electronPictures, type ElectronPictures } from "./ElectronPictures";
 
-export type BrowserPageFrame = Pick<WebFrameMain, "executeJavaScript" | "origin">;
+export type BrowserPageFrame = Pick<WebFrameMain, "executeJavaScript" | "origin"> & {
+  readonly frames: readonly BrowserPageFrame[];
+};
 
 export type BrowserWebContentsLike = Pick<
   WebContents,
@@ -47,15 +49,16 @@ export type BrowserWebContentsLike = Pick<
     on?(eventName: string, listener: (...args: unknown[]) => void): unknown;
     removeListener?(eventName: string, listener: (...args: unknown[]) => void): unknown;
   };
-  findInPage?: (
-    text: string,
-    options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean },
-  ) => number;
+  /**
+   * Searches a page, which answers with `found-in-page`. `findNext` begins a new search when it is
+   * true, whatever its name says, and has to be given: left out, Electron takes it for true.
+   */
+  findInPage?: (text: string, options: { findNext: boolean; forward?: boolean }) => number;
   /**
    * Where scripts run in a page. `WebContents.executeJavaScript` is left out on purpose: it waits
    * until the page has loaded completely, which one picture that never arrives puts off forever.
    */
-  readonly mainFrame: Pick<BrowserPageFrame, "executeJavaScript"> & {
+  readonly mainFrame: BrowserPageFrame & {
     readonly framesInSubtree: readonly BrowserPageFrame[];
   };
   isCurrentlyAudible?: () => boolean;

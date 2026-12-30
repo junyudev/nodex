@@ -57,7 +57,15 @@ class FakeWebContents extends EventEmitter {
   });
   readonly loadUrls: string[] = [];
   readonly loadedMuted: boolean[] = [];
-  readonly mainFrame = { framesInSubtree: [] as BrowserPageFrame[] };
+  readonly searches: string[] = [];
+  /** The key of the page's entry in its history. */
+  historyEntry = "entry-1";
+  readonly mainFrame = {
+    executeJavaScript: async (): Promise<unknown> => this.historyEntry,
+    frames: [],
+    framesInSubtree: [] as BrowserPageFrame[],
+    origin: "https://example.com",
+  };
   audible = false;
   audioMuted = false;
   destroyed = false;
@@ -109,6 +117,18 @@ class FakeWebContents extends EventEmitter {
   }
   getURL() {
     return this.url;
+  }
+  private asked = 0;
+  /** As in Electron, `findNext` begins a search, and every request has the next number. */
+  findInPage(
+    query: string,
+    { findNext, forward = true }: { findNext: boolean; forward?: boolean },
+  ) {
+    this.searches.push(`${findNext ? "search " : ""}${forward ? "next" : "previous"} ${query}`);
+    return (this.asked += 1);
+  }
+  stopFindInPage() {
+    this.searches.push("stop");
   }
   goBack() {}
   goForward() {}
@@ -824,6 +844,142 @@ describe("BrowserState semantic capability", () => {
       contents.emit("did-stop-loading");
       expect(readTab(state)).toMatchObject({ isLoading: false, isWaitingForResponse: false });
       finishLoad();
+    }),
+  );
+
+  it.effect("reads what a page found, and searches the page that comes next for the same", () =>
+    Effect.gen(function* () {
+      const { contents, state } = yield* makeFixture();
+      yield* registerTab(state, "browser:durable", "https://example.com/");
+      yield* attachGuest(state);
+      const find = (type: "find-next" | "find-previous" | "close-find") =>
+        state.handleCommand({ type, ...identity }).pipe(Effect.andThen(TestClock.adjust(0)));
+      const answer = (requestId: number, matches: number, activeMatchOrdinal = 1) => {
+        contents.emit("found-in-page", {}, { requestId, matches, activeMatchOrdinal });
+        const { findState } = readTab(state);
+        return [findState.query, findState.activeMatchOrdinal, findState.matchCount];
+      };
+
+      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "words" });
+      expect(answer(1, 3)).toEqual(["words", 1, 3]);
+      yield* find("find-next");
+      expect(answer(2, 3, 2)).toEqual(["words", 2, 3]);
+      yield* find("find-previous");
+      expect(contents.searches).toEqual([
+        "stop",
+        "search next words",
+        "next words",
+        "previous words",
+      ]);
+
+      // The page can still answer the search before this one.
+      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "wo" });
+      expect(answer(3, 3)).toEqual(["wo", null, null]);
+      expect(answer(4, 5)).toEqual(["wo", 1, 5]);
+
+      // Until the next page has its words, there is nothing to find in it.
+      contents.url = "https://example.com/next";
+      contents.emit("did-navigate", {}, contents.url);
+      expect(answer(4, 0, 0)).toEqual(["wo", null, null]);
+      contents.emit("dom-ready");
+      expect(contents.searches.at(-1)).toBe("search next wo");
+      expect(answer(5, 7)).toEqual(["wo", 1, 7]);
+
+      yield* find("close-find");
+      expect(contents.searches.at(-1)).toBe("stop");
+      expect(answer(5, 7)).toEqual(["", null, null]);
+      contents.emit("dom-ready");
+      expect(contents.searches.at(-1)).toBe("stop");
+    }),
+  );
+
+  it.effect("searches a page again once it may show something else, while Find is there", () =>
+    Effect.gen(function* () {
+      const { state, contents, owner } = yield* attachedBrowserFixture();
+      const step = (type: "find-next" | "find-previous") =>
+        state.handleCommand({ type, ...identity }).pipe(Effect.andThen(TestClock.adjust(0)));
+      const answer = (requestId: number, matches: number) => {
+        contents.emit("found-in-page", {}, { requestId, matches, activeMatchOrdinal: 1 });
+        return TestClock.adjust(0);
+      };
+      const goTo = (url: string, historyEntry = contents.historyEntry) => {
+        Object.assign(contents, { historyEntry, url });
+        contents.emit("did-navigate-in-page", {}, url, true);
+      };
+      const searchesSince = () => contents.searches.splice(0);
+      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "words" });
+      yield* step("find-next");
+      // Every search starts at an end of the page: one that went on from the last match could show
+      // the first one's number without going there.
+      expect(searchesSince()).toEqual(["stop", "search next words"]);
+      yield* answer(1, 0);
+      yield* step("find-next");
+      expect(searchesSince()).toEqual(["stop", "search next words"]);
+      yield* answer(2, 3);
+      goTo("https://example.com/page#end", "entry-2");
+      yield* step("find-next");
+      yield* answer(3, 3);
+      // Some pages name the part one has scrolled to in their address, and are still the same.
+      goTo("https://example.com/page/2");
+      yield* step("find-next");
+      yield* answer(4, 3);
+      expect(searchesSince()).toEqual(["next words", "next words"]);
+      goTo("https://example.com/other", "entry-3");
+      yield* step("find-previous");
+      expect(searchesSince()).toEqual(["stop", "search previous words"]);
+
+      owner.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      expect(readTab(state).findState.query).toBe("");
+      contents.emit("dom-ready");
+      expect(contents.searches.at(-1)).toBe("stop");
+    }),
+  );
+
+  it.effect("searches a page again that stops answering, having lost what was found in it", () =>
+    Effect.gen(function* () {
+      const { state, contents } = yield* attachedBrowserFixture();
+      const next = () => state.handleCommand({ type: "find-next", ...identity });
+      const answer = (requestId: number, matches: number) =>
+        contents.emit("found-in-page", {}, { requestId, matches, activeMatchOrdinal: 1 });
+      const searchesSince = () => contents.searches.splice(0);
+      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "words" });
+      answer(1, 3);
+      searchesSince();
+
+      // It takes its time with each of two steps, and the second begins where the first arrives.
+      yield* next();
+      yield* next();
+      yield* TestClock.adjust("900 millis");
+      expect(searchesSince()).toEqual(["next words"]);
+      answer(2, 3);
+      yield* TestClock.adjust("900 millis");
+      expect(searchesSince()).toEqual(["next words"]);
+      answer(3, 3);
+      yield* TestClock.adjust("5 seconds");
+      expect(searchesSince()).toEqual([]);
+
+      // It is busy with one step, and answers nothing else until that is done.
+      let finishStep = () => {};
+      contents.mainFrame.executeJavaScript = () =>
+        new Promise((resolve) => {
+          finishStep = () => resolve(contents.historyEntry);
+        });
+      yield* next();
+      yield* TestClock.adjust("5 seconds");
+      answer(4, 3);
+      finishStep();
+      yield* TestClock.adjust("5 seconds");
+      expect(searchesSince()).toEqual(["next words"]);
+
+      // It answers everything but the step.
+      contents.mainFrame.executeJavaScript = async () => contents.historyEntry;
+      yield* next();
+      yield* TestClock.adjust("1 second");
+      expect(searchesSince()).toEqual(["next words", "stop", "search next words"]);
+      answer(6, 0);
+      yield* TestClock.adjust("5 seconds");
+      expect(searchesSince()).toEqual([]);
+      expect(readTab(state).findState).toMatchObject({ matchCount: 0, query: "words" });
     }),
   );
 
@@ -1730,6 +1886,7 @@ it.effect("shows the devices a page uses from the moment it is handed one", () =
     const contents = new FakeWebContents();
     let inUse: readonly string[] | undefined;
     contents.mainFrame.framesInSubtree.push({
+      frames: [],
       origin: "https://call.example",
       executeJavaScript: async (script) => {
         if (script.startsWith("window.")) return inUse;

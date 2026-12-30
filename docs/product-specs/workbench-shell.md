@@ -50,8 +50,13 @@ Closing or cycling a panel tab with the keyboard puts focus on the selected
 tab in the same group, or on the Scene's primary landing if the group has no
 tab. Hiding a right panel that held focus hands it back to the chat composer.
 Closing Settings returns focus within the restored Scene. Closing Find returns
-focus to the searched chat, Review, Page, or Browser page. Rename returns focus
-to its trigger when available, or to the Scene's chat composer.
+focus to the searched chat, Review, Page, or Browser page, or to where it was
+before if nothing was searched. Rename returns focus to its trigger when
+available, or to the Scene's chat composer.
+
+A menu or popover that closes returns focus to its trigger, or to what a chosen
+command names. A press on a field or an embedded page closes it as well and keeps
+the focus there.
 
 ## Layout
 

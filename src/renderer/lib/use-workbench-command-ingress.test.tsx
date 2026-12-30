@@ -21,7 +21,6 @@ function makePort(): WorkbenchCommandPort {
     navigate: vi.fn(),
     toggleSidebar: vi.fn(),
     renameThread: vi.fn(),
-    openContentSearch: vi.fn(),
     cyclePanelTab: vi.fn(),
     closePanelTab: vi.fn(),
     execute: vi.fn(() => true),

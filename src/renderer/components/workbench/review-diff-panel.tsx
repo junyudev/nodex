@@ -3551,6 +3551,7 @@ export function ReviewDiffPanel({
     () => ({
       domain: "diff",
       contextId: `diff:${reviewCwd ?? "workspace"}:${source}`,
+      root: () => reviewContentRootRef.current,
       async search(query, limit, options) {
         const normalizedQuery = query.trim();
         if (!normalizedQuery) {

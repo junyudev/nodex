@@ -3,17 +3,32 @@ import {
   buildContentSearchResultLabel,
   cycleContentSearchDomain,
   readSingleLineSelectionText,
+  resolveContentSearchDomain,
+  type ContentSearchDomain,
 } from "./content-search-model";
 
+const domains = (...searchable: ContentSearchDomain[]) => new Set(searchable);
+
 describe("content search model", () => {
-  test("cycles domains with browser only when a browser target is available", () => {
-    expect(cycleContentSearchDomain("conversation", false)).toBe("diff");
-    expect(cycleContentSearchDomain("diff", false)).toBe("conversation");
-    expect(cycleContentSearchDomain("diff", true)).toBe("browser");
-    expect(cycleContentSearchDomain("browser", true)).toBe("conversation");
-    expect(cycleContentSearchDomain("diff", false, true)).toBe("page");
-    expect(cycleContentSearchDomain("browser", true, true)).toBe("page");
-    expect(cycleContentSearchDomain("page", true, true)).toBe("conversation");
+  test("cycles through a Browser page and a Page only while there is one", () => {
+    expect(cycleContentSearchDomain("conversation", domains())).toBe("diff");
+    expect(cycleContentSearchDomain("diff", domains())).toBe("conversation");
+    expect(cycleContentSearchDomain("diff", domains("browser"))).toBe("browser");
+    expect(cycleContentSearchDomain("browser", domains("browser"))).toBe("conversation");
+    expect(cycleContentSearchDomain("diff", domains("page"))).toBe("page");
+    expect(cycleContentSearchDomain("browser", domains("browser", "page"))).toBe("page");
+    expect(cycleContentSearchDomain("page", domains("browser", "page"))).toBe("conversation");
+    expect(cycleContentSearchDomain("page", domains())).toBe("conversation");
+  });
+
+  test("opens in the domain that is wanted, or else in one with something to search", () => {
+    expect(resolveContentSearchDomain("diff", "page", domains("page", "browser"))).toBe("diff");
+    expect(resolveContentSearchDomain(undefined, "diff", domains("diff", "browser"))).toBe(
+      "browser",
+    );
+    expect(resolveContentSearchDomain(undefined, "diff", domains("diff", "page"))).toBe("diff");
+    expect(resolveContentSearchDomain(undefined, "conversation", domains("page"))).toBe("page");
+    expect(resolveContentSearchDomain("browser", "browser", domains())).toBe("conversation");
   });
 
   test("uses only single-line selected text as a seed", () => {
@@ -52,13 +67,7 @@ describe("content search model", () => {
       query: "needle",
       loading: false,
       activeIndex: 0,
-      browserFindState: {
-        open: true,
-        query: "needle",
-        activeMatchOrdinal: 3,
-        matchCount: 12,
-        caseSensitive: false,
-      },
+      browserFindState: { query: "needle", activeMatchOrdinal: 3, matchCount: 12 },
     });
 
     expect(label).toBe("3 / 12 results");

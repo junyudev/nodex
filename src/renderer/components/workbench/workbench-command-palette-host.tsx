@@ -13,6 +13,7 @@ import { useSkillInventory } from "@/features/skills/skill-inventory";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useFirstRunEntry } from "@/features/first-run/first-run-state";
+import { useOpenContentSearch } from "@/features/content-search/content-search-context";
 import { useFileReferenceRouter } from "@/lib/file-reference-router";
 import { toast } from "@/components/ui/toast";
 import {
@@ -72,10 +73,7 @@ import { useSpaceSwitchCommands } from "@/features/spaces/space-switching";
 type ProjectSession = WorkbenchSessionRenderProjection;
 type SessionCommands = Pick<
   ReturnType<typeof useWorkbenchSessionCommands>,
-  | "openProjectSessionById"
-  | "requestContentSearchOpen"
-  | "startNewChatInProject"
-  | "chooseNewChatProject"
+  "openProjectSessionById" | "startNewChatInProject" | "chooseNewChatProject"
 >;
 type PanelCommands = Pick<
   ReturnType<typeof useWorkbenchPanelCommandRouter>,
@@ -196,6 +194,7 @@ export function WorkbenchCommandPaletteHost({
   const fileRouter = useFileReferenceRouter();
   const skillsReloadControl = useSelectedConversationSkillsReloadControl();
   const { runSetupAgain } = useFirstRunEntry();
+  const openContentSearch = useOpenContentSearch();
   const spaceCommands = useSpaceSwitchCommands();
   const openingFolder = useRef(false);
   const openFolder = async () => {
@@ -392,7 +391,7 @@ export function WorkbenchCommandPaletteHost({
     },
     findInThread: () => {
       setOpen(false);
-      sessionCommands.requestContentSearchOpen("command_palette");
+      openContentSearch();
     },
     forceReloadSkills: () => {
       if (!skillsReloadControl) return;
