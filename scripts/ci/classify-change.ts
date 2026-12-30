@@ -325,6 +325,8 @@ const testSuitesForPaths = (paths: readonly string[]): readonly AppTestSuite[] =
       path.startsWith("src/preload/")
     ) {
       add("core-client", "main", "integration");
+      // Part of this runs inside web pages.
+      if (path.startsWith("src/main/browser-use/")) add("browser");
       continue;
     }
     if (path.startsWith("src/renderer/")) {

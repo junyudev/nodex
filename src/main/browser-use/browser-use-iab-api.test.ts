@@ -30,10 +30,14 @@ import {
 import type { BrowserUsePolicyReader } from "./browser-use-policy-store";
 
 const testAsyncRuntime: BrowserUseIabAsyncRuntime = {
-  deadline: <A>(task: () => Promise<A>, timeoutMs: number, timeoutMessage: string) =>
+  deadline: <A>(
+    task: (signal: AbortSignal) => Promise<A>,
+    timeoutMs: number,
+    timeoutMessage: string,
+  ) =>
     new Promise<A>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
-      void task()
+      void task(AbortSignal.timeout(timeoutMs))
         .then(resolve, reject)
         .finally(() => clearTimeout(timer));
     }),
@@ -64,6 +68,11 @@ class FakeDebugger extends EventEmitter {
   /** How much larger than laid out the page shows. */
   magnification = 1;
   readonly delays = new Map<string, number>();
+  /** What the page answers, where the usual answer does not do. */
+  readonly answers = new Map<
+    string,
+    (params: Record<string, unknown> | undefined, sessionId: string | undefined) => unknown
+  >();
   readonly commands: Array<{
     method: string;
     params: Record<string, unknown> | undefined;
@@ -92,6 +101,8 @@ class FakeDebugger extends EventEmitter {
     if (delayMs) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
+    const answer = this.answers.get(method);
+    if (answer) return answer(params, sessionId);
     if (method === "Target.attachToTarget") return { sessionId: "frame-session-1" };
     if (method === "Target.getTargets") {
       return {
@@ -137,23 +148,14 @@ class FakeWebContents extends EventEmitter {
   readonly id = 11;
   readonly debugger = new FakeDebugger();
   readonly mainFrame = {
-    executeJavaScript: vi.fn(async (code: string, _userGesture?: boolean): Promise<unknown> =>
-      code.includes("Input.")
-        ? { ok: true }
-        : {
-            text: "What the page says",
-            title: "Example",
-            truncated: false,
-            url: this.url,
-          },
-    ),
+    executeJavaScript: vi.fn(async (_code: string, _userGesture?: boolean): Promise<unknown> => ({
+      text: "What the page says",
+      title: "Example",
+      truncated: false,
+      url: this.url,
+    })),
     framesInSubtree: [] as { executeJavaScript(code: string): Promise<unknown> }[],
   };
-  readonly navigationHistory = {
-    getActiveIndex: () => 0,
-    getEntryAtIndex: () => ({ title: "Example", url: this.url }),
-  };
-
   canGoBack() {
     return false;
   }
@@ -1326,43 +1328,104 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
-  it.effect("translates top-level input in the guest world while frame input uses CDP", () =>
+  it.effect("does an Agent's input in the frame it belongs to, never as a person's", () =>
     withApi(async ({ api, service }) => {
       const tab = await openPage(api);
-      await api.dispatch("executeCdp", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-        target: { tabId: tab.id },
-        method: "Input.insertText",
-        commandParams: { text: "hello" },
-      });
-      expect(service.contents.mainFrame.executeJavaScript).toHaveBeenCalledWith(
-        expect.stringContaining("Input.insertText"),
-        false,
+      const port = service.contents.debugger;
+      const { commands, answers } = port;
+      answers.set("Page.getFrameTree", () => ({ frameTree: { frame: { id: "page" } } }));
+      answers.set("Page.createIsolatedWorld", (_params, sessionId) => ({
+        executionContextId: sessionId ? 2 : 1,
+      }));
+      // The focus is in a frame of another site.
+      const goesOn = { result: { type: "object", objectId: "goes-on" } };
+      answers.set("Runtime.callFunctionOn", (_params, sessionId) =>
+        sessionId ? { result: { type: "undefined" } } : goesOn,
       );
-      expect(service.contents.debugger.commands).not.toContainEqual(
-        expect.objectContaining({ method: "Input.insertText" }),
-      );
+      answers.set("Runtime.getProperties", () => ({
+        result: [
+          { name: "frame", value: { type: "object", objectId: "frame-element" } },
+          { name: "x", value: { type: "number", value: 0 } },
+          { name: "y", value: { type: "number", value: 0 } },
+        ],
+      }));
+      answers.set("DOM.describeNode", () => ({
+        node: { backendNodeId: 1, frameId: "frame-target-1" },
+      }));
 
-      await api.dispatch("attachTarget", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-        tabId: tab.id,
-        targetId: "frame-target-1",
+      const type = (method: string, commandParams: Record<string, unknown>, targetId?: string) =>
+        api.dispatch("executeCdp", {
+          session_id: "thread-1",
+          turn_id: "turn-1",
+          target: { tabId: tab.id, ...(targetId ? { targetId } : {}) },
+          method,
+          commandParams,
+        });
+      await type("Input.insertText", { text: "hello" });
+      await type("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", text: "\r" });
+
+      const done = commands.filter(({ method }) => method === "Runtime.callFunctionOn");
+      expect(done.map(({ params, sessionId }) => [params?.executionContextId, sessionId])).toEqual([
+        [1, undefined],
+        [2, "frame-session-1"],
+        [1, undefined],
+        [2, "frame-session-1"],
+      ]);
+      expect(commands.filter(({ method }) => method.startsWith("Input."))).toEqual([]);
+      await expect(type("Input.dispatchTouchEvent", {})).rejects.toThrow("is not available");
+      // The page may do what a page may only do after a press, for the key and not for the text.
+      expect(service.presses).toEqual([tab.providerTabId]);
+
+      // The key closes the frame it goes to, and Chromium answers nothing more from there.
+      answers.set("Runtime.callFunctionOn", async (_params, sessionId) => {
+        if (!sessionId) return goesOn;
+        await Promise.resolve();
+        port.emit("message", {}, "Target.detachedFromTarget", { sessionId }, "");
+        return await new Promise(() => undefined);
       });
-      await api.dispatch("executeCdp", {
-        session_id: "thread-1",
-        turn_id: "turn-1",
-        target: { tabId: tab.id, targetId: "frame-target-1" },
-        method: "Input.insertText",
-        commandParams: { text: "frame" },
-      });
-      expect(service.contents.debugger.commands).toContainEqual(
-        expect.objectContaining({
-          method: "Input.insertText",
-          sessionId: "frame-session-1",
-        }),
+      await type("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", text: "\r" });
+      await expect(type("Runtime.callFunctionOn", {}, "frame-target-1")).rejects.toThrow(
+        "No in-app browser debugger session is attached",
       );
+    }),
+  );
+
+  it.effect("says where a frame of another site is in whole pixels", () =>
+    withApi(async ({ api, service }) => {
+      const tab = await openPage(api);
+      const { answers } = service.contents.debugger;
+      const target = { tabId: tab.id };
+      const turn = { session_id: "thread-1", turn_id: "turn-1" };
+      await api.dispatch("attachTarget", { ...turn, ...target, targetId: "frame-target-1" });
+      const boxOf = (left: number, top: number, width: number, height: number) => {
+        const [right, bottom] = [left + width, top + height];
+        return [left, top, right, top, right, bottom, left, bottom];
+      };
+      const read = async (content: number[], node: Record<string, unknown>) => {
+        answers.set("DOM.getBoxModel", () => ({ model: { content, border: [], width: 300 } }));
+        answers.set("DOM.describeNode", () => ({ node }));
+        answers.set("Runtime.evaluate", (_params, sessionId) => ({
+          result: { value: sessionId ? { width: 300, height: 150 } : { width: 900, height: 700 } },
+        }));
+        return await api.dispatch("executeCdp", {
+          ...turn,
+          target,
+          method: "DOM.getBoxModel",
+          commandParams: { backendNodeId: 7 },
+        });
+      };
+      const box = (content: number[]) => ({ model: { content, border: [], width: 300 } });
+      const frame = { frameId: "frame-target-1" };
+
+      const between = boxOf(12.5, 40.2, 300.4, 150.4);
+      expect(await read(between, frame)).toEqual(box(boxOf(13, 40, 300, 150)));
+      // An element, a frame of the page's own site and one that is drawn at half its size.
+      for (const [content, node] of [
+        [between, {}],
+        [between, { ...frame, contentDocument: {} }],
+        [boxOf(12.5, 40.2, 150, 75), frame],
+      ] as const)
+        expect(await read(content, node)).toEqual(box(content));
     }),
   );
 

@@ -970,6 +970,10 @@ provides attribution, and removing it drops Agent authorship.
   requirements: internal/local-content schemes and the exact development renderer
   origin are admitted; an active domain restriction otherwise admits only HTTPS/WSS
   on allowed exact domains.
+- An Agent's input in a page is carried out inside each document, in a script world of its
+  own that the page's scripts cannot reach, so a page learns nothing of what the Agent does
+  in a frame of another origin. Only the events of a drag come from the page's own world,
+  which could not read what they carry otherwise.
 - Browser permissions are Main-owned origin decisions shared by ordinary and Agent
   tabs. Browser-default capabilities do not prompt; sensitive capabilities publish
   an origin-attributed prompt on the requesting tab. Responses require its current

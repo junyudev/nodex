@@ -23,11 +23,9 @@ import {
 } from "../browser/browser-page-pictures";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
 import type { NativeImage } from "../platform/electron/ElectronPictures";
-import {
-  buildBrowserUseInputTranslationScript,
-  isSupportedBrowserUseInputMethod,
-  type BrowserUseInputTranslationResult,
-} from "./browser-use-input-translation";
+import { alignFrameBox } from "./browser-use-frame-box";
+import { BrowserUseFrameSessions } from "./browser-use-frame-sessions";
+import { BrowserUseInput, readPageInput } from "./browser-use-input";
 import { returnPageClipboard } from "./browser-use-page-clipboard";
 import { readBrowserPage, type BrowserPageReading } from "./browser-use-page-reading";
 import { captureScreenshot, takeFirstFrame, type PicturedPage } from "./browser-use-pictures";
@@ -51,6 +49,9 @@ const PICTURE_TIMEOUTS_MS = new Map([
  * by its first words: it attaches to the page, sets up its session there and repeats the command.
  */
 const NOT_ATTACHED = "Debugger is not attached to this Browser tab";
+
+/** The answer for a node that the scripts it was asked for in cannot reach. */
+const UnreachableNodeSchema = z.object({ object: z.object({ subtype: z.literal("null") }) });
 
 const BrowserUseSessionParamsSchema = z
   .object({
@@ -114,7 +115,7 @@ export interface BrowserUseIabApiOptions {
 
 export interface BrowserUseIabAsyncRuntime {
   readonly deadline: <A>(
-    task: () => Promise<A>,
+    task: (signal: AbortSignal) => Promise<A>,
     timeoutMs: number,
     timeoutMessage: string,
   ) => Promise<A>;
@@ -151,8 +152,13 @@ interface CdpCommand {
   readonly commandParams?: Record<string, unknown> | undefined;
 }
 
+type BrowserDebugger = NonNullable<BrowserWebContentsLike["debugger"]>;
+
 interface DebuggedPage {
   readonly contents: BrowserWebContentsLike;
+  readonly debugger: BrowserDebugger;
+  readonly frames: BrowserUseFrameSessions;
+  readonly input: BrowserUseInput;
   readonly stopListening: () => void;
   /** A screencast that the client has the first frame of, and Chromium has not started. */
   opening: { readonly id: number; readonly start: CdpCommand } | null;
@@ -242,8 +248,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private readonly cursorArrivalTimeoutMs: number;
   /** The pages whose debugger session the Agent works in, by tab. */
   private readonly debuggedPages = new Map<number, DebuggedPage>();
-  private readonly debuggerTargetIdsBySessionId = new Map<string, string>();
-  private readonly debuggerTargetSessionsByTabId = new Map<number, Map<string, string>>();
   private readonly expressionCache = new Map<string, string>();
   private readonly grantDownload: NonNullable<BrowserUseIabApiOptions["grantDownload"]>;
   private readonly clientListeners = new Set<ClientListener>();
@@ -635,16 +639,8 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     await this.attach(params);
     const tab = this.requireControlledTab(params.tabId);
     if (params.targetId === this.topLevelTargetId(tab)) return;
-    if (this.debuggerSessionIdForTarget(tab, params.targetId)) return;
-    const contents = await this.waitForLiveTab(tab);
-    const result = await contents.debugger?.sendCommand("Target.attachToTarget", {
-      flatten: true,
-      targetId: params.targetId,
-    });
-    if (!isRecord(result) || typeof result.sessionId !== "string") {
-      throw new Error("Target.attachToTarget did not return a sessionId");
-    }
-    this.rememberDebuggerTargetSession(tab, params.targetId, result.sessionId);
+    const { frames } = this.requireDebuggedPage(tab, await this.waitForLiveTab(tab));
+    await frames.open(params.targetId);
   }
 
   private async detachTarget(rawParams: unknown): Promise<void> {
@@ -659,16 +655,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       this.detach(params);
       return;
     }
-    const sessionId = this.debuggerSessionIdForTarget(tab, params.targetId);
-    if (!sessionId) return;
-    const contents = await this.waitForLiveTab(tab);
-    try {
-      await contents.debugger?.sendCommand("Target.detachFromTarget", {
-        sessionId,
-      });
-    } finally {
-      this.forgetDebuggerTargetSession(sessionId);
-    }
+    await this.debuggedPages.get(tab.id)?.frames.close(params.targetId);
   }
 
   private async executeCdp(rawParams: unknown): Promise<unknown> {
@@ -686,7 +673,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
         command.targetId ??
         params.target.targetId ??
         (params.target.sessionId
-          ? this.debuggerTargetIdsBySessionId.get(params.target.sessionId)
+          ? this.debuggedPages.get(tab.id)?.frames.targetOf(params.target.sessionId)
           : this.topLevelTargetId(tab));
       const { targetInfos } = await this.getTargetInfos(tab);
       const targetInfo = targetInfos.find(
@@ -734,7 +721,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
               "The Browser tab is still attaching. Retry the screenshot when the tab is ready.",
           },
     );
-    const debuggerPort = this.requireDebugger(tab, contents);
+    const { debugger: debuggerPort, frames, input } = this.requireDebuggedPage(tab, contents);
     if (params.method === "Page.reload") {
       // Chromium answers a guest's Page.reload, from the page or any of its frames, by
       // reloading the outermost page: the whole app window, with every chat and Browser tab
@@ -746,7 +733,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const targetSessionId =
       params.target.sessionId ??
       (params.target.targetId && params.target.targetId !== this.topLevelTargetId(tab)
-        ? this.debuggerSessionIdForTarget(tab, params.target.targetId)
+        ? frames.sessionOf(params.target.targetId)
         : undefined);
     if (
       params.target.targetId &&
@@ -770,7 +757,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
         throw new Error("Page.navigateToHistoryEntry requires an integer entryId");
       }
       const history = await this.asyncRuntime.deadline(
-        () => debuggerPort.sendCommand("Page.getNavigationHistory", undefined, targetSessionId),
+        () => frames.send("Page.getNavigationHistory", undefined, targetSessionId),
         this.cdpCommandTimeoutMs,
         "Timed out validating Browser Use navigation history",
       );
@@ -788,37 +775,16 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     if (params.method === "DOM.setFileInputFiles") {
       this.assertPolicyAllows("upload", contents.getURL());
     }
-    const shouldTranslateInput =
-      params.method.startsWith("Input.") &&
-      !targetSessionId &&
-      (!params.target.targetId || params.target.targetId === this.topLevelTargetId(tab));
-    if (shouldTranslateInput) {
-      if (!isSupportedBrowserUseInputMethod(params.method)) {
-        throw new Error(
-          `${params.method} is not supported in the in-app browser because top-level input commands preserve guest focus`,
-        );
-      }
-      const translated = await this.asyncRuntime.deadline(
-        () =>
-          contents.mainFrame.executeJavaScript(
-            buildBrowserUseInputTranslationScript(params.method, params.commandParams ?? {}),
-            params.method === "Input.dispatchMouseEvent" &&
-              params.commandParams?.type === "mouseReleased",
-          ) as Promise<BrowserUseInputTranslationResult>,
+    const notePress = () => this.browser.notePress(toIdentity(this.route, tab.browserTabId));
+    if (params.method.startsWith("Input.")) {
+      const wanted = readPageInput(params.method, params.commandParams);
+      if (wanted.kind === "press" || wanted.kind === "keydown") notePress();
+      await this.asyncRuntime.deadline(
+        (signal) => input.perform(wanted, targetSessionId, signal),
         this.cdpCommandTimeoutMs,
-        `Timed out translating Browser Use input command ${params.method}`,
+        `The page did not take ${params.method} in time`,
       );
-      if (translated.ok) return {};
-      if (translated.error?.includes("Input targets inside cross-origin or inaccessible iframes")) {
-        // Cross-origin frames cannot be reached from the top-level main world.
-        // Let Chromium target the frame through CDP instead.
-      } else {
-        throw new Error(
-          `Unable to translate ${params.method} in the in-app browser: ${
-            translated.error ?? "unknown translation failure"
-          }`,
-        );
-      }
+      return {};
     }
     if (pictureDeadline !== null && !targetSessionId) {
       const page = this.picturedPage(tab, debuggerPort, pictureDeadline);
@@ -830,11 +796,29 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     }
     const command = targetSessionId ? params : this.continueScreencast(tab, params);
     if (!command) return {};
-    return await this.asyncRuntime.deadline(
-      () => debuggerPort.sendCommand(command.method, command.commandParams, targetSessionId),
-      this.cdpCommandTimeoutMs,
-      `Timed out executing Browser Use CDP command ${command.method}`,
-    );
+    if (command.commandParams?.userGesture === true) notePress();
+    const send = (
+      method: string,
+      commandParams: CdpCommand["commandParams"],
+      sessionId = targetSessionId,
+    ) =>
+      this.asyncRuntime.deadline(
+        () => frames.send(method, commandParams, sessionId),
+        this.cdpCommandTimeoutMs,
+        `Timed out executing Browser Use CDP command ${method}`,
+      );
+    const answer = await send(command.method, command.commandParams);
+    if (command.method === "DOM.getBoxModel") {
+      const sessionOf = (frameId: string) => frames.sessionOf(frameId);
+      return await alignFrameBox(answer, command.commandParams, { send, sessionOf });
+    }
+    if (command.method !== "DOM.resolveNode" || !UnreachableNodeSchema.safeParse(answer).success) {
+      return answer;
+    }
+    // The client follows the focus into a frame from the scripts of the page around it. They cannot
+    // reach the document of another origin, but its own scripts can.
+    const { executionContextId: _ofThePage, ...node } = command.commandParams ?? {};
+    return await send(command.method, node);
   }
 
   /**
@@ -893,7 +877,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   /** A page as its pictures are taken, all within one deadline. */
   private picturedPage(
     tab: ControlledBrowserUseTab,
-    debuggerPort: NonNullable<BrowserWebContentsLike["debugger"]>,
+    debuggerPort: BrowserDebugger,
     deadline: number,
   ): PicturedPage {
     const timeLeft = async () => Math.max(1, deadline - (await this.asyncRuntime.now()));
@@ -1183,39 +1167,23 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
 
   /** Lets the Agent work in a page's debugger session, and hands it what the page reports there. */
   private enterDebugger(tab: ControlledBrowserUseTab, contents: BrowserWebContentsLike): void {
-    const debuggerPort = contents.debugger;
+    const { debugger: debuggerPort } = contents;
     if (!debuggerPort) throw new Error("Browser debugger is unavailable");
     if (!debuggerPort.isAttached()) debuggerPort.attach("1.3");
     if (this.debuggedPages.get(tab.id)?.contents === contents) return;
     this.forgetDebugger(tab);
+    const frames = new BrowserUseFrameSessions(debuggerPort);
     const listener = (_event: unknown, method: unknown, params: unknown, sessionId: unknown) => {
       if (typeof method !== "string") return;
+      frames.heed(method, params);
       const normalizedSessionId =
         typeof sessionId === "string" && sessionId.length > 0 ? sessionId : undefined;
-      if (
-        method === "Target.attachedToTarget" &&
-        isRecord(params) &&
-        typeof params.sessionId === "string" &&
-        isRecord(params.targetInfo) &&
-        typeof params.targetInfo.targetId === "string"
-      ) {
-        this.rememberDebuggerTargetSession(tab, params.targetInfo.targetId, params.sessionId);
-      } else if (
-        method === "Target.detachedFromTarget" &&
-        isRecord(params) &&
-        typeof params.sessionId === "string"
-      ) {
-        this.forgetDebuggerTargetSession(params.sessionId);
-      }
+      const targetId = frames.targetOf(normalizedSessionId);
       const event: BrowserUseCdpEvent = {
         source: {
           tabId: tab.id,
           ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),
-          ...(normalizedSessionId && this.debuggerTargetIdsBySessionId.has(normalizedSessionId)
-            ? {
-                targetId: this.debuggerTargetIdsBySessionId.get(normalizedSessionId),
-              }
-            : {}),
+          ...(targetId ? { targetId } : {}),
         },
         method,
         ...(isRecord(params) ? { params } : {}),
@@ -1225,6 +1193,14 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     debuggerPort.on?.("message", listener);
     this.debuggedPages.set(tab.id, {
       contents,
+      debugger: debuggerPort,
+      frames,
+      input: new BrowserUseInput({
+        send: async (method, params, sessionId) =>
+          await this.requireDebuggedPage(tab, contents).frames.send(method, params, sessionId),
+        openFrame: async (frameId) =>
+          await this.requireDebuggedPage(tab, contents).frames.open(frameId),
+      }),
       stopListening: () => debuggerPort.removeListener?.("message", listener),
       opening: null,
     });
@@ -1234,22 +1210,21 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
    * The debugger session the Agent works in. What its client set up when it attached lives there, so
    * a command never starts a session of its own: the client attaches first, and again after an end.
    */
-  private requireDebugger(
+  private requireDebuggedPage(
     tab: ControlledBrowserUseTab,
     contents: BrowserWebContentsLike,
-  ): NonNullable<BrowserWebContentsLike["debugger"]> {
-    const debuggerPort = contents.debugger;
-    if (this.debuggedPages.get(tab.id)?.contents !== contents || !debuggerPort?.isAttached()) {
+  ): DebuggedPage {
+    const debugged = this.debuggedPages.get(tab.id);
+    if (debugged?.contents !== contents || !debugged.debugger.isAttached()) {
       throw new Error(NOT_ATTACHED);
     }
-    return debuggerPort;
+    return debugged;
   }
 
   private forgetDebugger(tab: ControlledBrowserUseTab): BrowserWebContentsLike | null {
     const debugged = this.debuggedPages.get(tab.id);
     if (!debugged) return null;
     this.debuggedPages.delete(tab.id);
-    this.forgetDebuggerTargetSessionsForTab(tab.id);
     debugged.stopListening();
     return debugged.contents;
   }
@@ -1263,6 +1238,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
 
   /** Ends the Agent's work in a page's debugger session, and all that it set there. */
   private leaveDebugger(tab: ControlledBrowserUseTab): void {
+    this.debuggedPages.get(tab.id)?.input.leave();
     const contents = this.endDebuggerSession(tab);
     if (!contents) return;
     this.browser.releaseDebugger(contents);
@@ -1314,42 +1290,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
 
   private topLevelTargetId(tab: ControlledBrowserUseTab): string {
     return `browser-use-iab-tab:${tab.id}`;
-  }
-
-  private debuggerSessionIdForTarget(
-    tab: ControlledBrowserUseTab,
-    targetId: string,
-  ): string | undefined {
-    return this.debuggerTargetSessionsByTabId.get(tab.id)?.get(targetId);
-  }
-
-  private rememberDebuggerTargetSession(
-    tab: ControlledBrowserUseTab,
-    targetId: string,
-    sessionId: string,
-  ): void {
-    const sessions = this.debuggerTargetSessionsByTabId.get(tab.id) ?? new Map();
-    sessions.set(targetId, sessionId);
-    this.debuggerTargetSessionsByTabId.set(tab.id, sessions);
-    this.debuggerTargetIdsBySessionId.set(sessionId, targetId);
-  }
-
-  private forgetDebuggerTargetSession(sessionId: string): void {
-    this.debuggerTargetIdsBySessionId.delete(sessionId);
-    for (const sessions of this.debuggerTargetSessionsByTabId.values()) {
-      for (const [targetId, candidateSessionId] of sessions) {
-        if (candidateSessionId === sessionId) sessions.delete(targetId);
-      }
-    }
-  }
-
-  private forgetDebuggerTargetSessionsForTab(tabId: number): void {
-    const sessions = this.debuggerTargetSessionsByTabId.get(tabId);
-    if (!sessions) return;
-    for (const sessionId of sessions.values()) {
-      this.debuggerTargetIdsBySessionId.delete(sessionId);
-    }
-    this.debuggerTargetSessionsByTabId.delete(tabId);
   }
 
   private async getTargetInfos(
