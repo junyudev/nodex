@@ -818,10 +818,8 @@ describe("embedded pages", () => {
           await openPopup(view.getByRole("button", { name }), find);
           onPress.mockClear();
 
-          // The keyboard leaves this document for the page, and then the press is reported.
-          await act(async () => {
-            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-          });
+          // The keyboard goes to the page, and then the press is reported.
+          await act(async () => enterEmbeddedPage(page));
           await act(async () => main.report("guest-pressed", { webContentsId: 7 + index }));
 
           await waitFor(() => expect(find(), `${name} beside page ${index}`).toBeNull());

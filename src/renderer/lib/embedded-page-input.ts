@@ -45,6 +45,7 @@ function findEmbeddedPage(document: Document, webContentsId: number): HTMLElemen
 /** What the Pointer Events specification keeps for events that no pointing device made. */
 const NO_POINTER_ID = -1;
 
+/** The page has had the keyboard since the press, so a menu that closes now leaves it there. */
 function tellOfClick(page: HTMLElement): void {
   const place = placeInLayout(page);
   const tell = (type: string, init?: PointerEventInit) =>
@@ -60,8 +61,6 @@ function tellOfClick(page: HTMLElement): void {
       }),
     );
   tell("pointerdown");
-  // The press gave the page the keyboard. A menu that closes now must not take it back.
-  page.focus();
   tell("pointerup");
   // A popover closes on a click elsewhere, which it hears at the document on the way down. What is
   // around the page was not clicked itself, so this one does not travel back up.

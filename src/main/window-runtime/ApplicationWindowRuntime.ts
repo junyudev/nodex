@@ -5,7 +5,6 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { BrowserWindow, shell } from "electron";
 import { BROWSER_SIDEBAR_PARTITION } from "../../shared/browser-sidebar";
-import type { IpcEvents } from "../../shared/ipc-api";
 import { implicitGitHubThreadLink } from "../../shared/link-opening";
 import { rendererSpaceParameter } from "../../shared/space-ipc-policy";
 import type { CoreModules } from "../core-runtime/CoreModules";
@@ -34,7 +33,7 @@ import type {
 } from "../codex/renderer-client-runtime-contracts";
 import { resolveBundledElectronPreload } from "../electron-preload-path";
 import type { DesktopNotificationRuntime } from "../host-runtime/DesktopNotificationRuntime";
-import { onGuestPress } from "../guests/guest-press";
+import { reportGuestPresses } from "../guests/guest-press";
 import type { PageFileHtmlRuntime } from "../host-runtime/PageFileHtmlRuntime";
 import type { McpAppSandboxRuntime } from "../host-runtime/McpAppSandboxRuntime";
 import { safeSendToWindow } from "../ipc-safe-send";
@@ -232,12 +231,7 @@ export const live = (
           });
         });
         window.webContents.on("did-attach-webview", (_event, guest) => {
-          const reportPress = () => {
-            const channel = "guest-pressed" satisfies keyof IpcEvents;
-            const payload: IpcEvents[typeof channel] = { webContentsId: guest.id };
-            safeSendToWindow(window, channel, [payload]);
-          };
-          onGuestPress(guest, reportPress);
+          reportGuestPresses(window, guest);
           if (pageFileHtmlHost.handleDidAttach(guest)) return;
           if (mcpAppSandboxHost.handleDidAttach(guest)) return;
           const pending = consumePendingBrowserWebviewAttachment(
