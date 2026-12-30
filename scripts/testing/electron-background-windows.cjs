@@ -1,6 +1,6 @@
 /** Keep test pages paintable and controllable through CDP without interrupting the desktop. */
 const electron = require("electron");
-const { app, BrowserWindow } = electron;
+const { app, BrowserWindow, dialog } = electron;
 
 if (process.type !== "browser") throw new Error("Background test windows apply to Main only");
 
@@ -30,6 +30,21 @@ BrowserWindow.prototype.focus = function () {
   if (!this.isVisible()) this.showInactive();
 };
 app.focus = () => {};
+// Electron shows an error that nothing catches in an alert, in front of everything, and Main waits
+// until someone closes it.
+dialog.showErrorBox = (title, content) => {
+  console.error(`${title}\n${content}`);
+  app.exit(1);
+};
+// Any other native dialog would come up in front of whoever is using the computer as well, who
+// knows nothing of the test. A test that opens one answers it itself.
+for (const show of ["showMessageBox", "showOpenDialog", "showSaveDialog"]) {
+  const refuse = () => {
+    throw new Error(`A test app shows no native dialogs. Replace dialog.${show} to answer it.`);
+  };
+  dialog[show] = async () => refuse();
+  dialog[`${show}Sync`] = refuse;
+}
 
 // Native construction with show:true calls AppKit directly, bypassing prototype.show.
 // Always construct hidden, then reveal without activation after applying the policy.

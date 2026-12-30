@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -97,6 +98,18 @@ test("keeps constructor and later test windows out of the desktop while CDP rend
     });
     // The display's color profile may round a channel differently.
     expect(pixel).toEqual([56, 34, 12, 255].map((channel) => expect.closeTo(channel, -1)));
+
+    // Nor does a dialog come up in front of someone who is doing something else.
+    const save = application.evaluate(({ dialog }) => dialog.showSaveDialog({}));
+    await expect(save).rejects.toThrow("Replace dialog.showSaveDialog to answer it");
+    // An error that nothing catches ends the app, rather than wait for someone to close an alert.
+    const exit = once(application.process(), "exit");
+    await application.evaluate(() => {
+      setTimeout(() => {
+        throw new Error("Nothing catches this");
+      });
+    });
+    expect(await exit).toEqual([1, null]);
   } finally {
     await application.close().finally(cleanup);
   }
