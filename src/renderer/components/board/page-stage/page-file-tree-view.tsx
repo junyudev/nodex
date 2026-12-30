@@ -160,7 +160,7 @@ export function PageFileTreeView({
         id: "board.pageFileTreeView.pageFiles",
         defaultMessage: "Page files",
       })}
-      className="flex min-w-0 flex-col [--page-file-row-surface:color-mix(in_srgb,var(--color-token-foreground)_5%,var(--background))]"
+      className="flex min-w-0 flex-col"
       onKeyDown={handleKeyDown}
     >
       {rows.map((row) => {
@@ -204,9 +204,12 @@ export function PageFileTreeView({
 const ROW_CLASS_NAME =
   "group/page-file-row relative flex h-7 min-w-0 cursor-interaction items-center gap-2 rounded-md text-sm text-token-text-primary outline-none select-none hover:bg-token-foreground/5 focus-visible:ring-2 focus-visible:ring-token-focus-border focus-visible:ring-inset";
 
-/** Who attached the row, kept to the trailing half so the name is never the part that gives way. */
+/**
+ * Who attached the row, kept to the trailing half so the name is never the part that gives way.
+ * On a narrow Page the name has the row to itself.
+ */
 const ORIGIN_CLASS_NAME =
-  "ml-auto flex max-w-[50%] min-w-0 shrink items-center justify-end text-xs text-(--foreground-tertiary)";
+  "hidden max-w-[50%] min-w-0 shrink items-center justify-end text-xs text-(--foreground-tertiary) @sm/page-files:flex";
 
 interface RowFocusProps {
   readonly ref: (element: HTMLDivElement | null) => void;
@@ -280,7 +283,7 @@ function BranchTreeRow({
         )}
       </span>
       {row.kind === "folder" ? (
-        <span className="min-w-0 truncate text-token-text-secondary">{row.name}</span>
+        <span className="min-w-0 grow truncate text-token-text-secondary">{row.name}</span>
       ) : (
         <span className="flex min-w-0 items-baseline gap-1.5 text-(--foreground-tertiary)">
           <span className="truncate">{row.name}</span>
@@ -310,6 +313,8 @@ function FileName({ name }: { readonly name: string }) {
   );
 }
 
+/** Between an action's edge and its icon: the last icon ends where the sizes do. */
+const ROW_ACTION_INSET_PX = 4;
 const ROW_ACTION_CLASS_NAME =
   "flex size-5 shrink-0 items-center justify-center rounded-sm text-(--foreground-tertiary) hover:bg-token-foreground/8 hover:text-(--foreground-secondary)";
 
@@ -366,28 +371,29 @@ function FileTreeRow({
             mimeType={item.file.mime_type}
             className="size-4 shrink-0"
           />
-          <FileName name={row.name} />
-          {fresh ? (
-            <span
-              aria-label={intl.formatMessage({
-                id: "board.pageFileTreeView.newFile",
-                defaultMessage: "New",
-              })}
-              className="size-1.5 shrink-0 rounded-full bg-info-solid"
-            />
-          ) : null}
-          {/* Rendered even when empty: its auto margin is what sets the size at the row's end. */}
-          <span className={ORIGIN_CLASS_NAME}>{children}</span>
+          <span className="flex min-w-0 grow items-center gap-2">
+            <FileName name={row.name} />
+            {fresh ? (
+              <span
+                aria-label={intl.formatMessage({
+                  id: "board.pageFileTreeView.newFile",
+                  defaultMessage: "New",
+                })}
+                className="size-1.5 shrink-0 rounded-full bg-info-solid"
+              />
+            ) : null}
+          </span>
+          {children ? <span className={ORIGIN_CLASS_NAME}>{children}</span> : null}
           <span
-            className="shrink-0 text-right text-xs text-(--foreground-tertiary) tabular-nums"
+            className="shrink-0 text-right text-xs text-(--foreground-tertiary) tabular-nums group-hover/page-file-row:opacity-0"
             style={{ width: SIZE_COLUMN_PX }}
           >
             {formatBytes(item.file.byte_length)}
           </span>
-          {/* Laid over the row beside its size, so a resting row gives the name its whole width. */}
+          {/* They take the size's place, so that they never cover the name they belong to. */}
           <span
-            className="pointer-events-none absolute inset-y-0 flex items-center gap-0.5 bg-[linear-gradient(to_right,transparent,var(--page-file-row-surface)_1rem)] pl-5 opacity-0 group-hover/page-file-row:pointer-events-auto group-hover/page-file-row:opacity-100"
-            style={{ right: ROW_HANG_PX + SIZE_COLUMN_PX }}
+            className="pointer-events-none absolute inset-y-0 flex items-center gap-0.5 opacity-0 group-hover/page-file-row:pointer-events-auto group-hover/page-file-row:opacity-100"
+            style={{ right: ROW_HANG_PX - ROW_ACTION_INSET_PX }}
             onDoubleClick={(event) => event.stopPropagation()}
           >
             <button

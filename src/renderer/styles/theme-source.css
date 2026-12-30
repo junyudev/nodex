@@ -177,10 +177,24 @@
   --height-token-row: calc(var(--sans-font-size-default) * 1.5 + var(--spacing) * 2);
   --radius-button-toolbar: var(--radius-lg);
   --radius-token-row: var(--radius-full);
-  --page-stage-body-gutter-inline: calc(var(--spacing) * 18);
+  /*
+   * A Page's side margins, as a share of the panel's width while it is narrow, so that they give
+   * way before the content does. The one at the start keeps room for the block controls.
+   */
+  --page-stage-body-gutter: calc(var(--spacing) * 18);
+  --page-stage-body-gutter-start: clamp(
+    calc(var(--spacing) * 12),
+    13%,
+    var(--page-stage-body-gutter)
+  );
+  --page-stage-body-gutter-end: clamp(
+    calc(var(--spacing) * 6),
+    26% - var(--page-stage-body-gutter),
+    var(--page-stage-body-gutter)
+  );
   --page-stage-body-content-max-width: 48rem;
   --page-stage-body-max-width: calc(
-    var(--page-stage-body-content-max-width) + var(--page-stage-body-gutter-inline) * 2
+    var(--page-stage-body-content-max-width) + var(--page-stage-body-gutter) * 2
   );
   --pane-content-max-width: var(--page-stage-body-content-max-width);
   --diffs-font-family: var(--font-mono);

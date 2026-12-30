@@ -951,7 +951,10 @@ only the title and body editors. Until then the title shows its known text in
 the editor's exact typography and position, and the body area stays quiet,
 revealing placeholder bars only when preparation outlasts a short grace period.
 No loading state invents Property values or changes geometry when the editors
-mount.
+mount. Title, Properties and body share one column, as wide as the reading width
+unless the Page is set to `Full width`. In a narrow pane its side margins give way
+before its content does, and the one at the start always keeps room for the
+controls of the hovered Block.
 
 The toolbar floats over the top of the Page, so a long Page reads under it. It keeps
 only what is used while writing or has something to show: the Page and its body tools

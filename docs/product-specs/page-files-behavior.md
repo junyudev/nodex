@@ -71,10 +71,10 @@ surrounding Property layout jump while the Page remains mounted.
 
 The tree reads Page paths as folders: folders first, then Files, in natural name
 order. Each File shows its kind icon, name and byte size; a name too long for
-its row gives way in the middle and keeps its extension. Pointing at a File adds
-Save and a `⋯` button, which opens the File's menu, beside its size. Files that
-arrive while the Page is open carry a quiet new mark until opened, and a folded
-tree shows the mark beside the count.
+its row gives way in the middle and keeps its extension. Pointing at a File puts
+Save and a `⋯` button, which opens the File's menu, in the place of its size, so
+they never cover its name. Files that arrive while the Page is open carry a quiet
+new mark until opened, and a folded tree shows the mark beside the count.
 
 Files used only in the Page body have no path and no attachment origin. Beside
 attachments they follow in an `In page` group with its count, which starts
@@ -86,7 +86,8 @@ Property's row when one origin attached every File, a folder when one origin
 attached everything in it, otherwise the File itself. An origin is the attaching
 chat with its provider mark, `You`, or `Command line`, followed by how long ago;
 its tooltip gives the exact time, and a chat's name opens that chat. A chat that
-no longer exists reads `Deleted chat`.
+no longer exists reads `Deleted chat`. On a Page narrower than 384 px of content,
+names have the rows to themselves and origins are left out.
 
 Activating a File opens it in a tab beside its Page (see
 [Opening Files](#opening-files)); Arrow keys move through the tree, Right and

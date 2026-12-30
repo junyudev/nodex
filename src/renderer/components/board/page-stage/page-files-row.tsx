@@ -280,7 +280,7 @@ export function PageFilesRow({ baseFiles, controller, hidden = false }: PageFile
   );
   const provenance = tree.provenance;
   const origin = provenance ? (
-    <span className="flex min-w-0 items-center gap-1 text-(--foreground-tertiary)">
+    <span className="hidden min-w-0 items-center gap-1 text-(--foreground-tertiary) @sm/page-files:flex">
       {intl.formatMessage(
         {
           id: "board.pageFilesRow.source",
@@ -301,7 +301,7 @@ export function PageFilesRow({ baseFiles, controller, hidden = false }: PageFile
       data-page-files-property="true"
       // The drop surface hangs outside the content edge like every other surface in the list.
       className={cn(
-        "group/page-files -mx-1.5 rounded-md px-1.5",
+        "group/page-files @container/page-files -mx-1.5 rounded-md px-1.5",
         fileDrop.active && "bg-token-foreground/4 ring-1 ring-token-focus-border",
       )}
       {...fileDrop.handlers}

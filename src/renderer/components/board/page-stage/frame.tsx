@@ -16,7 +16,7 @@ const PAGE_STAGE_SCROLL_CONTAINER_STYLE = {
 
 export const pageStageContentBodyClassName = (limitMainContentWidth: boolean): string =>
   cn(
-    "mx-auto w-full px-(--page-stage-body-gutter-inline)",
+    "mx-auto w-full ps-(--page-stage-body-gutter-start) pe-(--page-stage-body-gutter-end)",
     limitMainContentWidth && "max-w-(--page-stage-body-max-width)",
   );
 
