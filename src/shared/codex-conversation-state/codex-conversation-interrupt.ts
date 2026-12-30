@@ -22,7 +22,6 @@ export interface CanonicalInterruptClient {
   /** Runtime owns the bounded, best-effort REPL cleanup and reports failures itself. */
   readonly killNodeReplExecutions: (sessionId: string, turnId: string) => Promise<void>;
   readonly onAdmitted?: () => void;
-  readonly onInterruptStarted: (id: string) => void;
   readonly errorMessage: (error: unknown) => string;
   readonly warn: (error: unknown) => void;
 }
@@ -125,7 +124,6 @@ export async function interruptCanonicalConversationTurn(
   const sessionId = state?.sessionId ?? threadId;
   const cleanup: Promise<void>[] = [];
   const kill = (value: string) => {
-    if (cleanup.length === 0) client.onInterruptStarted(id);
     cleanup.push(
       (async () => {
         try {

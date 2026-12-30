@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
@@ -9,6 +8,7 @@ import type {
   BrowserUseCdpEvent,
   BrowserUseClientNotification,
   BrowserUseIabAsyncRuntime,
+  BrowserUseRoute,
 } from "./browser-use-iab-api";
 import {
   type BrowserUseNativePipeRequestHandler,
@@ -17,7 +17,6 @@ import {
 } from "./browser-use-native-pipe-server";
 import {
   makeBrowserUseSessionRuntime,
-  type BrowserUseRouteCapture,
   type BrowserUseSessionRuntimeError,
 } from "./browser-use-session-runtime";
 import { Duplex, PassThrough } from "node:stream";
@@ -76,13 +75,11 @@ describe("browser-use-session-runtime", () => {
     activeControl = false;
     activeDispatches = 0;
     disposed = false;
-    readonly endedTurns: string[] = [];
     maxActiveDispatches = 0;
+    /** How often the pages in control were settled for the end of a Turn. */
+    settledTurns = 0;
     readonly focusedTabIds: number[] = [];
     private releaseBlockedDispatch: (() => void) | null = null;
-    private releaseBlockedTurnEnd: (() => void) | null = null;
-    private resolveBlockedTurnEndStarted: (() => void) | null = null;
-    private blockedTurnEndStarted: Promise<void> | null = null;
 
     private readonly clientListeners = new Set<
       (notification: BrowserUseClientNotification) => void
@@ -110,6 +107,7 @@ describe("browser-use-session-runtime", () => {
           });
         }
         if (method === "release") this.releaseBlockedDispatch?.();
+        if (method === "turnEnded") await this.turnEnded();
         return method;
       } finally {
         this.activeDispatches -= 1;
@@ -141,28 +139,8 @@ describe("browser-use-session-runtime", () => {
       this.activeControl = false;
     }
 
-    async turnEnded(params: unknown): Promise<void> {
-      this.endedTurns.push((params as { turn_id: string }).turn_id);
-      this.resolveBlockedTurnEndStarted?.();
-      if (this.blockedTurnEndStarted !== null) {
-        await new Promise<void>((resolve) => {
-          this.releaseBlockedTurnEnd = resolve;
-        });
-      }
-    }
-
-    blockTurnEnd(): Promise<void> {
-      this.blockedTurnEndStarted = new Promise<void>((resolve) => {
-        this.resolveBlockedTurnEndStarted = resolve;
-      });
-      return this.blockedTurnEndStarted;
-    }
-
-    releaseTurnEnd(): void {
-      this.releaseBlockedTurnEnd?.();
-      this.blockedTurnEndStarted = null;
-      this.resolveBlockedTurnEndStarted = null;
-      this.releaseBlockedTurnEnd = null;
+    async turnEnded(): Promise<void> {
+      this.settledTurns += 1;
     }
   }
 
@@ -190,7 +168,7 @@ describe("browser-use-session-runtime", () => {
     }
   }
 
-  const capture = (overrides: Partial<BrowserUseRouteCapture> = {}): BrowserUseRouteCapture => ({
+  const capture = (overrides: Partial<BrowserUseRoute> = {}): BrowserUseRoute => ({
     browserConversationId: "session-1",
     browserViewScopeId: "window-session-1",
     codexSessionId: "thread-1",
@@ -348,25 +326,20 @@ describe("browser-use-session-runtime", () => {
       ),
   );
 
-  it.effect("waits for in-flight commands before ending a Browser turn", () =>
+  it.effect("ends a Turn whatever its scripts still wait for in a page", () =>
     Effect.gen(function* () {
       const { apis, runtime, scope, servers } = yield* makeTestRuntime;
+      const turn = { sessionId: "thread-1", turnId: "turn-1" };
       yield* runtime.captureRoute(capture());
-      yield* runtime.turnStarted({ sessionId: "thread-1", turnId: "turn-1" });
-
-      const blockedDispatch = servers[0]!.handle("wait-for-release");
+      yield* runtime.turnStarted(turn);
+      const waiting = servers[0]!.handle("wait-for-release", { turn_id: turn.turnId });
       yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
-      const ending = yield* Effect.forkChild(
-        runtime.turnEnded({ sessionId: "thread-1", turnId: "turn-1" }),
-      );
-      yield* Effect.yieldNow;
 
-      assert.deepEqual(apis[0]!.endedTurns, []);
+      yield* runtime.turnEnded(turn);
+      assert.strictEqual(apis[0]!.settledTurns, 1);
+
       yield* Effect.promise(() => servers[0]!.handle("release"));
-      yield* Effect.promise(() => blockedDispatch);
-      yield* Fiber.join(ending);
-
-      assert.deepEqual(apis[0]!.endedTurns, ["turn-1"]);
+      assert.strictEqual(yield* Effect.promise(() => waiting), "wait-for-release");
       yield* Scope.close(scope, Exit.void);
     }),
   );
@@ -409,70 +382,23 @@ describe("browser-use-session-runtime", () => {
     }),
   );
 
-  it.effect("atomically replaces a provisional route with its Codex session", () =>
+  it.effect("leaves the pages of a Turn alone when an earlier one ends late", () =>
     Effect.gen(function* () {
       const { apis, runtime, scope, servers } = yield* makeTestRuntime;
-      yield* Effect.all(
-        [
-          runtime.captureRoute(capture({ codexSessionId: "session-1" })),
-          runtime.captureRoute(capture({ codexSessionId: "thread-1" })),
-        ],
-        { concurrency: "unbounded" },
-      );
-
-      const snapshot = yield* runtime.debugSnapshot;
-      assert.lengthOf(snapshot.sessions, 1);
-      assert.strictEqual(snapshot.sessions[0]?.browserConversationId, "session-1");
-      assert.strictEqual(snapshot.sessions[0]?.sessionId, "thread-1");
-      assert.lengthOf(apis, 2);
-      assert.isTrue(apis[0]!.disposed);
-      assert.isTrue(servers[0]!.released);
-      assert.isFalse(servers[1]!.released);
-      assert.isTrue(snapshot.events.some((event) => event.kind === "provisional-route-rebound"));
-      yield* Scope.close(scope, Exit.void);
-    }),
-  );
-
-  it.effect("serializes turn completion and ignores stale completion", () =>
-    Effect.gen(function* () {
-      const { apis, runtime, scope } = yield* makeTestRuntime;
+      const earlier = { sessionId: "thread-1", turnId: "turn-1" };
       yield* runtime.captureRoute(capture());
       yield* runtime.turnStarted({ sessionId: "thread-1", turnId: "turn-2" });
-      yield* runtime.turnEnded({ sessionId: "thread-1", turnId: "turn-1" });
+      apis[0]!.activeControl = true;
+
+      yield* runtime.turnEnded(earlier);
+      yield* runtime.turnLost(earlier);
+      yield* Effect.promise(() => servers[0]!.handle("turnEnded", { turn_id: "turn-1" }));
+      assert.isTrue(apis[0]!.activeControl);
+      assert.strictEqual(apis[0]!.settledTurns, 0);
+
+      yield* Effect.promise(() => servers[0]!.handle("turnEnded", { turn_id: "turn-2" }));
       yield* runtime.turnEnded({ sessionId: "thread-1", turnId: "turn-2" });
-
-      assert.deepEqual(apis[0]?.endedTurns, ["turn-2"]);
-      assert.isTrue(
-        (yield* runtime.debugSnapshot).events.some(
-          (event) => event.kind === "stale-turn-end-ignored",
-        ),
-      );
-      yield* Scope.close(scope, Exit.void);
-    }),
-  );
-
-  it.effect("does not release a replacement route when an old turn finishes", () =>
-    Effect.gen(function* () {
-      const { apis, runtime, scope } = yield* makeTestRuntime;
-      yield* runtime.captureRoute(capture({ disposeAfterSessionActivity: true }));
-      yield* runtime.turnStarted({ sessionId: "thread-1", turnId: "turn-1" });
-      const oldTurnEndStarted = apis[0]!.blockTurnEnd();
-      const ending = yield* Effect.forkChild(
-        runtime.turnEnded({ sessionId: "thread-1", turnId: "turn-1" }),
-      );
-      yield* Effect.promise(() => oldTurnEndStarted);
-
-      yield* runtime.captureRoute(
-        capture({ browserViewScopeId: "window-session-2", ownerWebContentsId: 202 }),
-      );
-      assert.lengthOf(apis, 2);
-      apis[0]!.releaseTurnEnd();
-      yield* Fiber.join(ending);
-
-      const snapshot = yield* runtime.debugSnapshot;
-      assert.lengthOf(snapshot.sessions, 1);
-      assert.strictEqual(snapshot.sessions[0]?.ownerWebContentsId, 202);
-      assert.isFalse(apis[1]!.disposed);
+      assert.strictEqual(apis[0]!.settledTurns, 2);
       yield* Scope.close(scope, Exit.void);
     }),
   );
@@ -490,32 +416,6 @@ describe("browser-use-session-runtime", () => {
     }),
   );
 
-  it.effect("ending session activity releases control and preserves a reusable route", () =>
-    Effect.gen(function* () {
-      const { apis, runtime, scope } = yield* makeTestRuntime;
-      yield* runtime.captureRoute(capture());
-      apis[0]!.activeControl = true;
-      yield* runtime.endSessionActivity("thread-1");
-      assert.isFalse(apis[0]!.activeControl);
-      assert.isFalse(apis[0]!.disposed);
-      assert.lengthOf((yield* runtime.debugSnapshot).sessions, 1);
-      assert.deepEqual(apis[0]!.endedTurns, []);
-      yield* Scope.close(scope, Exit.void);
-    }),
-  );
-  it.effect("ending temporary session activity disposes only that captured route", () =>
-    Effect.gen(function* () {
-      const { apis, runtime, scope, servers } = yield* makeTestRuntime;
-      yield* runtime.captureRoute(capture({ disposeAfterSessionActivity: true }));
-      apis[0]!.activeControl = true;
-      yield* runtime.endSessionActivity("thread-1");
-      assert.isTrue(apis[0]!.disposed);
-      assert.isTrue(servers[0]!.released);
-      assert.lengthOf((yield* runtime.debugSnapshot).sessions, 0);
-      yield* Scope.close(scope, Exit.void);
-    }),
-  );
-
   it.effect("a lost Turn gives up control at once and leaves its pages open", () =>
     Effect.gen(function* () {
       const { apis, runtime, scope, servers } = yield* makeTestRuntime;
@@ -527,7 +427,7 @@ describe("browser-use-session-runtime", () => {
 
       yield* runtime.turnLost(turn);
       assert.isFalse(apis[0]!.activeControl);
-      assert.deepEqual(apis[0]!.endedTurns, []);
+      assert.strictEqual(apis[0]!.settledTurns, 0);
 
       // The chat's next message may come from another window.
       yield* runtime.captureRoute(
@@ -539,7 +439,7 @@ describe("browser-use-session-runtime", () => {
     }),
   );
 
-  it.effect("a script that outlives its Turn cannot take a page over", () =>
+  it.effect("a script that outlives its Turn cannot do anything that lasts", () =>
     Effect.gen(function* () {
       const { runtime, scope, servers } = yield* makeTestRuntime;
       const answer = (method: string, turnId: string) =>
@@ -558,7 +458,7 @@ describe("browser-use-session-runtime", () => {
         yield* runtime.turnStarted(turn);
         assert.strictEqual(yield* answer("createTab", turn.turnId), "answered");
         yield* finish(turn);
-        for (const method of ["createTab", "attach", "attachTarget"])
+        for (const method of ["createTab", "attach", "attachTarget", "executeUnhandledCommand"])
           assert.include(yield* answer(method, turn.turnId), "This Agent Turn has ended");
         // What it already held it may still let go of.
         for (const method of ["detach", "turnEnded"])

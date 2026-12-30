@@ -1555,10 +1555,6 @@ export class BrowserState {
           return { ok: true, snapshot };
         }
 
-        if (command.type === "capture-browser-use-route") {
-          return { ok: false, message: "Browser Use route requires the presentation runtime" };
-        }
-
         if (command.type === "register-tab") {
           const key = browserTabKey(command);
           const existing = this.tabs.get(key);

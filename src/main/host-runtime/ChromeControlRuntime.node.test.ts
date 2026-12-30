@@ -504,9 +504,7 @@ describe("RemoteHostedPipIntegration", () => {
             Effect.sync(() => {
               iabFocusCallCount += 1;
             }).pipe(Effect.andThen(Deferred.succeed(iabFocus, input)), Effect.as(true)),
-          promoteRoute: () => Effect.void,
           releaseSession: () => Effect.void,
-          endSessionActivity: () => Effect.void,
           turnLost: () => Effect.void,
           turnEnded: () => Effect.void,
           turnStarted: () => Effect.void,

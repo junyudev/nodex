@@ -12,7 +12,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { CodexServerNotification } from "../codex-runtime/CodexApplicationProtocol";
-import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
 import { RemoteHostedPipRuntime } from "../host-runtime/RemoteHostedPipRuntime";
 import {
   CodexAppServerCapabilities,
@@ -237,12 +236,6 @@ describe("CodexProtocolNotificationEffects", () => {
           ),
           Effect.provideService(ConversationEntityMap, entityMap),
           Effect.provideService(
-            BrowserUseRuntime,
-            BrowserUseRuntime.of({
-              turnEnded: () => Effect.sync(() => trace.push("browser")),
-            } as unknown as BrowserUseRuntime["Service"]),
-          ),
-          Effect.provideService(
             RemoteHostedPipRuntime,
             RemoteHostedPipRuntime.of({
               observeCodexOccurrence: () => Effect.sync(() => trace.push("pip")),
@@ -273,13 +266,7 @@ describe("CodexProtocolNotificationEffects", () => {
         occurrenceToken: 91,
       });
 
-      assert.deepEqual(trace, [
-        "drain",
-        "browser",
-        "pip",
-        "queue-terminal:false:0",
-        "durable:remote-a:7",
-      ]);
+      assert.deepEqual(trace, ["drain", "pip", "queue-terminal:false:0", "durable:remote-a:7"]);
 
       assert.deepEqual(deliveredDecisions, [null]);
       assert.deepEqual(targetChanges, [
@@ -308,13 +295,7 @@ describe("CodexProtocolNotificationEffects", () => {
         occurrenceToken: 92,
       });
 
-      assert.deepEqual(trace, [
-        "drain",
-        "browser",
-        "pip",
-        "queue-terminal:true:0",
-        "durable:remote-a:7",
-      ]);
+      assert.deepEqual(trace, ["drain", "pip", "queue-terminal:true:0", "durable:remote-a:7"]);
 
       assert.deepEqual(deliveredDecisions, [null, null]);
 
@@ -327,7 +308,7 @@ describe("CodexProtocolNotificationEffects", () => {
         occurrenceId: "remote-a:7:inbox-a:93",
         occurrenceToken: 93,
       });
-      assert.deepEqual(trace, ["browser", "pip", "queue-terminal:false:0", "durable:remote-a:7"]);
+      assert.deepEqual(trace, ["pip", "queue-terminal:false:0", "durable:remote-a:7"]);
       assert.deepEqual(deliveredDecisions, [null, null, null]);
       assert.deepEqual(deliveredHosts, ["remote-a", "remote-a", "remote-a"]);
       assert.deepEqual(completions, [
@@ -767,7 +748,6 @@ describe("CodexProtocolNotificationTimeline", () => {
           CodexUserInputAutoResolution,
           {} as CodexUserInputAutoResolution["Service"],
         ),
-        Effect.provideService(BrowserUseRuntime, {} as BrowserUseRuntime["Service"]),
       );
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.releaseAll()));
     return {

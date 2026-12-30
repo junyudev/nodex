@@ -3154,7 +3154,7 @@ export interface IpcApi
   "codex:personality:get": { args: []; result: CodexPersonality };
   "codex:personality:set": { args: [personality: CodexPersonality]; result: void };
   "codex:thread:interrupt-effects": {
-    args: [hostId: string, threadId: string, effect: "started" | "descendants" | "steered"];
+    args: [hostId: string, threadId: string, effect: "descendants" | "steered"];
     result: void;
   };
   "codex:thread:node-repl:cleanup": {

@@ -582,29 +582,27 @@ user's browser registration directories and Windows registry.
 User-visible availability, placement, focus, visibility, lifecycle, and privacy behavior is specified in [Desktop control surfaces](product-specs/desktop-control-surfaces.md).
 
 Browser Use sessions are a process-scoped keyed resource family. An infinite-idle
-`LayerMap` owns one IAB API, native pipe server, CDP listener, and turn sequencer per
-captured route generation; session release, renderer-owner release, provisional-route
-replacement, and Main shutdown invalidate that exact generation. Route mutation is
-single-writer. Listing and reading the pages open beside a chat take nothing: control of a
-page starts when the Agent opens it or its client attaches to the page's debugger session,
-and the client hears when that session ends. A Turn that ends completes through the
-session's own semaphore, which
-lets its commands finish and then settles its pages. A Turn whose process is gone
-cannot end that way: the Agent Runtime host remembers the native Turns each lease
-started and reports the unfinished ones lost when the lease ends, whatever ended it.
-A lost Turn releases control at once, waits for no command and settles no page. No Turn
-takes control again after it ended. Browser
-Use application Modules exchange typed Effects; Promise exists only at the sidebar
-route callback and native pipe/API adapters, where callback fibers belong to the
-session or installation Scope. The native-pipe factory registers its finalizer before
-listening and returns only `pipePath` plus broadcast capability: the session Scope
-directly owns the listener, accepted connections, and callback admission. The
-platform adapter supplies the Unix socket or Windows named pipe. Native-pipe
-commands pass through the session's single command admission semaphore. IAB deadlines,
-capture polling sleeps, cursor arrival, and WebContents attachment waits borrow the
-session Effect clock and callback runtime, so closing the session interrupts waits and
-removes registrations. The scoped IAB factory returns only command and observation
-capabilities: its internal synchronous state machine retains Electron/CDP callback
+`LayerMap` owns one IAB API, native pipe server, CDP listener, and current Turn per
+captured route generation; session release, renderer-owner release, and Main shutdown
+invalidate that exact generation. Route mutation is single-writer. Listing and reading
+the pages open beside a chat take nothing: control of a page starts when the Agent opens
+it, when a page it controls opens it, or when its client attaches to the page's debugger
+session, and the client hears when that session ends. The pages in control belong to the Turn
+that started last. Its end takes them all back at once, whatever a script still does in
+them, and closes those the Agent opened only for itself. A Turn whose process is gone
+reports no end: the Agent Runtime host remembers the native Turns each lease started and
+reports the unfinished ones lost when the lease ends, whatever ended it. A lost Turn's
+pages are taken back as well, and all of them stay open. No Turn takes control again
+after it ended. Browser Use application Modules exchange typed Effects; Promise exists
+only at the native pipe/API adapters, where callback fibers belong to the session Scope.
+The native-pipe factory registers its finalizer before listening and returns only
+`pipePath` plus broadcast capability: the session Scope directly owns the listener,
+accepted connections, and callback admission. The platform adapter supplies the Unix
+socket or Windows named pipe. Native-pipe commands run beside each other, since one can
+wait for what another does. IAB deadlines, cursor arrival, and WebContents attachment
+waits borrow the session Effect clock and callback runtime, so closing the session
+interrupts waits and removes registrations. The scoped IAB factory returns only command
+and observation capabilities: its internal synchronous state machine retains Electron/CDP callback
 causality but exposes no `dispose()` or independent lifecycle. Its Scope fences later
 commands, wakes cursor waiters, detaches CDP listeners, and releases every controlled tab;
 the state machine contains no EventEmitter, timer, or detached Promise waiter.

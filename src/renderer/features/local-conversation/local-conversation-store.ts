@@ -8041,15 +8041,6 @@ export class CodexAppServerManager {
                   turnId,
                 )
               : Promise.resolve(),
-          onInterruptStarted: (id) => {
-            if (!lifetime.isCurrent()) return;
-            void runConversationOperation(
-              "codex:thread:interrupt-effects",
-              this.hostId,
-              id,
-              "started",
-            ).catch((error) => console.warn("Failed to publish interrupt start", error));
-          },
           errorMessage: (error) => (error instanceof Error ? error.message : String(error)),
           warn: (error) => console.warn("Failed to clean background terminals", error),
         },

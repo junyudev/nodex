@@ -812,7 +812,6 @@ describe("codex owner steer", () => {
       sendInterrupt,
       cleanBackgroundTerminals: async () => {},
       killNodeReplExecutions: async () => {},
-      onInterruptStarted: () => {},
       errorMessage: (error: unknown) => (error instanceof Error ? error.message : String(error)),
       warn: () => {},
     };

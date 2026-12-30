@@ -1,6 +1,5 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
 import { CodexConversationDeltaBufferRuntime } from "./CodexConversationDeltaBufferRuntime";
 import { CodexMainConversationManagers } from "./CodexMainConversationManagers";
 import { CodexManualCompactionRuntime } from "./CodexManualCompactionRuntime";
@@ -34,7 +33,6 @@ export const make: Effect.Effect<
   | CodexPendingServerRequestRuntime
   | CodexRendererPresentationRegistry
   | ConversationEntityMap
-  | BrowserUseRuntime
 > = Effect.gen(function* () {
   const deltas = yield* CodexConversationDeltaBufferRuntime;
   const managers = yield* CodexMainConversationManagers;
@@ -42,41 +40,24 @@ export const make: Effect.Effect<
   const pending = yield* CodexPendingServerRequestRuntime;
   const presentation = yield* CodexRendererPresentationRegistry;
   const conversations = yield* ConversationEntityMap;
-  const browserUse = yield* BrowserUseRuntime;
 
-  const close = Effect.fn("CodexConversationLifecycle.close")(function* (
-    threadId: string,
-    reason: unknown,
-  ) {
-    if (!threadId) return;
+  const close = (threadId: string, reason: unknown) =>
+    Effect.sync(() => {
+      if (!threadId) return;
 
-    // Fence new local consequences before any asynchronous resource cleanup can yield.
-    pending.rejectDispatchedDynamicForThread(threadId, reason);
-    pending.rejectRemovedTurns(threadId, new Set(), { retainTurnless: false });
-    deltas.clear(threadId);
-    manualCompaction.clear(threadId);
+      pending.rejectDispatchedDynamicForThread(threadId, reason);
+      pending.rejectRemovedTurns(threadId, new Set(), { retainTurnless: false });
+      deltas.clear(threadId);
+      manualCompaction.clear(threadId);
 
-    const hostId = conversations.current(threadId)?.readCanonicalState()?.hostId ?? "local";
-    managers.current(hostId)?.stream.removeConversation(threadId);
-    presentation.clearConversation(threadId, hostId);
+      const hostId = conversations.current(threadId)?.readCanonicalState()?.hostId ?? "local";
+      managers.current(hostId)?.stream.removeConversation(threadId);
+      presentation.clearConversation(threadId, hostId);
 
-    // Preserve the current runtime/lane while retiring all canonical process-local state,
-    // including the visible and claimed queued-follow-up generation.
-    conversations.current(threadId)?.reset();
-
-    yield* browserUse.releaseSession(threadId).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning(
-          "Could not release Browser Use session for closed Codex conversation",
-        ).pipe(
-          Effect.annotateLogs({
-            cause: String(error.cause),
-            threadId,
-          }),
-        ),
-      ),
-    );
-  });
+      // Preserve the current runtime/lane while retiring all canonical process-local state,
+      // including the visible and claimed queued-follow-up generation.
+      conversations.current(threadId)?.reset();
+    }).pipe(Effect.withSpan("CodexConversationLifecycle.close"));
 
   return CodexConversationLifecycle.of({ close });
 });

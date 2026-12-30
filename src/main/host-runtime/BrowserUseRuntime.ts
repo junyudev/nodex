@@ -2,10 +2,8 @@ import { randomUUID } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type { BrowserRuntimeBackend } from "../../shared/browser-runtime-metadata";
 import { resolveBrowserUseHostCapability } from "../../shared/browser-use-host-capability";
@@ -19,7 +17,7 @@ import {
   type BrowserConnectionInventory,
   type DefaultBrowserIdentity,
 } from "../browser-use/chrome/browser-connection-facts";
-import { makeBrowserUseIabApi } from "../browser-use/browser-use-iab-api";
+import { makeBrowserUseIabApi, type BrowserUseRoute } from "../browser-use/browser-use-iab-api";
 import {
   BrowserUseNativePipeServerError,
   makeBrowserUseNativePipeServer,
@@ -33,7 +31,6 @@ import {
 import {
   makeBrowserUseSessionRuntime,
   type BrowserUseCursorArrivalInput,
-  type BrowserUseRouteCapture,
   type BrowserUseSessionRuntime,
   type BrowserUseTurnLifecycleInput,
 } from "../browser-use/browser-use-session-runtime";
@@ -53,21 +50,12 @@ export class BrowserUseRuntime extends Context.Service<
     readonly readConnectedBrowsers: Effect.Effect<BrowserConnectionFacts["connectedBrowsers"]>;
     readonly preferredExtensionInstanceId?: Effect.Effect<string | undefined>;
     readonly availableBackends: () => readonly BrowserRuntimeBackend[];
-    readonly captureRoute: (
-      input: BrowserUseRouteCapture,
-    ) => Effect.Effect<void, BrowserUseRuntimeError>;
+    readonly captureRoute: (route: BrowserUseRoute) => Effect.Effect<void, BrowserUseRuntimeError>;
     readonly focusPresentation: (input: {
       readonly sessionId: string;
       readonly tabId: number;
     }) => Effect.Effect<boolean, BrowserUseRuntimeError>;
-    readonly promoteRoute: (input: {
-      readonly browserConversationId: string;
-      readonly browserViewScopeId: string;
-      readonly codexSessionId: string;
-      readonly projectId: string | null;
-    }) => Effect.Effect<void, BrowserUseRuntimeError>;
     readonly releaseSession: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
-    readonly endSessionActivity: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
     readonly turnEnded: (
       input: BrowserUseTurnLifecycleInput,
     ) => Effect.Effect<void, BrowserUseRuntimeError>;
@@ -82,9 +70,7 @@ export class BrowserUseRuntime extends Context.Service<
 
 interface BrowserUseRegistryPort {
   readonly availableBackends: () => readonly BrowserRuntimeBackend[];
-  readonly captureRoute: (
-    input: BrowserUseRouteCapture,
-  ) => Effect.Effect<unknown, BrowserUseRuntimeError>;
+  readonly captureRoute: (route: BrowserUseRoute) => Effect.Effect<unknown, BrowserUseRuntimeError>;
   readonly focusPresentation: (input: {
     readonly sessionId: string;
     readonly tabId: number;
@@ -96,7 +82,6 @@ interface BrowserUseRegistryPort {
     ownerWebContentsId: number,
   ) => Effect.Effect<void, BrowserUseRuntimeError>;
   readonly releaseSession: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
-  readonly endSessionActivity: (sessionId: string) => Effect.Effect<void, BrowserUseRuntimeError>;
   readonly turnEnded: (
     input: BrowserUseTurnLifecycleInput,
   ) => Effect.Effect<void, BrowserUseRuntimeError>;
@@ -124,12 +109,11 @@ const adaptSessionRuntime = (runtime: BrowserUseSessionRuntime): BrowserUseRegis
     );
   return {
     availableBackends: runtime.availableBackends,
-    captureRoute: (input) => adapt(runtime.captureRoute(input)),
+    captureRoute: (route) => adapt(runtime.captureRoute(route)),
     focusPresentation: (input) => adapt(runtime.focusPresentation(input)),
     notifyCursorArrived: (input) => adapt(runtime.notifyCursorArrived(input)),
     releaseOwner: (ownerWebContentsId) => adapt(runtime.releaseOwner(ownerWebContentsId)),
     releaseSession: (sessionId) => adapt(runtime.releaseSession(sessionId)),
-    endSessionActivity: (sessionId) => adapt(runtime.endSessionActivity(sessionId)),
     turnEnded: (input) => adapt(runtime.turnEnded(input)),
     turnLost: (input) => adapt(runtime.turnLost(input)),
     turnStarted: (input) => adapt(runtime.turnStarted(input)),
@@ -146,67 +130,16 @@ const make = (
 ): Effect.Effect<BrowserUseRuntime["Service"], BrowserUseRuntimeError, Scope.Scope> =>
   Effect.gen(function* () {
     const registry = yield* ports.makeRegistry;
-    const capturedRoutes = yield* Ref.make<ReadonlyMap<string, BrowserUseRouteCapture>>(new Map());
-    const routeLock = yield* Semaphore.make(1);
-
-    const captureRouteUnlocked = Effect.fn("BrowserUseRuntime.captureRouteUnlocked")(function* (
-      input: BrowserUseRouteCapture,
-    ) {
-      if (registry.availableBackends().length === 0) return;
-      yield* registry.captureRoute(input).pipe(Effect.asVoid);
-      yield* Ref.update(capturedRoutes, (current) =>
-        new Map(current).set(input.browserViewScopeId, input),
-      );
-    });
-
-    const captureRoute = (input: BrowserUseRouteCapture) =>
-      routeLock.withPermits(1)(captureRouteUnlocked(input));
-
-    const promoteRoute = Effect.fn("BrowserUseRuntime.promoteRoute")(
-      (input: {
-        readonly browserConversationId: string;
-        readonly browserViewScopeId: string;
-        readonly codexSessionId: string;
-        readonly projectId: string | null;
-      }) =>
-        routeLock.withPermits(1)(
-          Effect.gen(function* () {
-            const captured = (yield* Ref.get(capturedRoutes)).get(input.browserViewScopeId);
-            if (!captured) {
-              return yield* new BrowserUseRuntimeError({
-                operation: "promote-route",
-                cause: new Error("Browser Use route is unavailable"),
-              });
-            }
-            if (captured.browserConversationId !== input.browserConversationId) {
-              return yield* new BrowserUseRuntimeError({
-                operation: "promote-route",
-                cause: new Error("Browser Use route belongs to another presentation surface"),
-              });
-            }
-            yield* captureRouteUnlocked({ ...captured, ...input });
-          }),
-        ),
-    );
+    const captureRoute = (route: BrowserUseRoute) =>
+      registry.availableBackends().length === 0
+        ? Effect.void
+        : registry.captureRoute(route).pipe(Effect.asVoid);
 
     yield* ports.browserEvents.pipe(
       Stream.runForEach((event) => {
         if (event.kind === "browserUseOwnerReleased") {
           return ports.releaseCredentialOwner(event.value.ownerWebContentsId).pipe(
             Effect.andThen(registry.releaseOwner(event.value.ownerWebContentsId)),
-            Effect.ensuring(
-              routeLock.withPermits(1)(
-                Ref.update(
-                  capturedRoutes,
-                  (current) =>
-                    new Map(
-                      [...current].filter(
-                        ([, route]) => route.ownerWebContentsId !== event.value.ownerWebContentsId,
-                      ),
-                    ),
-                ),
-              ),
-            ),
             Effect.catch((error) => logFailure(error.operation, error.cause)),
           );
         }
@@ -235,9 +168,7 @@ const make = (
       readConnectedBrowsers: ports.readConnectedBrowsers ?? Effect.succeed([]),
       captureRoute,
       focusPresentation: registry.focusPresentation,
-      promoteRoute,
       releaseSession: registry.releaseSession,
-      endSessionActivity: registry.endSessionActivity,
       turnEnded: registry.turnEnded,
       turnLost: registry.turnLost,
       turnStarted: registry.turnStarted,

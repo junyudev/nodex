@@ -13,7 +13,6 @@ import type {
   CodexThreadStartMemoryPreferences,
 } from "./types";
 import type { CodexExecutionProfile } from "./codex-execution-profile";
-import type { BrowserUsePresentationOrigin } from "./browser-sidebar";
 import { projectCodexMarkdownToPlainText } from "./codex-markdown-text";
 import type { WorktreeStartingState } from "./schemas/worktree-starting-state";
 
@@ -74,7 +73,6 @@ export interface CodexPendingStartConversationRequest extends CodexPendingWorktr
   readonly threadStartHostId?: string | null;
   readonly threadGoalDraft?: CodexThreadGoalFrozenDraft | null;
   readonly skipAutoTitleGeneration?: boolean;
-  readonly browserUsePresentationOrigin?: BrowserUsePresentationOrigin;
   readonly sourceConversationId: null;
   readonly sourceCollaborationMode: null;
 }

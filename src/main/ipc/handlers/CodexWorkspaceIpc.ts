@@ -1028,10 +1028,6 @@ export const live = Layer.effectDiscard(
           applicationEvents.publish({ kind: "conversationTurnSteered", value: threadId });
           return;
         }
-        if (effect === "started") {
-          applicationEvents.publish({ kind: "conversationTurnInterruptStarted", value: threadId });
-          return;
-        }
         if (effect !== "descendants")
           return yield* Effect.fail(
             new CodexIpcError({
