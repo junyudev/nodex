@@ -25,7 +25,8 @@ const BrowserDownloadRecordSchema = z
 const BrowserDownloadFileSchema = z
   .object({
     schemaVersion: z.literal(1),
-    downloads: z.array(BrowserDownloadRecordSchema).max(MAX_RECORDS),
+    // Each is read on its own, so one that cannot be read does not take the others with it.
+    downloads: z.array(z.unknown()),
   })
   .strict();
 
@@ -39,7 +40,8 @@ export const isDownloadUnderWay = ({ status }: { status: BrowserDownloadStatus }
 export const decodeBrowserDownloads = (contents: string): BrowserDownloads =>
   new Map(
     BrowserDownloadFileSchema.parse(JSON.parse(contents))
-      .downloads.sort((left, right) => left.startedAt - right.startedAt)
+      .downloads.flatMap((download) => BrowserDownloadRecordSchema.safeParse(download).data ?? [])
+      .sort((left, right) => left.startedAt - right.startedAt)
       .map((download) => [
         download.id,
         isDownloadUnderWay(download) ? { ...download, status: "interrupted" as const } : download,

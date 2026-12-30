@@ -44,8 +44,9 @@ describe("browser-download-service", () => {
     cancel() {
       this.cancelled = true;
     }
+    fileName = "report.pdf";
     getFilename() {
-      return "report.pdf";
+      return this.fileName;
     }
     getReceivedBytes() {
       return this.receivedBytes;
@@ -89,6 +90,7 @@ describe("browser-download-service", () => {
         readonly agentControlled?: boolean;
         readonly history?: string;
         readonly now?: () => number;
+        readonly platform?: NodeJS.Platform;
         readonly unknownPage?: boolean;
         readonly onDownloadStarted?: BrowserDownloadRuntimeOptions["onDownloadStarted"];
         readonly onDownloadDone?: BrowserDownloadRuntimeOptions["onDownloadDone"];
@@ -102,15 +104,17 @@ describe("browser-download-service", () => {
         const snapshots: Array<readonly unknown[]> = [];
         const scope = yield* Scope.make();
         const historyFilePath = options.history ?? path.join(root, "browser-downloads.json");
+        let started = 0;
         const runtime = yield* makeBrowserDownloadRuntime({
           downloadsDirectory: path.join(root, "downloads"),
           historyFilePath,
-          idFactory: () => "download-1",
+          idFactory: () => `download-${(started += 1)}`,
           isAgentControlled: () => options.agentControlled === true,
           now: options.now ?? (() => 100),
           onDownloadStarted: options.onDownloadStarted,
           onDownloadDone: options.onDownloadDone,
           onSnapshot: (snapshot) => snapshots.push(snapshot.downloads),
+          platform: options.platform,
           resolveIdentity: () => (options.unknownPage ? null : identity),
           session: session as never,
           shell: { openPath: vi.fn(async () => ""), showItemInFolder: vi.fn() },
@@ -161,6 +165,45 @@ describe("browser-download-service", () => {
           status: "interrupted",
         });
         yield* Scope.close(replacementScope, Exit.void);
+      }),
+    );
+
+    it.effect("gives every download a file name of its own that a file system takes", () =>
+      Effect.gen(function* () {
+        const test = yield* fixture();
+        const download = (fileName: string) => {
+          const item = new FakeDownloadItem();
+          item.fileName = fileName;
+          test.session.emit("will-download", { preventDefault: vi.fn() }, item, { id: 7 });
+          return path.basename(item.savePath);
+        };
+        // None of them has written its first bytes, so no file says that a name is taken.
+        assert.deepEqual(["report.pdf", "Report.pdf", "report.pdf"].map(download), [
+          "report.pdf",
+          "Report (1).pdf",
+          "report (2).pdf",
+        ]);
+        const long = "章节".repeat(200);
+        const names = [download(`${long}.pdf`), download(`${long}.pdf`), download(`a.${long}`)];
+        assert.deepEqual(
+          names.map((name) => name.replaceAll(/[章节]+/gu, "…")),
+          ["….pdf", "… (1).pdf", "a.…"],
+        );
+        for (const name of names) assert.isAtMost(Buffer.byteLength(name), 255);
+        assert.deepEqual(
+          test.runtime.snapshot().downloads.map(({ fileName }) => fileName),
+          ["report.pdf", "Report (1).pdf", "report (2).pdf", ...names].reverse(),
+        );
+        yield* Scope.close(test.scope, Exit.void);
+
+        // Windows counts the folder as well.
+        const onWindows = yield* fixture({ platform: "win32" });
+        const item = new FakeDownloadItem();
+        item.fileName = `${"a".repeat(300)}.pdf`;
+        onWindows.session.emit("will-download", { preventDefault: vi.fn() }, item, { id: 7 });
+        assert.match(item.savePath, /a\.pdf$/u);
+        assert.lengthOf(item.savePath, 259);
+        yield* Scope.close(onWindows.scope, Exit.void);
       }),
     );
 
@@ -330,6 +373,27 @@ describe("browser-download-service", () => {
         assert.strictEqual(test.session.listenerCount("will-download"), 1);
         yield* Scope.close(test.scope, Exit.void);
         assert.strictEqual(test.session.listenerCount("will-download"), 0);
+      }),
+    );
+
+    it.effect("keeps every download it can read when one is damaged", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const first = yield* fixture();
+        first.session.emit("will-download", { preventDefault: vi.fn() }, new FakeDownloadItem(), {
+          id: 7,
+        });
+        yield* Scope.close(first.scope, Exit.void);
+        const saved = JSON.parse(yield* fs.readFileString(first.historyFilePath));
+        saved.downloads.unshift({ ...saved.downloads[0], id: "damaged", fileName: "" });
+        yield* fs.writeFileString(first.historyFilePath, JSON.stringify(saved));
+
+        const test = yield* fixture({ history: first.historyFilePath });
+        assert.deepEqual(
+          test.runtime.snapshot().downloads.map(({ id }) => id),
+          ["download-1"],
+        );
+        yield* Scope.close(test.scope, Exit.void);
       }),
     );
   });
