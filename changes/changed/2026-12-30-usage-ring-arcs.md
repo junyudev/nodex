@@ -1,8 +1,8 @@
 ---
 media:
   - caption: The short arc over the top is the 5-hour limit and the long arc around the bottom is the week
-    light: 6273d8b8b5c1a963948f11d61408fa64edd4669dbf38f2fb7b412c046e5be026.png
-    dark: 3f39268fb58bea5ad504288c39feb666dc61291b026078725ee8a3e4ff3a1c6a.png
+    light: ef80631e826e3eae0204db8ec277dbf96b12211037c870f187f4d9e8c09180e9.png
+    dark: 8755e07849f8845c0d019e61227837c9e2f801763a216ded977083698ef515a6.png
 ---
 
 Usage rings now tell your 5-hour and weekly limits apart by shape. The short arc over the top is

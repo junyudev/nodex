@@ -29,6 +29,7 @@ export {
   drawUsageRing,
   drawUsageRingArcMark,
   isUsageWindowAwaited,
+  usageEvenPacePercent,
   usageRingArc,
   USAGE_RING_VIEW_BOX,
   formatUsagePlan,

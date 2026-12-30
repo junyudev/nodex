@@ -4,6 +4,7 @@ import { AgentInstanceIcon } from "@/components/shared/icons/provider-icons";
 import { subscriptionMeter } from "../../../shared/subscription-usage";
 import { NODEX_BUTTON_COLOR_CLASS } from "@/components/ui/button";
 import { NodexHoverCard } from "@/components/ui/hover-card";
+import { NodexTooltip } from "@/components/ui/tooltip";
 import {
   describeUsageMeter,
   describeUsageMeterLabel,
@@ -11,6 +12,7 @@ import {
   drawUsageRing,
   drawUsageRingArcMark,
   isUsageWindowAwaited,
+  usageEvenPacePercent,
   usageRingArc,
   USAGE_RING_VIEW_BOX,
   describeUsageProvenance,
@@ -214,42 +216,99 @@ function UsageRowHeading({
   );
 }
 
-/** A level as a thin bar: full when nothing is spent, colored only once it runs low. */
+/** Opens the bar around the even-pace mark, so the mark reads on any level and any surface. */
+const evenPaceGap = (percent: number) =>
+  `linear-gradient(to right, black calc(${percent}% - 2.5px), transparent 0 calc(${percent}% + 2.5px), black 0)`;
+
+/**
+ * A level as a thin bar: full when nothing is spent, colored only once it runs low. A window's bar
+ * also marks where even use would have left it: a level short of the mark is being spent too fast.
+ */
 function UsageLevelBar({
   label,
   valueText,
   remainingPercent,
   severity,
   faded,
+  evenPacePercent = null,
 }: {
   readonly label: string;
   readonly valueText: string;
   readonly remainingPercent: number;
   readonly severity: UsageSeverity;
   readonly faded: boolean;
+  /** What even use would have left by now; null where there is no pace to keep. */
+  readonly evenPacePercent?: number | null;
 }) {
-  return (
+  const intl = useIntl();
+  const marked = evenPacePercent !== null;
+  const bar = (
     <div
       role="meter"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={remainingPercent}
-      aria-valuetext={valueText}
-      className={cn("h-1 overflow-hidden rounded-full", LEVEL_BAR_TRACK[severity])}
+      aria-valuetext={
+        marked
+          ? intl.formatMessage(
+              {
+                id: "workbench.workbenchRailUsageMeter.levelWithEvenPace",
+                defaultMessage: "{level}, {percent}% at an even pace",
+              },
+              { level: valueText, percent: evenPacePercent },
+            )
+          : valueText
+      }
+      // The bar is thin, so the pointer finds it from a little above and below.
+      className="relative before:absolute before:-inset-y-1.5 before:inset-x-0"
     >
-      {remainingPercent > 0 ? (
-        <div
-          className="h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none"
-          style={{
-            width: `${remainingPercent}%`,
-            backgroundColor:
-              severity === "normal" ? "var(--color-token-foreground)" : SEVERITY_TONE[severity],
-            opacity: (severity === "normal" ? 0.7 : 1) * (faded ? 0.45 : 1),
-          }}
+      <div
+        className={cn("h-1 overflow-hidden rounded-full", LEVEL_BAR_TRACK[severity])}
+        style={marked ? { maskImage: evenPaceGap(evenPacePercent) } : undefined}
+      >
+        {remainingPercent > 0 ? (
+          <div
+            className="h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none"
+            style={{
+              width: `${remainingPercent}%`,
+              backgroundColor:
+                severity === "normal" ? "var(--color-token-foreground)" : SEVERITY_TONE[severity],
+              opacity: (severity === "normal" ? 0.7 : 1) * (faded ? 0.45 : 1),
+            }}
+          />
+        ) : null}
+      </div>
+      {marked ? (
+        <span
+          aria-hidden="true"
+          data-usage-even-pace={evenPacePercent}
+          className={cn(
+            "absolute -inset-y-[3px] w-0.5 -translate-x-1/2 rounded-full bg-token-foreground",
+            faded && "opacity-45",
+          )}
+          style={{ left: `clamp(1px, ${evenPacePercent}%, calc(100% - 1px))` }}
         />
       ) : null}
     </div>
+  );
+  return marked ? (
+    // Beside the card, where it covers none of the levels it is about.
+    <NodexTooltip
+      side="right"
+      sideOffset={20}
+      tooltipContent={intl.formatMessage(
+        {
+          id: "workbench.workbenchRailUsageMeter.evenPace",
+          defaultMessage: "At an even pace, {percent}% would be left now",
+        },
+        { percent: evenPacePercent },
+      )}
+    >
+      {bar}
+    </NodexTooltip>
+  ) : (
+    bar
   );
 }
 
@@ -372,6 +431,7 @@ function UsageWindowRow({
           remainingPercent={window.remainingPercent}
           severity={window.severity}
           faded={faded}
+          evenPacePercent={usageEvenPacePercent(window, now)}
         />
       )}
     </div>

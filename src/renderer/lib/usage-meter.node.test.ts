@@ -22,6 +22,7 @@ import {
   isUsageWindowAwaited,
   resolveUsageSeverity,
   runtimeUsageReading,
+  usageEvenPacePercent,
   usageRingArc,
   type UsageReading,
 } from "./usage-meter";
@@ -216,6 +217,19 @@ describe("usage meter", () => {
     expect(describeUsageMeterLabel(view, NOW)).toBe(
       "Claude usage: 22% left in 5-hour window, 64% left in weekly window",
     );
+  });
+
+  test("even use leaves the share of a window's time still to come", () => {
+    const paceOf = (overrides: Partial<UsageReading["windows"][number]>) => {
+      const view = describeUsageMeter(reading({ windows: [{ ...fiveHour, ...overrides }] }), NOW);
+      return usageEvenPacePercent(view.windows[0]!, NOW);
+    };
+    expect(paceOf({ resetsAt: NOW + 2 * HOUR })).toBe(40);
+    // A provider may round a fresh window's reset past its length.
+    expect(paceOf({ resetsAt: NOW + 5.1 * HOUR })).toBe(100);
+    expect(paceOf({ resetsAt: NOW - 1 })).toBe(null);
+    expect(paceOf({ resetsAt: null })).toBe(null);
+    expect(paceOf({ durationMins: null })).toBe(null);
   });
 
   test("an arc whose window reset since the reading is unknown while the other keeps its level", () => {

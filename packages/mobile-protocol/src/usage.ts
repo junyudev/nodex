@@ -225,6 +225,17 @@ export function isUsageWindowAwaited(
   );
 }
 
+/**
+ * What would be left of a window now had it been spent evenly since it opened: the share of its time
+ * still to come. Null when its length, its reset or its current level is unknown.
+ */
+export function usageEvenPacePercent(window: UsageWindowView, now: number): number | null {
+  const { state, resetsAt, durationMins } = window;
+  if (state === "elapsed" || resetsAt === null || !durationMins) return null;
+  const share = (resetsAt - now) / (durationMins * 60_000);
+  return Math.round(Math.max(0, Math.min(1, share)) * 100);
+}
+
 export function describeUsageMeter<Reading extends UsageLevels>(
   reading: Reading,
   now: number = Date.now(),
