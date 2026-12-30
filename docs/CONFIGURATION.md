@@ -312,9 +312,10 @@ and lifecycle.
 ## API key connections
 
 The Profile's `server.provider_keys` setting records each connection's target, name, enabled state,
-models, key hint, and encrypted secret reference. For a custom gateway, use the Anthropic-compatible
-base URL before `/v1/messages`. Nodex runs these models through Nodex-managed Claude Code with a
-separate configuration directory for each connection.
+models, key hint, encrypted secret reference and the Agent it runs on: Nodex-managed Codex or Claude
+Code, with a separate configuration directory for each connection. For a custom gateway, use the
+base URL before `/responses` when it runs on Codex, and the one before `/v1/messages` when it runs
+on Claude Code.
 
 ## Antigravity instances
 
