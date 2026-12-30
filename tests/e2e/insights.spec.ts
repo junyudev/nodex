@@ -77,7 +77,7 @@ test("reads agent history into Insights and shares its cards", async ({}, testIn
           await expect(stat(page, "Messages sent")).toHaveText(
             totals.messages.toLocaleString("en-US"),
           );
-          await expect(page.getByRole("cell", { name: "Claude Opus 5.5" })).toBeVisible();
+          await expect(page.getByRole("cell", { name: "Opus 5.5" })).toBeVisible();
           await expect(page.getByRole("cell", { name: "GPT-6.1 Sol" })).toBeVisible();
           await expect(page.getByText(/at API list price/)).toBeVisible();
           await tab(page, "Period", "12 months").click();
