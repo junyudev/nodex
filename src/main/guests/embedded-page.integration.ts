@@ -155,11 +155,15 @@ test("gives an embedded page the keyboard back where it had it", () =>
     const run = (script: string) => app.evaluate("window", script);
     /** Main hears that the window took it once the page has it again. */
     const takeForAMoment = () => run("take(); setTimeout(() => before.focus(), 5)");
+    /** Someone's mouse hardly ever rests. When they let go, Main may not have heard of the click. */
+    const moveOn = () => app.application.evaluate(() => globalThis.useMouse("mouseMove"));
 
     // Someone who comes back to the page goes on where they click now, not where they were.
     await click("near");
     await click("window");
     await click("page");
+    await isIn("page");
+    await moveOn();
     await run("take()");
     await isIn("window");
     await run("before.focus()");
@@ -174,7 +178,7 @@ test("gives an embedded page the keyboard back where it had it", () =>
       globalThis.useMouse("mouseUp");
     });
     await isIn("page");
-    await app.application.evaluate(() => globalThis.useMouse("mouseMove"));
+    await moveOn();
     await takeForAMoment();
     await isIn("page");
     // Or while the page is still being taken back.
