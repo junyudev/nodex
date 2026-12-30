@@ -121,6 +121,7 @@ describe("test execution", () => {
           "core-server",
           "yjs-yrs-bridge",
           "cli",
+          ...(process.platform === "darwin" ? ["native-bridges"] : []),
         ]);
         events.push("prepare");
         return { executables: { "core-server": "/tmp/core", "yjs-yrs-bridge": "/tmp/bridge" } };

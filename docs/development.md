@@ -1456,7 +1456,7 @@ The test commands follow production boundaries:
   `vp run test:e2e:nightly` runs the curated deterministic set used by Nightly CI
   on a standard `macos-26` runner. The build stages the locked Agent runtime for
   scripted loopback-model tests; Nightly fixes one worker to isolate native
-  clipboard and window interactions. A case that passes only on retry fails
+  window interactions. A case that passes only on retry fails
   the Nightly gate and retains its first-attempt diagnostics.
   Tag individual cases with `@automatic` when
   they protect a distinct cross-process behavior that cheaper tests cannot cover.
@@ -1475,6 +1475,11 @@ The test commands follow production boundaries:
   `windows: "foreground"` to the launcher or scenario harness;
   set `NODEX_E2E_WINDOWS=foreground` to watch a whole run. Restricted imports
   prevent specs from bypassing this launcher with Playwright's `_electron`.
+  On macOS each test app also has a clipboard of its own, which Electron,
+  Chromium and Nodex's native module use in place of the shared one. A run
+  replaces nothing you have copied, and apps running side by side do not copy
+  over each other. On Windows a test app shares the clipboard with everything
+  else in the session.
 - Real subscription-backed Agent canaries use the dedicated, single-case
   [`agent:smoke:paid` runner](paid-agent-smoke.md). The explicit command is the
   quota authorization; it fixes one worker, disables retries, copies only auth

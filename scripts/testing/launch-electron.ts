@@ -2,13 +2,14 @@ import path from "node:path";
 import { _electron, type ElectronApplication } from "playwright";
 import { isolatedElectronArguments } from "../isolated-run/electron-arguments";
 import { electronApplicationEnvironment } from "../isolated-run/electron-environment";
+import { ownClipboardArguments } from "./electron-own-clipboard";
 
 export type ElectronTestWindowPresentation = "background" | "foreground";
 type LaunchOptions = NonNullable<Parameters<typeof _electron.launch>[0]> & {
   readonly windows?: ElectronTestWindowPresentation;
 };
 
-/** All disposable Electron tests share the same non-interrupting window policy. */
+/** All disposable Electron tests leave the desktop and the clipboard of this computer alone. */
 export function launchTestElectron({
   windows = "background",
   ...options
@@ -20,6 +21,7 @@ export function launchTestElectron({
     args: [
       "-r",
       path.resolve("scripts/testing/electron-inspected-globals.cjs"),
+      ...ownClipboardArguments(),
       ...(foreground
         ? []
         : ["-r", path.resolve("scripts/testing/electron-background-windows.cjs")]),

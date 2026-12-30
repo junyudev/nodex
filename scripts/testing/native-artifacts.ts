@@ -119,6 +119,7 @@ export async function prepareNativeArtifacts(
   const preparationScripts = {
     "agent-runtime": "stage:codex-runtime:mac:cached",
     "dictation-helper": "dictation-helper:build:dev",
+    "native-bridges": "native-bridges:build",
   } as const;
   for (const artifact of new Set(artifacts)) {
     if (isNativeExecutable(artifact)) continue;

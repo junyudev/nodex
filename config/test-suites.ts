@@ -18,10 +18,12 @@ export const APP_TEST_SUITES = [
 export type SuiteId = (typeof APP_TEST_SUITES)[number];
 export type TestRuntime = "host-node" | "electron-node" | "jsdom" | "chromium";
 export type NativeExecutableId = "core-server" | "yjs-yrs-bridge" | "cli" | "windows-maintenance";
-export type NativeArtifactId = NativeExecutableId | "agent-runtime" | "dictation-helper";
+type NativePartId = "agent-runtime" | "dictation-helper" | "native-bridges";
+export type NativeArtifactId = NativeExecutableId | NativePartId;
 export const isNativeExecutable = (artifact: NativeArtifactId): artifact is NativeExecutableId =>
-  artifact !== "agent-runtime" && artifact !== "dictation-helper";
+  artifact !== "agent-runtime" && artifact !== "dictation-helper" && artifact !== "native-bridges";
 export const MAC_DICTATION_HELPER_TEST = "scripts/macos-dictation-helper.test.ts";
+export const MAC_CLIPBOARD_TEST = "src/main/platform/electron/native-clipboard.integration.ts";
 export const NATIVE_PIP_PROBE_TEST = "scripts/desktop-tools/probe-remote-hosted-pip-native.test.ts";
 export const NODEX_CLI_BOOTSTRAP_TEST = "src/main/platform/node/NodexCliBootstrap.node.test.ts";
 export const SCOPED_AGENT_CORE_TEST = "src/main/platform/node/ScopedAgentCoreServer.node.test.ts";
@@ -311,6 +313,11 @@ export function nativeRequirements(
       ...(files.includes(NATIVE_PIP_PROBE_TEST) ? ["agent-runtime" as const] : []),
       ...(files.includes(MAC_DICTATION_HELPER_TEST) ? ["dictation-helper" as const] : []),
     ];
+  }
+  if (suite === "integration") {
+    if (files?.length === 0) return [];
+    const bridges = platform === "darwin" && (!files || files.includes(MAC_CLIPBOARD_TEST));
+    return [...suites.integration.native, ...(bridges ? ["native-bridges" as const] : [])];
   }
   if (!files) return [...suites[suite].native, ...maintenance];
   if (files.length === 0) return [];

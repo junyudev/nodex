@@ -2,7 +2,7 @@ import path from "node:path";
 import type { ElectronApplication } from "playwright";
 import type { NativeClipboardBridge } from "../../src/main/platform/electron/native-clipboard";
 
-/** Observe one native generation. These tests never restore an obsolete OS clipboard. */
+/** Observe one native generation of the test app's clipboard. */
 export const readTestClipboard = (application: ElectronApplication) =>
   application.evaluate(
     (_, binary) =>

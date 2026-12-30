@@ -1,9 +1,14 @@
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { ownClipboardArguments } from "./electron-own-clipboard";
 import { launchTestElectron } from "./launch-electron";
 import { isolatedElectronArguments } from "../isolated-run/electron-arguments";
 
-const inspectedGlobals = ["-r", path.resolve("scripts/testing/electron-inspected-globals.cjs")];
+const always = [
+  "-r",
+  path.resolve("scripts/testing/electron-inspected-globals.cjs"),
+  ...ownClipboardArguments(),
+];
 const { launch } = vi.hoisted(() => ({ launch: vi.fn() }));
 vi.mock("playwright", () => ({ _electron: { launch } }));
 
@@ -25,7 +30,7 @@ test("installs the background policy and strips Node mode from the supplied envi
     ...options,
     env: { FIXTURE: "yes" },
     args: [
-      ...inspectedGlobals,
+      ...always,
       "-r",
       path.resolve("scripts/testing/electron-background-windows.cjs"),
       ...options.args,
@@ -46,7 +51,7 @@ test.each(["explicit", "environment"])(
     });
     const options = launch.mock.calls[0]?.[0];
     expect(options).toMatchObject({
-      args: [...inspectedGlobals, "/fixture/main.cjs", ...isolatedElectronArguments()],
+      args: [...always, "/fixture/main.cjs", ...isolatedElectronArguments()],
       env: { FIXTURE: "inherited" },
     });
     expect(options).not.toHaveProperty("env.ELECTRON_RUN_AS_NODE");

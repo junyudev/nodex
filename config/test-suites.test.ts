@@ -4,6 +4,7 @@ import {
   AGENT_EVAL_DESKTOP_ENVIRONMENT_TEST,
   nativeRequirements,
   NATIVE_PIP_PROBE_TEST,
+  MAC_CLIPBOARD_TEST,
   MAC_DICTATION_HELPER_TEST,
   NODEX_CLI_BOOTSTRAP_TEST,
   SCOPED_AGENT_CORE_TEST,
@@ -107,7 +108,6 @@ describe("application test ownership", () => {
     expect(nativeRequirements("core-client", ["src/main/new/behavior.node.test.ts"])).toEqual([
       "core-server",
     ]);
-    expect(nativeRequirements("integration")).toEqual(["core-server"]);
     expect(NIGHTLY_TEST_SUITES).toContain("browser");
     expect(NIGHTLY_TEST_SUITES).not.toContain("effect-codex");
     expect(filesForSuite("effect-codex", "nightly").include).toEqual([]);
@@ -151,6 +151,19 @@ describe("application test ownership", () => {
         platform === "darwin" ? ["dictation-helper"] : [],
       );
       expect(nativeRequirements("unit", [], platform)).toEqual([]);
+      const bridges = platform === "darwin" ? ["native-bridges"] : [];
+      expect(nativeRequirements("integration", undefined, platform)).toEqual([
+        "core-server",
+        ...bridges,
+      ]);
+      expect(nativeRequirements("integration", [MAC_CLIPBOARD_TEST], platform)).toEqual([
+        "core-server",
+        ...bridges,
+      ]);
+      expect(
+        nativeRequirements("integration", ["src/main/other.integration.ts"], platform),
+      ).toEqual(["core-server"]);
+      expect(nativeRequirements("integration", [], platform)).toEqual([]);
       expect(nativeRequirements("unit", ["scripts/testing/run-tests.test.ts"], platform)).toEqual(
         [],
       );

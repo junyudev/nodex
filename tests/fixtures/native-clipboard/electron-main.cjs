@@ -1,10 +1,9 @@
 const { app, BrowserWindow } = require("electron");
 const path = require("node:path");
 
-if (!process.env.NODEX_CLIPBOARD_TEST_HOME) throw new Error("A disposable home is required");
-app.setPath("userData", process.env.NODEX_CLIPBOARD_TEST_HOME);
+app.setPath("userData", process.argv[process.argv.indexOf("--home") + 1]);
 app.clipboardBridge = require(
-  path.join(process.cwd(), ".generated", "clipboard-runtime", process.arch, "nodex-clipboard.node"),
+  path.resolve(".generated/clipboard-runtime", process.arch, "nodex-clipboard.node"),
 );
 void app.whenReady().then(() => {
   const window = new BrowserWindow({
