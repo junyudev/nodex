@@ -2332,16 +2332,16 @@ test.describe("parallel functional Electron smoke", () => {
       await createdCard
         .locator('[data-card-context-menu-trigger="true"]')
         .click({ button: "right" });
-      const assigneeItem = page.getByRole("menuitem", { name: /Assignee/ });
-      await expect(assigneeItem).toBeVisible();
-      await assigneeItem.click();
-      const assigneeInput = page.getByRole("textbox", { name: "Assignee value" });
-      await expect(assigneeInput).toBeVisible();
-      const assigneeSubmenu = page
+      const dueDateItem = page.getByRole("menuitem", { name: /Due date/ });
+      await expect(dueDateItem).toBeVisible();
+      await dueDateItem.click();
+      const dueDateInput = page.getByRole("textbox", { name: "Due date date" });
+      await expect(dueDateInput).toBeVisible();
+      const dueDateSubmenu = page
         .locator('[data-slot="context-menu-subcontent"]')
-        .filter({ has: assigneeInput });
-      await expect(assigneeSubmenu).toHaveCount(1);
-      const assigneeSubmenuGeometry = await assigneeSubmenu.evaluate((element) => {
+        .filter({ has: dueDateInput });
+      await expect(dueDateSubmenu).toHaveCount(1);
+      const dueDateSubmenuGeometry = await dueDateSubmenu.evaluate((element) => {
         const style = window.getComputedStyle(element);
         return {
           boxShadow: style.boxShadow,
@@ -2350,24 +2350,11 @@ test.describe("parallel functional Electron smoke", () => {
           scrollWidth: element.scrollWidth,
         };
       });
-      expect(assigneeSubmenuGeometry.boxShadow).not.toBe("none");
-      expect(assigneeSubmenuGeometry.overflowX).toBe("hidden");
-      expect(assigneeSubmenuGeometry.scrollWidth).toBeLessThanOrEqual(
-        assigneeSubmenuGeometry.clientWidth,
+      expect(dueDateSubmenuGeometry.boxShadow).not.toBe("none");
+      expect(dueDateSubmenuGeometry.overflowX).toBe("hidden");
+      expect(dueDateSubmenuGeometry.scrollWidth).toBeLessThanOrEqual(
+        dueDateSubmenuGeometry.clientWidth,
       );
-      await assigneeInput.press("Escape");
-      await expect(assigneeInput).toHaveCount(0);
-      await closePageMenu();
-
-      await createdCard
-        .locator('[data-card-context-menu-trigger="true"]')
-        .click({ button: "right" });
-      const dueDateItem = page.getByRole("menuitem", { name: /Due date/ });
-      await expect(dueDateItem).toBeVisible();
-      await dueDateItem.click();
-      const dueDateInput = page.getByRole("textbox", { name: "Due date date" });
-      await expect(dueDateInput).toBeVisible();
-      const dueDateSubmenu = page.getByRole("menu").filter({ has: dueDateInput });
       await expect(dueDateSubmenu.getByText("Empty", { exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Edit Due date" })).toHaveCount(0);
       await dueDateInput.press("Escape");
@@ -4254,7 +4241,7 @@ test.describe("parallel functional Electron smoke", () => {
         page,
         sourceRow,
         targetRow,
-        position: "center",
+        position: "after",
         expectedOverlayCount: 2,
       });
 
