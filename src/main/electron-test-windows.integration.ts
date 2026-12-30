@@ -48,10 +48,19 @@ test("keeps constructor and later test windows out of the desktop while CDP rend
     await page.getByRole("textbox", { name: "Message" }).fill("Background editing");
     await page.getByRole("button", { name: "Apply" }).click();
     expect(await page.locator("output").textContent()).toBe("Background editing");
+    // A page that Chromium does not draw paints once a second, and would not get there in time.
+    await page.evaluate(
+      () =>
+        new Promise<void>((painted) => {
+          let left = 60;
+          const paint = () => (left-- > 0 ? requestAnimationFrame(paint) : painted());
+          paint();
+        }),
+    );
 
     const facts = () =>
       application.evaluate(() => (Reflect.get(globalThis, "testWindows") as WindowFixture).facts());
-    const background = { focused: false, focusable: false, opacity: 0 };
+    const background = { focused: false, focusable: false, opacity: expect.closeTo(0, 2) };
     expect((await facts()).windows).toEqual([
       { ...background, visible: true },
       { ...background, visible: true },
@@ -86,7 +95,8 @@ test("keeps constructor and later test windows out of the desktop while CDP rend
       const image = await window.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
       return Array.from(image.toBitmap().subarray(0, 4));
     });
-    expect(pixel).toEqual([56, 34, 12, 255]);
+    // The display's color profile may round a channel differently.
+    expect(pixel).toEqual([56, 34, 12, 255].map((channel) => expect.closeTo(channel, -1)));
   } finally {
     await application.close().finally(cleanup);
   }

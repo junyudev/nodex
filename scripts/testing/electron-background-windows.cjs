@@ -4,8 +4,13 @@ const { app, BrowserWindow } = electron;
 
 if (process.type !== "browser") throw new Error("Background test windows apply to Main only");
 
+// macOS and Windows make the window transparent as a whole. On Linux Chromium fades what is inside
+// it, does not draw what is fully transparent, and lets pages it does not draw paint only once a
+// second. There the window keeps the faintest trace.
+const OPACITY = process.platform === "linux" ? 1 / 255 : 0;
+
 const conceal = (window) => {
-  window.setOpacity(0);
+  window.setOpacity(OPACITY);
   window.setIgnoreMouseEvents(true);
   window.setFocusable(false);
   // A concealed window can sit behind any other window, and Chromium throttles a covered page.
@@ -32,7 +37,7 @@ const TestBrowserWindow = new Proxy(BrowserWindow, {
   construct(Target, [options = {}], newTarget) {
     const window = Reflect.construct(
       Target,
-      [{ ...options, show: false, opacity: 0, focusable: false }],
+      [{ ...options, show: false, opacity: OPACITY, focusable: false }],
       newTarget,
     );
     if (options.show !== false) window.showInactive();
