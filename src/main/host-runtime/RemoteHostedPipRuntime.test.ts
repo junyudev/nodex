@@ -25,10 +25,6 @@ import {
 import * as PubSub from "effect/PubSub";
 import type { BrowserSidebarEvent } from "../browser/BrowserSidebarEventHub";
 import { BrowserUseRuntime, testLayer as testLayerBrowserUseRuntime } from "./BrowserUseRuntime";
-import { BrowserApplication } from "../browser-application/BrowserApplication";
-import { BrowserProfileRuntime } from "./BrowserProfileRuntime";
-import { BrowserPresentationRuntime, live } from "./BrowserPresentationRuntime";
-import { BrowserSiteStatusRuntime } from "./BrowserSiteStatusRuntime";
 
 describe("RemoteHostedPipRuntime", () => {
   const notification = (value: unknown): CodexServerNotification =>
@@ -799,7 +795,6 @@ describe("BrowserUseRuntime", () => {
         releaseOwner: () => Effect.sync(() => void events.push("release-owner")),
         releaseSession: (sessionId: string) =>
           Effect.sync(() => void events.push(`release-session:${sessionId}`)),
-        endSessionActivity: () => Effect.void,
         turnLost: () => Effect.void,
         turnEnded: ({ turnId }: { turnId: string }) =>
           Effect.sync(() => void events.push(`turn-ended:${turnId}`)),
@@ -834,16 +829,10 @@ describe("BrowserUseRuntime", () => {
         ownerWebContentsId: 1,
         projectId: null,
       });
-      yield* runtime.promoteRoute({
-        browserConversationId: "conversation",
-        browserViewScopeId: "scope",
-        codexSessionId: "promoted-session",
-        projectId: "project",
-      });
-      assert.isTrue(yield* runtime.focusPresentation({ sessionId: "promoted-session", tabId: 7 }));
-      yield* runtime.turnStarted({ sessionId: "promoted-session", turnId: "turn-1" });
-      yield* runtime.turnEnded({ sessionId: "promoted-session", turnId: "turn-1" });
-      yield* runtime.releaseSession("promoted-session");
+      assert.isTrue(yield* runtime.focusPresentation({ sessionId: "session", tabId: 7 }));
+      yield* runtime.turnStarted({ sessionId: "session", turnId: "turn-1" });
+      yield* runtime.turnEnded({ sessionId: "session", turnId: "turn-1" });
+      yield* runtime.releaseSession("session");
       yield* PubSub.publish(browserEvents, {
         kind: "browserUseOwnerReleased",
         value: { ownerWebContentsId: 1 },
@@ -861,136 +850,16 @@ describe("BrowserUseRuntime", () => {
       yield* Effect.yieldNow;
       assert.includeMembers(events, [
         "capture:session",
-        "capture:promoted-session",
         "focus:7",
         "cursor",
         "release-credential-owner",
         "release-owner",
-        "release-session:promoted-session",
+        "release-session:session",
         "turn-ended:turn-1",
         "turn-started:turn-1",
       ]);
-      assert.isTrue(
-        Exit.isFailure(
-          yield* Effect.exit(
-            runtime.promoteRoute({
-              browserConversationId: "conversation",
-              browserViewScopeId: "scope",
-              codexSessionId: "released-session",
-              projectId: "project",
-            }),
-          ),
-        ),
-      );
-
       yield* Scope.close(scope, Exit.void);
       assert.strictEqual(registryReleased, 1);
     }),
-  );
-});
-
-describe("BrowserPresentationRuntime", () => {
-  it.effect(
-    "coordinates Browser policy, downloads, and route capture through final capabilities",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const baseCommands: string[] = [];
-          const capturedSessions: string[] = [];
-          let downloadClears = 0;
-          const browser = BrowserApplication.of({
-            applyCommand: (command: { readonly type: string }) =>
-              Effect.sync(() => {
-                baseCommands.push(command.type);
-                return { ok: true as const };
-              }),
-            clearBrowsingData: () => Effect.succeed({ ok: true as const }),
-            projection: {
-              getTab: () => ({ url: "https://blocked.example/" }),
-            },
-          } as unknown as BrowserApplication["Service"]);
-          const context = yield* Layer.build(
-            live.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  Layer.succeed(BrowserApplication, browser),
-                  Layer.succeed(
-                    BrowserProfileRuntime,
-                    BrowserProfileRuntime.of({
-                      credentials: {} as never,
-                      download: {
-                        clearHistory: Effect.sync(() => {
-                          downloadClears += 1;
-                        }),
-                      } as never,
-                      extensions: {} as never,
-                      localServerPreferences: {} as never,
-                      policy: {} as never,
-                      profileImport: {} as never,
-                      siteInfo: {} as never,
-                    }),
-                  ),
-                  Layer.succeed(
-                    BrowserSiteStatusRuntime,
-                    BrowserSiteStatusRuntime.of({
-                      cachedCommentModeBlocked: () => true,
-                      isCommentModeBlocked: () => Effect.succeed(true),
-                    }),
-                  ),
-                  Layer.succeed(
-                    BrowserUseRuntime,
-                    BrowserUseRuntime.of({
-                      readConnectedBrowsers: Effect.succeed([]),
-                      availableBackends: () => [],
-                      captureRoute: (route) =>
-                        Effect.sync(() => {
-                          capturedSessions.push(route.codexSessionId);
-                        }),
-                      focusPresentation: () => Effect.succeed(false),
-                      promoteRoute: () => Effect.void,
-                      releaseSession: () => Effect.void,
-                      endSessionActivity: () => Effect.void,
-                      turnLost: () => Effect.void,
-                      turnEnded: () => Effect.void,
-                      turnStarted: () => Effect.void,
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          );
-          const runtime = Context.get(context, BrowserPresentationRuntime);
-
-          assert.deepEqual(
-            yield* runtime.applyCommand({
-              type: "set-interaction-mode",
-              browserConversationId: "conversation",
-              browserViewScopeId: "scope",
-              browserTabId: "tab",
-              mode: "comment",
-            }),
-            { ok: false, message: "Comment mode is unavailable for this site." },
-          );
-          assert.deepEqual(baseCommands, []);
-
-          assert.deepEqual(
-            yield* runtime.applyCommand(
-              {
-                type: "capture-browser-use-route",
-                browserConversationId: "conversation",
-                browserViewScopeId: "scope",
-                codexSessionId: "session",
-                projectId: "project",
-              },
-              { ownerWebContentsId: 7 },
-            ),
-            { ok: true },
-          );
-          assert.deepEqual(capturedSessions, ["session"]);
-
-          assert.deepEqual(yield* runtime.clearBrowsingData("downloads"), { ok: true });
-          assert.strictEqual(downloadClears, 1);
-        }),
-      ),
   );
 });

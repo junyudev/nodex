@@ -56,12 +56,7 @@ export const make = (ports: {
   >;
   readonly browserUse: Pick<
     BrowserUseRuntime["Service"],
-    | "captureRoute"
-    | "turnStarted"
-    | "turnEnded"
-    | "turnLost"
-    | "endSessionActivity"
-    | "releaseSession"
+    "captureRoute" | "turnStarted" | "turnEnded" | "turnLost" | "releaseSession"
   >;
   readonly windows: Pick<WindowRuntime["Service"], "snapshot">;
   readonly presentation: Pick<CodexTurnPresentation["Service"], "read">;
@@ -90,18 +85,11 @@ export const make = (ports: {
       const { browserUse, computerUse } = ports;
       const browserTurn = { sessionId: turn.nativeThreadId, turnId: turn.nativeTurnId };
       if (turn.phase !== "started") {
-        const browser =
-          turn.phase === "lost"
-            ? browserUse.turnLost(browserTurn)
-            : browserUse.turnEnded(browserTurn).pipe(
-                // Control ends with the Turn, whether or not its pages could be settled.
-                warn("Browser could not settle the pages of an Agent Turn", turn),
-                Effect.andThen(browserUse.endSessionActivity(turn.nativeThreadId)),
-              );
+        const endBrowserTurn = turn.phase === "lost" ? browserUse.turnLost : browserUse.turnEnded;
         return Effect.all(
           [
             computerUse?.observeTurn({ ...turn, phase: "ended" }) ?? Effect.void,
-            browser.pipe(warn("Browser could not end an Agent Turn", turn)),
+            endBrowserTurn(browserTurn).pipe(warn("Browser could not end an Agent Turn", turn)),
           ],
           { concurrency: "unbounded", discard: true },
         );

@@ -11,7 +11,6 @@ import type {
 import { BrowserApplication } from "../browser-application/BrowserApplication";
 import { BrowserProfileRuntime } from "./BrowserProfileRuntime";
 import { BrowserSiteStatusRuntime } from "./BrowserSiteStatusRuntime";
-import { BrowserUseRuntime } from "./BrowserUseRuntime";
 
 export class BrowserPresentationRuntimeError extends Schema.TaggedError<BrowserPresentationRuntimeError>()(
   "BrowserPresentationRuntimeError",
@@ -47,14 +46,13 @@ const blockedCommentMode: BrowserSidebarCommandResult = {
 export const live: Layer.Layer<
   BrowserPresentationRuntime,
   never,
-  BrowserApplication | BrowserProfileRuntime | BrowserSiteStatusRuntime | BrowserUseRuntime
+  BrowserApplication | BrowserProfileRuntime | BrowserSiteStatusRuntime
 > = Layer.effect(
   BrowserPresentationRuntime,
   Effect.gen(function* () {
     const profile = yield* BrowserProfileRuntime;
     const browser = yield* BrowserApplication;
     const siteStatus = yield* BrowserSiteStatusRuntime;
-    const browserUse = yield* BrowserUseRuntime;
     const applyBaseCommand = (
       command: BrowserSidebarCommand,
       context: BrowserPresentationCommandContext,
@@ -65,20 +63,6 @@ export const live: Layer.Layer<
 
     const applyCommand = Effect.fn("BrowserPresentationRuntime.applyCommand")(
       function* (command: BrowserSidebarCommand, context: BrowserPresentationCommandContext = {}) {
-        if (command.type === "capture-browser-use-route") {
-          if (context.ownerWebContentsId === undefined) {
-            return { ok: false, message: "Browser route owner is unavailable" } as const;
-          }
-          yield* browserUse.captureRoute({
-            browserConversationId: command.browserConversationId,
-            browserViewScopeId: command.browserViewScopeId,
-            codexSessionId: command.codexSessionId,
-            ownerWebContentsId: context.ownerWebContentsId,
-            projectId: command.projectId,
-          });
-          return { ok: true } as const;
-        }
-
         const requiresSiteDecision =
           command.type === "quick-annotate" ||
           (command.type === "set-interaction-mode" && command.mode === "comment");

@@ -382,6 +382,7 @@ const makeApi = (
       if (command.type === "close-tab") {
         service.closed.push(command);
         service.close(command);
+        await service.closing;
       }
       return { ok: true };
     },
@@ -594,7 +595,7 @@ describe("BrowserUseIabApi", () => {
           expect.objectContaining({ active: true, id: page.id, sessionControlled: true }),
         ]);
 
-        await api.turnEnded({ session_id: "thread-1", turn_id });
+        await api.turnEnded();
         expect(api.hasActiveControl()).toBe(false);
         expect(await listTabs(api)).toEqual([
           expect.objectContaining({ active: false, id: page.id, sessionControlled: false }),
@@ -605,6 +606,25 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
+
+  it.effect("gives its person's pages back at once, however long its own take to close", () =>
+    withApi(async ({ api, service }) => {
+      service.open("browser:guide", "https://docs.example/guide");
+      const [guide] = await listTabs(api);
+      await openPage(api);
+      await api.dispatch("attach", { session_id: "thread-1", tabId: guide?.id });
+      let close = () => undefined as void;
+      service.closing = new Promise((resolve) => {
+        close = resolve;
+      });
+      const ended = api.turnEnded();
+      expect(api.hasActiveControl()).toBe(false);
+      expect(service.released).toMatchObject([{ browserTabId: "browser:guide" }]);
+      close();
+      await ended;
+      expect(await listTabs(api)).toMatchObject([{ id: guide?.id, sessionControlled: false }]);
+    }),
+  );
   it.effect("tells its client when a page's debugger session ends, and has it attach again", () =>
     withApi(async ({ api, service }) => {
       const heard = listenToPages(api);
@@ -626,7 +646,7 @@ describe("BrowserUseIabApi", () => {
       await expect(evaluate("turn-1")).resolves.toEqual({ ok: true });
       expect(heard).toEqual([]);
 
-      await api.turnEnded({ session_id: "thread-1", turn_id: "turn-1" });
+      await api.turnEnded();
       expect(heard).toEqual([ended]);
       // What the client keeps from the Turn before, such as a tab it holds, still works after that.
       await expect(evaluate("turn-2")).rejects.toThrow("Debugger is not attached");
@@ -735,7 +755,7 @@ describe("BrowserUseIabApi", () => {
         "Unknown tab",
       );
       await expect(api.dispatch("detach", { ...params, tabId: tab.id })).resolves.toBeUndefined();
-      await api.turnEnded(params);
+      await api.turnEnded();
       expect(service.released).toEqual([]);
       expect(service.debuggerReleases).toBe(0);
     }),
@@ -1160,10 +1180,9 @@ describe("BrowserUseIabApi", () => {
       ]);
 
       await ask("browser_viewport_set", next);
-      await api.turnEnded(turn);
-      sizesSet();
-      await openTab();
-      expect(sizesSet()).toEqual([]);
+      await api.turnEnded();
+      const later = await openTab();
+      expect(sizes()).toEqual([[later, null]]);
     }),
   );
 
@@ -1205,8 +1224,8 @@ describe("BrowserUseIabApi", () => {
       };
       const work = (turn_id: string, tabId: number) =>
         api.dispatch("attach", { session_id: "thread-1", turn_id, tabId });
-      const endTurn = async (turn_id: string) => {
-        await api.turnEnded({ session_id: "thread-1", turn_id });
+      const endTurn = async () => {
+        await api.turnEnded();
         expect(api.hasActiveControl()).toBe(false);
         return (await listTabs(api)).map((tab) => tab.providerTabId);
       };
@@ -1215,15 +1234,15 @@ describe("BrowserUseIabApi", () => {
       const delivered = await open("turn-1", "deliverable");
       const handedOff = await open("turn-1", "handoff");
       const kept = [delivered.providerTabId, handedOff.providerTabId];
-      expect(await endTurn("turn-1")).toEqual(kept);
+      expect(await endTurn()).toEqual(kept);
 
       // A Turn that works elsewhere leaves the handed-off page for a later one.
       await open("turn-2");
-      expect(await endTurn("turn-2")).toEqual(kept);
+      expect(await endTurn()).toEqual(kept);
 
       await work("turn-3", delivered.id);
       await work("turn-3", handedOff.id);
-      expect(await endTurn("turn-3")).toEqual([delivered.providerTabId]);
+      expect(await endTurn()).toEqual([delivered.providerTabId]);
       expect(service.closed).toHaveLength(3);
     }),
   );
@@ -1473,10 +1492,7 @@ describe("BrowserUseIabApi", () => {
         tabId: tab.id,
         status: "deliverable",
       });
-      await api.turnEnded({
-        session_id: "thread-1",
-        turn_id: "turn-1",
-      });
+      await api.turnEnded();
       expect(service.released).toHaveLength(1);
       expect(service.closed).toHaveLength(0);
     }),

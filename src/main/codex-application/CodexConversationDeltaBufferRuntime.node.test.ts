@@ -30,7 +30,6 @@ import { produce } from "immer";
 import { replaceCanonicalHistoryDraft } from "../../shared/codex-conversation-state/codex-canonical-history-loader";
 import type { CodexConversationSnapshot } from "../../shared/types";
 import { CodexConversations, live } from "./CodexConversations";
-import { BrowserUseRuntime, BrowserUseRuntimeError } from "../host-runtime/BrowserUseRuntime";
 import { make as makeCodexConversationLifecycle } from "./CodexConversationLifecycle";
 import { CodexManualCompactionRuntime } from "./CodexManualCompactionRuntime";
 import { CodexPendingServerRequestRuntime } from "./CodexPendingServerRequestRuntime";
@@ -664,21 +663,6 @@ describe("CodexConversationLifecycle", () => {
           stream: { removeConversation: (candidate: string) => calls.push(`peer:${candidate}`) },
         }),
       } as unknown as CodexMainConversationManagers["Service"]);
-      const browserUse = BrowserUseRuntime.of({
-        releaseSession: (candidate: string) =>
-          Effect.sync(() => {
-            calls.push(`browser:${candidate}`);
-          }).pipe(
-            Effect.andThen(
-              Effect.fail(
-                new BrowserUseRuntimeError({
-                  operation: "release-session",
-                  cause: new Error("browser already gone"),
-                }),
-              ),
-            ),
-          ),
-      } as unknown as BrowserUseRuntime["Service"]);
       const lifecycle = yield* makeCodexConversationLifecycle.pipe(
         Effect.provideService(CodexConversationDeltaBufferRuntime, deltas),
         Effect.provideService(CodexManualCompactionRuntime, manualCompaction),
@@ -686,7 +670,6 @@ describe("CodexConversationLifecycle", () => {
         Effect.provideService(CodexMainConversationManagers, managers),
         Effect.provideService(CodexRendererPresentationRegistry, presentation),
         Effect.provideService(ConversationEntityMap, conversations),
-        Effect.provideService(BrowserUseRuntime, browserUse),
       );
 
       const aggregate = conversations.entity(threadId);
@@ -702,7 +685,6 @@ describe("CodexConversationLifecycle", () => {
         "deltas:thread-a",
         "compaction:thread-a",
         "peer:thread-a",
-        "browser:thread-a",
       ]);
       assert.strictEqual(conversations.current(threadId), aggregate);
       assert.isNull(aggregate.readSnapshot());

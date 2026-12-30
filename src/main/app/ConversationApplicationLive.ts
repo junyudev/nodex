@@ -23,7 +23,6 @@ import {
   CodexDelegatedMessages,
   make as makeDelegatedMessages,
 } from "../codex-application/CodexDelegatedMessages";
-import { install as installBrowserSessionActivity } from "../codex-application/CodexBrowserSessionActivity";
 import { CodexWaitThreads, make as makeWaitThreads } from "../codex-application/CodexWaitThreads";
 import {
   CodexMainConversationEdit,
@@ -524,10 +523,9 @@ const mainConversationInterrupt = Layer.effect(
 const mainConversationEdit = Layer.effect(CodexMainConversationEdit, makeMainConversationEdit).pipe(
   Layer.provideMerge(mainConversationInterrupt),
 );
-const mainConversationActions = Layer.merge(
-  Layer.effectDiscard(installMainConversationActions),
-  Layer.effectDiscard(installBrowserSessionActivity),
-).pipe(Layer.provideMerge(mainConversationEdit));
+const mainConversationActions = Layer.effectDiscard(installMainConversationActions).pipe(
+  Layer.provideMerge(mainConversationEdit),
+);
 const sideChatCommands = Layer.effect(CodexSideChatCommands, makeCodexSideChatCommands).pipe(
   Layer.provideMerge(mainConversationActions),
 );

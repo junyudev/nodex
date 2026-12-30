@@ -54,7 +54,6 @@ const NOT_ATTACHED = "Debugger is not attached to this Browser tab";
 const BrowserUseSessionParamsSchema = z
   .object({
     session_id: z.string().trim().min(1).max(512),
-    turn_id: z.string().trim().min(1).max(512).optional(),
     session_context: z.enum(["live", "cached"]).optional(),
   })
   .passthrough();
@@ -143,10 +142,8 @@ export interface BrowserUseIabTabInfo {
 interface ControlledBrowserUseTab {
   browserTabId: string;
   id: number;
-  mark: {
-    status: "handoff" | "deliverable";
-    turnId: string;
-  } | null;
+  /** What the Agent keeps a page of its own for, past the end of the Turn. */
+  mark: "handoff" | "deliverable" | null;
   /** Whose page it is: the Agent's own closes with the Turn, its person's stays. */
   origin: "agent" | "user";
 }
@@ -191,7 +188,11 @@ export interface BrowserUseIabApi {
   readonly ping: () => string;
   /** Ends control of every page at once and leaves the pages open. */
   readonly releaseSessionControl: () => void;
-  readonly turnEnded: (rawParams: unknown) => Promise<void>;
+  /**
+   * Ends control of every page at once and closes the Agent's own, except for those it keeps. No page
+   * can hold that up, however long a command still runs in it.
+   */
+  readonly turnEnded: () => Promise<void>;
 }
 
 function toIdentity(route: BrowserUseRoute, browserTabId: string): BrowserSidebarTabIdentity {
@@ -263,7 +264,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   /** The size the Agent asked its browser for. Every page it works in is held at it. */
   private viewportSize: BrowserPageSize | null = null;
   private selectedTabId: number | null = null;
-  private recordedTurnId: string | null = null;
   private disposed = false;
   private readonly unsubscribeNavigationBlocked: () => void;
 
@@ -387,7 +387,10 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     if (method === "allowDownload") return this.allowDownload(rawParams);
     if (method === "markTab") return this.markTab(rawParams);
     if (method === "moveMouse") return await this.moveMouse(rawParams);
-    if (method === "turnEnded") return await this.turnEnded(rawParams);
+    if (method === "turnEnded") {
+      this.requireSession(rawParams);
+      return await this.turnEnded();
+    }
     throw new Error(`No handler registered for method: ${method}`);
   }
 
@@ -457,10 +460,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     return params;
   }
 
-  private recordTurn(params: Record<string, unknown>): void {
-    if (typeof params.turn_id === "string") this.recordedTurnId = params.turn_id;
-  }
-
   /** Every tab open beside the chat in its window. One the Agent just opened joins them later. */
   private openBrowserTabIds(): ReadonlySet<string> {
     const { browserConversationId, browserViewScopeId } = this.route;
@@ -527,8 +526,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   }
 
   private async createTab(rawParams: unknown): Promise<BrowserUseIabTabInfo> {
-    const params = this.requireSession(rawParams);
-    this.recordTurn(params);
+    this.requireSession(rawParams);
     const browserTabId = `browser-use:${randomUUID()}`;
     const tab = await this.takeTab(browserTabId, "agent", {
       title: BROWSER_NEW_TAB_TITLE,
@@ -611,14 +609,12 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       .passthrough()
       .parse(rawParams);
     this.requireSession(params);
-    this.recordTurn(params);
   }
 
   /** The Agent is about to work in a page, so from here to the end of the Turn it controls it. */
   private async attach(rawParams: unknown): Promise<void> {
     const params = BrowserUseTabParamsSchema.parse(rawParams);
     this.requireSession(params);
-    this.recordTurn(params);
     const tab = this.findControlledTab(params.tabId)
       ? this.requireControlledTab(params.tabId)
       : await this.takeOpenTab(params.tabId);
@@ -628,7 +624,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private detach(rawParams: unknown): void {
     const params = BrowserUseTabParamsSchema.parse(rawParams);
     this.requireSession(params);
-    this.recordTurn(params);
     const tab = this.findControlledTab(params.tabId);
     if (tab) this.leaveDebugger(tab);
   }
@@ -681,7 +676,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private async executeCdp(rawParams: unknown): Promise<unknown> {
     const params = BrowserUseCdpParamsSchema.parse(rawParams);
     this.requireSession(params);
-    this.recordTurn(params);
     const tab = this.requireControlledTab(params.target.tabId);
     if (params.method === "Target.getTargets") {
       return await this.getTargetInfos(tab);
@@ -929,7 +923,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       .passthrough()
       .parse(rawParams);
     this.requireSession(params);
-    this.recordTurn(params);
     const commandParams = params.commandParams ?? {};
     const suppliedExpression =
       typeof commandParams.expression === "string" ? commandParams.expression : null;
@@ -956,7 +949,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     if (type === BROWSER_CONNECTIONS_COMMAND && this.readBrowserConnections) {
       return { ...(await this.readBrowserConnections()) };
     }
-    this.recordTurn(params);
     const selected = this.selectedTab();
     if (type === "browser_visibility_get") {
       return {
@@ -994,7 +986,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       .passthrough()
       .parse(rawParams);
     this.requireSession(params);
-    this.recordTurn(params);
     const tab = this.requireControlledTab(params.tabId);
     this.assertPolicyAllows("download", params.url);
     const identity = toIdentity(this.route, tab.browserTabId);
@@ -1016,7 +1007,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private markTab(rawParams: unknown): void {
     const params = BrowserUseTabParamsSchema.extend({
       status: z.enum(["handoff", "deliverable"]),
-      turn_id: z.string().trim().min(1).max(512),
     })
       .passthrough()
       .parse(rawParams);
@@ -1024,9 +1014,8 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const { browserTabId } = this.requireOpenTab(params.tabId);
     const tab = this.findControlledTab(params.tabId);
     // A page the Agent does not work in stays open anyway.
-    if (tab) tab.mark = { status: params.status, turnId: params.turn_id };
+    if (tab) tab.mark = params.status;
     else if (params.status === "deliverable") this.handedOffTabs.delete(browserTabId);
-    this.recordTurn(params);
   }
 
   private async moveMouse(rawParams: unknown): Promise<void> {
@@ -1038,7 +1027,6 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       .passthrough()
       .parse(rawParams);
     this.requireSession(params);
-    this.recordTurn(params);
     const tab = this.requireControlledTab(params.tabId);
     const moveSequence = this.nextCursorMoveSequence++;
     const shouldWaitForArrival = this.browser.setCursor({
@@ -1065,26 +1053,17 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.cursorArrivalWaiters.get(moveSequence)?.();
   }
 
-  async turnEnded(rawParams: unknown): Promise<void> {
-    const params = BrowserUseSessionParamsSchema.extend({
-      turn_id: z.string().trim().min(1).max(512),
-    })
-      .passthrough()
-      .parse(rawParams);
-    this.requireSession(params);
-    if (this.recordedTurnId !== params.turn_id) return;
-    for (const tab of this.tabsInControl()) {
-      const kept = tab.mark?.turnId === params.turn_id ? tab.mark.status : null;
-      if (tab.origin === "agent" && kept === null) {
-        await this.closeControlledTab(tab);
-        continue;
-      }
-      if (tab.origin === "agent" && kept === "handoff") this.handedOffTabs.add(tab.browserTabId);
-      this.releaseControlledTab(tab);
+  async turnEnded(): Promise<void> {
+    const own = this.tabsInControl().filter((tab) => tab.origin === "agent");
+    for (const tab of own) if (tab.mark === "handoff") this.handedOffTabs.add(tab.browserTabId);
+    const closed = Promise.all(
+      own.filter((tab) => tab.mark === null).map((tab) => this.closeControlledTab(tab)),
+    );
+    try {
+      this.releaseSessionControl();
+    } finally {
+      await closed;
     }
-    this.browser.setActiveTab(this.route, null);
-    this.resetCapabilities();
-    this.recordedTurnId = null;
   }
 
   private describeTab(browserTabId: string): BrowserUseIabTabInfo {

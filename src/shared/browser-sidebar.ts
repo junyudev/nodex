@@ -366,12 +366,6 @@ export interface BrowserUseTabState extends BrowserSidebarTabIdentity {
   updatedAt: number;
 }
 
-/** Stable Session presentation namespace that owns an agent turn's Browser output. */
-export interface BrowserUsePresentationOrigin {
-  browserConversationId: string;
-  browserViewScopeId: string;
-}
-
 export interface BrowserSidebarBrowserUseStateSnapshot {
   tabs: BrowserUseTabState[];
   activeBrowserTabIdsByConversationScope: Record<string, string>;
@@ -473,13 +467,6 @@ export type BrowserSidebarCommand =
   | {
       type: "sync-theme";
       themeVariant: BrowserSidebarThemeVariant;
-    }
-  | {
-      type: "capture-browser-use-route";
-      browserConversationId: string;
-      browserViewScopeId: string;
-      codexSessionId: string;
-      projectId: string | null;
     }
   | BrowserSidebarTargetedCommand<{
       type: "register-host";

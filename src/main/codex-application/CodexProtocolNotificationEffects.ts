@@ -45,7 +45,6 @@ import type { CodexServerNotification } from "../codex-runtime/CodexApplicationP
 import { CodexAppServerCapabilities } from "../codex-runtime/CodexAppServerCapabilities";
 import { MainConfig } from "../app/MainConfig";
 import { isDevelopmentFeatureEnabled } from "../../shared/development-features";
-import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
 import { RemoteHostedPipRuntime } from "../host-runtime/RemoteHostedPipRuntime";
 import { CodexApplicationEventHub } from "./CodexApplicationEventHub";
 import { CodexVisualizationState } from "./CodexVisualizationState";
@@ -146,7 +145,6 @@ export const make: Effect.Effect<
   | CodexThreadGoalRuntime
   | CodexUserInputAutoResolution
   | ConversationEntityMap
-  | BrowserUseRuntime
   | RemoteHostedPipRuntime
   | CodexAppServerCapabilities
   | CodexVisualizationState
@@ -166,7 +164,6 @@ export const make: Effect.Effect<
   const threadGoals = yield* CodexThreadGoalRuntime;
   const autoResolution = yield* CodexUserInputAutoResolution;
   const conversations = yield* ConversationEntityMap;
-  const browserUse = yield* BrowserUseRuntime;
   const remoteHostedPip = yield* RemoteHostedPipRuntime;
   const capabilities = yield* CodexAppServerCapabilities;
   const config = Option.getOrNull(yield* Effect.serviceOption(MainConfig));
@@ -588,11 +585,9 @@ export const make: Effect.Effect<
       });
     }
     if (notification.method === "turn/started") {
-      yield* browserUse.turnStarted({ sessionId: threadId, turnId: notification.params.turn.id });
       yield* conversationProjection.reconcileThreadStatus(threadId);
     }
     if (notification.method === "turn/completed") {
-      yield* browserUse.turnEnded({ sessionId: threadId, turnId: notification.params.turn.id });
       yield* remoteHostedPip.observeCodexOccurrence({ ...input, notification });
       yield* publishTurnCompleted(input.hostId, threadId, notification.params.turn, null);
       yield* queued.acceptTerminalOutcomeInCurrentLane({

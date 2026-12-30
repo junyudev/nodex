@@ -181,9 +181,6 @@ describe("codex conversation interrupt", () => {
       killNodeReplExecutions: async (_sessionId, turnId) => {
         calls.push(`kill:${turnId}`);
       },
-      onInterruptStarted: () => {
-        calls.push("started");
-      },
       errorMessage: (error) => (error instanceof Error ? error.message : String(error)),
       warn: () => {
         calls.push("warning");
@@ -208,7 +205,7 @@ describe("codex conversation interrupt", () => {
   test("expected-turn cleanup starts only after the native interrupt succeeds", async () => {
     const f = harness();
     expect(await interruptCanonicalConversationTurn(f.client, "id", "active")).toBe("active");
-    expect(f.calls).toEqual(["interrupt:active", "started", "kill:active"]);
+    expect(f.calls).toEqual(["interrupt:active", "kill:active"]);
     expect(residentConversationTurns(f.read())[0]?.status).toBe("interrupted");
   });
   test("unconditional interrupt retries the server's current turn and cleans both executions", async () => {
@@ -217,13 +214,7 @@ describe("codex conversation interrupt", () => {
       if (id === "active") throw new Error("expected active turn id `active` but found `new`");
     });
     expect(await interruptCanonicalConversationTurn(f.client, "id")).toBe("new");
-    expect(f.calls).toEqual([
-      "started",
-      "kill:active",
-      "interrupt:active",
-      "kill:new",
-      "interrupt:new",
-    ]);
+    expect(f.calls).toEqual(["kill:active", "interrupt:active", "kill:new", "interrupt:new"]);
     expect(residentConversationTurns(f.read())[0]?.status).toBe("interrupted");
   });
   test("expected-turn no-active response cannot mark the old turn interrupted", async () => {

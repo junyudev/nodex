@@ -44,7 +44,6 @@ import type {
   CodexPendingWorktreeEntry,
 } from "../../shared/codex-pending-worktree";
 import { buildCodexDesktopThreadFeatureConfig } from "../codex/codex-thread-config";
-import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
 import { DesktopToolRuntime } from "../host-runtime/DesktopToolRuntime";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
@@ -1036,10 +1035,6 @@ describe("CodexConversationCreation", () => {
                     return { id: "turn-1" } as never;
                   }),
               } as never),
-            ),
-            Effect.provideService(
-              BrowserUseRuntime,
-              BrowserUseRuntime.of({ promoteRoute: unsupported } as never),
             ),
             Effect.provideService(ManagedWorktreeRuntime, ManagedWorktreeRuntime.of({} as never)),
             Effect.provideService(

@@ -21,7 +21,6 @@ export type CodexApplicationEvent =
   | { readonly kind: "sessionOrganizationChanged"; readonly value: null }
   | { readonly kind: "queuedMessageStateChanged"; readonly value: null }
   | { readonly kind: "conversationTurnSteered"; readonly value: string }
-  | { readonly kind: "conversationTurnInterruptStarted"; readonly value: string }
   | { readonly kind: "codex"; readonly value: IpcEvents["codex:event"] }
   | { readonly kind: "threadNotification"; readonly value: CodexThreadNotificationEvent }
   | { readonly kind: "hostMessage"; readonly value: CodexHostMessage }

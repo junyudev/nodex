@@ -42,7 +42,6 @@ import { CodexThreadTitlePersistence } from "./CodexThreadTitlePersistence";
 import { pastedTextNotes } from "../../shared/pasted-text-attachments";
 import { CodexTurnCommands } from "./CodexTurnCommands";
 import { CodexTurnPresentation } from "../../host/TurnPresentation";
-import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
 import { ManagedWorktreeRuntime } from "./ManagedWorktreeRuntime";
 
 type GatewayThreadStartParams = ClientRequestParamsByMethod["thread/start"];
@@ -115,7 +114,6 @@ export const make: Effect.Effect<
   | CodexThreadTitlePersistence
   | CodexTurnCommands
   | CodexTurnPresentation
-  | BrowserUseRuntime
   | DesktopToolRuntime
   | ManagedWorktreeRuntime
   | ProjectWorkspace
@@ -137,7 +135,6 @@ export const make: Effect.Effect<
   const titles = yield* CodexThreadTitlePersistence;
   const turns = yield* CodexTurnCommands;
   const presentation = yield* CodexTurnPresentation;
-  const browserUse = yield* BrowserUseRuntime;
   const managedWorktrees = yield* ManagedWorktreeRuntime;
   const workspace = yield* ProjectWorkspace;
   const sidebar = yield* CodexSidebarSyncRuntime;
@@ -424,16 +421,6 @@ export const make: Effect.Effect<
         yield* bestEffort(
           "set-title",
           titles.set({ threadId, name: initialTitle, normalization: "manual" }),
-        );
-      }
-      if (entry.browserUsePresentationOrigin) {
-        yield* bestEffort(
-          "promote-browser-route",
-          browserUse.promoteRoute({
-            ...entry.browserUsePresentationOrigin,
-            codexSessionId: threadId,
-            projectId,
-          }),
         );
       }
       if (materializedGoal) {

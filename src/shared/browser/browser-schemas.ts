@@ -239,15 +239,6 @@ export const BrowserSidebarCommandSchema = z.union([
       themeVariant: BrowserThemeVariantSchema,
     })
     .strict(),
-  z
-    .object({
-      type: z.literal("capture-browser-use-route"),
-      browserConversationId: BrowserIdSchema,
-      browserViewScopeId: BrowserIdSchema,
-      codexSessionId: BrowserIdSchema,
-      projectId: BrowserIdSchema.nullable(),
-    })
-    .strict(),
   TargetedCommandSchema({
     type: z.literal("register-host"),
     browserStorageId: BrowserIdSchema,

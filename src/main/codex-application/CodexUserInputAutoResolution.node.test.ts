@@ -45,7 +45,6 @@ import { CodexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import { CodexServerRequestResponses } from "./CodexServerRequestResponses";
 import { CodexSubagentDirectory } from "./CodexSubagentDirectory";
 import { CodexNodeReplRuntime } from "./CodexNodeReplRuntime";
-import { CodexApplicationEventHub } from "./CodexApplicationEventHub";
 import type { ConversationStreamRole } from "../../shared/codex-conversation-stream";
 import { CodexMainConversationResume } from "./CodexMainConversationResume";
 import { CodexQueuedFollowUps } from "./CodexQueuedFollowUps";
@@ -627,11 +626,6 @@ describe("CodexMainConversationInterrupt", () => {
             calls.push("repl");
           }),
       }),
-      Effect.provideService(CodexApplicationEventHub, {
-        publish: () => {
-          calls.push("started");
-        },
-      } as unknown as CodexApplicationEventHub["Service"]),
     );
     return {
       service,
@@ -655,7 +649,7 @@ describe("CodexMainConversationInterrupt", () => {
         yield* f.service.interrupt("local", "thread", "descendant-cleanup", "active"),
         { interruptedTurnId: "active" },
       );
-      assert.deepEqual(f.calls, ["turn/interrupt", "started", "repl"]);
+      assert.deepEqual(f.calls, ["turn/interrupt", "repl"]);
     }).pipe(Effect.provide(callbacks)),
   );
 

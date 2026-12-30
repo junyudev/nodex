@@ -17,7 +17,6 @@ import {
 } from "./CodexServerRequestResponses";
 import { CodexSubagentDirectory } from "./CodexSubagentDirectory";
 import { CodexNodeReplRuntime } from "./CodexNodeReplRuntime";
-import { CodexApplicationEventHub } from "./CodexApplicationEventHub";
 import { interruptCanonicalConversationTurn } from "../../shared/codex-conversation-state/codex-conversation-interrupt";
 import { mutateCodexBackgroundTerminalCleanup } from "../../shared/codex-conversation-state/codex-background-terminal-cleanup";
 
@@ -52,7 +51,6 @@ export const make = Effect.gen(function* () {
   const responses = yield* CodexServerRequestResponses;
   const subagents = yield* CodexSubagentDirectory;
   const repl = yield* CodexNodeReplRuntime;
-  const events = yield* CodexApplicationEventHub;
   return CodexMainConversationInterrupt.of({
     interrupt: (hostId, id, mode, expectedTurnId, onAdmitted) =>
       Effect.gen(function* () {
@@ -207,10 +205,6 @@ export const make = Effect.gen(function* () {
                         )
                       : Promise.resolve(),
                   onAdmitted,
-                  onInterruptStarted: () => {
-                    if (isCurrent())
-                      events.publish({ kind: "conversationTurnInterruptStarted", value: id });
-                  },
                   errorMessage,
                   warn: (cause) => {
                     callbacks.fork(
