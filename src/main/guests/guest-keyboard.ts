@@ -7,6 +7,8 @@ import {
   type WebContents,
   type WebFrameMain,
 } from "electron";
+import type { IpcEvents } from "../../shared/ipc-api";
+import { safeSendToWindow } from "../ipc-safe-send";
 import { hearOut, onGuestPress } from "./guest-press";
 
 /**
@@ -24,8 +26,8 @@ interface EmbeddedPage {
   place?: KeyboardPlace;
   /** Nobody has pressed or typed in the page since it lost the keyboard. */
   isAway: boolean;
-  /** When someone pressed in the page last. */
-  pressedAt: number;
+  /** The number of the last press in the page. */
+  press: number;
   /** The page is still being taken there. */
   move?: Promise<void>;
 }
@@ -51,6 +53,8 @@ const holders = new WeakMap<BrowserWindow, EmbeddedPage>();
  * once a button is let go of would not do: a frame of another site gets it only a moment later.
  */
 export function followKeyboard(window: BrowserWindow): void {
+  const channel = "embedded-page:pressed" satisfies keyof IpcEvents;
+  let presses = 0;
   const lookAtInputTo = (contents: WebContents, page?: EmbeddedPage) => {
     contents.on("before-input-event", (_event, { type }) =>
       look(window, type === "keyDown" ? page : undefined),
@@ -59,14 +63,15 @@ export function followKeyboard(window: BrowserWindow): void {
   };
   lookAtInputTo(window.webContents);
   window.webContents.on("did-attach-webview", (_event, contents) => {
-    const page: EmbeddedPage = { contents, isAway: true, pressedAt: 0, window };
+    const page: EmbeddedPage = { contents, isAway: true, press: 0, window };
     pages.set(contents, page);
     lookAtInputTo(contents, page);
     // The person puts the keyboard somewhere else in the page, and it is there once they let go.
     onGuestPress(contents, () => {
       page.isAway = false;
       page.place = undefined;
-      page.pressedAt = Date.now();
+      page.press = ++presses;
+      safeSendToWindow(window, channel, [presses]);
     });
     readyFramesForFirstPress(page);
   });
@@ -133,14 +138,16 @@ export async function keyboardArrival(key: PageKey): Promise<void> {
  * Answers once Chromium and the window agree on where it is.
  *
  * Main hears of it a moment after it happened. The window may have moved the keyboard on by then,
- * and someone may have pressed in a page, which is where they are.
+ * and someone may have pressed in a page, which is where they are. So the window says which press
+ * it had heard of last. The time would not tell: on Windows the clocks of two processes can be 16 ms
+ * apart.
  */
 export async function settleKeyboard(
   window: BrowserWindow,
-  movedAt: number,
+  heardPress: number,
   to?: number,
 ): Promise<void> {
-  const isPressedSince = ({ pressedAt }: EmbeddedPage) => pressedAt >= movedAt;
+  const isPressedSince = ({ press }: EmbeddedPage) => press > heardPress;
   const holder = holders.get(window);
   if (holder && !isPressedSince(holder)) hold(window, undefined);
   const contents = to === undefined ? undefined : webContents.fromId(to);

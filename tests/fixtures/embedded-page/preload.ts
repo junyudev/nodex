@@ -14,7 +14,7 @@ Object.defineProperty(window, "api", { value: api });
 installEmbeddedPageInput(window);
 // The app's own script runs once the document has been read, and Electron knows of pages by then.
 window.addEventListener("DOMContentLoaded", () =>
-  installEmbeddedPageKeyboard(window, (to) =>
-    ipcRenderer.invoke("embedded-page:keyboard-moved", Date.now(), to),
+  installEmbeddedPageKeyboard(window, (heardPress, to) =>
+    ipcRenderer.invoke("embedded-page:keyboard-moved", heardPress, to),
   ),
 );

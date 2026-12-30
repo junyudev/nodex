@@ -129,13 +129,13 @@ export const live = (
           Effect.flatMap((publication) => menu.publishHistory(event.sender.id, publication)),
         ),
       );
-      yield* ipc.handleControl("embedded-page:keyboard-moved", (event, movedAt, to) =>
+      yield* ipc.handleControl("embedded-page:keyboard-moved", (event, heardPress, to) =>
         authorize(event, "The keyboard of embedded pages").pipe(
           Effect.andThen(
             Effect.tryPromise({
               try: async () => {
                 const window = windows.get(event.sender.id);
-                if (window) await settleKeyboard(window, movedAt, to);
+                if (window) await settleKeyboard(window, heardPress, to);
               },
               catch: (cause) =>
                 new ApplicationWindowIpcError({ operation: "settle-keyboard", cause }),

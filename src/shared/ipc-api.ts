@@ -1731,7 +1731,7 @@ export interface IpcApi
     args: [publication: import("./surface-history").FocusedHistoryPublication];
     result: void;
   };
-  "embedded-page:keyboard-moved": { args: [movedAt: number, to?: number]; result: void };
+  "embedded-page:keyboard-moved": { args: [heardPress: number, to?: number]; result: void };
   "native-context-menu:show": {
     args: [items: NativeContextMenuItem[], options?: NativeContextMenuOptions];
     result: NativeContextMenuChoice | null;
@@ -3451,6 +3451,11 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "readback:event": import("./readback").ReadbackEvent & { readonly spaceId: string };
   /** Someone pressed in an embedded page, which the window's own document hears nothing of. */
   "guest-pressed": { webContentsId: number };
+  /**
+   * The number of such a press, as soon as it happens. When the window moves the keyboard it names
+   * the last one it has heard of, so Main knows which came first.
+   */
+  "embedded-page:pressed": number;
   /** Someone pressed a shortcut in an embedded page that has no use for it. */
   "guest-shortcut-unused": { webContentsId: number; shortcut: string };
   "electron-window:fullscreen-changed": { fullscreen: boolean };
