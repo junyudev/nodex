@@ -58,6 +58,10 @@ export type BrowserSidebarContextMenuActionEvent =
       attachment: BrowserImageAttachment;
     })
   | (BrowserSidebarTabIdentity & {
+      /** The page's site takes no notes, which it may say only once someone annotates it. */
+      action: "annotating-refused";
+    })
+  | (BrowserSidebarTabIdentity & {
       action: "error";
       message: string;
     });
@@ -244,6 +248,8 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
   webContentsId: number | null;
   mountGeneration: number;
   url: string;
+  /** Grows with every document the tab shows. A page that changes its own address stays the same. */
+  documentVersion?: number;
   pendingUrl?: string;
   title: string;
   faviconUrl?: string;

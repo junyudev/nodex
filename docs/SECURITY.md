@@ -1050,7 +1050,9 @@ provides attribution, and removing it drops Agent authorship.
   Plugin confirmation and origin policy do not replace Main's independent
   route, navigation, permission, upload/download, and conditional full-CDP
   checks. Site-status blocks only an explicit positive policy result; transport
-  failure does not authorize a forbidden scheme or capability.
+  failure does not authorize a forbidden scheme or capability. The lookup names
+  the site and never the page, and nothing on this computer or a private network
+  is looked up.
 - The Desktop Tool runtime is one signed third-party closure. Packaging restores
   its complete vendor signature graph after signing the outer Nodex app rather
   than applying the Nodex identity to nested Codex, Node, native addons, or

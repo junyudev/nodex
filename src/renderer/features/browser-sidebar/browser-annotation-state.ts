@@ -109,12 +109,15 @@ export function resetBrowserAnnotationDraft(
   };
 }
 
+/** Another page has other targets. One that loads again or changes its own address keeps them. */
 export function navigateBrowserAnnotationDraft(
   state: BrowserAnnotationDraftState,
   pageUrl: string,
+  sameDocument: boolean,
 ): BrowserAnnotationDraftState {
   if (pageUrl === state.pageUrl) return state;
-  return createBrowserAnnotationDraftState(pageUrl);
+  if (!sameDocument) return createBrowserAnnotationDraftState(pageUrl);
+  return { ...state, pageUrl, anchors: state.anchors.map((anchor) => ({ ...anchor, pageUrl })) };
 }
 
 export function updateBrowserAnnotationDesignChange(

@@ -187,7 +187,7 @@ describe("site-status-policy-service", () => {
       return { logger, runtime, scope };
     });
 
-  it.effect("requires a complete HTTP(S) URL and otherwise fails open", () =>
+  it.effect("asks nobody about an address that is no public site", () =>
     Effect.gen(function* () {
       let requests = 0;
       const { runtime, scope } = yield* makeRuntime({
@@ -196,13 +196,16 @@ describe("site-status-policy-service", () => {
 
       assert.isFalse(yield* runtime.isCommentModeBlocked("example.com"));
       assert.isFalse(yield* runtime.isCommentModeBlocked("file:///tmp/index.html"));
+      assert.isFalse(yield* runtime.isCommentModeBlocked("http://localhost:3000/draft?key=1"));
+      assert.isFalse(yield* runtime.isCommentModeBlocked("https://192.168.1.20/admin"));
+      assert.isFalse(yield* runtime.isCommentModeBlocked("https://wiki.corp/plans"));
       assert.isFalse(runtime.cachedCommentModeBlocked("not a URL"));
       assert.strictEqual(requests, 0);
       yield* Scope.close(scope, Exit.void);
     }),
   );
 
-  it.effect("sends the full URL and caches a successful decision by normalized hostname", () =>
+  it.effect("asks about the site alone and keeps the decision for all of its pages", () =>
     Effect.gen(function* () {
       let nowMs = 1_000;
       const inputs: Array<{ path: string; refreshOn401: boolean | undefined }> = [];
@@ -221,10 +224,7 @@ describe("site-status-policy-service", () => {
       assert.isTrue(yield* runtime.isCommentModeBlocked("https://example.com/other"));
       assert.lengthOf(inputs, 1);
       const endpoint = new URL(inputs[0]!.path, "https://chatgpt.com");
-      assert.strictEqual(
-        endpoint.searchParams.get("site_url"),
-        "https://www.example.com/private?q=1#section",
-      );
+      assert.strictEqual(endpoint.searchParams.get("site_url"), "https://www.example.com/");
       assert.isTrue(inputs[0]!.refreshOn401);
 
       nowMs += BROWSER_USE_SITE_STATUS_CACHE_TTL_MS;

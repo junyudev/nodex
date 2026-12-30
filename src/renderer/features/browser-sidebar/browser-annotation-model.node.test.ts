@@ -171,20 +171,28 @@ describe("browser annotation state", () => {
       ).toBe(updated);
     });
 
-    test("invalidates all anchors and design state on navigation", () => {
-      const selected = applyBrowserAnnotationSelection(
-        createBrowserAnnotationDraftState("https://example.test/page"),
-        select(elementAnchor("one")),
-      );
+    test("leaves its targets with their document, and keeps them when the page changes its own address", () => {
+      const selected = {
+        ...applyBrowserAnnotationSelection(
+          createBrowserAnnotationDraftState("https://example.test/page"),
+          select(elementAnchor("one")),
+        ),
+        note: "Half a sentence",
+      };
       const designed = updateBrowserAnnotationDesignChange(selected, {
         anchorId: "one",
         property: "fontSize",
         after: "20px",
       });
-      const navigated = navigateBrowserAnnotationDraft(designed, "https://example.test/next");
-      expect(navigated.anchors).toEqual([]);
-      expect(navigated.designChange).toBeNull();
-      expect(navigated.pageUrl).toBe("https://example.test/next");
+      expect(navigateBrowserAnnotationDraft(designed, "https://example.test/next", false)).toEqual(
+        createBrowserAnnotationDraftState("https://example.test/next"),
+      );
+      const pageUrl = "https://example.test/page#end";
+      expect(navigateBrowserAnnotationDraft(designed, pageUrl, true)).toEqual({
+        ...designed,
+        pageUrl,
+        anchors: [{ ...elementAnchor("one"), pageUrl }],
+      });
     });
 
     test("records bounded before/after design values and clears them with the target", () => {

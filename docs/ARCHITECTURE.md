@@ -637,9 +637,10 @@ Browser site-status policy is a profile-independent Main-scoped Effect runtime, 
 or a Sidebar-owned cache. It borrows authenticated requests from `ChatGptDesktop`, keeps only valid
 hostname decisions in a `Ref`, and coalesces each hostname's in-flight lookup in a scoped
 `FiberMap`; malformed and failed responses fail open without entering the cache. Browser Sidebar
-receives only the pure cached decision required to construct a synchronous context menu, while the
-Browser presentation coordinator invokes the typed decision Effect directly before admitting
-comment-mode commands. Main Scope close interrupts all pending lookups.
+receives only the pure cached decision required to construct a synchronous context menu. Browser
+state refuses comment mode on a known refusal, and otherwise starts it at once, invokes the typed
+decision Effect and ends the mode again if the site refuses. It asks the same about every site that
+an annotated page goes on to. Main Scope close interrupts all pending lookups.
 
 What the Browser remembers between launches lives in durable files, which one Module owns:
 `src/main/durable-file.ts`. An owner loads and validates its bounded file while its runtime is
@@ -662,9 +663,8 @@ path assignment before returning; accepted progress then enters a scoped FiberSe
 of downloads is a durable file, while the handles that pause, resume or cancel one belong to the run
 that started it, so a download that was under way when Main ended comes back as interrupted. Scope
 release removes session ingress, interrupts callback fibers, clears ephemeral grants and live
-handles, and leaves completed files untouched. IPC calls typed download Effects directly; the Browser
-presentation coordinator invokes the same typed clear-history Effect for the unified browsing-data
-command.
+handles, and leaves completed files untouched. IPC calls typed download Effects directly, including
+the one that clears the list with the rest of the browsing data.
 
 Browser credentials and contact information share one Browser Profile-scoped Effect runtime. Its
 immutable candidate `Ref` and single semaphore own candidate expiry, renderer-owner release, and all
@@ -696,12 +696,10 @@ Saved Browser annotations belong to Main-owned tab state. Guest pins and convers
 attachments project that authority; saving a note precedes asynchronous screenshot capture.
 See [Browser annotations](product-specs/workbench-shell.md#browser-annotations).
 
-Browser presentation has one fixed Effect coordinator over the Sidebar state owner, Browser Profile,
-Browser site-status policy, and Browser Use. Renderer command ingress crosses that interface once:
-site policy, download history, and route capture are typed Context dependencies rather than
-late-installed setters or callback bags.
-Browser Use owns captured-route promotion and owner release as part of its session capability. Browser
-Sidebar projections still use one typed event hub inside the Sidebar Main Scope; renderer IPC, Browser
+Renderer commands cross one interface, the Browser application's. Its state owner takes the
+site-status policy as a typed Context dependency rather than a late-installed setter or callback bag.
+Browser Use owns the release of an owner's sessions as part of its session capability. Browser
+Sidebar projections use one typed event hub inside the Sidebar Main Scope; renderer IPC, Browser
 Use, and Remote Hosted PiP consume independent Streams whose fibers start before their owning Layer
 reports ready and close with that Scope. The only callback observation capability is the exact
 `webviewAttached` subscription required by the IAB Promise adapter to close its check/register race;

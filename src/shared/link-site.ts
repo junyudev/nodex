@@ -50,7 +50,11 @@ export function resolveLinkSite(href: string): LinkSite | null {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  const host = url.hostname.toLowerCase().replace(/^www\./u, "");
+  // A name can end in a dot, which only says that it is complete.
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/\.$/u, "")
+    .replace(/^www\./u, "");
   if (!host) return null;
   if (isPrivateHost(host)) return { kind: "private", host };
   const glyph = resolveBrowserWebsiteSourceIconId(url.href);

@@ -117,6 +117,7 @@ import { mayTakeWorkbenchFocus, readWorkbenchFocusedElement } from "@/lib/workbe
 import { BrowserPageDialogOverlay, type BrowserPageDialogAnswer } from "./browser-page-dialog";
 import { BrowserPageOverlay } from "./browser-page-overlay";
 import { BrowserPageStage } from "./browser-page-stage";
+import { findBrowserPage } from "../../lib/browser-page-place";
 import {
   browserSidebarRendererWebviewManager,
   type BrowserSidebarHostClaimInput,
@@ -379,6 +380,7 @@ export function BrowserSidebarPanel({
     intent: annotationIntent,
     note: annotationNote,
     originalView: annotationOriginalView,
+    pageUrl: shownPageUrl,
     selectionMode: annotationSelectionMode,
   } = annotationDraft;
   const isBlank = !snapshot.hasBrowserPage || isBlankBrowserUrl(snapshot.url);
@@ -541,7 +543,7 @@ export function BrowserSidebarPanel({
           );
           return;
         }
-        if (annotation.pageUrl !== snapshot.url) {
+        if (annotation.pageUrl !== shownPageUrl) {
           showBrowserStatus(
             getIntl().formatMessage({
               id: "browser.browserSidebarPanel.annotationWrongPage",
@@ -576,7 +578,7 @@ export function BrowserSidebarPanel({
             ),
           );
       }),
-    [browserIdentity, command, snapshot.annotations, snapshot.url],
+    [browserIdentity, command, shownPageUrl, snapshot.annotations],
   );
 
   const sendSavedAnnotations = async (ids: readonly string[]) => {
@@ -638,7 +640,7 @@ export function BrowserSidebarPanel({
           deliveryState: action === "send" ? "sending" : "saved",
           sessionId: annotationSessionIdRef.current,
           destination: annotationDestination,
-          pageUrl: annotationDraft.pageUrl,
+          pageUrl: shownPageUrl,
           anchors: annotationAnchors,
           note: annotationNote,
           intent: annotationIntent,
@@ -883,25 +885,30 @@ export function BrowserSidebarPanel({
     });
   }, [browserRuntimeAvailable]);
 
+  const annotationDesignPreview =
+    commentMode &&
+    !annotationAgentControlled &&
+    !snapshot.annotationSuspended &&
+    annotationIntent === "designChange" &&
+    !annotationOriginalView
+      ? annotationDesignChange
+      : null;
+  const readNoteTargets = useEffectEvent(() => annotationAnchors);
   useEffect(() => {
     if (!browserRuntimeAvailable || isBlank) return undefined;
-    const annotationSessionId = annotationSessionIdRef.current;
-    browserSidebarRendererWebviewManager.setAnnotationMode(
-      browserIdentity,
-      commentMode,
-      annotationSessionId,
-      annotationSelectionMode,
-      annotationShortcuts,
-    );
-    return () => {
-      browserSidebarRendererWebviewManager.setAnnotationMode(
-        browserIdentity,
-        false,
-        annotationSessionId,
-        annotationSelectionMode,
-      );
-    };
+    const tell = () =>
+      browserSidebarRendererWebviewManager.tellAnnotating(browserIdentity, {
+        enabled: commentMode,
+        sessionId: annotationSessionIdRef.current,
+        selectionMode: annotationSelectionMode,
+        shortcuts: annotationShortcuts,
+        targets: readNoteTargets(),
+        designPreview: annotationDesignPreview,
+      });
+    tell();
+    return browserSidebarRendererWebviewManager.onDocument(browserIdentity, tell);
   }, [
+    annotationDesignPreview,
     annotationSelectionMode,
     annotationShortcuts,
     browserIdentity,
@@ -909,6 +916,15 @@ export function BrowserSidebarPanel({
     commentMode,
     isBlank,
   ]);
+  useEffect(() => {
+    const sessionId = annotationSessionIdRef.current;
+    return () =>
+      browserSidebarRendererWebviewManager.tellAnnotating(browserIdentity, {
+        enabled: false,
+        sessionId,
+        selectionMode: "inspect",
+      });
+  }, [browserIdentity]);
 
   useEffect(() => {
     if (!browserRuntimeAvailable) return undefined;
@@ -933,40 +949,6 @@ export function BrowserSidebarPanel({
       );
     });
   }, [browserIdentity, browserRuntimeAvailable]);
-
-  useEffect(() => {
-    if (!browserRuntimeAvailable || isBlank) return undefined;
-    const annotationSessionId = annotationSessionIdRef.current;
-    browserSidebarRendererWebviewManager.setAnnotationDesignPreview(
-      browserIdentity,
-      annotationSessionId,
-      commentMode &&
-        !annotationAgentControlled &&
-        !snapshot.annotationSuspended &&
-        annotationIntent === "designChange"
-        ? annotationDesignChange
-        : null,
-      annotationOriginalView,
-    );
-    return () => {
-      browserSidebarRendererWebviewManager.setAnnotationDesignPreview(
-        browserIdentity,
-        annotationSessionId,
-        null,
-        true,
-      );
-    };
-  }, [
-    annotationDesignChange,
-    annotationIntent,
-    annotationOriginalView,
-    annotationAgentControlled,
-    snapshot.annotationSuspended,
-    browserIdentity,
-    browserRuntimeAvailable,
-    commentMode,
-    isBlank,
-  ]);
 
   useEffect(() => {
     if (!browserRuntimeAvailable) return undefined;
@@ -1008,6 +990,15 @@ export function BrowserSidebarPanel({
       }
       if (event.action === "error") {
         showBrowserStatus(event.message);
+        return;
+      }
+      if (event.action === "annotating-refused") {
+        showBrowserStatus(
+          getIntl().formatMessage({
+            id: "browser.browserSidebarPanel.commentUnavailable",
+            defaultMessage: "Comment mode is unavailable for this site.",
+          }),
+        );
         return;
       }
 
@@ -1053,19 +1044,35 @@ export function BrowserSidebarPanel({
     [annotationAnchors.length, browserIdentity, command],
   );
 
-  const [annotationUrl, setAnnotationUrl] = useState(snapshot.url);
-  if (annotationUrl !== snapshot.url) {
-    setAnnotationUrl(snapshot.url);
-    setAnnotationDraft(navigateBrowserAnnotationDraft(annotationDraft, snapshot.url));
+  const [annotatedPage, setAnnotatedPage] = useState(snapshot);
+  const sameDocument = annotatedPage.documentVersion === snapshot.documentVersion;
+  // A tab names the address it is on its way to while it still shows the page before.
+  const arrived = snapshot.pendingUrl === undefined;
+  if (arrived && (!sameDocument || annotatedPage.url !== snapshot.url)) {
+    setAnnotatedPage(snapshot);
+    setAnnotationDraft(navigateBrowserAnnotationDraft(annotationDraft, snapshot.url, sameDocument));
   }
+
+  // A note takes the keyboard from its page. Once it is done the page has it again, so that Escape
+  // and Space go on working. A page that has opened another address meanwhile gets nothing typed.
+  const writesNote = commentMode && annotationAnchors.length > 0;
+  const notedPageUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    const noteDone = !writesNote && notedPageUrlRef.current === shownPageUrl;
+    notedPageUrlRef.current = writesNote ? shownPageUrl : null;
+    if (noteDone && isVisible && !readWorkbenchFocusedElement())
+      browserSidebarRendererWebviewManager.focusPage(browserIdentity);
+  }, [browserIdentity, isVisible, shownPageUrl, writesNote]);
 
   useEffect(() => {
     if (!commentMode || !isVisible) return;
-    let holdingSpace = false;
-    const changeSuspension = (suspended: boolean) => {
-      if (holdingSpace === suspended) return;
-      holdingSpace = suspended;
+    let holdsSpace = false;
+    const suspend = (suspended: boolean) => {
+      holdsSpace = suspended;
       void command({ type: "set-annotation-presentation", ...browserIdentity, suspended });
+    };
+    const letGo = () => {
+      if (holdsSpace) suspend(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -1090,7 +1097,7 @@ export function BrowserSidebarPanel({
         )
           return;
         event.preventDefault();
-        changeSuspension(true);
+        if (!event.repeat) suspend(true);
         return;
       }
       if (event.key !== "Escape" || event.repeat) return;
@@ -1102,17 +1109,20 @@ export function BrowserSidebarPanel({
       void command({ type: "set-interaction-mode", ...browserIdentity, mode: "browse" });
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === "Space") changeSuspension(false);
+      if (event.code === "Space") letGo();
     };
-    const release = () => changeSuspension(false);
+    // Who clicks in the page with Space held gives it the keyboard, and it hears when Space comes up.
+    const onBlur = () => {
+      if (document.activeElement !== findBrowserPage(document, browserIdentity)) letGo();
+    };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", release);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", release);
-      release();
+      window.removeEventListener("blur", onBlur);
+      letGo();
     };
   }, [annotationAnchors.length, browserIdentity, command, commentMode, isVisible]);
 
@@ -1693,14 +1703,7 @@ export function BrowserSidebarPanel({
                         ...browserIdentity,
                         mode: commentMode ? "browse" : "comment",
                       }).then((result) => {
-                        if (result.ok) return;
-                        showBrowserStatus(
-                          result.message ??
-                            intl.formatMessage({
-                              id: "browser.browserSidebarPanel.commentUnavailable",
-                              defaultMessage: "Comment mode is unavailable for this site.",
-                            }),
-                        );
+                        if (!result.ok) showBrowserStatus(result.message);
                       });
                     }}
                   >
@@ -3690,6 +3693,16 @@ export function BrowserAnnotationComposer({
   onRemove?: () => void;
 }) {
   const intl = useIntl();
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const targets = anchors.map((anchor) => anchor.id).join();
+  useEffect(() => {
+    // It also comes back when an Agent lets go of the page, while someone may type elsewhere.
+    const field = targets && noteRef.current;
+    if (!field || !mayTakeWorkbenchFocus(field)) return;
+    field.focus({ preventScroll: true });
+    // Whoever left a note half written goes on where they were.
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [targets]);
   if (anchors.length === 0) {
     return (
       <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
@@ -3966,8 +3979,8 @@ export function BrowserAnnotationComposer({
         </div>
       ) : null}
       <textarea
+        ref={noteRef}
         className="mt-2 min-h-16 w-full resize-none rounded-lg border border-token-border bg-token-main-surface-primary px-2.5 py-2 text-sm text-token-text-primary outline-none placeholder:text-token-text-tertiary focus:border-token-focus-border"
-        autoFocus
         aria-label={intl.formatMessage({
           id: "browser.browserSidebarPanel.annotationNote",
           defaultMessage: "Annotation note",

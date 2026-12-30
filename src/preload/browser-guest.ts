@@ -17,6 +17,7 @@ import type { RuntimePlatform } from "../shared/runtime-platform";
 import { ipcRenderer } from "electron";
 import { installBrowserWebMcp } from "./browser-webmcp";
 import type {
+  BrowserAnnotatingState,
   BrowserSavedAnnotation,
   BrowserAnnotationAnchor,
   BrowserAnnotationDesignChange,
@@ -290,33 +291,20 @@ function enableAnnotationMode(sessionId: string, selectionMode: "inspect" | "reg
   annotationSelectionMode = selectionMode;
 }
 
-ipcRenderer.on(
-  "browser-annotation-mode",
-  (
-    _event,
-    payload: {
-      enabled?: unknown;
-      selectionMode?: unknown;
-      sessionId?: unknown;
-      shortcuts?: { bindings: string[]; platform: RuntimePlatform };
-    },
-  ) => {
-    if (payload?.shortcuts) annotationShortcuts = payload.shortcuts;
-    if (
-      payload?.enabled === true &&
-      typeof payload.sessionId === "string" &&
-      payload.sessionId.length > 0 &&
-      payload.sessionId.length <= 512
-    ) {
-      enableAnnotationMode(
-        payload.sessionId,
-        payload.selectionMode === "region" ? "region" : "inspect",
-      );
-      return;
-    }
-    disableAnnotationMode();
-  },
-);
+ipcRenderer.on("browser-annotation-mode", (_event, state: BrowserAnnotatingState) => {
+  if (state.shortcuts) annotationShortcuts = state.shortcuts;
+  if (state.enabled) enableAnnotationMode(state.sessionId, state.selectionMode);
+  else disableAnnotationMode();
+  followTargets(state.targets ?? []);
+  previewDesignChange(state.designPreview ?? null);
+});
+
+/** A note goes on being written when its page is loaded again, and its targets are here as well. */
+function followTargets(targets: readonly BrowserAnnotationAnchor[]): void {
+  const unknown = targets.filter(({ id }) => !liveAnchors.has(id));
+  for (const target of unknown) liveAnchors.set(target.id, target);
+  if (unknown.length > 0) scheduleAnchorUpdates();
+}
 
 ipcRenderer.on(
   "browser-annotation-quick-select",
@@ -380,51 +368,29 @@ function isSafeDesignValue(
   return Number.isFinite(opacity) && opacity >= 0 && opacity <= 1;
 }
 
-ipcRenderer.on(
-  "browser-annotation-design-preview",
-  (
-    _event,
-    payload: {
-      after?: unknown;
-      anchorId?: unknown;
-      originalView?: unknown;
-      property?: unknown;
-      sessionId?: unknown;
-    },
-  ) => {
-    restoreDesignPreview();
-    if (
-      payload?.sessionId !== annotationSessionId ||
-      typeof payload.anchorId !== "string" ||
-      typeof payload.after !== "string" ||
-      typeof payload.property !== "string" ||
-      !Object.hasOwn(DESIGN_PROPERTY_TO_CSS_NAME, payload.property)
-    ) {
-      return;
-    }
-    if (payload.originalView === true) return;
-    const property = payload.property as BrowserAnnotationDesignChange["property"];
-    if (!isSafeDesignValue(property, payload.after)) return;
-    const anchor = liveAnchors.get(payload.anchorId);
-    const frame = anchor ? resolveBrowserAnnotationFrame(document, anchor.framePath ?? []) : null;
-    const target =
-      selectedElementsByAnchorId.get(payload.anchorId) ??
-      (frame && anchor?.selector
-        ? resolveBrowserAnnotationSelector(frame, anchor.selector, anchor.shadowHosts)
-        : null);
-    if (!target?.isConnected || !("style" in target)) return;
-    const element = target as HTMLElement;
-    const cssName = DESIGN_PROPERTY_TO_CSS_NAME[property];
-    designPreview = {
-      element,
-      property,
-      originalPriority: element.style.getPropertyPriority(cssName),
-      originalValue: element.style.getPropertyValue(cssName),
-    };
-    element.style.setProperty(cssName, payload.after, "important");
-    scheduleAnchorUpdates();
-  },
-);
+function previewDesignChange(change: BrowserAnnotationDesignChange | null): void {
+  restoreDesignPreview();
+  if (!change || !isSafeDesignValue(change.property, change.after)) return;
+  const { after, anchorId, property } = change;
+  const anchor = liveAnchors.get(anchorId);
+  const frame = anchor ? resolveBrowserAnnotationFrame(document, anchor.framePath ?? []) : null;
+  const target =
+    selectedElementsByAnchorId.get(anchorId) ??
+    (frame && anchor?.selector
+      ? resolveBrowserAnnotationSelector(frame, anchor.selector, anchor.shadowHosts)
+      : null);
+  if (!target?.isConnected || !("style" in target)) return;
+  const element = target as HTMLElement;
+  const cssName = DESIGN_PROPERTY_TO_CSS_NAME[property];
+  designPreview = {
+    element,
+    property,
+    originalPriority: element.style.getPropertyPriority(cssName),
+    originalValue: element.style.getPropertyValue(cssName),
+  };
+  element.style.setProperty(cssName, after, "important");
+  scheduleAnchorUpdates();
+}
 
 // A press by assistive technology, such as a screen reader's, reaches the page as a pointer's and
 // passes the app as no input at all.
@@ -704,11 +670,17 @@ ipcRenderer.on("browser-contact-info-fill", (_event, rawPayload: unknown) => {
   fillContactInfo(payload as BrowserContactInfoFillPayload);
 });
 
+/**
+ * Where an anchor is now. A saved note stays with the address it was saved at, and one that is
+ * still being written goes along when the page changes its own address.
+ */
 function resolveLiveAnchor(
   anchor: BrowserAnnotationAnchor | undefined,
 ): BrowserAnnotationAnchor | null {
-  if (!anchor || anchor.pageUrl !== location.href) return null;
-  return resolveBrowserAnnotationAnchor(document, anchor);
+  if (!anchor) return null;
+  const saved = savedAnnotations.find(({ anchors }) => anchors.some(({ id }) => id === anchor.id));
+  if (saved && saved.pageUrl !== location.href) return null;
+  return resolveBrowserAnnotationAnchor(document, { ...anchor, pageUrl: location.href });
 }
 function renderMarkers(): void {
   if (!document.documentElement) return;
@@ -872,6 +844,7 @@ function onWorkbenchGuestKeyDown(event: KeyboardEvent): void {
 }
 
 window.addEventListener("keydown", onWorkbenchGuestKeyDown, true);
+for (const type of ["keydown", "keyup"] as const) window.addEventListener(type, onHeldSpace, true);
 
 function mayUseGuestShortcut(event: KeyboardEvent): boolean {
   return (
@@ -881,6 +854,39 @@ function mayUseGuestShortcut(event: KeyboardEvent): boolean {
     !["Process", "Dead", "AltGraph"].includes(event.key) &&
     !event.getModifierState("AltGraph")
   );
+}
+
+/** Whether the keyboard is in a dialog or menu of the page's own. */
+function isInPageDialog(event: KeyboardEvent): boolean {
+  return event.composedPath().some((target) => {
+    const element = target as Element;
+    return (
+      typeof element.matches === "function" &&
+      element.matches('dialog,[role="dialog"],[role="alertdialog"],[role="menu"]')
+    );
+  });
+}
+
+/**
+ * Someone who annotates the page holds Space to use it in between. The key goes on repeating then,
+ * and the page hears nothing of it: it would scroll, or press what somebody has clicked.
+ */
+function onHeldSpace(event: KeyboardEvent): void {
+  if (!event.isTrusted || event.code !== "Space") return;
+  const begins =
+    event.type === "keydown" &&
+    annotationActive() &&
+    mayUseGuestShortcut(event) &&
+    !isInPageDialog(event) &&
+    !isGuestTextInput(event) &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey;
+  if (!begins && !annotationSuspended) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  suspendAnnotation(event.type === "keydown");
 }
 
 function onAnnotationKeyDown(event: KeyboardEvent): void {
@@ -895,30 +901,7 @@ function onAnnotationKeyDown(event: KeyboardEvent): void {
     ipcRenderer.send("browser-annotation-toggle");
     return;
   }
-  if (!annotationActive()) return;
-  if (
-    event.composedPath().some((target) => {
-      const element = target as Element;
-      return (
-        typeof element.matches === "function" &&
-        element.matches('dialog,[role="dialog"],[role="alertdialog"],[role="menu"]')
-      );
-    })
-  )
-    return;
-  if (
-    event.code === "Space" &&
-    !isGuestTextInput(event) &&
-    !event.altKey &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey
-  ) {
-    event.preventDefault();
-    suspendAnnotation(true);
-    return;
-  }
-  if (event.key !== "Escape") return;
+  if (event.key !== "Escape" || !annotationActive() || isInPageDialog(event)) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if (regionStart) {
@@ -986,17 +969,11 @@ function observeAnnotationDocument(doc: Document): void {
   doc.addEventListener("pointerup", onAnnotationPointerUp, true);
   doc.addEventListener("pointercancel", onAnnotationPointerCancel, true);
   doc.addEventListener("keydown", onAnnotationKeyDown, true);
-  if (doc !== document) doc.defaultView?.addEventListener("keydown", onWorkbenchGuestKeyDown, true);
-  doc.addEventListener(
-    "keyup",
-    (event) => {
-      if (event.code === "Space" && annotationSuspended) {
-        event.preventDefault();
-        suspendAnnotation(false);
-      }
-    },
-    true,
-  );
+  if (doc !== document) {
+    doc.defaultView?.addEventListener("keydown", onWorkbenchGuestKeyDown, true);
+    for (const type of ["keydown", "keyup"] as const)
+      doc.defaultView?.addEventListener(type, onHeldSpace, true);
+  }
   doc.addEventListener("scroll", scheduleAnchorUpdates, true);
   doc.defaultView?.addEventListener("resize", scheduleAnchorUpdates);
   const cancelDocumentRegion = () => {
@@ -1004,7 +981,8 @@ function observeAnnotationDocument(doc: Document): void {
   };
   doc.defaultView?.addEventListener("blur", () => {
     cancelDocumentRegion();
-    suspendAnnotation(false);
+    // One of the page's frames may have the keyboard now. Outside, Space can come up unheard.
+    if (!document.hasFocus()) suspendAnnotation(false);
   });
   doc.defaultView?.addEventListener("pagehide", cancelDocumentRegion);
   observeAnnotationRoot(doc);
@@ -1015,5 +993,5 @@ else
   window.addEventListener("DOMContentLoaded", () => observeAnnotationDocument(document), {
     once: true,
   });
-window.addEventListener("hashchange", scheduleAnchorUpdates);
-window.addEventListener("popstate", scheduleAnchorUpdates);
+// The one event every change of a page's own address has, `history.replaceState` included.
+window.navigation?.addEventListener("currententrychange", scheduleAnchorUpdates);

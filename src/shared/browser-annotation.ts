@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RuntimePlatform } from "./runtime-platform";
 
 export type BrowserAnnotationAnchorKind = "element" | "text" | "region";
 
@@ -73,6 +74,20 @@ export interface BrowserAnnotationAnchor {
     width: number;
     height: number;
   };
+}
+
+/** What a page has to know to take notes. Its documents don't pass it on: each one is told anew. */
+export interface BrowserAnnotatingState {
+  readonly enabled: boolean;
+  /** Who hears about what gets picked. */
+  readonly sessionId: string;
+  readonly selectionMode: "inspect" | "region";
+  /** The keys that turn annotating on and off. */
+  readonly shortcuts?: { readonly bindings: string[]; readonly platform: RuntimePlatform };
+  /** What the note that is being written is about. */
+  readonly targets?: readonly BrowserAnnotationAnchor[];
+  /** A change that this note asks for, to be seen at its target. */
+  readonly designPreview?: BrowserAnnotationDesignChange | null;
 }
 
 export interface BrowserAnnotationSelectionEvent {

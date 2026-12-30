@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
@@ -219,6 +220,7 @@ const makeFixture = (
     readonly siteZooms?: BrowserSiteZooms;
     readonly privacy?: ElectronPrivacy["Service"];
     readonly saveBrowserImage?: ConstructorParameters<typeof BrowserState>[0]["saveBrowserImage"];
+    readonly siteStatus?: ConstructorParameters<typeof BrowserState>[0]["siteStatus"];
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -279,7 +281,10 @@ const makeFixture = (
         (() => {
           throw new Error("Unexpected browser image save");
         }),
-      siteStatus: { cachedCommentModeBlocked: () => null },
+      siteStatus: options.siteStatus ?? {
+        cachedCommentModeBlocked: () => false,
+        isCommentModeBlocked: () => Effect.succeed(false),
+      },
       webContentsListeners: yield* makeBrowserWebContentsListenerRuntime,
     });
     return {
@@ -898,6 +903,33 @@ describe("BrowserState semantic capability", () => {
     }),
   );
 
+  it.effect("tells a new document from a page that changes its own address", () =>
+    Effect.gen(function* () {
+      const { state, contents } = yield* attachedBrowserFixture();
+      const shown = () => {
+        const { url, documentVersion = 0, pendingUrl } = readTab(state);
+        return [new URL(url).pathname + new URL(url).hash, documentVersion, Boolean(pendingUrl)];
+      };
+      const start = (url: string) =>
+        contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }, url);
+      const go = (event: "did-navigate" | "did-navigate-in-page", url: string) => {
+        contents.url = url;
+        contents.emit(event, {}, url, true);
+      };
+      go("did-navigate", "https://example.com/one");
+      const first = Number(shown()[1]);
+      go("did-navigate-in-page", "https://example.com/one#end");
+      expect(shown()).toEqual(["/one#end", first, false]);
+      start("https://example.com/two");
+      expect(shown()).toEqual(["/two", first, true]);
+      go("did-navigate", "https://example.com/two");
+      expect(shown()).toEqual(["/two", first + 1, false]);
+      start("https://example.com/three");
+      contents.emit("did-fail-load", {}, -106, "Offline", "https://example.com/three", true);
+      expect(shown()).toEqual(["/three", first + 2, false]);
+    }),
+  );
+
   it.effect("searches a page again once it may show something else, while Find is there", () =>
     Effect.gen(function* () {
       const { state, contents, owner } = yield* attachedBrowserFixture();
@@ -1037,6 +1069,105 @@ describe("BrowserState semantic capability", () => {
       });
     }),
   );
+
+  it.effect("lets a page be used while Space is held, from one document into the next", () =>
+    Effect.gen(function* () {
+      const { contents, state } = yield* attachedBrowserFixture();
+      /** Whether the page is kept from hearing of the key. */
+      const keyIsKept = (type: "keyDown" | "keyUp", code = "Space") => {
+        const preventDefault = vi.fn();
+        contents.emit("before-input-event", { preventDefault }, { type, code, key: code });
+        return preventDefault.mock.calls.length > 0;
+      };
+      yield* state.handleCommand({ type: "set-interaction-mode", ...identity, mode: "comment" });
+      expect(keyIsKept("keyUp")).toBe(false);
+      yield* state.handleCommand({
+        type: "set-annotation-presentation",
+        ...identity,
+        suspended: true,
+      });
+      // Kept from the page here, its coming up would never be heard of.
+      expect(keyIsKept("keyDown")).toBe(false);
+      const told = vi.spyOn(contents, "send");
+      contents.emit("did-navigate", {}, "https://example.com/next");
+      expect(told).toHaveBeenCalledWith(
+        "browser-annotation-presentation",
+        expect.objectContaining({ suspended: true }),
+      );
+      expect(readTab(state)).toMatchObject({
+        interactionMode: "comment",
+        annotationSuspended: true,
+      });
+      expect(keyIsKept("keyUp", "KeyA")).toBe(false);
+      expect(keyIsKept("keyUp")).toBe(true);
+      expect(readTab(state).annotationSuspended).toBe(false);
+    }),
+  );
+
+  it.effect("annotates at once, and stops on a site that turns out to refuse it", () =>
+    Effect.gen(function* () {
+      const answers = new Map<string, boolean>();
+      const asked = new Map<string, Deferred.Deferred<void>>();
+      const { contents, events, state } = yield* attachedBrowserFixture({
+        siteStatus: {
+          cachedCommentModeBlocked: (url) => answers.get(new URL(url).host) ?? null,
+          isCommentModeBlocked: (url) =>
+            Effect.gen(function* () {
+              const { host } = new URL(url);
+              const answered = yield* Deferred.make<void>();
+              asked.set(host, answered);
+              yield* Deferred.await(answered);
+              return answers.get(host) === true;
+            }),
+        },
+      });
+      const answer = (host: string, refuses: boolean) => {
+        answers.set(host, refuses);
+        return Deferred.succeed(asked.get(host)!, undefined).pipe(
+          Effect.andThen(TestClock.adjust(0)),
+        );
+      };
+      const annotate = () =>
+        state.handleCommand({ type: "set-interaction-mode", ...identity, mode: "comment" });
+      const mode = () => readTab(state).interactionMode;
+      const refusals = () =>
+        events.filter(
+          (event) =>
+            event.kind === "contextMenuAction" && event.value.action === "annotating-refused",
+        ).length;
+      const goTo = (url: string) => {
+        contents.url = url;
+        contents.emit("did-navigate", {}, url);
+        return TestClock.adjust(0);
+      };
+
+      yield* annotate();
+      yield* TestClock.adjust(0);
+      expect(mode()).toBe("comment");
+      yield* goTo("https://news.example/today");
+      // This one comes too late, and says nothing about the page that shows by now.
+      yield* answer("example.com", true);
+      expect([mode(), refusals()]).toEqual(["comment", 0]);
+      yield* goTo("https://shop.example/basket");
+      yield* answer("shop.example", false);
+      yield* goTo("https://news.example/tomorrow");
+      yield* answer("news.example", true);
+      expect([mode(), refusals()]).toEqual(["browse", 1]);
+
+      // Once it is known, annotating does not even flash up.
+      const before = events.length;
+      yield* annotate();
+      yield* state.handleCommand({
+        type: "quick-annotate",
+        ...identity,
+        sessionId: "editor",
+        point: { x: 1, y: 1 },
+      });
+      expect([mode(), refusals()]).toEqual(["browse", 3]);
+      expect(events.slice(before).filter(({ kind }) => kind === "state")).toEqual([]);
+    }),
+  );
+
   it.effect("keeps Browser presentation admission separate from active control", () =>
     Effect.gen(function* () {
       const { events, state } = yield* makeFixture();
