@@ -478,8 +478,10 @@ measured vertical caption clearance. See [Windows host behavior](product-specs/w
   and presence contributions.
 - Bind collaborative history through the registered typed editor capability,
   before any view exists. Page and Database participants join their window's
-  authority-scoped content interaction history. Feature commands use that owner,
-  never a plugin-key scan or a second keyboard-priority stack. Structural
+  one content interaction history for the Library. Feature commands use that owner,
+  never a plugin-key scan or a second keyboard-priority stack. A surface that shows
+  undoable content announces it with `usePresentedContent`, so an Undo elsewhere
+  knows whether the person saw what it changed. Structural
   gestures enter that owner before asynchronous preparation; retain its
   cleanup until committed results and their inverse tokens have been handed off.
 - Preserve semantic inverse evidence when Core rebuilds collaborative addresses.

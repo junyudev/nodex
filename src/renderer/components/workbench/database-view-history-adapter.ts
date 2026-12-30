@@ -1,4 +1,4 @@
-import { defineMessages, getIntl } from "@/lib/i18n";
+import { getIntl } from "@/lib/i18n";
 import { withRendererStructuralSpan } from "@/lib/renderer-causal-trace";
 import { transferBlocks, applyLibraryModule } from "@/lib/api";
 import {
@@ -10,7 +10,6 @@ import {
 import {
   commitDatabaseViewOperations,
   DatabaseViewMutationError,
-  isUnconfirmedDatabaseViewMutation,
   type DatabaseViewMutationReceipt,
   type DatabaseViewMutationScope,
   type SendDatabaseViewOperations,
@@ -18,6 +17,8 @@ import {
 import { localDatabaseEdits } from "@/lib/local-database-edits";
 import type { DatabaseViewRenderModel } from "@/lib/database-view-render-model";
 import { readTaskShorthandPagePromotionEnabled } from "@/lib/page-promotion-preference";
+import { isContentPresented } from "@/lib/surface-history/presented-content";
+import { failedCommand } from "@/lib/surface-history/failed-command";
 import {
   abandonPromotion,
   abandonStructuralHistory,
@@ -44,7 +45,11 @@ import type {
 } from "../../../shared/database-module-v2";
 import { parseDatabaseViewId } from "../../../shared/database-identities";
 import { createUuidV7 } from "../../../shared/uuid-v7";
-import { libraryContentRoute, projectContentRoute } from "../../../shared/content-routing-context";
+import {
+  libraryContentRoute,
+  projectContentRoute,
+  projectIdFromContentRoutingContext,
+} from "../../../shared/content-routing-context";
 import {
   buildBlockToDataSourceTransferIntent,
   containsCanvasBlockDrag,
@@ -53,24 +58,16 @@ import {
   type LocalBlockDragSession,
 } from "./block-transfer/cross-surface-drag";
 
-const messages = defineMessages({
-  movePages: {
-    id: "database.databaseViewHistoryAdapter.movePages",
-    defaultMessage: "Move Pages",
-  },
-  transferNoInverse: {
-    id: "database.databaseViewHistoryAdapter.transferNoInverse",
-    defaultMessage: "This transfer has no complete inverse.",
-  },
-});
+/** The View an action was made in, and the route it was shown through. */
+export type DatabaseViewHistoryModel = Pick<
+  DatabaseViewRenderModel,
+  "libraryId" | "routingContext" | "storeEpoch" | "databaseViewId" | "viewName"
+>;
 
 export interface DatabaseViewOperationsCommand {
   /** The identity under which the edit is already shown and will be committed. */
   readonly operationId: string;
-  readonly model: Pick<
-    DatabaseViewRenderModel,
-    "libraryId" | "routingContext" | "storeEpoch" | "databaseViewId" | "viewName"
-  >;
+  readonly model: DatabaseViewHistoryModel;
   readonly operations: readonly DatabaseApplyOperationV2[];
   readonly label?: string;
   /**
@@ -85,11 +82,8 @@ export interface DatabaseViewOperationsCommand {
 export interface DatabaseViewBlockDropCommand {
   readonly operationId: string;
   readonly onAdmitted?: (handle: HistoryCommandHandle<DatabaseViewHistoryReceipt>) => void;
-  readonly viewName?: string;
-  readonly historyScopeKey: string;
+  readonly model: DatabaseViewHistoryModel;
   readonly session: LocalBlockDragSession;
-  readonly projectId: string | null;
-  readonly storeEpoch: string;
   readonly dataSourceId: string;
   readonly placement: BlockTransferDataSourcePlacement;
   readonly altKey: boolean;
@@ -152,14 +146,15 @@ type DatabaseViewHistoryInverse =
 const dataLabel = (command: DatabaseViewOperationsCommand): string => {
   if (command.label) return command.label;
   const { operations, model } = command;
-  if (operations.some((operation) => operation.kind === "move_list_occurrences"))
-    return getIntl().formatMessage(messages.movePages);
   if (
-    operations.some(
-      (operation) => operation.kind === "position_page" || operation.kind === "position_pages",
+    operations.some(({ kind }) =>
+      ["move_list_occurrences", "position_page", "position_pages"].includes(kind),
     )
   )
-    return getIntl().formatMessage(messages.movePages);
+    return getIntl().formatMessage({
+      id: "database.databaseViewHistoryAdapter.movePages",
+      defaultMessage: "Move Pages",
+    });
   if (operations.every((operation) => operation.kind === "edit_property_values"))
     return getIntl().formatMessage({
       id: "database.databaseViewHistoryAdapter.changeProperties",
@@ -187,18 +182,11 @@ export const interpretDatabaseViewHistoryReceipt = (
             documents: structuralReplayDocuments(documentCommits),
           },
         }
-      : {
-          kind: "barrier",
-          reason: getIntl().formatMessage(messages.transferNoInverse),
-        };
+      : { kind: "irreversible" };
   }
   if (value.kind === "reverse_transfer") {
     const edit = value.result.value.structuralEdit;
-    if (!edit?.history)
-      return {
-        kind: "barrier",
-        reason: getIntl().formatMessage(messages.transferNoInverse),
-      };
+    if (!edit?.history) return { kind: "irreversible" };
     return {
       kind: "reversible",
       inverse: {
@@ -239,14 +227,7 @@ export const interpretDatabaseViewHistoryReceipt = (
       kind: "reversible",
       inverse: { kind: "list_move", scope, recipe: outcome.undoRecipe },
     };
-  return {
-    kind: "barrier",
-    reason: getIntl().formatMessage({
-      id: "database.databaseViewHistoryAdapter.databaseEditNotReversible",
-      defaultMessage:
-        "The latest Database edit cannot be reversed. Earlier history has not been executed.",
-    }),
-  };
+  return { kind: "irreversible" };
 };
 
 const prepareBlockDrop = async (
@@ -255,7 +236,8 @@ const prepareBlockDrop = async (
   promotionPolicy: ReturnType<typeof resolvePagePromotionPolicy>,
 ): Promise<DatabaseViewHistoryRequest> => {
   const { payload } = command.session;
-  if (payload.storeEpoch !== command.storeEpoch)
+  const { storeEpoch } = command.model;
+  if (payload.storeEpoch !== storeEpoch)
     throw new Error(
       getIntl().formatMessage({
         id: "database.databaseViewHistoryAdapter.storeGenerationMismatch",
@@ -295,7 +277,7 @@ const prepareBlockDrop = async (
     },
     () => participant.prepareAndFence(),
   );
-  if (head.storeEpoch !== command.storeEpoch)
+  if (head.storeEpoch !== storeEpoch)
     throw new Error(
       getIntl().formatMessage({
         id: "database.databaseViewHistoryAdapter.draggedDocumentStoreMismatch",
@@ -306,8 +288,8 @@ const prepareBlockDrop = async (
     kind: "transfer",
     request: buildBlockToDataSourceTransferIntent({
       operationId,
-      projectId: command.projectId,
-      storeEpoch: command.storeEpoch,
+      projectId: projectIdFromContentRoutingContext(command.model.routingContext),
+      storeEpoch,
       payload,
       dataSourceId: command.dataSourceId,
       placement: command.placement,
@@ -333,31 +315,34 @@ export const databaseViewHistoryAdapter = (
   DatabaseViewHistoryReceipt,
   DatabaseViewHistoryInverse
 > => {
+  const { model } = intent.command;
   const operationId = intent.kind === "block_drop" ? intent.command.operationId : createUuidV7();
   const promotionPolicy = resolvePagePromotionPolicy({
     preferenceEnabled: readTaskShorthandPagePromotionEnabled(),
     shiftKey: intent.kind === "block_drop" && intent.command.shiftKey,
   });
   const submittedOperationIds = new Set<string>();
+  // The source editor may be gone by the time the drop needs to know where it took the Blocks from.
+  const sourceDocumentId =
+    intent.kind === "block_drop"
+      ? resolveBlockDocumentStructuralMutationParticipant(
+          intent.command.session.payload.sourceSurfaceId,
+        )?.documentId
+      : undefined;
+  const documentsOf = (inverse: DatabaseViewHistoryInverse | undefined): readonly string[] => {
+    if (inverse?.kind === "block_transfer")
+      return inverse.documents.map(({ documentId }) => documentId);
+    return sourceDocumentId ? [sourceDocumentId] : [];
+  };
   return {
     locate: () => ({
-      target: {
-        kind: "view",
-        viewId: parseDatabaseViewId(
-          intent.kind === "data"
-            ? intent.command.model.databaseViewId
-            : intent.command.placement.viewId,
-        ),
-      },
-      label:
-        intent.kind === "data"
-          ? intent.command.model.viewName
-          : (intent.command.viewName ??
-            getIntl().formatMessage({
-              id: "database.databaseViewHistoryAdapter.databaseView",
-              defaultMessage: "Database View",
-            })),
+      libraryId: model.libraryId,
+      routingContext: model.routingContext,
+      target: { kind: "view", viewId: parseDatabaseViewId(model.databaseViewId) },
+      label: model.viewName,
     }),
+    documents: documentsOf,
+    presented: (inverse) => isContentPresented([model.databaseViewId, ...documentsOf(inverse)]),
     describe: (action) =>
       action.kind === "data"
         ? dataLabel(action.command)
@@ -435,16 +420,8 @@ export const databaseViewHistoryAdapter = (
                 });
           return { kind: "committed", receipt: { kind: "data", scope: request.scope, receipt } };
         } catch (error) {
-          if (
-            !(error instanceof DatabaseViewMutationError) ||
-            isUnconfirmedDatabaseViewMutation(error)
-          )
-            throw error;
-          return {
-            kind: error.commandError.code === "recovery_required" ? "unrecoverable" : "rejected",
-            reason: error.message,
-            retryable: error.commandError.retryable,
-          };
+          if (!(error instanceof DatabaseViewMutationError)) throw error;
+          return failedCommand(error.commandError);
         }
       }
       if (request.kind === "transfer") {
@@ -458,31 +435,20 @@ export const databaseViewHistoryAdapter = (
           },
           () => transferBlocks(request.request.projectId, request.request),
         );
-        if (result.ok) return { kind: "committed", receipt: { kind: "transfer", result } };
-        return result.error.code === "unknown"
-          ? { kind: "unknown", reason: result.error.message }
-          : result.error.code === "recovery_required"
-            ? { kind: "unrecoverable", reason: result.error.message }
-            : { kind: "rejected", reason: result.error.message, retryable: result.error.retryable };
+        return result.ok
+          ? { kind: "committed", receipt: { kind: "transfer", result } }
+          : failedCommand(result.error);
       }
       const result = await applyLibraryModule(
         request.projectId === null ? libraryContentRoute : projectContentRoute(request.projectId),
         request.request,
       );
-      if (result.ok)
-        return {
-          kind: "committed",
-          receipt: { kind: "reverse_transfer", projectId: request.projectId, result },
-        };
-      return result.error.code === "unknown"
-        ? { kind: "unknown", reason: result.error.message }
-        : result.error.code === "recovery_required"
-          ? { kind: "unrecoverable", reason: result.error.message }
-          : {
-              kind: "rejected",
-              reason: result.error.message,
-              retryable: result.error.retryable || result.error.code === "revision_conflict",
-            };
+      return result.ok
+        ? {
+            kind: "committed",
+            receipt: { kind: "reverse_transfer", projectId: request.projectId, result },
+          }
+        : failedCommand(result.error);
     },
     interpret: interpretDatabaseViewHistoryReceipt,
     release: (inverse, reason) => {

@@ -45,7 +45,7 @@ describe("collaborative page title", () => {
     test("a focused title routes native Undo to the latest title interaction in its content realm", async () => {
       const first = createTitle("First");
       const second = createTitle("Second");
-      const historyScope = {
+      const page = {
         libraryId: "title-browser-library",
         storeEpoch: "title-browser-epoch",
         routingContext: { kind: "library" as const },
@@ -54,12 +54,12 @@ describe("collaborative page title", () => {
         <>
           <CollaborativePageTitle
             title={first.title}
-            historyScope={historyScope}
+            page={{ ...page, ownerBlockId: "first" }}
             aria-label="First title"
           />
           <CollaborativePageTitle
             title={second.title}
-            historyScope={historyScope}
+            page={{ ...page, ownerBlockId: "second" }}
             aria-label="Second title"
           />
         </>,

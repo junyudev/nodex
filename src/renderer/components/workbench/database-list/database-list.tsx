@@ -165,16 +165,14 @@ import {
   type UseDatabaseListWindowResult,
 } from "./use-database-list-window";
 import {
-  databaseViewHistoryScopeKey,
-  handleDatabaseViewMutationHistoryKeyDown,
+  DatabaseViewHistoryCommandError,
   useDatabaseViewMutationHistory,
-  useDatabaseViewHistoryInput,
   type DatabaseViewMutationHistory,
 } from "../database-view-mutation-history";
+import { useDatabaseViewHistoryInput } from "../database-view-history-input";
 import { databaseListNestingContinuations } from "./database-list-nesting-lines";
 import { DATABASE_LIST_THEME_CLASS_NAME } from "./database-list-theme";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
-import { useSurfaceHistoryFocus } from "@/lib/surface-history/use-surface-history-focus";
 import {
   endLocalBlockDragSession,
   hasDragType,
@@ -493,6 +491,11 @@ export function DatabaseList({
     dataSourceId: model.dataSourceId,
   });
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const retainHistoryInput = useDatabaseViewHistoryInput(hostRef, {
+    viewId: model.databaseViewId,
+    history: mutationHistory,
+    onCommitted,
+  });
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const inFlightScopesRef = useRef(new Set<string>());
   const previousProjectionRef = useRef<readonly DatabaseListProjectionRow[]>([]);
@@ -1268,11 +1271,13 @@ export function DatabaseList({
       {
         onError: async (cause) => {
           const message =
-            options.errorMessage ??
-            intl.formatMessage({
-              id: "database.databaseList.updatePagesFailed",
-              defaultMessage: "Couldn’t update these pages. Refresh and try again.",
-            });
+            cause instanceof DatabaseViewHistoryCommandError
+              ? cause.message
+              : (options.errorMessage ??
+                intl.formatMessage({
+                  id: "database.databaseList.updatePagesFailed",
+                  defaultMessage: "Couldn’t update these pages. Refresh and try again.",
+                }));
           noticeFailure(message, () => {
             if (!options.inlineError || mutationKeys.length === 0) {
               setMutationError(message);
@@ -1675,9 +1680,6 @@ export function DatabaseList({
       },
     ]);
 
-  const mutationHistoryProjectId =
-    model.routingContext.kind === "project" ? model.routingContext.projectId : null;
-
   const blockDropRejection = (): string | null =>
     resolveDatabaseListBlockDropRejection({
       pageDragActive: dndActive,
@@ -1761,11 +1763,8 @@ export function DatabaseList({
     setBlockDropPreview(null);
     setBlockDropMessage(null);
     await commitDatabaseViewBlockDrop({
-      viewName: model.viewName,
-      historyScopeKey: databaseViewHistoryScopeKey(model),
+      model,
       session,
-      projectId: mutationHistoryProjectId,
-      storeEpoch: model.storeEpoch,
       dataSourceId: model.dataSourceId,
       placement: {
         kind: "list_occurrence",
@@ -1777,6 +1776,7 @@ export function DatabaseList({
       altKey: event.altKey,
       shiftKey: event.shiftKey,
       mutationHistory,
+      retainHistoryInput,
       presentation: promotions.owner,
       onCommitted: async (cursor) => {
         await onCommitted?.(cursor);
@@ -1814,23 +1814,8 @@ export function DatabaseList({
     };
   }, [blockDropMessage, blockDropPreview]);
 
-  const historyInput = {
-    history: mutationHistory,
-    onCommitted,
-    onBlocked: (reason: string) => toast.info(reason),
-  };
-  useDatabaseViewHistoryInput(hostRef, historyInput);
-  useSurfaceHistoryFocus(hostRef, mutationHistory);
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.defaultPrevented || dndActive || !isEventWithinCurrentTarget(event)) return;
-    if (
-      handleDatabaseViewMutationHistoryKeyDown({
-        ...historyInput,
-        event,
-      })
-    )
-      return;
     if ((event.target as HTMLElement).closest(DATABASE_LIST_INTERACTIVE_SELECTOR)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();

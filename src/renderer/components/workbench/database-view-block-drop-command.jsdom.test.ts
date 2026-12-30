@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { registerBlockDocumentStructuralMutationParticipant } from "@/lib/block-document-mutation-registry";
-import { createInteractionHistory } from "@/lib/surface-history/owner";
-import {
-  createDatabaseViewMutationHistory,
-  type DatabaseViewMutationHistory,
-} from "./database-view-mutation-history";
+import { parseDatabaseViewId } from "../../../shared/database-identities";
+import { databaseViewHistoryScopeKey } from "./database-view-mutation-history";
+import { mountedDatabaseViewHistory } from "./database-view-mutation-history.test-support";
+import type { DatabaseViewMutationHistory } from "./database-view-mutation-history";
 import {
   commitDatabaseViewBlockDrop,
   type CommitDatabaseViewBlockDropInput,
@@ -50,13 +49,19 @@ const session: LocalBlockDragSession = {
   },
 };
 
+const model: CommitDatabaseViewBlockDropInput["model"] = {
+  libraryId: "library-1",
+  routingContext: { kind: "project", projectId: "project-1" },
+  storeEpoch: "epoch-1",
+  databaseViewId: parseDatabaseViewId("view-1"),
+  viewName: "Tasks",
+};
+const mountedHistory = () => mountedDatabaseViewHistory(databaseViewHistoryScopeKey(model));
 const inputFor = (
   mutationHistory: DatabaseViewMutationHistory,
 ): CommitDatabaseViewBlockDropInput => ({
-  historyScopeKey: "view-1",
+  model,
   session,
-  projectId: "project-1",
-  storeEpoch: "epoch-1",
   dataSourceId: "data-source-1",
   placement: {
     kind: "direct",
@@ -155,7 +160,7 @@ describe("Database View Block drop command", () => {
       prepareAndFence,
       presentRemoval,
     });
-    const history = createDatabaseViewMutationHistory("view-1");
+    const { history, timeline } = mountedHistory();
     const presentation = {
       accept: vi.fn(() => {
         order.push("target");
@@ -190,7 +195,7 @@ describe("Database View Block drop command", () => {
       expect(await pending).toBe(true);
       expect(order.at(-1)).toBe("submit");
     } finally {
-      history.close();
+      timeline.close();
       unregister();
     }
   });
@@ -199,7 +204,11 @@ describe("Database View Block drop command", () => {
     "the View in route %s reverses each authoritative opposite without resubmitting the drop",
     async (projectId) => {
       const unregister = source();
-      const history = createDatabaseViewMutationHistory("view-1");
+      const shown: typeof model = {
+        ...model,
+        routingContext: projectId === null ? { kind: "library" } : { kind: "project", projectId },
+      };
+      const { history, timeline } = mountedDatabaseViewHistory(databaseViewHistoryScopeKey(shown));
       mocks.transferBlocks.mockResolvedValue({
         ...success("promotion"),
         value: { ...success("promotion").value, projectId },
@@ -218,7 +227,9 @@ describe("Database View Block drop command", () => {
         },
       }));
       try {
-        expect(await commitDatabaseViewBlockDrop({ ...inputFor(history), projectId })).toBe(true);
+        expect(await commitDatabaseViewBlockDrop({ ...inputFor(history), model: shown })).toBe(
+          true,
+        );
         for (const direction of ["undo", "redo", "undo"] as const) {
           expect((await history.request(direction).result).status).toBe("committed");
         }
@@ -244,7 +255,7 @@ describe("Database View Block drop command", () => {
         expect(mocks.transferBlocks).toHaveBeenCalledTimes(1);
         expect(mocks.undoBlockTransfer).not.toHaveBeenCalled();
         expect(mocks.control).not.toHaveBeenCalled();
-        history.close();
+        timeline.close();
         await vi.waitFor(() =>
           expect(mocks.control).toHaveBeenCalledWith(
             "editor-history:release",
@@ -290,7 +301,7 @@ describe("Database View Block drop command", () => {
       documentId: "document-source",
       prepareAndFence,
     });
-    const history = createDatabaseViewMutationHistory("view-1");
+    const { history, timeline } = mountedHistory();
     mocks.transferBlocks.mockResolvedValue(success("promotion"));
     mocks.applyLibraryModule.mockImplementation(async (_access, request) => {
       expect(saved).toBe(true);
@@ -324,55 +335,48 @@ describe("Database View Block drop command", () => {
       expect(mocks.applyLibraryModule).toHaveBeenCalledTimes(2);
     } finally {
       completeSave();
-      history.close();
+      timeline.close();
       unregister();
     }
   });
 
-  test("a partial transfer capability is released and cannot bypass the whole-gesture barrier", async () => {
+  test("a partial transfer capability is released, and Undo says so before it goes on with the drop before", async () => {
     const unregister = source();
-    const history = createDatabaseViewMutationHistory("view-1");
+    const { history, timeline, undo } = mountedHistory();
     const unsupported = success("partial");
     mocks.transferBlocks.mockResolvedValueOnce(success("older")).mockResolvedValueOnce({
       ...unsupported,
       value: { ...unsupported.value, history: null },
     });
+    mocks.applyLibraryModule.mockResolvedValue({
+      ok: true,
+      value: { structuralEdit: { history: null, documentCommits } },
+    });
     try {
       await commitDatabaseViewBlockDrop(inputFor(history));
       expect(await commitDatabaseViewBlockDrop(inputFor(history))).toBe(true);
       expect(history.snapshot().undo.status).toBe("blocked");
-      expect(await history.undoLast()).toBe(false);
       expect(mocks.toastSuccess.mock.calls[1]?.[1]?.action).toBeUndefined();
-      await vi.waitFor(() =>
-        expect(mocks.control).toHaveBeenCalledWith(
-          "editor-history:release",
-          { kind: "project", projectId: "project-1" },
-          expect.objectContaining({
-            operation: {
-              kind: "apply_structural_edit",
-              command: {
-                kind: "release_history",
-                tokens: [
-                  {
-                    recipeOperationId: "partial",
-                    recipeHash: "recipe:partial",
-                    storeEpoch: "epoch-1",
-                  },
-                ],
-              },
-            },
-          }),
-        ),
-      );
+      expect(await undo()).toBe("blocked");
       expect(mocks.applyLibraryModule).not.toHaveBeenCalled();
+      expect(await undo()).toBe("committed");
+      expect(mocks.applyLibraryModule.mock.calls[0]?.[1].operation.token.recipeOperationId).toBe(
+        "older",
+      );
+      const released = () =>
+        mocks.control.mock.calls
+          .filter(([channel]) => channel === "editor-history:release")
+          .flatMap(([, , { operation }]) => operation.command.tokens)
+          .map(({ recipeOperationId }) => recipeOperationId);
+      await vi.waitFor(() => expect(released()).toEqual(["partial"]));
     } finally {
-      history.close();
+      timeline.close();
       unregister();
     }
   });
 
   test("fails closed when the mounted source editor cannot prepare a causal head", async () => {
-    const history = createDatabaseViewMutationHistory("view-1");
+    const { history } = mountedHistory();
     expect(await commitDatabaseViewBlockDrop(inputFor(history))).toBe(false);
     expect(mocks.transferBlocks).not.toHaveBeenCalled();
     expect(history.snapshot().undo.status).toBe("empty");
@@ -381,10 +385,10 @@ describe("Database View Block drop command", () => {
     );
   });
   test.each(["forward", "inverse"] as const)(
-    "closing the View hands an unknown %s to Main without releasing it early",
+    "closing the content hands an unknown %s to Main without releasing it early",
     async (phase) => {
       const unregister = source();
-      const history = createDatabaseViewMutationHistory("view-1");
+      const { history, timeline, unmount } = mountedHistory();
       const unknown = {
         ok: false,
         error: {
@@ -400,8 +404,10 @@ describe("Database View Block drop command", () => {
         await commitDatabaseViewBlockDrop(inputFor(history));
         if (phase === "inverse")
           expect((await history.request("undo").result).status).toBe("recovering");
+        // The View may leave the screen meanwhile; its window goes on asking.
+        unmount();
         expect(mocks.control).not.toHaveBeenCalled();
-        history.close();
+        timeline.close();
         const call =
           phase === "forward"
             ? mocks.transferBlocks.mock.calls[0]!
@@ -425,9 +431,8 @@ describe("Database View Block drop command", () => {
       .mockResolvedValueOnce(success("first"))
       .mockResolvedValueOnce(success("later"));
     try {
-      const realm = createInteractionHistory({ scopeKey: "content" });
-      const history = createDatabaseViewMutationHistory("view-1", realm);
-      const editor = realm.bind<string, string, string, string>({
+      const { history, timeline } = mountedHistory();
+      const editor = timeline.bind<string, string, string, string>({
         adapter: {
           describe: () => "Typing",
           prepare: async (intent) => ({ kind: "complete", receipt: intent }),
@@ -456,8 +461,43 @@ describe("Database View Block drop command", () => {
       expect(mocks.undoBlockTransfer).not.toHaveBeenCalled();
       expect(mocks.applyLibraryModule).not.toHaveBeenCalled();
       expect(history.snapshot().undo.label).toBe("Typing");
-      realm.close();
+      timeline.close();
     } finally {
+      unregister();
+    }
+  });
+
+  test("the success toast takes the drop back after its View has left the screen, and tells why it can't", async () => {
+    const unregister = source();
+    mocks.transferBlocks.mockResolvedValue(success("promotion"));
+    mocks.applyLibraryModule.mockResolvedValue({
+      ok: false,
+      error: {
+        code: "revision_conflict",
+        message: "The Page changed.",
+        retryable: true,
+        reloadRequired: false,
+      },
+    });
+    const { history, timeline, unmount } = mountedHistory();
+    const retainHistoryInput = vi.fn();
+    try {
+      await commitDatabaseViewBlockDrop({ ...inputFor(history), retainHistoryInput });
+      // The drop leaves the keyboard nowhere, and so does the toast's button.
+      expect(retainHistoryInput).toHaveBeenCalledOnce();
+      unmount();
+      mocks.toastSuccess.mock.calls[0]?.[1]?.action.onClick();
+      expect(retainHistoryInput).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() =>
+        expect(mocks.toastDanger).toHaveBeenCalledWith("The Page changed.", {
+          id: "content-history",
+        }),
+      );
+      expect(mocks.applyLibraryModule.mock.calls[0]?.[1].operation.token.recipeOperationId).toBe(
+        "promotion",
+      );
+    } finally {
+      timeline.close();
       unregister();
     }
   });
@@ -469,10 +509,10 @@ describe("Database View Block drop command", () => {
       error: { code: "unknown", message: "Response lost", retryable: true, reloadRequired: false },
     });
     try {
-      const history = createDatabaseViewMutationHistory("view-1");
+      const { history, undo } = mountedHistory();
       await commitDatabaseViewBlockDrop(inputFor(history));
       expect(await commitDatabaseViewBlockDrop(inputFor(history))).toBe(false);
-      expect(await history.undoLast()).toBe(false);
+      expect(await undo()).toBe("blocked");
       expect(mocks.undoBlockTransfer).not.toHaveBeenCalled();
       expect(history.snapshot().undo.status).toBe("waiting");
 
@@ -485,7 +525,7 @@ describe("Database View Block drop command", () => {
         ok: true,
         value: { structuralEdit: { history: null, documentCommits } },
       });
-      expect(await history.undoLast()).toBe(true);
+      expect(await undo()).toBe("committed");
       expect(mocks.applyLibraryModule.mock.calls[0]?.[1].operation.token.recipeOperationId).toBe(
         "newer",
       );

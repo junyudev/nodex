@@ -31,7 +31,6 @@ import { ContentSaveStatus } from "@/components/shared/content-save-status";
 import { arrangeDatabaseView, databaseViewRowsClassName } from "@/lib/database-view-arrangement";
 import { useDatabaseViewPresentation } from "@/lib/database-view-presentation";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
-import { useSurfaceHistoryFocus } from "@/lib/surface-history/use-surface-history-focus";
 import {
   type DatabaseViewLayout,
   type EffectiveDatabaseView,
@@ -117,12 +116,10 @@ import { resolveDropIndicatorPlacement } from "../board/drop-indicator-placement
 import { DatabaseList } from "./database-list/database-list";
 import {
   DatabaseViewHistoryCommandError,
-  databaseViewHistoryScopeKey,
-  handleDatabaseViewMutationHistoryKeyDown,
   useDatabaseViewMutationHistory,
-  useDatabaseViewHistoryInput,
   type DatabaseViewMutationHistory,
 } from "./database-view-mutation-history";
+import { useDatabaseViewHistoryInput } from "./database-view-history-input";
 import { commitDatabaseViewBlockDrop } from "./database-view-block-drop-command";
 import { projectDatabaseBoardGroup } from "./database-board/database-board-model";
 import { DatabaseBoardGroupMarker } from "./database-board/database-board-group-marker";
@@ -225,11 +222,7 @@ const rowByPageId = (model: DatabaseViewRenderModel, pageId: string): DataSource
   model.query.rows.find((row) => row.page.pageId === pageId) ?? null;
 
 export const databaseViewMutationErrorMessage = (error: unknown, pageMutation: boolean): string => {
-  if (error instanceof DatabaseViewHistoryCommandError && error.status === "recovering")
-    return getIntl().formatMessage({
-      id: "database.databaseViewSurface.confirmingLastEdit",
-      defaultMessage: "Confirming your last edit. Earlier history is paused.",
-    });
+  if (error instanceof DatabaseViewHistoryCommandError) return error.message;
   if (
     error instanceof DatabaseViewMutationError &&
     error.commandError.code === "revision_conflict"
@@ -445,6 +438,11 @@ function BoardDatabaseViewSurface({
   const presentationId =
     keyboardSurface?.presentationId ?? `database-view-presentation:${keyboardSurfaceFallbackId}`;
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const retainHistoryInput = useDatabaseViewHistoryInput(surfaceRef, {
+    viewId: model.databaseViewId,
+    history: mutationHistory,
+    onCommitted,
+  });
   const occurrenceElements = useRef(new Map<string, HTMLDivElement>());
   const requiredOptionIds = useMemo(
     () =>
@@ -1080,11 +1078,8 @@ function BoardDatabaseViewSurface({
       return;
     }
     await commitDatabaseViewBlockDrop({
-      viewName: model.viewName,
-      historyScopeKey: databaseViewHistoryScopeKey(mutationModel),
+      model,
       session,
-      projectId: model.routingContext.kind === "project" ? model.routingContext.projectId : null,
-      storeEpoch: model.storeEpoch,
       dataSourceId: model.dataSourceId,
       placement: {
         kind: "direct",
@@ -1100,6 +1095,7 @@ function BoardDatabaseViewSurface({
       altKey: event.altKey,
       shiftKey: event.shiftKey,
       mutationHistory,
+      retainHistoryInput,
       presentation: promotions.owner,
       onCommitted: async (cursor) => await onCommitted?.(cursor),
     });
@@ -1522,23 +1518,9 @@ function BoardDatabaseViewSurface({
       onDragStartPage: startPageDrag,
       onDragEndPage: endPageDrag,
     }) as const;
-  const historyInput = {
-    history: mutationHistory,
-    onCommitted,
-    onBlocked: (reason: string) => toast.info(reason),
-  };
-  useDatabaseViewHistoryInput(surfaceRef, historyInput);
-  useSurfaceHistoryFocus(surfaceRef, mutationHistory);
 
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!isEventWithinCurrentTarget(event)) return;
-    if (
-      handleDatabaseViewMutationHistoryKeyDown({
-        ...historyInput,
-        event,
-      })
-    )
-      return;
     if (activeLayout !== "list") return;
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>("[data-database-view-page-id]");

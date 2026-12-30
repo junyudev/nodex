@@ -26,10 +26,8 @@ import {
   sendDatabaseViewOperations,
   type SendDatabaseViewOperations,
 } from "../../renderer/lib/database-view-row-mutations";
-import {
-  databaseViewHistoryScopeKey,
-  createDatabaseViewMutationHistory,
-} from "../../renderer/components/workbench/database-view-mutation-history";
+import { databaseViewHistoryScopeKey } from "../../renderer/components/workbench/database-view-mutation-history";
+import { mountedDatabaseViewHistory } from "../../renderer/components/workbench/database-view-mutation-history.test-support";
 import {
   createCoreDatabaseModuleAdapter,
   createCoreLibraryDatabaseModuleAdapter,
@@ -468,7 +466,7 @@ test.each(["asc", "desc"] as const)(
                 groupComplete: mode === "complete",
               });
         expect(operations).toHaveLength(1);
-        const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(model));
+        const { history, undo } = mountedDatabaseViewHistory(databaseViewHistoryScopeKey(model));
         const send: SendDatabaseViewOperations = (request) =>
           db.apply(request.operations, request.operationId);
         await history.executeOperations({ model, operations, sendOperations: send });
@@ -480,13 +478,13 @@ test.each(["asc", "desc"] as const)(
           operations: [await db.edit(ids[2]!, "status", statusValue("review"))],
           sendOperations: send,
         });
-        expect(await history.undoLast()).toBe(true);
+        expect(await undo()).toBe("committed");
         expect((await db.read()).query.rows.map((row) => row.page.pageId)).toEqual(expected);
         expect(
           (await db.read()).query.rows.find((row) => row.page.pageId === ids[2])?.values.status
             ?.value,
         ).toBe("doing");
-        expect(await history.undoLast()).toBe(true);
+        expect(await undo()).toBe("committed");
         expect((await db.read()).query.rows.map((row) => row.page.pageId)).toEqual(ids);
       }
       const beforeBatch = await db.read();

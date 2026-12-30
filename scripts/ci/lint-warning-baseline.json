@@ -488,9 +488,6 @@
     "nodex(no-explicit-test-timeout)": 1,
     "nodex(no-real-time-wait-in-tests)": 1
   },
-  "tests/e2e/database-surface-history.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1
-  },
   "tests/e2e/desktop-notification-content.spec.ts": {
     "nodex(no-explicit-test-timeout)": 4,
     "nodex(no-real-time-wait-in-tests)": 2

@@ -76,19 +76,18 @@ test("a live failed replica and its exact retained draft form one issue with liv
   releaseDraft();
 });
 
-test("successful irreversible edits protect the Undo frontier without creating a problem", async () => {
+test("an edit that can't be undone is not a problem", async () => {
   const history = createSurfaceHistory({
-    scopeKey: "test",
     adapter: {
       describe: () => "Change Relation",
       prepare: async (request: number) => ({ kind: "submit", request }),
       prepareInverse: async (request: number) => ({ kind: "submit", request }),
       submit: async (receipt: number) => ({ kind: "committed", receipt }),
-      interpret: () => ({ kind: "barrier", reason: "This edit cannot be undone." }),
+      interpret: () => ({ kind: "irreversible" }),
     },
   });
   try {
-    const source = createContentHistoryIssueSource(scope, history);
+    const source = createContentHistoryIssueSource(scope.libraryId, history);
     await history.execute(1).result;
     expect(history.snapshot().undo.status).toBe("blocked");
     expect((await history.request("undo").result).status).toBe("blocked");
@@ -101,7 +100,6 @@ test("successful irreversible edits protect the Undo frontier without creating a
 test("old recovery actions cannot retry or clear a new history generation", async () => {
   const submitted: number[] = [];
   const history = createSurfaceHistory({
-    scopeKey: "test",
     adapter: {
       describe: () => "Move Pages",
       prepare: async (request: number) => ({ kind: "submit", request }),
@@ -115,7 +113,7 @@ test("old recovery actions cannot retry or clear a new history generation", asyn
   });
   try {
     await history.execute(1).result;
-    const source = createContentHistoryIssueSource(scope, history);
+    const source = createContentHistoryIssueSource(scope.libraryId, history);
     const original = source.getIssues()[0]!;
     history.reset();
     await history.execute(2).result;

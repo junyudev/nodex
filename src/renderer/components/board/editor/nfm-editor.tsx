@@ -56,6 +56,7 @@ import {
   type SideMenuProps,
 } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/shadcn";
+import { usePresentedContent } from "@/lib/surface-history/presented-content";
 import { useSurfaceHistoryFocus } from "@/lib/surface-history/use-surface-history-focus";
 import "@blocknote/core/fonts/inter.css";
 import "@blocknote/shadcn/style.css";
@@ -1267,6 +1268,7 @@ function NfmEditorInstance({
     );
   }, [source.clientSessionId, structuralMutationParticipant]);
 
+  usePresentedContent(source.documentId, containerRef);
   const historyEditableRoot = useCallback(() => editor.domElement ?? null, [editor]);
   useSurfaceHistoryFocus(
     containerRef,

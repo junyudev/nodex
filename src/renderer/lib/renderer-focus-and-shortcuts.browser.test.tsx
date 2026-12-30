@@ -211,7 +211,6 @@ describe("focused history", () => {
 
   const history = () =>
     createSurfaceHistory({
-      scopeKey: "test",
       adapter: {
         describe: () => "Edit",
         prepare: async () => ({ kind: "complete", receipt: "noop" }),
@@ -365,15 +364,16 @@ describe("focused history", () => {
   test.each(["pointer", "focus", "nested input", "typing", "window", "detach"] as const)(
     "pending history gives up input after %s changes the target",
     async (interaction) => {
-      const controls = history();
+      const pageHistory = history();
+      const request = vi.fn();
+      const controls = { ...pageHistory, request };
       const editor = document.createElement("div");
       editor.contentEditable = "true";
       const other = document.createElement("input");
       document.body.append(editor, other);
-      const request = vi.fn();
       editor.focus();
-      const previous = retainPendingHistoryInput(editor, controls, request);
-      const pending = retainPendingHistoryInput(editor, controls, request);
+      const previous = retainPendingHistoryInput(editor, controls);
+      const pending = retainPendingHistoryInput(editor, controls);
       try {
         await act(async () => {
           editor.blur();
@@ -409,7 +409,7 @@ describe("focused history", () => {
       } finally {
         pending.release();
         previous.release();
-        controls.close();
+        pageHistory.close();
         editor.remove();
         other.remove();
       }

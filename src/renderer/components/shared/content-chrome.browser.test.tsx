@@ -6,7 +6,7 @@ import "../../globals.css";
 import { renderWithAppMaitai, renderWithAppMaitai as render } from "@/test/app-maitai";
 import { createSurfaceHistory } from "@/lib/surface-history/owner";
 import { createContentHistoryIssueSource } from "@/lib/content-history-issues";
-import type { ContentEditIssueSource } from "@/lib/content-edit-issues";
+import type { ContentEditIssueSource, ContentEditLocation } from "@/lib/content-edit-issues";
 import { parseDatabaseViewId } from "../../../shared/database-identities";
 import { NodexModalHost } from "@/lib/modal-registry";
 import { ContentIssuesControlView } from "./content-issues-control";
@@ -25,10 +25,12 @@ import {
 } from "@/test/renderer-theme";
 
 describe("content issues control", () => {
-  const scope = {
-    libraryId: "library",
-    routingContext: { kind: "project" as const, projectId: "project" },
-    storeEpoch: "epoch",
+  const libraryId = "library";
+  const tasks: ContentEditLocation = {
+    libraryId,
+    routingContext: { kind: "project", projectId: "project" },
+    target: { kind: "view", viewId: parseDatabaseViewId("tasks") },
+    label: "Tasks",
   };
   function Issues({
     source,
@@ -68,13 +70,9 @@ describe("content issues control", () => {
     const requests: number[] = [];
     let content = 0;
     const history = createSurfaceHistory({
-      scopeKey: "surface",
       adapter: {
         describe: () => "Move Pages",
-        locate: () => ({
-          target: { kind: "view", viewId: parseDatabaseViewId("tasks") },
-          label: "Tasks",
-        }),
+        locate: () => tasks,
         prepare: async (request: number) => ({ kind: "submit", request }),
         prepareInverse: async (request: number) => ({ kind: "submit", request }),
         submit: async (request: number) => {
@@ -91,7 +89,7 @@ describe("content issues control", () => {
     });
     return {
       history,
-      source: createContentHistoryIssueSource(scope, history),
+      source: createContentHistoryIssueSource(libraryId, history),
       requests,
       content: () => content,
     };
@@ -163,10 +161,7 @@ describe("content issues control", () => {
     try {
       await click(view, "Content issues");
       await click(view, "Open Tasks in Research");
-      expect(openLocation).toHaveBeenCalledExactlyOnceWith(scope, {
-        target: { kind: "view", viewId: parseDatabaseViewId("tasks") },
-        label: "Tasks",
-      });
+      expect(openLocation).toHaveBeenCalledExactlyOnceWith(tasks);
       await click(view, "Content issues");
       await page.screenshot({
         path: "../../../../runs.local/history-regression-artifacts/content-issues-recovery.png",
@@ -256,32 +251,22 @@ describe("content issues control", () => {
     }
   });
 
-  test("permission-denied undo preserves content and offers no ineffective retry", async () => {
-    let denied = false;
+  test("an action nobody can confirm any more offers no ineffective retry, and Undo gets past it", async () => {
     let content = 0;
     const history = createSurfaceHistory({
-      scopeKey: "permission",
       adapter: {
         describe: () => "Move Pages",
         prepare: async (request: number) => ({ kind: "submit", request }),
         prepareInverse: async (request: number) => ({ kind: "submit", request }),
         submit: async (request: number) => {
-          if (denied)
-            return {
-              kind: "rejected",
-              reason: "This Project no longer has permission to edit these Pages.",
-              retryable: false,
-            };
           content += request;
-          return { kind: "committed", receipt: request };
+          return { kind: "unrecoverable", reason: "Its receipt is no longer kept." };
         },
         interpret: (receipt: number) => ({ kind: "reversible", inverse: -receipt }),
       },
     });
     await history.execute(1).result;
-    denied = true;
-    await history.request("undo").result;
-    const source = createContentHistoryIssueSource(scope, history);
+    const source = createContentHistoryIssueSource(libraryId, history);
     const view = renderWithAppMaitai(<Issues source={source} />);
     try {
       await click(view, "Content issues");
@@ -292,6 +277,9 @@ describe("content issues control", () => {
       await act(async () => {
         expect((await history.request("undo").result).status).toBe("blocked");
       });
+      await waitFor(() =>
+        expect(view.queryByRole("button", { name: "Content issues" })).toBeNull(),
+      );
       expect(content).toBe(1);
     } finally {
       view.unmount();

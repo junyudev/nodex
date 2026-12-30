@@ -92,8 +92,8 @@ import { useExecutionHoldInvalidation } from "@/lib/execution-holds-runtime";
 import { WorkbenchThreadSummaryHeader } from "./workbench-thread-summary-header";
 import { ToolbarIconButton, WindowNavigationToolbarButton } from "./workbench-panel-controls";
 import { ContentIssuesControl } from "@/components/shared/content-issues-control";
+import { useContentHistoryNotices } from "./use-content-history-notices";
 import { contentEditIssues, type ContentEditLocation } from "@/lib/content-edit-issues";
-import type { ContentRoutingIdentity } from "../../../shared/content-routing-context";
 import { ContentRecoveryObserver } from "@/features/document-recovery/recovery-entry";
 import { WorkbenchPageSurface, type OpenPageTabHandler } from "./workbench-page-stage-panel";
 import {
@@ -5179,18 +5179,19 @@ export function WorkbenchRuntime({
     },
     [openProjectScenePage, presentExistingDatabaseView, selectProject],
   );
-  const openContentIssueLocation = async (
-    scope: ContentRoutingIdentity,
-    location: ContentEditLocation,
-  ) => {
-    if (scope.libraryId !== currentLibraryId) return;
-    const { target, label } = location;
+  const openContentLocation = async ({
+    libraryId,
+    routingContext,
+    target,
+    label,
+  }: ContentEditLocation) => {
+    if (libraryId !== currentLibraryId) return;
     try {
-      if (scope.routingContext.kind === "library") {
+      if (routingContext.kind === "library") {
         await presentLibraryTarget(target, { titleSnapshot: label });
         return;
       }
-      const projectId = scope.routingContext.projectId;
+      const { projectId } = routingContext;
       if (!projects.some((project) => project.id === projectId)) {
         toast.danger(
           getIntl().formatMessage({
@@ -5224,6 +5225,7 @@ export function WorkbenchRuntime({
       );
     }
   };
+  useContentHistoryNotices(openContentLocation);
   const handOffCancelledPendingWorktree = useCallback(
     async (
       entry: CodexPendingWorktreeEntry,
@@ -6992,7 +6994,7 @@ export function WorkbenchRuntime({
                 <ContentIssuesControl
                   libraryId={currentLibraryId}
                   projects={projects}
-                  onOpenLocation={openContentIssueLocation}
+                  onOpenLocation={openContentLocation}
                 />
               </HeaderAction>
             ) : null}

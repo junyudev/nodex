@@ -4,13 +4,11 @@ import * as Y from "yjs";
 import { withCoreScenario } from "../../../scripts/scenarios/harness/core-scenario-harness";
 import { DOCUMENT_SYNC_RECOVERY_SCENARIO_ID } from "../../../scripts/scenarios/scenarios/document-sync-recovery";
 import { NfmHistoryLane } from "../../renderer/components/board/editor/nfm-editor-history";
-import {
-  canRetryNfmHistory,
-  type NfmHistoryRequest,
-} from "../../renderer/components/board/editor/nfm-history-command";
+import type { NfmHistoryRequest } from "../../renderer/components/board/editor/nfm-history-command";
 import { NfmTextHistoryJournal } from "../../renderer/components/board/editor/nfm-text-history-journal";
 import { NfmLocalHistoryRetention } from "../../renderer/components/board/editor/nfm-local-history-retention";
 import { publishDocumentHistoryFence } from "../../renderer/lib/document-history-fence";
+import { failedCommand } from "../../renderer/lib/surface-history/failed-command";
 import type {
   LibraryApplyOperation,
   LibraryStructuralEditResult,
@@ -157,14 +155,13 @@ const cases = [
     edit,
     structure: "cut" as const,
   })),
-  ...(["move", "cross_document_move", "turn_into", "backward_merge"] as const).map((structure) => ({
-    edit: "text" as const,
-    structure,
-  })),
+  ...(["move", "move_away", "move_away_and_back", "turn_into", "backward_merge"] as const).map(
+    (structure) => ({ edit: "text" as const, structure }),
+  ),
 ];
 
 test.each(cases.flatMap((entry) => ["project", "library"].map((access) => ({ ...entry, access }))))(
-  "$access $edit history survives real Core $structure and restoration",
+  "$access $edit history after real Core $structure",
   async ({ edit, structure, access }) => {
     await withCoreScenario({ scenarioId: DOCUMENT_SYNC_RECOVERY_SCENARIO_ID }, async (ctx) => {
       const client =
@@ -286,12 +283,7 @@ test.each(cases.flatMap((entry) => ["project", "library"].map((access) => ({ ...
           submit: async (prepared) => {
             if (prepared.kind !== "library") throw new Error("Unexpected transfer request");
             const result = await library.apply(prepared.request);
-            if (!result.ok)
-              return {
-                kind: "rejected",
-                reason: result.error.message,
-                retryable: canRetryNfmHistory(result.error),
-              };
+            if (!result.ok) return failedCommand(result.error);
             if (!result.value.structuralEdit) throw new Error("Core omitted its structural result");
             await sync();
             return {
@@ -406,11 +398,11 @@ test.each(cases.flatMap((entry) => ["project", "library"].map((access) => ({ ...
                 targetBlockId: paragraphId,
               },
             };
-          if (structure === "move" || structure === "cross_document_move") {
-            const destination =
-              structure === "move" ? documentId : ctx.manifest.entityIdsByKey!.otherDocument!;
+          if (structure !== "cut") {
+            const away = structure !== "move";
+            const destination = away ? ctx.manifest.entityIdsByKey!.otherDocument! : documentId;
             let targetHead = selection.sourceHead;
-            if (structure === "cross_document_move") {
+            if (away) {
               const read = await client.documentRead(clientSessionId, {
                 kind: "descriptor",
                 owner_block_id: ctx.manifest.pageIdsByKey.other!,
@@ -451,17 +443,19 @@ test.each(cases.flatMap((entry) => ["project", "library"].map((access) => ({ ...
             },
           };
         };
-        if (structure === "cross_document_move") {
-          // Another surface owns A; source C must block while its resource is away.
+        if (structure === "move_away" || structure === "move_away_and_back") {
+          // Another surface moves the Blocks to another Page.
           const moved = await apply(await prepareStructure());
           if (!moved.history) throw new Error("Move omitted its inverse");
-          const whileAway = materializePageDocument(document).blockTree;
-          history.requestUndo();
-          await history.whenIdle();
-          expect(replayErrors).toHaveLength(1);
-          expect(history.snapshot().undo.status).toBe("blocked");
-          expect(materializePageDocument(document).blockTree).toEqual(whileAway);
-          replayErrors.length = 0;
+          if (structure === "move_away") {
+            const whileAway = materializePageDocument(document).blockTree;
+            history.requestUndo();
+            await history.whenIdle();
+            expect(replayErrors).toHaveLength(1);
+            expect(history.snapshot().undo.status).toBe("empty");
+            expect(materializePageDocument(document).blockTree).toEqual(whileAway);
+            return;
+          }
           await apply({ kind: "reverse_structural_edit", token: moved.history });
         } else {
           history.execute({ kind: "delete", roots: selection.rootBlockIds, direction: "forward" });
@@ -474,8 +468,7 @@ test.each(cases.flatMap((entry) => ["project", "library"].map((access) => ({ ...
         if (structure === "cut") expect(block(body, paragraphId)).not.toBe(paragraph);
         expect(materializePageDocument(document).blockTree).toEqual(after);
         if (edit === "create_then_delete") expect(journal.requiresBridge(localItem)).toBe(true);
-        if (structure === "cross_document_move") history.recover();
-        else history.requestUndo();
+        history.requestUndo();
         await history.whenIdle();
         expect(replayErrors).toEqual([]);
         expect(materializePageDocument(document).blockTree).toEqual(before);

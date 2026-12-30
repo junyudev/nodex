@@ -9,7 +9,6 @@ import {
   type ContentEditIssueAction,
   type ContentEditLocation,
 } from "@/lib/content-edit-issues";
-import type { ContentRoutingIdentity } from "../../../shared/content-routing-context";
 import type { Project } from "@/lib/types";
 import { useOpenDocumentRecoveryReview } from "@/features/document-recovery/recovery-entry";
 import { CircleAlert } from "@/components/shared/icons/generic-icons";
@@ -20,7 +19,7 @@ import {
   MoreActionsIcon,
 } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
-import { NodexDropdownItem, NodexDropdownMenu, NodexDropdownTitle } from "@/components/ui/dropdown";
+import { NodexDropdownItem, NodexDropdownMenu } from "@/components/ui/dropdown";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import {
@@ -37,19 +36,12 @@ import {
 type RunAction = Extract<ContentEditIssueAction, { kind: "run" }>;
 type Projects = readonly Pick<Project, "id" | "name">[];
 const EMPTY_PROJECTS: Projects = [];
-type OpenLocation = (
-  scope: ContentRoutingIdentity,
-  location: ContentEditLocation,
-) => void | Promise<unknown>;
+type OpenLocation = (location: ContentEditLocation) => void | Promise<unknown>;
 
 function ConfirmContentIssueAction({
   action,
-  scopeLabel,
   onClose,
-}: ModalCloseProps & {
-  readonly action: RunAction;
-  readonly scopeLabel: string;
-}) {
+}: ModalCloseProps & { readonly action: RunAction }) {
   const intl = useIntl();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,9 +84,7 @@ function ConfirmContentIssueAction({
         >
           <NodexDialogHeader>
             <NodexDialogTitle>{confirmation.title}</NodexDialogTitle>
-            <NodexDialogDescription>
-              {scopeLabel}. {confirmation.description}
-            </NodexDialogDescription>
+            <NodexDialogDescription>{confirmation.description}</NodexDialogDescription>
           </NodexDialogHeader>
           {error ? (
             <p role="alert" className="mt-2 text-xs text-danger">
@@ -132,16 +122,6 @@ function ContentIssueRow({
   const intl = useIntl();
   const appHandle = useScopeHandle(appScope);
   const review = useOpenDocumentRecoveryReview();
-  const affectedScope =
-    issue.scope.routingContext.kind === "project"
-      ? intl.formatMessage(
-          {
-            id: "components.contentIssuesControl.projectScope",
-            defaultMessage: "Project: {scope}",
-          },
-          { scope: scopeLabel },
-        )
-      : scopeLabel;
   const [error, setError] = useState<string | null>(null);
   const [runningAction, setRunningAction] = useState<{
     readonly action: ContentEditIssueAction;
@@ -156,7 +136,7 @@ function ContentIssueRow({
     setError(null);
     if (action.kind === "run" && action.confirmation) {
       closePopover();
-      openModal(appHandle, ConfirmContentIssueAction, { action, scopeLabel: affectedScope });
+      openModal(appHandle, ConfirmContentIssueAction, { action });
       return;
     }
     setRunningAction({ action, actions: issue.actions });
@@ -206,7 +186,7 @@ function ContentIssueRow({
             className="min-w-0 shrink gap-1.5 border-[0.5px] bg-transparent px-2 text-xs"
             onClick={() => {
               closePopover();
-              void Promise.resolve(onOpenLocation(issue.scope, issue.location!));
+              void Promise.resolve(onOpenLocation(issue.location!));
             }}
           >
             <span className="min-w-0 truncate text-left">
@@ -243,7 +223,6 @@ function ContentIssueRow({
               </NodexButton>
             }
           >
-            <NodexDropdownTitle>{affectedScope}</NodexDropdownTitle>
             {secondaryActions.map((action) => {
               const destructive = action.kind === "run" && action.destructive === true;
               return (

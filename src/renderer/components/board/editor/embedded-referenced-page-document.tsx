@@ -81,9 +81,8 @@ export function EmbeddedReferencedPageDocument({
               >
                 <div className="flex min-w-0 items-start gap-2 pr-1">
                   <CollaborativePageTitle
-                    pageId={surface.descriptor.ownerBlockId}
                     title={surface.title}
-                    historyScope={surface.descriptor}
+                    page={surface.descriptor}
                     className="min-w-0 flex-1 py-0 text-base/snug font-semibold"
                     aria-label={intl.formatMessage(
                       {

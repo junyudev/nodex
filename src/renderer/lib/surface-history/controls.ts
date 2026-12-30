@@ -7,7 +7,7 @@ import type {
 export interface SurfaceHistoryControls {
   snapshot(): SurfaceHistorySnapshot;
   subscribe(listener: () => void): () => void;
-  request?(direction: SurfaceHistoryDirection): unknown;
+  request(direction: SurfaceHistoryDirection): unknown;
   recover(): unknown;
   reset(): void;
 }

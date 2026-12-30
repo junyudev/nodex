@@ -246,10 +246,10 @@ context stays plain. An in-progress action stays visible and disabled with a
 loading indicator while its owner confirms the result.
 
 `Check again` confirms the exact submitted action. `Retry undo` and `Retry redo`
-retry the corresponding failed replay. `Clear undo history` lives in the
-secondary actions menu, which names the affected Project or Library, and
-requires a root-hosted confirmation describing the affected shared Page and
-Database timeline. It changes no content and does not abandon submitted
+retry a replay that could not be prepared. `Clear undo history` lives in the
+secondary actions menu and requires a root-hosted confirmation, which says that it
+concerns every Page and Database edit of the window. It changes no content and does
+not abandon submitted
 requests. The confirmation rechecks the history revision, so later edits make
 it stale; ordinary submission cannot offer it.
 

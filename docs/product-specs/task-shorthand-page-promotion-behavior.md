@@ -86,8 +86,8 @@ explicitly identifies batches with a complete symmetric capability. Those
 promotions and List reorders share one chronological session history, so
 Command/Ctrl+Z reverses the latest eligible Database View action after Board/List
 layout changes. The success notification invokes that same history rather than
-retaining a separate callback snapshot. A batch without a complete inverse leaves
-a barrier and no notification Undo action; the unused one-way token is released.
+retaining a separate callback snapshot. A batch without a complete inverse can't be
+undone and gets no notification Undo action; the unused one-way token is released.
 
 Move Undo removes the promoted Page from its destination and restores the original source Block tree and rich title in one durable mutation.
 Copy Undo removes only the copied Page from its destination and leaves the source unchanged.

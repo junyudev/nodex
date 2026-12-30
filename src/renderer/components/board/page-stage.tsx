@@ -21,7 +21,7 @@ import {
 import { PageEditorSessionSurface } from "@/components/block-documents/page-editor-session-surface";
 import { BlockDocumentSyncStatus } from "@/components/block-documents/block-document-sync-status";
 import { CollaborativePageTitle } from "@/components/block-documents/collaborative-page-title";
-import type { ContentInteractionHistoryScope } from "@/lib/content-interaction-history";
+import type { TitledPage } from "@/lib/page-title-interaction-history";
 import {
   PageStageBodyPlaceholder,
   PageStageContentLayout,
@@ -381,8 +381,7 @@ function PageStageContent({
 
 function PageStageDocumentTitle({
   title,
-  pageId,
-  historyScope,
+  page,
   onValueChange,
   autoFocus,
   bodyNavigationRef,
@@ -390,8 +389,7 @@ function PageStageDocumentTitle({
 }: {
   readonly titleRef: RefObject<HTMLDivElement | null>;
   readonly title: Y.Text;
-  readonly pageId: string;
-  readonly historyScope: ContentInteractionHistoryScope;
+  readonly page: TitledPage;
   readonly onValueChange: (title: string) => void;
   readonly autoFocus?: boolean;
   readonly bodyNavigationRef: RefObject<NfmEditorBoundaryHandle | null>;
@@ -399,9 +397,8 @@ function PageStageDocumentTitle({
   return (
     <CollaborativePageTitle
       ref={titleRef}
-      pageId={pageId}
       title={title}
-      historyScope={historyScope}
+      page={page}
       autoFocus={autoFocus}
       onValueChange={onValueChange}
       onKeyDown={(event) => {
@@ -592,8 +589,7 @@ export function PageStage(props: PageStageProps) {
       title={
         <PageStageDocumentTitle
           title={surface.title}
-          historyScope={surface.descriptor}
-          pageId={surface.descriptor.ownerBlockId}
+          page={surface.descriptor}
           onValueChange={controller.handleDocumentTitleChange}
           autoFocus={props.autoFocusTitle}
           bodyNavigationRef={bodyNavigationRef}

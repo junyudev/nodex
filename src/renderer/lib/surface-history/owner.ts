@@ -1,3 +1,4 @@
+import { defineMessages, getIntl } from "@/lib/i18n";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type {
   SurfaceHistoryCapability,
@@ -5,6 +6,73 @@ import type {
   SurfaceHistorySnapshot,
 } from "../../../shared/surface-history";
 import type { ContentEditLocation } from "../content-edit-issues";
+
+/** What a person reads when an edit, an Undo or a Redo could not happen. */
+const messages = defineMessages({
+  confirming: {
+    id: "lib.surfaceHistory.confirming",
+    defaultMessage: "Your last edit is still being confirmed. Try again in a moment.",
+  },
+  busy: {
+    id: "lib.surfaceHistory.busy",
+    defaultMessage: "Too many edits are waiting to be saved. Try again in a moment.",
+  },
+  tooLarge: {
+    id: "lib.surfaceHistory.tooLarge",
+    defaultMessage: "This edit is too large to save while others are waiting.",
+  },
+  closed: {
+    id: "lib.surfaceHistory.closed",
+    defaultMessage: "This content is no longer open.",
+  },
+  cleared: {
+    id: "lib.surfaceHistory.cleared",
+    defaultMessage: "Undo history was cleared before this could start.",
+  },
+  unconfirmed: {
+    id: "lib.surfaceHistory.unconfirmed",
+    defaultMessage: "The edit could not be confirmed.",
+  },
+  closedUnconfirmed: {
+    id: "lib.surfaceHistory.closedUnconfirmed",
+    defaultMessage: "Its Page was closed before it was confirmed.",
+  },
+});
+const say = (message: keyof typeof messages): string => getIntl().formatMessage(messages[message]);
+const irreversibleReason = (
+  label: string,
+  direction: SurfaceHistoryDirection,
+  tooLarge = false,
+): string =>
+  tooLarge
+    ? getIntl().formatMessage(
+        {
+          id: "lib.surfaceHistory.tooLargeToReplay",
+          defaultMessage:
+            "{direction, select, undo {“{label}” is too large to undo.} other {“{label}” is too large to redo.}}",
+        },
+        { direction, label },
+      )
+    : getIntl().formatMessage(
+        {
+          id: "lib.surfaceHistory.irreversible",
+          defaultMessage:
+            "{direction, select, undo {“{label}” can’t be undone.} other {“{label}” can’t be redone.}}",
+        },
+        { direction, label },
+      );
+const neverConfirmedReason = (
+  label: string,
+  direction: HistoryAttentionTarget["direction"],
+): string =>
+  getIntl().formatMessage(
+    {
+      id: "lib.surfaceHistory.neverConfirmed",
+      defaultMessage:
+        "{direction, select, redo {“{label}” was never confirmed, so it can’t be redone.} other {“{label}” was never confirmed, so it can’t be undone.}}",
+    },
+    { direction, label },
+  );
 
 export interface HistoryAttentionTarget {
   readonly generation: number;
@@ -29,16 +97,37 @@ export interface HistoryAttention extends HistoryAttentionTarget, HistoryFailure
   readonly canReset: boolean;
 }
 
+/** What nothing else tells the person about something they did. */
+export type HistoryNotice =
+  /** An Undo or Redo changed content that is not on screen. */
+  | {
+      readonly kind: "replayed";
+      readonly direction: SurfaceHistoryDirection;
+      readonly label: string;
+      readonly location: ContentEditLocation | null;
+    }
+  /** An outcome that was open at first: it did not happen after all, or nobody can find out. */
+  | {
+      readonly kind: "refused" | "unconfirmed";
+      readonly direction: HistoryAttentionTarget["direction"];
+      readonly label: string;
+      readonly reason: string;
+    };
+
 export type HistoryCommandOutcome<Receipt> =
   | { readonly kind: "committed"; readonly receipt: Receipt }
-  | { readonly kind: "rejected"; readonly reason: string; readonly retryable: boolean }
+  /** Refused for good: it has not happened, and asking again would change nothing. */
+  | { readonly kind: "rejected"; readonly reason: string }
+  /** It may have happened, or may still: the same request can be sent again. */
   | { readonly kind: "unknown"; readonly reason: string }
+  /** Whether it happened can no longer be found out. */
   | { readonly kind: "unrecoverable"; readonly reason: string };
 
 export type HistoryReceiptInterpretation<Inverse> =
   | { readonly kind: "reversible"; readonly inverse: Inverse }
   | { readonly kind: "noop" }
-  | { readonly kind: "barrier"; readonly reason: string };
+  /** The action stands: no complete inverse can take it back. */
+  | { readonly kind: "irreversible" };
 
 export type HistoryPreparation<Request, Receipt> =
   | { readonly kind: "submit"; readonly request: Request }
@@ -95,6 +184,13 @@ export interface HistoryContentAdapter<Intent, Request, Receipt, Inverse> {
   describe(intent: Intent): string;
   /** Captured with the admitted gesture; navigation cannot retarget a later recovery. */
   locate?(): ContentEditLocation | null;
+  /**
+   * The Documents an action was made in. When what was typed in one of them is lost with its
+   * editor, whatever was done there before ends too: it could only be reached through that typing.
+   */
+  documents?(inverse: Inverse | undefined): readonly string[];
+  /** Whether the person can see now what replaying this inverse changes. */
+  presented?(inverse: Inverse | undefined): boolean;
   prepare(intent: Intent): Promise<HistoryPreparation<Request, Receipt>>;
   prepareInverse(inverse: Inverse): Promise<HistoryPreparation<Request, Receipt>>;
   submit(request: Request): Promise<HistoryCommandOutcome<Receipt>>;
@@ -104,11 +200,7 @@ export interface HistoryContentAdapter<Intent, Request, Receipt, Inverse> {
   exceedsReplayBounds?(inverse: Inverse): boolean;
   checkInverse?(
     inverse: Inverse,
-  ): Promise<
-    | { readonly state: "ready" }
-    | { readonly state: "superseded" }
-    | { readonly state: "unavailable"; readonly reason: string }
-  >;
+  ): Promise<{ readonly state: "ready" | "superseded" | "unavailable" }>;
   replayLocal?(
     inverse: Inverse,
     direction: SurfaceHistoryDirection,
@@ -117,7 +209,10 @@ export interface HistoryContentAdapter<Intent, Request, Receipt, Inverse> {
   /** Retire receipt resources that cannot become a complete retained inverse. */
   discardReceipt?(receipt: Receipt): void | Promise<void>;
   abandon?(request: Request, inverse?: Inverse): Promise<void>;
-  onCommitted?(receipt: Receipt): void | Promise<void>;
+  onCommitted?(
+    receipt: Receipt,
+    direction: HistoryAttentionTarget["direction"],
+  ): void | Promise<void>;
   onError?(error: unknown): void;
   /** A detached participant may recover sent requests, but cannot prepare new ones. */
   available?(): boolean;
@@ -126,7 +221,7 @@ export interface HistoryContentAdapter<Intent, Request, Receipt, Inverse> {
 export interface HistoryRetainedEntry<Inverse> {
   readonly entryId: number;
   readonly direction: SurfaceHistoryDirection;
-  readonly state: "pending" | "ready" | "blocked";
+  readonly state: EntryState<Inverse>["kind"];
   readonly inverse: Inverse | undefined;
 }
 
@@ -143,7 +238,6 @@ export interface SurfaceHistory<Intent, Receipt, Inverse = unknown> {
     readonly entryId: number;
     readonly expectedInverse: Inverse;
     readonly state: "superseded" | "unavailable";
-    readonly reason?: string;
   }): boolean;
   request(
     direction: SurfaceHistoryDirection,
@@ -153,11 +247,13 @@ export interface SurfaceHistory<Intent, Receipt, Inverse = unknown> {
   snapshot(): SurfaceHistorySnapshot;
   attention(): readonly HistoryAttention[];
   subscribe(listener: () => void): () => void;
-  setScope(scopeKey: string): void;
   reset(): void;
   close(): void;
   whenIdle(): Promise<void>;
 }
+
+/** How many Blocks a window's history refers to at most, and one action in it. */
+export const MAX_RETAINED_HISTORY_IDENTITIES = 10_000;
 
 interface Limits {
   readonly maxEntries: number;
@@ -174,12 +270,14 @@ type EntryState<Inverse> =
       readonly failure?: HistoryFailure;
     }
   | { readonly kind: "ready"; readonly inverse: Inverse }
+  /** Committed for good. */
+  | { readonly kind: "irreversible"; readonly inverse?: Inverse; readonly tooLarge?: boolean }
+  /** Nobody could confirm its outcome, or its Undo or Redo could not even be prepared. */
   | {
       readonly kind: "blocked";
       readonly reason: string;
-      readonly retryable: boolean;
       readonly inverse?: Inverse;
-      readonly failure?: HistoryFailure;
+      readonly failure: HistoryFailure;
     };
 interface Entry<Inverse, Adapter> {
   readonly id: number;
@@ -189,6 +287,7 @@ interface Entry<Inverse, Adapter> {
   state: EntryState<Inverse>;
   bytes: number;
   readonly adapter: Adapter;
+  /** Its action may still settle, but nothing is kept to reverse it. */
   retired?: boolean;
 }
 interface Attempt<Request, Inverse, Adapter> {
@@ -204,10 +303,8 @@ interface Job<Receipt> {
   readonly direction: "forward" | SurfaceHistoryDirection;
   readonly run: () => Promise<HistoryCommandResolution<Receipt>>;
   readonly complete: (resolution: HistoryCommandResolution<Receipt>) => void;
-  readonly cancel: () => void;
 }
 interface HistoryScope<Request, Inverse, Receipt, Adapter> {
-  readonly key: string;
   readonly generation: number;
   readonly undo: Entry<Inverse, Adapter>[];
   readonly redo: Entry<Inverse, Adapter>[];
@@ -220,7 +317,12 @@ interface HistoryScope<Request, Inverse, Receipt, Adapter> {
 }
 
 const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : "The action could not be confirmed.";
+  error instanceof Error ? error.message : say("unconfirmed");
+const failureOf = (state: EntryState<unknown>): HistoryFailure | undefined =>
+  state.kind === "pending" || state.kind === "blocked" ? state.failure : undefined;
+/** What could not be prepared may be another time. An outcome nobody confirmed stays unknown. */
+const canTryAgain = (state: EntryState<unknown>): boolean =>
+  state.kind === "blocked" && state.failure.kind === "replay-failed";
 const byteLength = (value: unknown): number =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength;
 const emptyCapability: SurfaceHistoryCapability = Object.freeze({
@@ -235,7 +337,6 @@ const emptyCapability: SurfaceHistoryCapability = Object.freeze({
  * Content adapters alone prepare requests and interpret authoritative inverses.
  */
 const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
-  readonly scopeKey: string;
   readonly adapter:
     | HistoryContentAdapter<Intent, Request, Receipt, Inverse>
     | ((intent: Intent) => HistoryContentAdapter<Intent, Request, Receipt, Inverse>);
@@ -248,6 +349,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     >
   >;
   readonly onError?: (error: unknown) => void;
+  readonly onNotice?: (notice: HistoryNotice) => void;
 }): SurfaceHistory<Intent, Receipt, Inverse> & {
   retainedFor(
     matches: (adapter: HistoryContentAdapter<Intent, Request, Receipt, Inverse>) => boolean,
@@ -272,17 +374,13 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     maxBytes: 16 * 1024 * 1024,
     maxPending: 100,
     maxRequestBytes: 32 * 1024 * 1024,
-    maxRetainedIdentities: 10_000,
+    maxRetainedIdentities: MAX_RETAINED_HISTORY_IDENTITIES,
     ...options.limits,
   };
   if (Object.values(limits).some((value) => !Number.isSafeInteger(value) || value < 1))
     throw new Error("History limits must be positive safe integers.");
   const ownerId = createUuidV7();
-  const makeScope = (
-    key: string,
-    generation: number,
-  ): HistoryScope<Request, Inverse, Receipt, Adapter> => ({
-    key,
+  const makeScope = (generation: number): HistoryScope<Request, Inverse, Receipt, Adapter> => ({
     generation,
     undo: [],
     redo: [],
@@ -293,7 +391,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     uncertain: null,
     branch: 0,
   });
-  let scope = makeScope(options.scopeKey, 1);
+  let scope = makeScope(1);
   let sequence = 0;
   let historicalSequence = 0;
   let revision = 0;
@@ -345,10 +443,29 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     if (
       replay?.direction !== opposite ||
       replay.branch !== scope.branch ||
+      replay.entry.retired ||
       !scope[opposite].includes(replay.entry)
     )
       return;
     return replay.entry;
+  };
+  // What ends with a participant's actions: beyond the first of them, whatever was done in the
+  // same Documents, which could only be reached through it. Anything done elsewhere stays, whatever
+  // lay between.
+  const endingWith = (
+    matches: (entry: Slot) => boolean,
+    direction: SurfaceHistoryDirection,
+  ): readonly Slot[] => {
+    const documents = new Set<string>();
+    const lost: Slot[] = [];
+    const frontier = pendingOppositeEntry(direction);
+    for (const entry of [...(frontier ? [frontier] : []), ...scope[direction].toReversed()]) {
+      const made = entry.adapter.documents?.(entry.state.inverse) ?? [];
+      if (!matches(entry) && !made.some((documentId) => documents.has(documentId))) continue;
+      for (const documentId of made) documents.add(documentId);
+      lost.push(entry);
+    }
+    return lost;
   };
   const capability = (direction: SurfaceHistoryDirection): SurfaceHistoryCapability => {
     if (closed) return emptyCapability;
@@ -360,16 +477,25 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         status: "waiting",
         label: entry.label,
         acceptsIntent: !scope.uncertain,
-        reason: scope.uncertain ? "Confirming the last action." : "Waiting for the current action.",
+        reason: say("confirming"),
         recoveryActions: scope.uncertain ? ["retry", "reset"] : [],
+      };
+    // Asking for what cannot be done is how the person hears why, and gets past it.
+    if (entry.state.kind === "irreversible")
+      return {
+        status: "blocked",
+        label: entry.label,
+        acceptsIntent: true,
+        reason: irreversibleReason(entry.label, direction, entry.state.tooLarge),
+        recoveryActions: [],
       };
     if (entry.state.kind === "blocked")
       return {
         status: "blocked",
         label: entry.label,
-        acceptsIntent: false,
+        acceptsIntent: true,
         reason: entry.state.reason,
-        recoveryActions: entry.state.retryable ? ["retry", "reset"] : ["reset"],
+        recoveryActions: canTryAgain(entry.state) ? ["retry", "reset"] : ["reset"],
       };
     return {
       status: "ready",
@@ -395,8 +521,8 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       scope.redo.at(-1),
     ];
     return [...new Set(candidates)].flatMap((entry): HistoryAttention[] => {
-      if (!entry || entry.state.kind === "ready" || !entry.state.failure) return [];
-      const failure = entry.state.failure;
+      const failure = entry && failureOf(entry.state);
+      if (!failure) return [];
       const checking = entry.state.kind === "pending" && entry.state.phase !== "recovering";
       return [
         {
@@ -410,9 +536,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
           checking,
           canRetry:
             !scope.active &&
-            (scope.uncertain
-              ? scope.uncertain.entry === entry
-              : entry.state.kind === "blocked" && entry.state.retryable),
+            (scope.uncertain ? scope.uncertain.entry === entry : canTryAgain(entry.state)),
           canReset: !scope.active,
         },
       ];
@@ -453,9 +577,17 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       }
       return;
     }
-    if (entry.state.kind === "ready") releaseInverse(adapter, entry.state.inverse, "discarded");
-    if (entry.state.kind === "blocked" && entry.state.inverse !== undefined)
+    if (entry.state.kind !== "pending" && entry.state.inverse !== undefined)
       releaseInverse(adapter, entry.state.inverse, "discarded");
+  };
+  /**
+   * Gives up an Undo or Redo that cannot be done, as whoever asked for it is being told. The next
+   * one goes on with what was done before; stopping here would end both for the whole window.
+   */
+  const pass = (owner: typeof scope, entry: Slot, direction: SurfaceHistoryDirection) => {
+    remove(owner[direction], entry);
+    discard(owner, entry);
+    publish();
   };
   const fork = (owner: typeof scope, throughEntryId: number) => {
     owner.branch++;
@@ -466,14 +598,6 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     }
   };
   const trim = (owner: typeof scope) => {
-    for (const direction of ["undo", "redo"] as const) {
-      const entries = owner[direction];
-      const through = entries.findLastIndex(
-        (entry) =>
-          entry.state.kind === "ready" && entry.adapter.exceedsReplayBounds?.(entry.state.inverse),
-      );
-      for (const entry of entries.splice(0, through + 1)) discard(owner, entry);
-    }
     let count = owner.undo.length + owner.redo.length;
     let bytes = [...owner.undo, ...owner.redo].reduce((sum, entry) => sum + entry.bytes, 0);
     while (
@@ -489,14 +613,25 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       discard(owner, entry);
     }
   };
-  const measure = (entry: Slot) => {
-    const bytes =
-      entry.state.kind === "ready" && entry.adapter.inverseBytes
-        ? entry.adapter.inverseBytes(entry.state.inverse)
-        : byteLength(entry.state);
-    if (!Number.isSafeInteger(bytes) || bytes < 0)
-      throw new Error("History size must be a non-negative safe integer.");
-    return bytes;
+  /** An inverse too large to keep or to replay is no inverse: its action stands. */
+  const weigh = (entry: Slot) => {
+    const { adapter, state } = entry;
+    if (state.kind === "ready") {
+      let tooLarge = false;
+      try {
+        const bytes = adapter.inverseBytes?.(state.inverse) ?? byteLength(state);
+        if (!Number.isSafeInteger(bytes) || bytes < 0)
+          throw new Error("History size must be a non-negative safe integer.");
+        entry.bytes = bytes;
+        tooLarge = bytes > limits.maxBytes || adapter.exceedsReplayBounds?.(state.inverse) === true;
+        if (!tooLarge) return;
+      } catch (error) {
+        report(error, adapter);
+      }
+      releaseInverse(adapter, state.inverse, "discarded");
+      entry.state = { kind: "irreversible", tooLarge };
+    }
+    entry.bytes = byteLength(entry.state);
   };
   const drain = (owner: typeof scope) => {
     if (owner.active || owner.uncertain || owner !== scope || closed) return;
@@ -528,11 +663,10 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       .observe,
   });
   const unavailable = (): string | null => {
-    if (closed) return "This surface is closed.";
-    if (replayingLocal) return "A local history action is being applied.";
-    if (scope.uncertain) return "Confirm the last action before starting another.";
+    if (closed) return say("closed");
+    if (replayingLocal || scope.uncertain) return say("confirming");
     if (activeCount + scope.queue.length >= limits.maxPending || releases.size >= limits.maxPending)
-      return "Too many surface commands are pending. Wait for confirmation.";
+      return say("busy");
     return null;
   };
   const enqueue = (
@@ -541,29 +675,22 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     direction: "forward" | SurfaceHistoryDirection,
     run: () => Promise<HistoryCommandResolution<Receipt>>,
   ): HistoryCommandHandle<Receipt> => {
+    // An action keeps its observation through its own recovery. An Undo or Redo of it is another
+    // command, whose end says nothing about the action itself.
+    const forward = direction === "forward" && entryId !== null;
     const observation =
-      (entryId === null ? undefined : observations.get(entryId)) ??
+      (forward ? observations.get(entryId) : undefined) ??
       commandObservation<Receipt>({ status: "admitted" });
-    if (direction === "forward" && entryId !== null) observations.set(entryId, observation);
+    if (forward) observations.set(entryId, observation);
     let complete!: (resolution: HistoryCommandResolution<Receipt>) => void;
     const result = new Promise<HistoryCommandResolution<Receipt>>((resolve) => {
       complete = (resolution) => {
-        if (entryId === null || observations.get(entryId) !== observation)
-          observation.update(resolution);
-        observeEntry(entryId, resolution);
+        if (forward) observeEntry(entryId, resolution);
+        else observation.update(resolution);
         resolve(resolution);
       };
     });
-    owner.queue.push({
-      direction,
-      run,
-      complete,
-      cancel: () =>
-        complete({
-          status: "rejected",
-          reason: "The surface history was reset before this action started.",
-        }),
-    });
+    owner.queue.push({ direction, run, complete });
     drain(owner);
     return { accepted: true, entryId, result, observe: observation.observe };
   };
@@ -578,10 +705,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       interpretation = adapter.interpret(receipt);
     } catch (error) {
       report(error, adapter);
-      interpretation = {
-        kind: "barrier",
-        reason: "The action committed, but its history could not be restored.",
-      };
+      interpretation = { kind: "irreversible" };
     }
     if (interpretation.kind !== "reversible") {
       try {
@@ -604,9 +728,9 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       direction === "forward" ? owner.undo : direction === "undo" ? owner.redo : owner.undo;
     const reachable = owner === scope && !closed && source.includes(entry);
     const interpretation = interpret(adapter, receipt);
-    if (reachable && !entry.retired) {
+    if (reachable) {
       try {
-        retainRelease(adapter.onCommitted?.(receipt), adapter);
+        retainRelease(adapter.onCommitted?.(receipt, direction), adapter);
       } catch (error) {
         report(error, adapter);
       }
@@ -618,6 +742,14 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       if (owner === scope) publish();
       return { status: "noop" };
     }
+    if (direction === "forward") fork(owner, entry.id);
+    else if (reachable && adapter.presented?.(attempt.originalInverse) === false)
+      options.onNotice?.({
+        kind: "replayed",
+        direction,
+        label: entry.label,
+        location: adapter.locate?.() ?? entry.location,
+      });
     if (
       !reachable ||
       entry.retired ||
@@ -628,23 +760,11 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         releaseInverse(adapter, interpretation.inverse, "discarded");
       return { status: "committed", receipt, entryId: entry.id };
     }
-    if (direction === "forward") fork(owner, entry.id);
     entry.state =
-      interpretation.kind === "barrier"
-        ? { kind: "blocked", reason: interpretation.reason, retryable: false }
+      interpretation.kind === "irreversible"
+        ? interpretation
         : { kind: "ready", inverse: interpretation.inverse };
-    try {
-      entry.bytes = measure(entry);
-    } catch (error) {
-      report(error, adapter);
-      if (entry.state.kind === "ready") releaseInverse(adapter, entry.state.inverse, "discarded");
-      entry.state = {
-        kind: "blocked",
-        reason: "The committed action exceeds the history representation.",
-        retryable: false,
-      };
-      entry.bytes = byteLength(entry.state);
-    }
+    weigh(entry);
     if (direction !== "forward") target.push(entry);
     trim(owner);
     publish();
@@ -655,13 +775,14 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     attempt: FrozenAttempt,
   ): Promise<HistoryCommandResolution<Receipt>> => {
     const { adapter } = attempt.entry;
+    const askedAgain = failureOf(attempt.entry.state)?.kind === "unconfirmed";
     if (attempt.direction === "forward") observeEntry(attempt.entry.id, { status: "submitted" });
     owner.activeReplay = attempt;
     attempt.entry.state = {
       kind: "pending",
       phase: "submitting",
       inverse: attempt.originalInverse,
-      failure: attempt.entry.state.kind === "ready" ? undefined : attempt.entry.state.failure,
+      failure: failureOf(attempt.entry.state),
     };
     if (owner === scope) publish();
     let outcome: HistoryCommandOutcome<Receipt>;
@@ -679,9 +800,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         finishAttempt(owner, attempt);
         attempt.entry.state = {
           kind: "blocked",
-          reason:
-            "This action is being recovered outside the closed surface. Reset history to continue.",
-          retryable: false,
+          reason: neverConfirmedReason(attempt.entry.label, attempt.direction),
           failure: { kind: "unconfirmed", direction: attempt.direction, reason: outcome.reason },
         };
         if (owner === scope) publish();
@@ -702,39 +821,36 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       return { status: "recovering", reason: outcome.reason };
     }
     finishAttempt(owner, attempt);
-    if (attempt.abandoned && outcome.kind === "rejected") {
-      remove(owner.undo, attempt.entry);
-      remove(owner.redo, attempt.entry);
-      if (owner === scope) publish();
-      return { status: "rejected", reason: outcome.reason };
-    }
-    if (attempt.originalInverse !== undefined && !retains(owner, attempt.entry))
-      releaseInverse(adapter, attempt.originalInverse, "discarded");
-    if (outcome.kind === "unrecoverable") {
+    if (outcome.kind === "unrecoverable" && attempt.direction === "forward") {
       // Expiry without a receipt proves neither commit nor non-commit. Retire
-      // the attempt but never expose earlier entries or prepare a new identity.
+      // the attempt, but keep the action in sight and never prepare a new identity.
       attempt.entry.state = {
         kind: "blocked",
-        reason: outcome.reason,
-        retryable: false,
-        inverse: attempt.abandoned ? undefined : attempt.originalInverse,
+        reason: neverConfirmedReason(attempt.entry.label, attempt.direction),
         failure: { kind: "unconfirmed", direction: attempt.direction, reason: outcome.reason },
       };
-      if (attempt.direction === "forward" && owner === scope) fork(owner, attempt.entry.id);
-      if (owner === scope) publish();
+      if (owner === scope) {
+        fork(owner, attempt.entry.id);
+        publish();
+      }
       return { status: "blocked", reason: outcome.reason };
     }
-    if (attempt.direction === "forward") remove(owner.undo, attempt.entry);
-    else
-      attempt.entry.state = {
-        kind: "blocked",
-        reason: outcome.reason,
-        retryable: outcome.retryable,
-        inverse: attempt.originalInverse,
-        failure: { kind: "replay-failed", direction: attempt.direction, reason: outcome.reason },
-      };
+    // Whoever asked is being told, so an Undo or Redo that came to nothing is given up at once.
+    remove(owner.undo, attempt.entry);
+    remove(owner.redo, attempt.entry);
+    if (attempt.originalInverse !== undefined && !attempt.abandoned)
+      releaseInverse(adapter, attempt.originalInverse, "discarded");
     if (owner === scope) publish();
-    return { status: "rejected", reason: outcome.reason };
+    const refused = outcome.kind === "rejected";
+    // Whoever asked for it has only heard that nobody knew yet.
+    if (askedAgain)
+      options.onNotice?.({
+        kind: refused ? "refused" : "unconfirmed",
+        direction: attempt.direction,
+        label: attempt.entry.label,
+        reason: outcome.reason,
+      });
+    return { status: refused ? "rejected" : "blocked", reason: outcome.reason };
   };
   const prepare = async (
     owner: typeof scope,
@@ -746,17 +862,17 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
   ): Promise<HistoryCommandResolution<Receipt>> => {
     const { adapter } = entry;
     if (direction === "forward") observeEntry(entry.id, { status: "preparing" });
-    if (entry.retired || adapter.available?.() === false || !retains(owner, entry)) {
+    if (adapter.available?.() === false || !retains(owner, entry)) {
       remove(owner.undo, entry);
       remove(owner.redo, entry);
       if (owner === scope) publish();
-      return { status: "rejected", reason: "This history participant is no longer available." };
+      return { status: "rejected", reason: say("closed") };
     }
     entry.state = {
       kind: "pending",
       phase: "preparing",
       inverse: originalInverse,
-      failure: entry.state.kind === "ready" ? undefined : entry.state.failure,
+      failure: failureOf(entry.state),
     };
     publish();
     let request: Request;
@@ -771,37 +887,27 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         );
       request = structuredClone(prepared.request);
       bytes = byteLength(request);
-      if (requestBytes + bytes > limits.maxRequestBytes)
-        throw new Error("This action exceeds the pending request budget.");
+      if (requestBytes + bytes > limits.maxRequestBytes) throw new Error(say("tooLarge"));
     } catch (error) {
-      if (direction === "forward") remove(owner.undo, entry);
-      else if (originalInverse !== undefined && !retains(owner, entry))
-        releaseInverse(adapter, originalInverse, "discarded");
-      else
+      if (direction === "forward" || entry.retired || !retains(owner, entry)) {
+        remove(owner.undo, entry);
+        remove(owner.redo, entry);
+        if (originalInverse !== undefined) releaseInverse(adapter, originalInverse, "discarded");
+      } else
         entry.state = {
           kind: "blocked",
           reason: reasonOf(error),
-          retryable: true,
           inverse: originalInverse,
           failure: { kind: "replay-failed", direction, reason: reasonOf(error) },
         };
       if (owner === scope) publish();
       return { status: "rejected", reason: reasonOf(error) };
     }
-    if (
-      owner !== scope ||
-      closed ||
-      entry.retired ||
-      adapter.available?.() === false ||
-      !retains(owner, entry)
-    ) {
+    if (owner !== scope || closed || adapter.available?.() === false || !retains(owner, entry)) {
       remove(owner.undo, entry);
       remove(owner.redo, entry);
       if (originalInverse !== undefined) releaseInverse(adapter, originalInverse, "discarded");
-      return {
-        status: "rejected",
-        reason: "The surface changed before this action could be sent.",
-      };
+      return { status: "rejected", reason: say("closed") };
     }
     const attempt = { entry, direction, request, bytes, branch, originalInverse };
     requestBytes += bytes;
@@ -817,25 +923,38 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
   ): Promise<HistoryCommandResolution<Receipt>> => {
     const branch = owner.branch;
     while (true) {
-      if (owner !== scope || closed)
-        return { status: "rejected", reason: "This surface history ended." };
+      if (owner !== scope || closed) return { status: "rejected", reason: say("cleared") };
       const local = replayLocal(owner, direction, throughEntryId, targetEntryId, true);
       if (local) return local.result;
       const entry = owner[direction].findLast((candidate) => candidate.id <= throughEntryId);
       if (!entry || (targetEntryId !== undefined && targetEntryId !== entry.id))
         return { status: "noop" };
       const state = entry.state;
-      if (state.kind === "pending")
-        return { status: "blocked", reason: "Confirm the latest action first." };
-      if (state.kind === "blocked" && (!retry || !state.retryable || state.inverse === undefined))
+      if (state.kind === "pending") return { status: "blocked", reason: say("confirming") };
+      if (state.kind === "irreversible") {
+        pass(owner, entry, direction);
+        return {
+          status: "blocked",
+          reason: irreversibleReason(entry.label, direction, state.tooLarge),
+        };
+      }
+      if (state.kind === "blocked" && !canTryAgain(state)) {
+        pass(owner, entry, direction);
         return { status: "blocked", reason: state.reason };
+      }
       const inverse = state.inverse!;
+      const settle = (resolution: HistoryCommandResolution<Receipt>) => {
+        // Trying again may help once. A retry someone asks for by name stays theirs to repeat.
+        if (!retry && state.kind === "blocked" && canTryAgain(entry.state) && retains(owner, entry))
+          pass(owner, entry, direction);
+        return resolution;
+      };
       owner.activeReplay = { entry, direction, branch };
       if (owner === scope) publish();
       if (entry.adapter.checkInverse) {
         const available = await checkInverse(owner, entry, inverse);
         if (available === "changed") continue;
-        if (available !== "ready") return { status: "blocked", reason: available.reason };
+        if (available !== "ready") return settle({ status: "blocked", reason: available.reason });
       }
       const resolution = await prepare(
         owner,
@@ -845,7 +964,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         inverse,
         branch,
       );
-      if (resolution.status !== "noop") return resolution;
+      if (resolution.status !== "noop") return settle(resolution);
     }
   };
   const checkInverse = async (owner: typeof scope, entry: Slot, inverse: Inverse) => {
@@ -859,7 +978,6 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       entry.state = {
         kind: "blocked",
         reason: reasonOf(error),
-        retryable: true,
         inverse,
         failure: {
           kind: "replay-failed",
@@ -872,13 +990,8 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     }
     if (stale()) return "changed" as const;
     if (checked.state === "ready") return "ready" as const;
-    reconcile({
-      entryId: entry.id,
-      expectedInverse: inverse,
-      state: checked.state,
-      reason: "reason" in checked ? checked.reason : undefined,
-    });
-    return checked.state === "superseded" ? ("changed" as const) : { reason: checked.reason };
+    reconcile({ entryId: entry.id, expectedInverse: inverse, state: checked.state });
+    return "changed" as const;
   };
   const replayLocal = (
     owner: typeof scope,
@@ -909,14 +1022,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         result = entry.adapter.replayLocal(entry.state.inverse, direction);
       } catch (error) {
         report(error, entry.adapter);
-        entry.state = {
-          kind: "blocked",
-          reason: reasonOf(error),
-          retryable: false,
-          inverse: entry.state.inverse,
-          failure: { kind: "replay-failed", direction, reason: reasonOf(error) },
-        };
-        publish();
+        pass(owner, entry, direction);
         return immediate("blocked", reasonOf(error));
       } finally {
         replayingLocal = false;
@@ -939,23 +1045,25 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       };
     }
   };
-  const reset = (key = scope.key) => {
+  const cancel = (jobs: readonly Job<Receipt>[], reason: string) => {
+    for (const job of jobs) job.complete({ status: "rejected", reason });
+  };
+  const reset = () => {
     const previous = scope;
     for (const observation of observations.values()) observation.update({ status: "revoked" });
     observations.clear();
-    for (const job of previous.queue.splice(0)) job.cancel();
+    cancel(previous.queue.splice(0), say("cleared"));
     for (const entry of [...previous.undo, ...previous.redo]) discard(previous, entry);
     if (previous.uncertain) finishAttempt(previous, previous.uncertain);
     previous.undo.length = 0;
     previous.redo.length = 0;
-    scope = makeScope(key, previous.generation + 1);
+    scope = makeScope(previous.generation + 1);
     publish();
   };
   const reconcile: SurfaceHistory<Intent, Receipt, Inverse>["reconcile"] = ({
     entryId,
     expectedInverse,
     state,
-    reason,
   }) => {
     if (closed || replayingLocal) return false;
     const entry = [...scope.undo, ...scope.redo].find((candidate) => candidate.id === entryId);
@@ -966,12 +1074,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       remove(scope.redo, entry);
       releaseInverse(entry.adapter, expectedInverse, "consumed");
     } else {
-      entry.state = {
-        kind: "blocked",
-        reason: reason ?? "This history action is no longer available.",
-        retryable: false,
-        inverse: expectedInverse,
-      };
+      entry.state = { kind: "irreversible", inverse: expectedInverse };
     }
     publish();
     return true;
@@ -999,9 +1102,9 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
           state:
             interpretation.kind === "reversible"
               ? { kind: "ready", inverse: interpretation.inverse }
-              : { kind: "blocked", reason: interpretation.reason, retryable: false },
+              : interpretation,
         };
-        entry.bytes = measure(entry);
+        weigh(entry);
         adopted.unshift(entry);
       }
       scope[direction].unshift(...adopted);
@@ -1027,12 +1130,19 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
     retainedFor,
     adopt,
     retire: (matches) => {
-      const through = scope.undo.findLastIndex((entry) => matches(entry.adapter));
-      const affectedRedo = scope.redo.some((entry) => matches(entry.adapter));
-      if (through < 0 && !affectedRedo) return;
-      scope.branch++;
-      for (const entry of [...scope.undo.slice(0, through + 1), ...scope.redo]) {
+      const own = (entry: Slot) => matches(entry.adapter);
+      const lost = { undo: endingWith(own, "undo"), redo: endingWith(own, "redo") };
+      if (lost.undo.length + lost.redo.length === 0) return;
+      // An Undo still waiting for its turn was meant for what has just gone.
+      const meantFor = (job: Job<Receipt>) =>
+        job.direction !== "forward" && lost[job.direction].length > 0;
+      const waiting = scope.queue.splice(0);
+      scope.queue.push(...waiting.filter((job) => !meantFor(job)));
+      cancel(waiting.filter(meantFor), say("closed"));
+      for (const entry of new Set([...lost.undo, ...lost.redo])) {
         entry.retired = true;
+        // Another participant's action runs to its end; only reversing it is no longer possible.
+        if (entry.state.kind === "pending" && !own(entry)) continue;
         observeEntry(entry.id, { status: "revoked" });
         // Sent/uncertain attempts remain visible until exact resolution. Removing
         // them would make an unknown durable outcome look like empty history.
@@ -1050,18 +1160,17 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
           }
           entry.state = {
             kind: "blocked",
-            reason:
-              "This action is being recovered outside the closed surface. Reset history to continue.",
-            retryable: false,
+            reason: neverConfirmedReason(entry.label, attempt.direction),
             failure: {
               kind: "unconfirmed",
               direction: attempt.direction,
-              reason: "The action is still being confirmed after its content was closed.",
+              reason: say("closedUnconfirmed"),
             },
           };
           if (scope.uncertain === attempt) finishAttempt(scope, attempt);
           continue;
         }
+        if (failureOf(entry.state)?.kind === "unconfirmed") continue;
         remove(scope.undo, entry);
         remove(scope.redo, entry);
         discard(scope, entry);
@@ -1076,7 +1185,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         const interpretation = interpret(adapter, receipt);
         if (interpretation.kind === "reversible")
           releaseInverse(adapter, interpretation.inverse, "discarded");
-        return { status: "rejected", reason: "This surface is closed." };
+        return { status: "rejected", reason: say("closed") };
       }
       const owner = scope;
       const entry: Slot = {
@@ -1097,14 +1206,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       if (entry.state.kind !== "ready") return false;
       // A grouped edit is a new content branch even though its capture identity stays stable.
       fork(scope, ++sequence);
-      try {
-        entry.bytes = measure(entry);
-      } catch (error) {
-        report(error, entry.adapter);
-        releaseInverse(entry.adapter, entry.state.inverse, "discarded");
-        entry.state = { kind: "blocked", reason: reasonOf(error), retryable: false };
-        entry.bytes = byteLength(entry.state);
-      }
+      weigh(entry);
       trim(scope);
       publish();
       return true;
@@ -1144,19 +1246,16 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
       );
     },
     recover: (target) => {
-      if (
-        target &&
-        !attention.some(
-          (issue) =>
-            issue.generation === target.generation &&
-            issue.entryId === target.entryId &&
-            issue.direction === target.direction &&
-            issue.canRetry,
-        )
-      )
-        return immediate("noop");
-      if (closed || scope.active)
-        return immediate("blocked", "The current action is still being confirmed.");
+      const issue = attention.find(
+        (candidate) =>
+          candidate.canRetry &&
+          (!target ||
+            (candidate.generation === target.generation &&
+              candidate.entryId === target.entryId &&
+              candidate.direction === target.direction)),
+      );
+      if (!issue) return immediate("noop");
+      if (scope.active) return immediate("blocked", say("confirming"));
       const owner = scope;
       if (owner.uncertain) {
         const attempt = owner.uncertain;
@@ -1169,14 +1268,11 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         owner.queue.push(...waiting);
         return handle;
       }
-      const direction =
-        target && target.direction !== "forward"
-          ? target.direction
-          : owner.undo.at(-1)?.state.kind === "blocked"
-            ? "undo"
-            : "redo";
-      return enqueue(owner, owner[direction].at(-1)?.id ?? null, direction, () =>
-        replay(owner, direction, sequence, target?.entryId, true),
+      const { direction, entryId } = issue;
+      // Only an Undo or Redo can fail to be prepared and stay for another try.
+      if (direction === "forward") return immediate("noop");
+      return enqueue(owner, entryId, direction, () =>
+        replay(owner, direction, sequence, entryId, true),
       );
     },
     snapshot: () => snapshot,
@@ -1187,10 +1283,7 @@ const createHistoryEngine = <Intent, Request, Receipt, Inverse>(options: {
         listeners.delete(listener);
       };
     },
-    setScope: (key) => {
-      if (scope.key !== key) reset(key);
-    },
-    reset: () => reset(),
+    reset,
     close: () => {
       if (closed) return;
       closed = true;
@@ -1210,7 +1303,6 @@ export interface HistoryReplayHandle {
   readonly result: Promise<HistoryReplayResolution>;
 }
 export interface HistoryBindingOptions<Intent, Request, Receipt, Inverse> {
-  readonly scopeKey?: string;
   readonly adapter:
     | HistoryContentAdapter<Intent, Request, Receipt, Inverse>
     | ((intent: Intent) => HistoryContentAdapter<Intent, Request, Receipt, Inverse>);
@@ -1222,7 +1314,7 @@ export interface HistoryBindingOptions<Intent, Request, Receipt, Inverse> {
     >
   >;
   readonly breakCapture?: () => void;
-  readonly onCommitted?: (receipt: Receipt) => void | Promise<void>;
+  readonly onCommitted?: HistoryContentAdapter<Intent, Request, Receipt, Inverse>["onCommitted"];
   readonly onError?: (error: unknown) => void;
 }
 export interface InteractionHistoryBinding<Intent, Receipt, Inverse> extends Omit<
@@ -1243,7 +1335,6 @@ export interface InteractionHistory {
   snapshot(): SurfaceHistorySnapshot;
   attention(): readonly HistoryAttention[];
   subscribe(listener: () => void): () => void;
-  setScope(scopeKey: string): void;
   reset(): void;
   close(): void;
   whenIdle(): Promise<void>;
@@ -1266,11 +1357,13 @@ const replayHandle = (handle: HistoryCommandHandle<unknown>): HistoryReplayHandl
  * Type erasure is confined here: each slot keeps the adapter that accepted its
  * original values. Requests and inverse objects are never wrapped or reconstructed.
  */
-export const createInteractionHistory = (options: {
-  readonly scopeKey: string;
-  readonly limits?: Partial<Limits>;
-  readonly onError?: (error: unknown) => void;
-}): InteractionHistory => {
+export const createInteractionHistory = (
+  options: {
+    readonly limits?: Partial<Limits>;
+    readonly onError?: (error: unknown) => void;
+    readonly onNotice?: (notice: HistoryNotice) => void;
+  } = {},
+): InteractionHistory => {
   const participants = new Set<{
     readonly breakCapture?: () => void;
     readonly retainedIdentityCount?: () => number;
@@ -1302,29 +1395,28 @@ export const createInteractionHistory = (options: {
     breakCapture();
     return replayHandle(engine.recover(target));
   };
+  const reset = () => {
+    breakCapture();
+    engine.reset();
+  };
   return {
     bind: <Intent, Request, Receipt, Inverse>(
       binding: HistoryBindingOptions<Intent, Request, Receipt, Inverse>,
     ) => {
       let closed = false;
-      let generation = 0;
-      let scopeKey = binding.scopeKey;
       // Adapter membership is a weak resource identity index, never chronology.
       const adapters = new WeakSet<object>();
       participants.add(binding);
       const action = (intent: Intent): BoundIntent => {
         const adapter =
           typeof binding.adapter === "function" ? binding.adapter(intent) : binding.adapter;
-        const attachedGeneration = generation;
         const wrapped: HistoryContentAdapter<Intent, Request, Receipt, Inverse> = {
           ...adapter,
           onError: binding.onError ?? adapter.onError,
-          available: () =>
-            !closed && generation === attachedGeneration && adapter.available?.() !== false,
-          onCommitted: (receipt) => {
-            if (closed || generation !== attachedGeneration) return;
-            if (binding.onCommitted) return binding.onCommitted(receipt);
-            return adapter.onCommitted?.(receipt);
+          available: () => !closed && adapter.available?.() !== false,
+          onCommitted: (receipt, direction) => {
+            if (closed) return;
+            return (binding.onCommitted ?? adapter.onCommitted)?.(receipt, direction);
           },
         };
         // The engine specializes prepare/describe to the accepted intent. Keep
@@ -1334,11 +1426,6 @@ export const createInteractionHistory = (options: {
       };
       const matches = (adapter: HistoryContentAdapter<BoundIntent, unknown, unknown, unknown>) =>
         !!adapter.available && adapters.has(adapter.available);
-      const retire = () => {
-        generation++;
-        if (capturing === binding) breakCapture();
-        engine.retire(matches);
-      };
       const retained = () =>
         engine.retainedFor(matches) as readonly HistoryRetainedEntry<Inverse>[];
       const beginLocalCapture = () => {
@@ -1347,18 +1434,15 @@ export const createInteractionHistory = (options: {
         binding.breakCapture?.();
         capturing = binding;
       };
-      const rejectClosed = () => ({
-        accepted: false,
-        entryId: null,
-        observe: commandObservation<never>({
-          status: "rejected",
-          reason: "This history participant is closed.",
-        }).observe,
-        result: Promise.resolve({
-          status: "rejected" as const,
-          reason: "This history participant is closed.",
-        }),
-      });
+      const rejectClosed = () => {
+        const rejected = { status: "rejected" as const, reason: say("closed") };
+        return {
+          accepted: false,
+          entryId: null,
+          observe: commandObservation<never>(rejected).observe,
+          result: Promise.resolve(rejected),
+        };
+      };
       if (binding.initialCaptures) {
         const captures = binding.initialCaptures;
         engine.adopt(
@@ -1394,18 +1478,14 @@ export const createInteractionHistory = (options: {
         snapshot: engine.snapshot,
         attention: engine.attention,
         subscribe: engine.subscribe,
-        setScope: (key: string) => {
-          if (closed || scopeKey === key) return;
-          scopeKey = key;
-          retire();
-        },
         reset: () => {
-          if (!closed) retire();
+          if (!closed) reset();
         },
         close: () => {
           if (closed) return;
           closed = true;
-          retire();
+          if (capturing === binding) breakCapture();
+          engine.retire(matches);
           participants.delete(binding);
         },
         whenIdle: engine.whenIdle,
@@ -1416,14 +1496,7 @@ export const createInteractionHistory = (options: {
     snapshot: engine.snapshot,
     attention: engine.attention,
     subscribe: engine.subscribe,
-    setScope: (key) => {
-      breakCapture();
-      engine.setScope(key);
-    },
-    reset: () => {
-      breakCapture();
-      engine.reset();
-    },
+    reset,
     close: () => {
       breakCapture();
       engine.close();
@@ -1436,7 +1509,6 @@ export const createInteractionHistory = (options: {
 /** Standalone compatibility for a surface that is not attached to a shared realm. */
 export const createSurfaceHistory = <Intent, Request, Receipt, Inverse>(
   options: {
-    readonly scopeKey: string;
     readonly limits?: Partial<Limits>;
   } & HistoryBindingOptions<Intent, Request, Receipt, Inverse>,
 ): SurfaceHistory<Intent, Receipt, Inverse> => createHistoryEngine(options);

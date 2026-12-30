@@ -42,7 +42,7 @@ instead of being cleared or replayed against detached content.
 - Each successful bridge yields a fresh, durable inverse recipe in the same
   transaction. Earlier entries whose addresses were rebuilt remain semantic.
   Cross-Document movement never transfers a surface's history: the source entry
-  blocks while its resource is away and can resume after an authorized return.
+  can't be replayed while its resource is away.
 - Before a local Document update can tombstone identities, its Provider waits
   for the surface's reachable identity set to be retained in Core. Incremental
   reference counts include changed Blocks, old/new ancestors and sibling
@@ -59,13 +59,13 @@ instead of being cleared or replayed against detached content.
 - Recipe lifecycle is Core authority, not a renderer-global index. A dedicated
   current projection invalidates history state; bounded capability-checked
   reads reconcile reachable tokens after delivery gaps and before replay.
-  Only proven supersession removes an entry automatically. A consumed or
-  unavailable token blocks earlier history unless its original uncertain
+  Only proven supersession removes an entry without a word. An action whose token
+  is consumed or unavailable can't be undone, unless its original uncertain
   attempt is recovering the already committed receipt.
 - An uncertain attempt retains both its exact request and its original branch.
   Receipt recovery does not prepare a new Document head or make an obsolete
-  inverse reachable. An authoritative non-commit rejection permits a fresh
-  attempt. Actual token release advances the lifecycle projection; repeated
+  inverse reachable. An authoritative rejection ends the attempt. Actual token
+  release advances the lifecycle projection; repeated
   release without a transition remains a no-op.
 - Main owns pending structural requests and cleanup beyond the renderer's
   waiter. Each application WebContents generation has an opaque retention
@@ -77,8 +77,8 @@ instead of being cleared or replayed against detached content.
   Store replacement discards these ephemeral roots atomically.
 - The reachable interval is bounded across both inverse engines. Eviction
   removes the oldest Undo prefix, then the farthest Redo future; it cannot
-  leave a future action without its prerequisite. Oversized local groups also
-  retire their earlier prefix instead of making an older structural action the
+  leave a future action without its prerequisite. An oversized local group keeps
+  its place without an inverse instead of making an older structural action the
   next Undo. Pending inverse capabilities are handed to Main for exact outcome
   recovery before release, never revoked while the inverse may still commit.
 - Database View history follows the same admission, exact-attempt and scope
@@ -86,7 +86,7 @@ instead of being cleared or replayed against detached content.
   batches compile a whole-gesture guarded inverse in Core. Active values and
   logical position anchors need no resurrection retention or durable Undo stack;
   ordinary authorized writers execute the inverse atomically. Operations without
-  a complete inverse remain explicit barriers, never partial suboperation Undo.
+  a complete inverse cannot be undone, and are never undone in part.
 
 Combining every Document into one Y.Doc would erase existing authority and
 resource boundaries. Clearing history after structural edits would erase valid

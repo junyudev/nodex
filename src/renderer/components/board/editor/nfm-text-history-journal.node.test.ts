@@ -62,29 +62,32 @@ test("retention roots change only at first capture and last reachable reference"
   }
 });
 
-test("identity capacity retires an unreachable prefix without disabling later small edits", async () => {
-  const fixture = setup("One\n\nTwo");
+test("identity capacity retires the oldest edits without disabling later ones", async () => {
+  const fixture = setup("One\n\nTwo\n\nThree");
   const { document, group, manager, journal } = fixture;
   const errors: unknown[] = [];
   const lane = new NfmHistoryLane({
     undoManager: manager,
     textHistory: journal,
-    limits: { maxRetainedIdentities: 1 },
+    limits: { maxRetainedIdentities: 2 },
     onError: (error) => errors.push(error),
   });
   try {
     const first = ((group.get(0) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
-    const last = ((group.get(1) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    const last = ((group.get(2) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
     document.transact(() => first.insert(0, "X"), "local");
-    expect(lane.canUndo()).toBe(false);
-    expect(journal.retainedIdentityCount).toBe(0);
+    // The Block itself and the one it stands before.
+    expect(journal.retainedIdentityCount).toBe(2);
+    lane.stopCapturing();
     document.transact(() => last.insert(0, "Y"), "local");
+    expect(journal.retainedIdentityCount).toBe(1);
     expect(lane.canUndo()).toBe(true);
     lane.requestUndo();
     await lane.whenIdle();
-    expect(last.toString()).toBe("Two");
+    expect(last.toString()).toBe("Three");
+    expect(lane.canUndo()).toBe(false);
     expect(first.toString()).toBe("XOne");
-    expect(errors).toHaveLength(1);
+    expect(errors).toEqual([]);
   } finally {
     await lane.close();
     fixture.close();
@@ -108,8 +111,12 @@ test("net-zero capture groups still account for retained native payload", async 
       document.transact(() => text.delete(3, 1000), "local");
     }
     expect(text.toString()).toBe("One");
-    expect(errors.length).toBeGreaterThan(0);
     expect(manager.undoStack.length).toBeLessThanOrEqual(1);
+    for (let index = 0; index < 24 && lane.canUndo(); index++) {
+      lane.requestUndo();
+      await lane.whenIdle();
+    }
+    expect(errors).toContainEqual(new Error("“Edit Text” is too large to undo."));
   } finally {
     await lane.close();
     fixture.close();
@@ -132,7 +139,7 @@ test("a tiny deletion update is charged for the large content its inverse retain
     await lane.whenIdle();
     expect(group.length).toBe(0);
     expect(lane.canUndo()).toBe(false);
-    expect(errors).toHaveLength(1);
+    expect(errors).toEqual([new Error("“Edit Text” is too large to undo.")]);
   } finally {
     await lane.close();
     fixture.close();
@@ -156,7 +163,7 @@ test("an entry beyond Core's semantic bridge limit cannot remain deceptively und
     await lane.whenIdle();
     expect(text.length).toBe(initialLength + 1);
     expect(lane.canUndo()).toBe(false);
-    expect(errors).toHaveLength(1);
+    expect(errors).toEqual([new Error("“Edit Text” is too large to undo.")]);
   } finally {
     await lane.close();
     fixture.close();

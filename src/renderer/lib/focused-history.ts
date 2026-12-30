@@ -61,7 +61,7 @@ const focusedRegistration = (
 const routeFocusedHistory = (event: Event, direction: SurfaceHistoryDirection): boolean => {
   if (event.defaultPrevented) return false;
   const registration = focusedRegistration(event.target instanceof Element ? event.target : null);
-  if (!registration?.controls.request) return false;
+  if (!registration) return false;
   event.preventDefault();
   event.stopPropagation();
   registration.controls.request(direction);
@@ -97,14 +97,14 @@ const isUnclaimedFocus = (document: Document): boolean => {
 };
 
 /**
- * Structural preparation temporarily blurs the editor. Keep only history input
- * on its initiating surface until completion; an explicit user interaction wins.
- * A subsequent request replaces this lease, so an older completion cannot end it.
+ * Some actions leave the keyboard nowhere: structural preparation blurs its editor for a while,
+ * and a drop takes the Block that had the keyboard away. Keep only history input on the surface
+ * the action was made in; an explicit user interaction wins, and so does a newer lease, which an
+ * older completion cannot end.
  */
 export function retainPendingHistoryInput(
   element: HTMLElement,
   controls: SurfaceHistoryControls,
-  request: (direction: SurfaceHistoryDirection) => void,
 ): { readonly release: () => void; readonly isCurrent: () => boolean } {
   pendingInput?.release();
   const document = element.ownerDocument;
@@ -129,7 +129,7 @@ export function retainPendingHistoryInput(
     if (event.defaultPrevented || !available()) return;
     event.preventDefault();
     event.stopPropagation();
-    request(direction);
+    controls.request(direction);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const direction = historyKeyDirection(event);
@@ -197,7 +197,7 @@ export function subscribeFocusedHistory(listener: () => void): () => void {
 export function dispatchFocusedHistory(direction: SurfaceHistoryDirection): void {
   const target = document.activeElement ?? document.body;
   const registration = focusedRegistration(target instanceof Element ? target : null);
-  if (registration?.controls.request) {
+  if (registration) {
     registration.controls.request(direction);
     return;
   }

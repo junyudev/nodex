@@ -1,10 +1,9 @@
 import * as Y from "yjs";
-import {
-  acquireContentInteractionHistory,
-  contentInteractionHistoryScopeKey,
-  type ContentInteractionHistoryScope,
-} from "./content-interaction-history";
+import type { OwnedDocumentDescriptor } from "../../shared/block-documents";
+import { acquireContentInteractionHistory } from "./content-interaction-history";
+import { getIntl } from "./i18n";
 import { createInteractionHistory, type InteractionHistoryBinding } from "./surface-history/owner";
+import { isContentPresented } from "./surface-history/presented-content";
 
 type StackItem = Y.UndoManager["undoStack"][number];
 interface TitleCapture {
@@ -18,28 +17,26 @@ export interface PageTitleInteractionHistory {
   readonly controls: TitleBinding;
   retainOrigin(origin: object): () => void;
 }
-interface TitleOwner extends PageTitleInteractionHistory {
-  readonly scopeKey: string;
-}
-const titles = new WeakMap<Y.Text, TitleOwner>();
+const titles = new WeakMap<Y.Text, PageTitleInteractionHistory>();
+
+/** The Page a title names, as it is open. A title without one keeps a history of its own. */
+export type TitledPage = Pick<
+  OwnedDocumentDescriptor,
+  "libraryId" | "routingContext" | "storeEpoch" | "ownerBlockId"
+>;
 
 /** One native title journal per canonical Y.Text, retained until its Document closes. */
 export function getPageTitleInteractionHistory(
   title: Y.Text,
-  scope?: ContentInteractionHistoryScope,
-  pageId?: string,
+  page?: TitledPage,
 ): PageTitleInteractionHistory {
   const document = title.doc;
   if (!document || document.isDestroyed)
     throw new TypeError("Page title history requires a live Document.");
-  const scopeKey = scope ? contentInteractionHistoryScopeKey(scope) : "standalone-title";
   const existing = titles.get(title);
-  if (existing) {
-    if (existing.scopeKey !== scopeKey) throw new Error("Page title history changed access scope.");
-    return existing;
-  }
-  const lease = scope ? acquireContentInteractionHistory(scope) : null;
-  const history = lease?.history ?? createInteractionHistory({ scopeKey });
+  if (existing) return existing;
+  const lease = page ? acquireContentInteractionHistory(page) : null;
+  const history = lease?.history ?? createInteractionHistory();
   let binding: TitleBinding;
   let replaying = false;
   let closed = false;
@@ -60,14 +57,29 @@ export function getPageTitleInteractionHistory(
   const weights = new WeakMap<StackItem, { updates: number; semanticPeak: number }>();
   const capturedTransactions = new WeakMap<Y.Transaction["changedParentTypes"], StackItem>();
   binding = history.bind<"title", never, TitleReceipt, TitleCapture>({
-    scopeKey,
     breakCapture: () => manager.stopCapturing(),
     adapter: {
       locate: () =>
-        pageId
-          ? { target: { kind: "page", pageId }, label: title.toString().trim() || "Untitled Page" }
+        page
+          ? {
+              libraryId: page.libraryId,
+              routingContext: page.routingContext,
+              target: { kind: "page", pageId: page.ownerBlockId },
+              label:
+                title.toString().trim() ||
+                getIntl().formatMessage({
+                  id: "lib.pageTitleInteractionHistory.untitledPage",
+                  defaultMessage: "Untitled Page",
+                }),
+            }
           : null,
-      describe: () => "Edit Page title",
+      documents: () => [document.guid],
+      presented: () => isContentPresented([document.guid]),
+      describe: () =>
+        getIntl().formatMessage({
+          id: "lib.pageTitleInteractionHistory.editTitle",
+          defaultMessage: "Edit Page title",
+        }),
       prepare: async () => {
         throw new Error("Page title edits use native capture.");
       },
@@ -179,9 +191,8 @@ export function getPageTitleInteractionHistory(
     else history.close();
   };
   document.on("destroy", destroy);
-  const owner: TitleOwner = {
-    scopeKey,
-    controls: { ...binding, reset: history.reset },
+  const owner: PageTitleInteractionHistory = {
+    controls: binding,
     retainOrigin(origin) {
       manager.addTrackedOrigin(origin);
       let released = false;

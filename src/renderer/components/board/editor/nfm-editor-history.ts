@@ -14,6 +14,7 @@ import {
 import type { SurfaceHistoryDirection } from "../../../../shared/surface-history";
 import {
   createInteractionHistory,
+  MAX_RETAINED_HISTORY_IDENTITIES,
   type HistoryCommandHandle,
   type HistoryCommandOutcome,
   type HistoryPreparation,
@@ -22,6 +23,7 @@ import {
   type InteractionHistory,
   type InteractionHistoryBinding,
 } from "../../../lib/surface-history/owner";
+import { isContentPresented } from "../../../lib/surface-history/presented-content";
 import type { NfmTextHistoryJournal } from "./nfm-text-history-journal";
 import { promotionRetentionResources } from "../../../lib/surface-history/structural-resources";
 import type { NfmHistoryReconciliationSnapshot } from "./nfm-history-reconciliation";
@@ -56,7 +58,7 @@ const DEFAULT_LIMITS: NfmHistoryLimits = {
   maxEntries: 500,
   maxBytes: 64 * 1024 * 1024,
   maxQueued: 100,
-  maxRetainedIdentities: 10_000,
+  maxRetainedIdentities: MAX_RETAINED_HISTORY_IDENTITIES,
 };
 export interface NfmHistoryLaneOptions {
   readonly locate?: () => ContentEditLocation | null;
@@ -147,13 +149,16 @@ export class NfmHistoryLane {
     this.standaloneHistory = options.interactionHistory
       ? undefined
       : createInteractionHistory({
-          scopeKey: "markdown",
           limits: { ...limits, maxPending: limits.maxQueued + 1 },
           onError: (error) => this.onError?.(error),
         });
     const interactionHistory = options.interactionHistory ?? this.standaloneHistory!;
+    const documentId = options.undoManager?.doc.guid;
+    const documentsOf = (inverse: NfmHistoryInverse | undefined): readonly string[] => [
+      ...(documentId === undefined ? [] : [documentId]),
+      ...(inverse?.kind === "structural" ? inverse.documents.map((made) => made.documentId) : []),
+    ];
     this.owner = interactionHistory.bind({
-      scopeKey: "markdown",
       breakCapture: () => this.stopCapturing(),
       onCommitted: (receipt) => this.handlers.onCommitted?.(receipt),
       retainedIdentityCount: () => options.textHistory?.retainedIdentityCount ?? 0,
@@ -164,6 +169,8 @@ export class NfmHistoryLane {
       onError: (error) => this.onError?.(error),
       adapter: {
         locate: options.locate,
+        documents: documentsOf,
+        presented: (inverse) => isContentPresented(documentsOf(inverse)),
         describe: (command: NfmHistoryCommand | CaptureIntent) =>
           command.kind === "native_capture"
             ? getIntl().formatMessage({
@@ -314,10 +321,7 @@ export class NfmHistoryLane {
     if (captures.length === 0) return { kind: "no_content_change" };
     if (captures.length === 1) return { kind: "native", captureId: captures[0]! };
     for (const captureId of captures) this.discardCapture(captureId);
-    return {
-      kind: "barrier",
-      reason: "The pasted content committed as multiple native history groups.",
-    };
+    return { kind: "irreversible" };
   }
   private registerCapture(item: YStackItem): number {
     const existing = this.captureIds.get(item);
@@ -363,11 +367,9 @@ export class NfmHistoryLane {
     if (!capture) return;
     if (capture.entryId !== undefined) {
       this.owner.refreshCapture(capture.entryId);
-      this.reportRetiredCapture(captureId);
       return;
     }
     this.owner.capture({ kind: "native_capture" }, { kind: "native", captureId });
-    this.reportRetiredCapture(captureId);
   };
   private readonly handleDocumentUpdate = (
     update: Uint8Array,
@@ -382,24 +384,9 @@ export class NfmHistoryLane {
     weight.updates += update.byteLength;
     const captureId = this.captureIds.get(item);
     const entryId = captureId === undefined ? undefined : this.captures.get(captureId)?.entryId;
-    if (!this.replayingText && !this.localCompletion && entryId !== undefined) {
+    if (!this.replayingText && !this.localCompletion && entryId !== undefined)
       this.owner.refreshCapture(entryId);
-      this.reportRetiredCapture(captureId!);
-    }
   };
-
-  private reportRetiredCapture(captureId: number): void {
-    if (this.captures.has(captureId)) return;
-    this.onError?.(
-      new Error(
-        getIntl().formatMessage({
-          id: "editor.nfmEditorHistory.historyLimit",
-          defaultMessage:
-            "This edit exceeds the editor history limit. Earlier Undo actions were retired; your content was not changed.",
-        }),
-      ),
-    );
-  }
   private readonly handleStackCleared = (): void => {
     if (this.replayingText) return;
     const manager = this.options.undoManager;
@@ -485,7 +472,7 @@ export class NfmHistoryLane {
     if (receipt.kind === "native")
       return { kind: "reversible", inverse: { kind: "native", captureId: receipt.captureId } };
     if (receipt.kind === "no_content_change") return { kind: "noop" };
-    if (receipt.kind === "barrier") return receipt;
+    if (receipt.kind === "irreversible") return receipt;
     if (receipt.kind === "block_transfer") {
       const { history } = receipt.result;
       return history
@@ -497,13 +484,12 @@ export class NfmHistoryLane {
               documents: structuralReplayDocuments(receipt.result.documentCommits),
             },
           }
-        : { kind: "barrier", reason: "This transfer has no complete inverse." };
+        : { kind: "irreversible" };
     }
     const { result, presentation } = receipt;
     if (result.history)
       this.removeSuperseded(result.supersededHistoryRecipeOperationIds, result.history.storeEpoch);
-    if (!result.history)
-      return { kind: "barrier", reason: "The committed edit has no complete inverse." };
+    if (!result.history) return { kind: "irreversible" };
     const selection = presentation?.selection;
     return {
       kind: "reversible",

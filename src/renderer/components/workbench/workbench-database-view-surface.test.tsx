@@ -23,10 +23,8 @@ import { localDatabaseEdits, type LocalDatabaseEdit } from "@/lib/local-database
 import { useDatabaseViewWindow, warmDatabaseView } from "@/lib/use-database-view-window";
 import { useDatabaseViewPersonalPreference } from "@/lib/database-view-personal-preferences";
 import { createDatabaseViewWindowStoreRegistry } from "@/lib/database-view-window-store";
-import {
-  createDatabaseViewMutationHistory,
-  databaseViewHistoryScopeKey,
-} from "./database-view-mutation-history";
+import { databaseViewHistoryScopeKey } from "./database-view-mutation-history";
+import { mountedDatabaseViewHistory } from "./database-view-mutation-history.test-support";
 import { committedLocalCommit } from "../../../shared/testing/local-commit";
 import {
   ApplicationReadinessRoot,
@@ -330,7 +328,9 @@ describe("WorkbenchDatabaseViewSurface", () => {
       ).not.toBeNull(),
     );
     const model = hook.result.current.databaseView!;
-    const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(model));
+    const { history, timeline, undo } = mountedDatabaseViewHistory(
+      databaseViewHistoryScopeKey(model),
+    );
     api.applyDatabaseModule.mockImplementation(async (_projectId, request) => {
       commitSeq++;
       const pageId =
@@ -394,7 +394,7 @@ describe("WorkbenchDatabaseViewSurface", () => {
       });
       await waitFor(() => expect(hook.result.current.databaseView?.commitSeq).toBe(3));
       await act(async () => {
-        expect(await history.undoLast()).toBe(true);
+        expect(await undo()).toBe("committed");
       });
       expect(api.applyDatabaseModule.mock.calls.at(-1)?.[1].operations).toEqual([
         {
@@ -416,7 +416,7 @@ describe("WorkbenchDatabaseViewSurface", () => {
       expect(history.snapshot().undo.status).toBe("ready");
     } finally {
       hook.unmount();
-      history.close();
+      timeline.close();
       presenter.store = null;
     }
   });
@@ -607,7 +607,7 @@ describe("WorkbenchDatabaseViewSurface", () => {
     },
   );
 
-  test("preserves a committed history barrier across equivalent presentation rerenders", async () => {
+  test("keeps the View's history across equivalent presentation rerenders", async () => {
     const content = () => (
       <TestQueryProvider>
         <WorkbenchDatabaseViewSurface

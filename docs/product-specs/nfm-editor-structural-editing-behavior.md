@@ -137,7 +137,7 @@ operation is pending always wins over that default resume target.
 
 ## Undo and redo
 
-Page bodies, Page titles, and Database Board/List actions share one chronological content history within a window's Library, presentation route, and Store epoch. Local Yjs StackItems and opaque Core structural history tokens appear in the order the user acted, regardless of which participating content surface receives Undo. Remote collaborative changes do not create local entries.
+Page bodies, Page titles, and Database Board/List actions share one chronological content history within a window's Library and Store epoch, whether they were opened from the Library, a Project or a chat. Local Yjs StackItems and opaque Core structural history tokens appear in the order the user acted, regardless of which participating content surface receives Undo. Remote collaborative changes do not create local entries.
 
 A local collaborative edit retains its originating editor surface through any
 selection-only transactions appended to that edit. Restoring a Block selection
@@ -164,25 +164,38 @@ Database Drop uses the target View's participant in that same content timeline. 
 may expose an older action while the transfer outcome is unknown.
 Dropping Data Source Pages into an editor uses the receiving editor's
 participant, for both Move and Copy. Admission precedes its destination fence;
-recovery retries the identical ownership-transfer request. A receipt without a
-complete inverse leaves a whole-action barrier, never exposes older Undo, and
-releases any unused single-direction history token. It is not a Document-to-Document
-Block selection edit and does not borrow the source View's inverse Adapter.
+recovery retries the identical ownership-transfer request. After a receipt without a
+complete inverse the action can't be undone, and its unused single-direction history
+token is released. It is not a Document-to-Document Block selection edit and does not
+borrow the source View's inverse Adapter.
 The Page editor Adapter supplies native captures, semantic inverse evidence and typed
 request preparation; it does not keep a second command queue or history stack.
+
+An Undo or Redo that can't be done says why and changes nothing, in Page bodies,
+titles, Boards and Lists alike. The next one goes on with what was done before,
+also in the same Page. This is so for an action without a complete inverse, for one
+whose outcome nobody can confirm any more, and for an inverse that Core refuses,
+because the refusal lies in the content and asking again would change nothing. Core
+checks each earlier action by itself when its turn comes. Only an Undo or Redo that
+could not even be prepared, for example because its Document could not be saved
+first, is tried again by the next one and given up when that fails too.
+
 A response that cannot confirm the outcome retains the original request and
 blocks dependent commands and earlier Undo. Local typing remains captured.
 Recovery confirms that exact attempt before any new request is prepared;
 selection, focus and File notifications never decide whether content committed.
+The window asks again by itself after two seconds, then less and less often, but at
+least once a minute, until it is answered. When the answer is a refusal, a toast says
+that the action was not saved, undone or redone, and why.
 The native Edit menu shows the focused input owner's next action and availability.
 Page bodies, titles and embedded Views report the same content history; native inputs
 and independent editor drafts keep their own history. A stale focus or owner
-snapshot cannot replace a newer menu observation. Unconfirmed actions and failed
-replays appear in Workbench content issues, with Check again or a replay retry
-when safe. Clear undo history requires confirmation, changes no content, and retires the entire
+snapshot cannot replace a newer menu observation. Unconfirmed actions and replays
+that could not be prepared appear in Workbench content issues, with Check again or a
+replay retry. Clear undo history requires confirmation, changes no content, and retires the entire
 content timeline without interrupting confirmation of submitted requests.
-If the original receipt can no longer be confirmed, the action stays blocked
-until Clear undo history. Receipt expiry is neither a rejection nor permission to
+If the original receipt can no longer be confirmed, the action can't be undone.
+Receipt expiry is neither a rejection nor permission to
 repeat the edit under a new identity, and cannot settle a Cut as source-preserved.
 An inverse retired before preparation finishes is not submitted. Retirement
 after submission transfers recovery responsibility without erasing the attempt.
@@ -195,7 +208,10 @@ editor's selection after a drag left focus unclaimed. Repeated intents enter the
 same content queue even when the content projection arrives before the command receipt. Pointer interaction,
 another focused input, ordinary keyboard input, window blur, or detachment ends
 this temporary ownership; Undo/Redo input, including the modifier that begins it,
-does not. Completion never reclaims a user's later focus choice.
+does not. Completion never reclaims a user's later focus choice. A Block dropped on a
+Board or List takes the keyboard out of its editor, and a card or row dropped into a
+Page takes it out of its View. Whichever received the drop holds Undo/Redo input in
+the same way.
 
 Portable fallback is part of its reserved Paste gesture, including when Undo
 was requested while the clipboard was still preparing. Ordinary local fallback
@@ -224,11 +240,15 @@ receipt, and never requires focusing or navigating to another Page.
 After ordinary Block promotion into Board or List, immediate keyboard Undo removes
 the promoted Pages and restores the original source forest without a focus repair.
 Redo restores the same promoted identities. Newer title or body input reverses
-before that transfer, while earlier input reverses only after it. Other windows
-and different presentation routes do not share this timeline. Final participant
-disposal retires the chronological prefix through its lost actions and clears
-dependent Redo; temporary DOM detach does not. Unconfirmed sent actions retain
-an explicit barrier and exact Main recovery responsibility.
+before that transfer, while earlier input reverses only after it.
+
+Other windows do not share this timeline. Leaving a Page, Board, List, Project or
+chat does not end it: what was done there can still be undone from any other content
+of the window. When the content an Undo or Redo changed is not on screen, a notice
+names the action and the place, and can open it. Closing a Page's editor for good
+ends what was typed in that Page. Earlier actions in its Document lie beneath that
+typing and end with it; actions elsewhere keep their place. Unconfirmed sent actions
+stay in the way of earlier Undo and retain exact Main recovery responsibility.
 
 History activity never inserts a section above the editor. The Workbench
 `Content issues` control observes exact unconfirmed actions and failed replays
@@ -242,7 +262,7 @@ Before either direction of structural replay, every affected open Document saves
 its pending local edits, including retained Documents without a mounted editor.
 Replay rejects a changed Store epoch or Document generation before submission.
 
-Undoing a structural edit executes a new Core transaction from its single-use inverse token. Core returns a fresh inverse token for redo; it never rewinds SQLite or replays the original command. Deleting and restoring an owner therefore preserves the same owner and Document identities while leaving unrelated collaborator changes intact. Replacement history swaps the currently active closure with the retained opposite closure, so paste and direct typing do not create a separate delete entry. Exact File identities and any Page-entry relationships are part of that same forward transaction and LocalCommit; they are never patched optimistically by the renderer. A conflict keeps the entry at the top of history instead of skipping to an earlier action.
+Undoing a structural edit executes a new Core transaction from its single-use inverse token. Core returns a fresh inverse token for redo; it never rewinds SQLite or replays the original command. Deleting and restoring an owner therefore preserves the same owner and Document identities while leaving unrelated collaborator changes intact. Replacement history swaps the currently active closure with the retained opposite closure, so paste and direct typing do not create a separate delete entry. Exact File identities and any Page-entry relationships are part of that same forward transaction and LocalCommit; they are never patched optimistically by the renderer. A conflict rejects the whole replay, and an earlier action is never undone in its place.
 
 Core's ordinary Block Promotion into Library or Data Source returns the opposite
 structural history capability. Repeated reversal preserves the same generated
@@ -265,7 +285,7 @@ Closed or released history cannot
 reactivate those identities, while an exact committed request still returns its
 original receipt. A symmetric capability is not returned for schema-changing
 or Relation-carrying batches. The editor admits only the complete structural
-capability into its timeline; an incomplete batch leaves a whole-action barrier
+capability into its timeline; an incomplete batch can't be undone
 and releases its unused single-direction token. Promotion Undo and Redo share
 the ordinary structural replay, reconciliation and release path.
 
@@ -289,8 +309,8 @@ Suspension and temporary disconnection do not expire interactive history.
 Core history-state notifications reach independently subscribed windows. A source
 Cut superseded by a destination Paste is removed by its exact capability, while
 the source's other actions remain. Reconnection and structural replay reconcile
-reachable tokens in bounded reads. Consumed or unavailable actions are not
-silently skipped; an uncertain inverse still recovers its original receipt.
+reachable tokens in bounded reads. Consumed or unavailable actions are never
+passed without a word; an uncertain inverse still recovers its original receipt.
 
 Structural restoration can replace collaborative addresses while preserving
 Block identity. A local capture group therefore retains only its affected
@@ -300,7 +320,7 @@ post-state of changed fields and restores their prior state in one Library
 transaction, producing a fresh inverse token. Text, rich-text formatting,
 properties, ordinary creation/deletion, split/merge, and nesting use the same
 contract. Unchanged fields and unrelated collaborator edits remain intact;
-ambiguous anchors or concurrent changes to the same field block the entry.
+ambiguous anchors or concurrent changes to the same field reject the whole replay.
 The bridge cannot create/delete a typed owner or rewrite its separate Document.
 
 First-child-group insertion and removal participate in the same local semantic
@@ -317,17 +337,17 @@ remounts. A missing Block never redirects the selection into an unrelated one,
 and focus chosen by the user while a replay is pending always takes precedence.
 
 A source surface cannot use its old content history to edit a Block currently
-in another Document. That history remains blocked until the structural move
-returns the Block to its authorized source placement. Other surfaces' history
-and retention remain independent, even when they share one live Y.Doc.
+in another Document; an Undo that reaches such an edit is refused. Undoing the move
+comes first and returns the Block to its authorized source placement. Other surfaces'
+history and retention remain independent, even when they share one live Y.Doc.
 
 ## Bounds and recovery
 
 One structural selection is bounded to 10,000 roots and 10,000 Blocks; ordinary replacement trees are additionally bounded to 128 levels; an ownership closure is bounded to 1,024 owned Documents and a 64 MiB canonical payload. Every command is Store-epoch-bound, exact-head-fenced, Library-owned, and idempotent by operation identity and request hash.
 
 A semantic history patch is bounded to 10,000 changed identities and 8 MiB of
-JSON. Core rejects an invalid patch atomically, without consuming the entry or
-undoing an earlier action.
+JSON. Core rejects an invalid patch atomically, without undoing an earlier action
+in its place.
 
 Shared content history retains at most 500 reachable history entries, including reserved gestures, and a conservative
 64 MiB encoded-evidence budget across title, body and Database entries, with at most
@@ -338,8 +358,9 @@ most one executing command and 100 waiting commands per shared content owner;
 excess commands fail before execution, without falling through to another owner.
 Normal eviction removes the oldest Undo prefix and, if necessary, the farthest
 Redo future. A local group beyond its byte or semantic replay limit keeps its
-content, retires the inaccessible earlier prefix, and reports that Undo is no
-longer available for that edit. New subsequent edits can be undone normally.
+content but no inverse. Like any action without a complete inverse, it raises no
+alert by itself: the Undo that reaches it says that it is too large, and the next
+one goes on with what was done before. New subsequent edits can be undone normally.
 An evicted pending inverse cannot make a late Redo reachable; Main recovers the
 exact outcome before releasing its original and resulting capabilities.
 

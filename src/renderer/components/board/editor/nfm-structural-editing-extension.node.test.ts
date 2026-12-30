@@ -4,10 +4,10 @@ import { Schema } from "@tiptap/pm/model";
 import { NodeSelection, type Selection } from "@tiptap/pm/state";
 import { describe, expect, test } from "vite-plus/test";
 import * as Y from "yjs";
+import { committedBlockTransfer } from "./testing/committed-block-transfer";
 import { availableHistoryReconciliation } from "./testing/nfm-history-reconciliation";
 import { NfmHistoryLane } from "./nfm-editor-history";
 import type { PublicBlockTransferIntent } from "../../../../shared/block-transfer-transport";
-import { noOpLocalCommit } from "../../../../shared/testing/local-commit";
 
 import type {
   LibraryModuleApplyResult,
@@ -258,11 +258,6 @@ describe("NFM structural editing session", () => {
       const pendingFence = new Promise<void>((resolve) => {
         fence = resolve;
       });
-      const token = {
-        transferOperationId: "promotion:one",
-        recipeHash: digest,
-        storeEpoch: "epoch:test",
-      };
       const session = new NfmStructuralEditingSession({
         editor: {
           getBlock: () => ({ id: "page", type: "page" }),
@@ -351,43 +346,16 @@ describe("NFM structural editing session", () => {
                 reloadRequired: false,
               },
             };
-          return {
-            ok: true,
-            localCommit: noOpLocalCommit(request.storeEpoch),
-            value: {
-              operationId: request.operationId,
-              projectId: request.projectId,
-              storeEpoch: request.storeEpoch,
-              mode: request.mode,
-              duplicate: true,
-              sourceRootBlockIds: request.rootBlockIds,
-              resultRootBlockIds: request.rootBlockIds,
-              copiedBlockIds: {},
-              transformationEvidence: [],
-              finalLocations: {},
-              finalLocationRevisions: {},
-              documentCommits: [],
-              affectedDatabaseBlockIds: [],
-              commitSeq: 2,
-              committedAt: "2026-09-05T00:00:00Z",
-              undoToken: token,
-              history: symmetric
-                ? {
-                    recipeOperationId: token.transferOperationId,
-                    recipeHash: token.recipeHash,
-                    storeEpoch: token.storeEpoch,
-                  }
-                : null,
-            },
-          };
+          return committedBlockTransfer(request, { reversible: symmetric });
         },
       });
+      const transferId = receiving ? "operation:receive-pages" : "promotion:one";
       try {
         session.deleteBlocks(["page"], "forward");
         await session.whenIdle();
         const pending = receiving
           ? session.receivePages({
-              operationId: "operation:receive-pages",
+              operationId: transferId,
               projectId: "project:test",
               storeEpoch: "epoch:test",
               mode,
@@ -433,7 +401,7 @@ describe("NFM structural editing session", () => {
           await history.close();
           expect(sent).toHaveLength(2);
           expect(sent[1]).toEqual(sent[0]);
-          expect(released).toContain("promotion:one");
+          expect(released).toContain(transferId);
           expect(reversed).toEqual([]);
           return;
         }
@@ -441,10 +409,14 @@ describe("NFM structural editing session", () => {
         expect(sent).toHaveLength(2);
         expect(sent[1]).toEqual(sent[0]);
         if (!symmetric) {
+          // The queued Undo has met a transfer it can't take back, and passed only that.
           await session.whenIdle();
           expect(reversed).toEqual([]);
-          expect(history.snapshot().undo.status).toBe("blocked");
-          expect(released).toContain("promotion:one");
+          expect(released).toEqual([transferId]);
+          history.requestUndo();
+          await session.whenIdle();
+          expect(reversed).toEqual(["recipe:delete"]);
+          expect(history.snapshot().undo.status).toBe("empty");
           return;
         }
         // The queued Undo resumes only after confirmation, then fences its own inverse.
@@ -670,8 +642,8 @@ describe("NFM structural editing session", () => {
     },
   );
 
-  test.each(["thrown", "error_value", "rejected"] as const)(
-    "recovers a %s inverse outcome with the correct request identity and head fence",
+  test.each(["thrown", "error_value", "refused"] as const)(
+    "a %s inverse is confirmed with the same request, or let go once it is refused",
     async (failureMode) => {
       const document = new Y.Doc();
       const undoManager = new Y.UndoManager(document.getArray("history"));
@@ -696,7 +668,7 @@ describe("NFM structural editing session", () => {
           source: { documentId: document.guid, storeEpoch: "epoch:test", generation: 1 },
           participant: {
             prepareAndFence: async () => {
-              if (requests.length > 0 && failureMode !== "rejected")
+              if (requests.length > 0)
                 throw new Error("A committed inverse must not need a new head");
               return {
                 documentId: document.guid,
@@ -724,7 +696,7 @@ describe("NFM structural editing session", () => {
               return {
                 ok: false,
                 error: {
-                  code: failureMode === "rejected" ? "revision_conflict" : "unknown",
+                  code: failureMode === "refused" ? "revision_conflict" : "unknown",
                   message: "Response lost after commit",
                   retryable: true,
                 },
@@ -749,12 +721,11 @@ describe("NFM structural editing session", () => {
         await session.whenIdle();
         await session.recoverHistory();
         expect(errors).toEqual(["Response lost after commit"]);
-        expect(requests).toHaveLength(2);
-        if (failureMode === "rejected")
-          expect(requests[1]!.operationId).not.toBe(requests[0]!.operationId);
-        else expect(requests[1]).toEqual(requests[0]);
+        expect(requests).toEqual(
+          failureMode === "refused" ? [requests[0]] : [requests[0], requests[0]],
+        );
         await session.close();
-        expect(released).toEqual(["recipe:inverse"]);
+        expect(released).toEqual([failureMode === "refused" ? "recipe:cut" : "recipe:inverse"]);
       } finally {
         await session.close();
         undoManager.destroy();
