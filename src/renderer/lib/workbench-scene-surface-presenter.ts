@@ -88,18 +88,35 @@ export function createWorkbenchSceneSurfacePresenter(
             ),
           ));
     const { id: _id, state: _state, stateKey: _stateKey, ...opening } = surface;
+    const wantedGroup = observed?.groups.find(
+      ({ groupId, panelId }) =>
+        panelId === input.target.panelId &&
+        groupId === initialScene.panels[panelId].layout.activeLeafId,
+    );
     const generationIsCurrent = captureIsCurrent?.();
     const receipt = await executor.execute(
       {
         operationId: createSecureRuntimeId("ui-open"),
         sceneOwner: input.owner,
         expectedPresentationRevision: state.presentationRevision,
-        command: {
-          kind: "open_tab",
-          panelId: target.panelId,
-          groupId: target.leafId ?? target.scene.panels[target.panelId].layout.activeLeafId,
-          surface: opening,
-        },
+        command:
+          input.target.bringOpenTab &&
+          matching?.persisted &&
+          wantedGroup &&
+          matching.panelId !== wantedGroup.panelId
+            ? {
+                kind: "move_tab",
+                tabId: matching.tabId,
+                panelId: wantedGroup.panelId,
+                groupId: wantedGroup.groupId,
+                index: wantedGroup.tabIds.length,
+              }
+            : {
+                kind: "open_tab",
+                panelId: target.panelId,
+                groupId: target.leafId ?? target.scene.panels[target.panelId].layout.activeLeafId,
+                surface: opening,
+              },
       },
       () => (generationIsCurrent?.() ?? true) && (input.isCurrent?.() ?? true),
       {

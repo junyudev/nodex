@@ -18,6 +18,7 @@ import type {
   BrowserSidebarCommandResult,
   BrowserSidebarPhysicalHostIdentity,
   BrowserSidebarLocalServerThumbnailRequest,
+  BrowserSidebarOpenNewTabRequest,
   BrowserSidebarStateSnapshot,
   BrowserSidebarTabIdentity,
   BrowserSidebarTabSnapshot,
@@ -151,6 +152,14 @@ export interface BrowserAutomationHost {
   readonly subscribeNavigationBlocked: (
     listener: (event: BrowserNavigationBlockedEvent) => void,
   ) => () => void;
+  /** Offers an Agent each tab that a page opens and its person did not ask for. */
+  readonly offerNewTabs: (
+    take: (request: BrowserSidebarOpenNewTabRequest) => boolean,
+  ) => () => void;
+  /** Has the window of a page show a tab beside it. A page without a tab there opens none. */
+  readonly openNewTab: (request: BrowserSidebarOpenNewTabRequest) => void;
+  /** An Agent is about to press or type something in a page. */
+  readonly notePress: (identity: BrowserSidebarTabIdentity) => void;
   readonly getTab: BrowserProjection["getTab"];
   readonly isControlled: (identity: BrowserSidebarTabIdentity) => boolean;
   readonly getWebContents: BrowserProjection["getWebContents"];
@@ -344,6 +353,9 @@ export const live = (
         assertNavigationAllowed: (identity, url) =>
           state.assertBrowserUseNavigationAllowed(identity, url),
         subscribeNavigationBlocked: (listener) => state.subscribeNavigationBlocked(listener),
+        offerNewTabs: (take) => state.offerNewTabs(take),
+        openNewTab: (request) => state.openNewTab(request),
+        notePress: (identity) => state.noteAgentPress(identity),
         getTab: projection.getTab,
         isControlled: (identity) => state.isBrowserUseIdentity(identity),
         getWebContents: projection.getWebContents,

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { z } from "zod";
 import {
+  type BrowserSidebarOpenNewTabRequest,
   type BrowserSidebarTabIdentity,
   type BrowserSidebarTabSnapshot,
   type BrowserSidebarCommand,
@@ -13,6 +14,7 @@ import {
   type BrowserPageSize,
 } from "../../shared/browser/browser-page-viewport";
 import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
+import type { BrowserUsePolicyResource } from "../../shared/browser-use-policy";
 import { isBrowserUseNavigationUrl } from "../../shared/browser-url-policy";
 import type { BrowserAutomationHost } from "../browser-application/BrowserApplication";
 import { readCommittedPageUrl } from "../browser/browser-committed-page";
@@ -145,6 +147,8 @@ interface ControlledBrowserUseTab {
   mark: "handoff" | "deliverable" | null;
   /** Whose page it is: the Agent's own closes with the Turn, its person's stays. */
   origin: "agent" | "user";
+  /** The address it opens at, until its page is there to tell. */
+  url: string;
 }
 
 interface CdpCommand {
@@ -267,7 +271,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   private viewportSize: BrowserPageSize | null = null;
   private selectedTabId: number | null = null;
   private disposed = false;
-  private readonly unsubscribeNavigationBlocked: () => void;
+  private readonly stopHearingPages: () => void;
 
   constructor(options: BrowserUseIabApiOptions) {
     this.readBrowserConnections = options.readBrowserConnections;
@@ -289,24 +293,38 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.route = options.route;
     this.subscribeWebviewAttached = options.subscribeWebviewAttached;
     this.takePicture = options.takePicture;
-    this.unsubscribeNavigationBlocked = this.browser.subscribeNavigationBlocked((event) => {
-      if (
-        event.browserConversationId !== this.route.browserConversationId ||
-        event.browserViewScopeId !== this.route.browserViewScopeId
-      )
-        return;
-      const tab = [...this.controlledTabs.values()].find(
-        (candidate) => candidate.browserTabId === event.browserTabId,
-      );
-      if (!tab) return;
-      this.notifyClient({
-        method: "onCDPEvent",
-        params: {
-          method: "Page.navigationBlocked",
-          params: { errorText: event.errorText, resourceType: event.resourceType, url: event.url },
-          source: { tabId: tab.id },
-        },
-      });
+    const stops = [
+      this.browser.subscribeNavigationBlocked((event) => {
+        const tab = this.controlledTabOf(event);
+        if (tab) this.notifyNavigationBlocked(tab, event);
+      }),
+      this.browser.offerNewTabs((request) => this.takeNewTab(request)),
+    ];
+    this.stopHearingPages = () => {
+      for (const stop of stops) stop();
+    };
+  }
+
+  private controlledTabOf(page: BrowserSidebarTabIdentity): ControlledBrowserUseTab | null {
+    if (
+      page.browserConversationId !== this.route.browserConversationId ||
+      page.browserViewScopeId !== this.route.browserViewScopeId
+    )
+      return null;
+    return this.findControlledTab(tabIdOf(page.browserTabId));
+  }
+
+  private notifyNavigationBlocked(
+    tab: ControlledBrowserUseTab,
+    { errorText, resourceType, url }: { errorText: string; resourceType: string; url: string },
+  ): void {
+    this.notifyClient({
+      method: "onCDPEvent",
+      params: {
+        method: "Page.navigationBlocked",
+        params: { errorText, resourceType, url },
+        source: { tabId: tab.id },
+      },
     });
   }
 
@@ -446,7 +464,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     } catch (error) {
       failures.push(error);
     } finally {
-      this.unsubscribeNavigationBlocked();
+      this.stopHearingPages();
       this.clientListeners.clear();
     }
     if (failures.length > 0) {
@@ -529,14 +547,37 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
 
   private async createTab(rawParams: unknown): Promise<BrowserUseIabTabInfo> {
     this.requireSession(rawParams);
-    const browserTabId = `browser-use:${randomUUID()}`;
-    const tab = await this.takeTab(browserTabId, "agent", {
+    const tab = this.openTab("agent", "about:blank");
+    this.selectTab(tab);
+    await this.waitForLiveTab(tab);
+    return this.describeTab(tab.browserTabId);
+  }
+
+  /**
+   * A page the Agent works in opens another one, which the Agent then works in too. It belongs to
+   * whoever the first page belongs to, and the window shows it beside that one where it shows it.
+   */
+  private takeNewTab(request: BrowserSidebarOpenNewTabRequest): boolean {
+    const opener = this.controlledTabOf(request);
+    if (!opener) return false;
+    const { background, url } = request;
+    const errorText = this.policyRefusal("origin", url);
+    if (errorText) {
+      this.notifyNavigationBlocked(opener, { errorText, resourceType: "mainFrame", url });
+      return true;
+    }
+    const tab = this.openTab(opener.origin, url);
+    if (!background) this.selectTab(tab);
+    this.browser.openNewTab({ ...request, openedTabId: tab.browserTabId });
+    return true;
+  }
+
+  private openTab(origin: ControlledBrowserUseTab["origin"], url: string): ControlledBrowserUseTab {
+    return this.takeTab(`browser-use:${randomUUID()}`, origin, {
       title: BROWSER_NEW_TAB_TITLE,
-      url: "about:blank",
+      url,
       webContentsId: null,
     });
-    await this.waitForLiveTab(tab);
-    return this.describeTab(browserTabId);
   }
 
   /** Gives the Agent an open page to work in: its person's, or one it kept in an earlier Turn. */
@@ -549,21 +590,25 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     );
     const { browserTabId } = identity;
     const origin = this.handedOffTabs.has(browserTabId) ? "agent" : "user";
-    const tab = await this.takeTab(browserTabId, origin, snapshot);
+    const tab = this.takeTab(browserTabId, origin, snapshot);
     this.handedOffTabs.delete(browserTabId);
+    this.selectTab(tab);
+    if (this.viewportSize) await this.applyViewportSize(tab);
     return tab;
   }
 
-  private async takeTab(
+  /** From here to the end of the Turn the Agent controls a page, at the size it asked for. */
+  private takeTab(
     browserTabId: string,
     origin: ControlledBrowserUseTab["origin"],
     snapshot: Pick<BrowserSidebarTabSnapshot, "title" | "url" | "webContentsId">,
-  ): Promise<ControlledBrowserUseTab> {
+  ): ControlledBrowserUseTab {
     const tab: ControlledBrowserUseTab = {
       browserTabId,
       id: tabIdOf(browserTabId),
       mark: null,
       origin,
+      url: snapshot.url,
     };
     this.browser.upsertTab({
       ...toIdentity(this.route, browserTabId),
@@ -572,25 +617,25 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       title: snapshot.title,
       url: snapshot.url,
       webContentsId: snapshot.webContentsId,
-      viewportSize: null,
+      viewportSize: this.viewportSize,
       updatedAt: Date.now(),
     });
     this.controlledTabs.set(tab.id, tab);
-    this.selectedTabId = tab.id;
-    this.browser.setActiveTab(this.route, browserTabId);
-    if (this.viewportSize) await this.applyViewportSize(tab);
-    if (this.pendingVisibility) {
-      this.pendingVisibility = false;
-      this.browser.setVisible(this.route, browserTabId, true);
-    }
     return tab;
+  }
+
+  private selectTab(tab: ControlledBrowserUseTab): void {
+    this.selectedTabId = tab.id;
+    this.browser.setActiveTab(this.route, tab.browserTabId);
+    if (!this.pendingVisibility) return;
+    this.pendingVisibility = false;
+    this.browser.setVisible(this.route, tab.browserTabId, true);
   }
 
   focusControlledTab(tabId: number): boolean {
     const tab = this.requireControlledTab(tabId);
-    this.selectedTabId = tab.id;
-    this.browser.setActiveTab(this.route, tab.browserTabId);
-    this.browser.setVisible(this.route, tab.browserTabId, true);
+    this.pendingVisibility = true;
+    this.selectTab(tab);
     return true;
   }
 
@@ -976,14 +1021,16 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     this.grantDownload({ ...identity, webContentsId: contents.id }, params.url, 10_000);
   }
 
-  private assertPolicyAllows(
-    resource: "origin" | "download" | "upload" | "fullCdp",
-    url: string,
-  ): void {
-    if (!this.policyStore?.isExplicitlyDenied(resource, url)) return;
-    throw new Error(
-      `Browser Use rejected this ${resource} action because the origin is denied by Browser policy`,
-    );
+  /** What to answer when the person's Browser policy denies Agents something. Null when it does not. */
+  private policyRefusal(resource: BrowserUsePolicyResource, url: string): string | null {
+    return this.policyStore?.isExplicitlyDenied(resource, url)
+      ? `Browser Use rejected this ${resource} action because the origin is denied by Browser policy`
+      : null;
+  }
+
+  private assertPolicyAllows(resource: BrowserUsePolicyResource, url: string): void {
+    const refusal = this.policyRefusal(resource, url);
+    if (refusal) throw new Error(refusal);
   }
 
   private markTab(rawParams: unknown): void {
@@ -1052,13 +1099,14 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const snapshot = this.browser.getTab(toIdentity(this.route, browserTabId));
     const front = this.selectedTab() ?? this.tabInFront();
     const id = tabIdOf(browserTabId);
+    const controlled = this.controlledTabs.get(id);
     return {
       active: front?.browserTabId === browserTabId,
       id,
       providerTabId: browserTabId,
-      sessionControlled: this.controlledTabs.has(id),
+      sessionControlled: controlled !== undefined,
       title: snapshot?.title ?? BROWSER_NEW_TAB_TITLE,
-      url: snapshot?.url ?? "about:blank",
+      url: snapshot?.url ?? controlled?.url ?? "about:blank",
     };
   }
 

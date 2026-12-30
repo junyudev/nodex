@@ -445,9 +445,9 @@ place of windows. Nodex never opens a separate window for a page.
 
 - A plain link navigates its own tab.
 - A link or script that asks for a new tab or window opens a Browser tab directly
-  after the tab that asked, in the same group, and selects it. Primary-click (⌘ on
-  macOS, Ctrl elsewhere) and middle-click open that tab in the background and keep
-  the current selection.
+  after the tab that asked, in the same group. While the asking page shows, the new
+  tab is selected. Primary-click (⌘ on macOS, Ctrl elsewhere) and middle-click open
+  it in the background and keep the current selection.
 - The tab opens in the Scene that owns the asking page even when that page is not
   showing: a background tab, a hidden panel, another Project or chat in the same
   window, or a page an Agent is driving. It then stays behind what shows, and a
@@ -470,7 +470,23 @@ place of windows. Nodex never opens a separate window for a page.
   somebody uses it for something else. It never downloads the file again, also after
   Nodex restarts.
 - While an Agent controls a page, these requests follow its
-  [navigation restriction](../SECURITY.md).
+  [navigation restriction](../SECURITY.md), and a tab that the Agent opens from it is
+  [the Agent's to work in](desktop-control-surfaces.md#pages-an-agent-sees-and-controls)
+  as well.
+
+### Pages embedded in a window
+
+A Browser page, an HTML file, a visualization and an app card are parts of the
+window like any other, although each takes its input in a process of its own.
+A press in one gives it the keyboard, closes open menus and popovers, and makes
+the panel group around it the active one, so panel shortcuts act on that group.
+Only what a person does counts: an Agent's input in a page changes nothing around
+it. An open comment editor stays while its visualization is pressed.
+
+The page gets each key first, in whichever of its frames has the keyboard. A
+shortcut it has no use for does what it does elsewhere, as if it were pressed
+where the page shows. Holding a key to dictate needs the keyboard outside such a
+page.
 
 ### Browser shortcuts
 

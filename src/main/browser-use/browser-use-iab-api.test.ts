@@ -7,6 +7,7 @@ import * as Scope from "effect/Scope";
 import { describe, expect, vi } from "vite-plus/test";
 import type {
   BrowserSidebarCommand,
+  BrowserSidebarOpenNewTabRequest,
   BrowserSidebarTabIdentity,
   BrowserSidebarTabSnapshot,
   BrowserUseTabState,
@@ -209,6 +210,12 @@ class FakeBrowserService extends EventEmitter {
   readonly pictures: BrowserPagePictureRequest[] = [];
   /** How large a picture gets in a quality. */
   pictureBytes: (quality: number) => number = () => 0;
+  /** What a tab waits for before it is closed. */
+  closing: Promise<void> | null = null;
+  /** The tabs that the window was asked to show beside a page. */
+  readonly newTabs: BrowserSidebarOpenNewTabRequest[] = [];
+  readonly presses: string[] = [];
+  private takeNewTab: ((request: BrowserSidebarOpenNewTabRequest) => boolean) | null = null;
   readonly closed: BrowserSidebarTabIdentity[] = [];
   readonly commands: BrowserSidebarCommand[] = [];
   readonly cursors: unknown[] = [];
@@ -242,6 +249,31 @@ class FakeBrowserService extends EventEmitter {
       ...tab,
     } as unknown as BrowserSidebarTabSnapshot;
     this.snapshots.set(this.key(snapshot), snapshot);
+  }
+
+  offerNewTabs(take: (request: BrowserSidebarOpenNewTabRequest) => boolean): () => void {
+    this.takeNewTab = take;
+    return () => {
+      this.takeNewTab = null;
+    };
+  }
+
+  /** A page opens another one. Tells whether the Agent takes it. */
+  openFrom(browserTabId: string, url: string, background = false): boolean {
+    const page = {
+      browserConversationId: "conversation-1",
+      browserViewScopeId: "scope-1",
+      browserTabId,
+    };
+    return this.takeNewTab?.({ ...page, url, background }) ?? false;
+  }
+
+  openNewTab(request: BrowserSidebarOpenNewTabRequest): void {
+    this.newTabs.push(request);
+  }
+
+  notePress({ browserTabId }: BrowserSidebarTabIdentity): void {
+    this.presses.push(browserTabId);
   }
 
   /** A tab closes, whoever closed it: nothing of it is left. */
@@ -604,6 +636,69 @@ describe("BrowserUseIabApi", () => {
     }),
   );
 
+  it.effect("works in what opens from its pages, which belongs to whoever has the first one", () =>
+    withApi(async ({ api, service }) => {
+      const turn = { session_id: "thread-1", turn_id: "turn-1" };
+      service.open("browser:guide", "https://docs.example/guide");
+      const [guide] = await listTabs(api);
+      expect(service.openFrom("browser:guide", "https://docs.example/next")).toBe(false);
+
+      const own = await openPage(api);
+      expect(service.openFrom(own.providerTabId!, "https://shop.example/cart")).toBe(true);
+      const cart = service.newTabs[0]!;
+      expect(cart).toMatchObject({ browserTabId: own.providerTabId, background: false });
+      expect(await listTabs(api)).toMatchObject([
+        { id: guide?.id, sessionControlled: false },
+        { id: own.id, active: false },
+        { active: true, providerTabId: cart.openedTabId, url: "https://shop.example/cart" },
+      ]);
+
+      await api.dispatch("attach", { ...turn, tabId: guide?.id });
+      const next = "https://docs.example/next";
+      expect(service.openFrom("browser:guide", next, true)).toBe(true);
+      const opened = service.newTabs[1]!;
+      expect(opened).toMatchObject({ browserTabId: "browser:guide", background: true });
+      expect((await listTabs(api)).filter(({ active }) => active)).toMatchObject([
+        { id: guide?.id },
+      ]);
+
+      await api.turnEnded();
+      expect(service.closed.map((tab) => tab.browserTabId)).toEqual([
+        own.providerTabId,
+        cart.openedTabId,
+      ]);
+      expect(await listTabs(api)).toMatchObject([
+        { id: guide?.id, sessionControlled: false },
+        { providerTabId: opened.openedTabId, sessionControlled: false, url: next },
+      ]);
+      expect(service.openFrom("browser:guide", next)).toBe(false);
+    }),
+  );
+
+  it.effect("opens nothing its person's policy denies it, and tells its client so", () =>
+    withApi(async ({ api, service }) => {
+      const heard = listenToPages(api);
+      const page = await openPage(api);
+      const url = "https://denied.example/account";
+      expect(service.openFrom(page.providerTabId!, url)).toBe(true);
+      expect(service.newTabs).toEqual([]);
+      expect(await listTabs(api)).toHaveLength(1);
+      expect(heard).toEqual([
+        {
+          method: "onCDPEvent",
+          params: {
+            method: "Page.navigationBlocked",
+            params: {
+              errorText: expect.stringContaining("denied by Browser policy"),
+              resourceType: "mainFrame",
+              url,
+            },
+            source: { tabId: page.id },
+          },
+        },
+      ]);
+    }, denying("https://denied.example")),
+  );
 
   it.effect("gives its person's pages back at once, however long its own take to close", () =>
     withApi(async ({ api, service }) => {
