@@ -9,7 +9,7 @@ const MODULE = /(?<!\.d)\.[cm]?tsx?$/u;
 const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".mjs", ".js", "/index.ts", "/index.tsx"];
 
 /** Build and test configuration names the modules it runs from the repository root, as `src/…`. */
-const CONFIGURATION = /^(?:config\/|scripts\/prepared-electron-build\.ts$)/u;
+const CONFIGURATION = /^(?:config\/|scripts\/bundle-application\.ts$)/u;
 
 /**
  * Follow every quoted relative path, so imports, re-exports, workers, `new URL` and HTML scripts

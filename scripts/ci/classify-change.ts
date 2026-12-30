@@ -78,8 +78,8 @@ const isElectronMainPath = (path: string): boolean =>
   path.startsWith("scripts/scenarios/");
 
 /**
- * Inputs of the production Electron bundles whose startup budgets the startup-bundles group
- * enforces: application and package source, dependencies, bundler configuration and the checks.
+ * Inputs of the production bundles that the startup-bundles group builds and checks: application
+ * and package source, dependencies, bundler configuration and the checks.
  */
 const isProductionBundlePath = (path: string): boolean =>
   !/\.(?:test|spec|integration)\.[cm]?[jt]sx?$/u.test(path) &&
@@ -91,6 +91,9 @@ const isProductionBundlePath = (path: string): boolean =>
     path.startsWith("third_party/blocknote/packages/") ||
     path.startsWith("crates/nodex-search-kernel/generated/") ||
     (path.startsWith("config/") && !/^config\/(?:vitest|playwright)/u.test(path)) ||
+    path === "scripts/bundle-application.ts" ||
+    path === "scripts/build-agent-runtime.ts" ||
+    path === "scripts/verify-ascii-bundles.ts" ||
     path === "scripts/verify-renderer-bootstrap.ts" ||
     path === "scripts/verify-startup-closure.ts" ||
     path === "scripts/lib/startup-closure.ts" ||
@@ -148,6 +151,8 @@ const WINDOWS_BUILD_PATHS = [
   "scripts/agent-runtime-native",
   "scripts/prepare-electron-runtime",
   "scripts/prepared-electron-build",
+  "scripts/bundle-application",
+  "scripts/build-agent-runtime",
   "scripts/restore-packaged-runtime-closure",
   "scripts/standalone-",
   "scripts/verify-native-runtime",

@@ -78,7 +78,7 @@ export const STATIC_CHECKS: readonly StaticCheck[] = [
     command: ["run", "startup-bundles:verify"],
     group: "startup-bundles",
     id: "startup-bundles",
-    name: "production startup bundle budgets",
+    name: "production bundles and their startup budgets",
   },
   {
     command: ["run", "ci:workflow-contracts"],

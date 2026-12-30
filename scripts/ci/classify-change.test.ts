@@ -128,6 +128,17 @@ describe("CI change classification", () => {
     });
   });
 
+  test("bundles the application again when what bundles or checks it changes", () => {
+    for (const path of [
+      "config/electron.vite.config.ts",
+      "scripts/bundle-application.ts",
+      "scripts/build-agent-runtime.ts",
+      "scripts/verify-ascii-bundles.ts",
+    ]) {
+      expect(classifyChangedPaths([path]).staticGroups, path).toContain("startup-bundles");
+    }
+  });
+
   test("routes changed test files directly to their related owning suite", () => {
     for (const [path, suite] of [
       ["src/renderer/lib/example.node.test.ts", "unit"],

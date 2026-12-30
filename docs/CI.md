@@ -260,11 +260,13 @@ orchestration, and deleted source files promote selection to `full`.
 The reusable workflow schedules types, UI contracts, startup bundles, repository
 contracts, and tooling contracts (`vp run tooling:verify`, selected only for
 tooling, lint, workflow, config, and dependency changes) in separate Linux jobs.
-The `startup-bundles` group builds the production Electron bundles and enforces
-the renderer bootstrap and startup closure budgets
-(`vp run startup-bundles:verify`). Any change to application or package source,
-bundler configuration, or JavaScript dependencies selects it, so a budget
-overrun fails before it lands rather than in a later local or Nightly build.
+The `startup-bundles` group bundles all of the application's own JavaScript, the
+Agent Runtime and the other Node programs included, and runs every check that
+follows a production build (`vp run startup-bundles:verify`): the renderer
+bootstrap and startup closure budgets, and that what stays loaded is ASCII. Any
+change to application or package source, bundler configuration, or JavaScript
+dependencies selects it, so a budget overrun or a dependency that breaks the
+build fails before it lands rather than in a later local or Nightly build.
 The local fast check leaves it to CI, because the production build replaces the
 checkout's `out/` that a running development app serves. Selected
 source ownership, CI contracts, dependency security, generated resources, and

@@ -22,7 +22,7 @@ import { assertElectronRuntimeDependencies } from "./lib/electron-runtime-depend
 import { NODEX_ACCOUNT_BUILD_VARIABLES } from "../config/nodex-account-build";
 import { resolveAgentRuntimeNode, type AgentRuntimeNode } from "./agent-runtime-native";
 import { buildAgentRuntime } from "./build-agent-runtime";
-import { nodeBuildOptimizationArguments } from "../config/node-build-optimization";
+import { bundleElectronApplication } from "./bundle-application";
 import { parseBuildIdentity, type BuildIdentity } from "./release/model";
 import { prepareElectronRuntime } from "./prepare-electron-runtime";
 import { resolveCodexAppServerReleaseLockPath } from "./agent-runtime-release-lock";
@@ -549,53 +549,7 @@ function runProductionBuild(): void {
   }
   const beforeBuild = currentInputDigest(repositoryRoot);
   const agentSkills = currentAgentSkills(repositoryRoot);
-  runVitePlus(
-    [
-      "exec",
-      "electron-vite",
-      "build",
-      "--config",
-      "config/electron.vite.config.ts",
-      "--logLevel",
-      "warn",
-    ],
-    {
-      cwd: repositoryRoot,
-    },
-  );
-  // SSH hosts cannot load Electron's split Main chunks or its local
-  // node_modules tree. Ship one content-addressable, dependency-contained Node
-  // worker that can be copied to a trusted remote login over stdin.
-  runVitePlus(
-    [
-      "exec",
-      "esbuild",
-      "src/main/worktree-worker/stdio-entry.ts",
-      "--bundle",
-      "--platform=node",
-      "--format=cjs",
-      "--target=node20",
-      ...nodeBuildOptimizationArguments("production"),
-      "--outfile=out/main/remote-worktree-worker.cjs",
-    ],
-    { cwd: repositoryRoot },
-  );
-  // The application MCP process uses bundled Node outside Electron, so its
-  // entrypoint must contain its complete JavaScript dependency closure.
-  runVitePlus(
-    [
-      "exec",
-      "esbuild",
-      "packages/nodex-app-tools-mcp/src/main.ts",
-      "--bundle",
-      "--platform=node",
-      "--format=esm",
-      "--target=node24",
-      ...nodeBuildOptimizationArguments("production"),
-      "--outfile=out/main/app-tools/server.mjs",
-    ],
-    { cwd: repositoryRoot },
-  );
+  bundleElectronApplication(repositoryRoot);
   buildAgentRuntime(repositoryRoot, "production", true);
   recordPreparedElectronBuild(
     { repositoryRoot, manifestPath: defaultManifestPath },
