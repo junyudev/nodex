@@ -37,6 +37,7 @@ import {
 import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testkit.ts";
 import { encodeJsonLine } from "../../nodex/JsonLines.ts";
 import { makeObservedEventDelivery } from "../../nodex/ObservedEvents.ts";
+import { splitBufferedAssistantText } from "../assistantStreaming.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import {
   CODEX_MODEL_SELECTION,
@@ -68,6 +69,16 @@ const WHOLE_EVENT_BASELINE = {
   reasoning: { frames: 336, bytes: 21_837_337 },
   assistant: { frames: 94, bytes: 1_604_566 },
 } as const;
+/**
+ * Event-loop turns decide which of two neighbouring updates carries a paragraph, so a replay may
+ * send a few updates more than the measured one. Their text still crosses once.
+ */
+const REPLAY_FRAME_JITTER = 4;
+/**
+ * Paced text is stored within the Adapter's 50 ms flush, the 400 ms paragraph window and the frames
+ * that carry both timers forward. The replay checks this often that the store kept up.
+ */
+const STORED_WITHIN_MS = 1_000;
 /** The Runtime records a node only when it changes, not each time a provider republishes it. */
 const MAX_NODE_UPDATES_PER_PHASE = 4;
 /**
@@ -88,6 +99,29 @@ export const STEADY_REASONING_BYTES = manifest.streamReasoningBytes;
 const reasoningItem = stream.items.find((item) => item.kind === "reasoning")!;
 const assistantItem = stream.items.find((item) => item.kind === "assistant")!;
 const REASONING_ID = "rs_stream_steady";
+
+interface StoredText {
+  readonly itemType: "reasoning" | "assistant_message";
+  readonly length: number;
+}
+
+/** For each paced chunk, the text the store must hold first: checked once per `STORED_WITHIN_MS`. */
+function storedTextBefore(
+  itemType: StoredText["itemType"],
+  chunks: readonly string[],
+  intervalMs: number,
+): Array<StoredText | undefined> {
+  const lag = Math.ceil(STORED_WITHIN_MS / intervalMs);
+  return chunks.map((_, index) =>
+    index < lag || index % lag !== 0
+      ? undefined
+      : {
+          itemType,
+          // An unfinished paragraph stays buffered, so only complete ones are due.
+          length: splitBufferedAssistantText(chunks.slice(0, index - lag).join("")).ready.length,
+        },
+  );
+}
 
 type Frame = { readonly method?: string; readonly params?: Record<string, unknown> };
 const frameOf = (entry: ProviderReplayEntry): Frame =>
@@ -118,6 +152,21 @@ function streamSteadyReplay(
       frame: { method, params },
       ...(afterMs === undefined ? {} : { afterMs }),
     }) as ProviderReplayEntry;
+  const storedBefore = new Map<ProviderReplayEntry, StoredText>();
+  const pacedDeltas = (
+    itemType: StoredText["itemType"],
+    item: typeof reasoningItem,
+    frame: (delta: string) => ProviderReplayEntry,
+  ) => {
+    const chunks = corpusStreamChunks(replayStream, item);
+    const due = storedTextBefore(itemType, chunks, replayStream.intervalMs);
+    return chunks.map((delta, index) => {
+      const entry = frame(delta);
+      const stored = due[index];
+      if (stored !== undefined) storedBefore.set(entry, stored);
+      return entry;
+    });
+  };
   const reasoningFrames = [
     inbound("item/started", "item/started", {
       ...identity,
@@ -128,7 +177,7 @@ function streamSteadyReplay(
       itemId: REASONING_ID,
       summaryIndex: 0,
     }),
-    ...corpusStreamChunks(replayStream, reasoning).map((delta) =>
+    ...pacedDeltas("reasoning", reasoning, (delta) =>
       inbound(
         "item/reasoning/summaryTextDelta",
         "item/reasoning/summaryTextDelta",
@@ -141,7 +190,7 @@ function streamSteadyReplay(
       item: { type: "reasoning", id: REASONING_ID, summary: [reasoning.text], content: [] },
     }),
   ];
-  const deltas = corpusStreamChunks(replayStream, assistantItem).map((delta) =>
+  const deltas = pacedDeltas("assistant_message", assistantItem, (delta) =>
     inbound(
       "item/agentMessage/delta",
       "item/agentMessage/delta",
@@ -192,9 +241,15 @@ function streamSteadyReplay(
       }
       const { afterMs, ...frame } = entry;
       const label = `stream-steady/frame-${index}`;
+      const afterStoredText = storedBefore.get(entry);
       return {
         entry: { ...frame, label },
-        step: { type: "release_replay_gate", label, advanceClockBy: afterMs } as const,
+        step: {
+          type: "release_replay_gate",
+          label,
+          advanceClockBy: afterMs,
+          ...(afterStoredText === undefined ? {} : { afterStoredText }),
+        } as const,
       };
     });
   return {
@@ -524,10 +579,22 @@ export const runSteadyGate = (reasoningBytes: number) =>
       );
       // Regression gates: no more frames or bytes than today's deliveries send.
       if (reasoningBytes !== manifest.streamReasoningBytes) continue;
-      assert.isAtMost(transcript[phase].frames, TRANSCRIPT_BASELINE[phase].frames);
-      assert.isAtMost(transcript[phase].bytes, TRANSCRIPT_BASELINE[phase].bytes);
-      assert.isAtMost(events[phase].frames, WHOLE_EVENT_BASELINE[phase].frames);
-      assert.isAtMost(events[phase].bytes, WHOLE_EVENT_BASELINE[phase].bytes);
+      assert.isAtMost(
+        transcript[phase].frames,
+        TRANSCRIPT_BASELINE[phase].frames + REPLAY_FRAME_JITTER,
+      );
+      assert.isAtMost(
+        transcript[phase].bytes,
+        TRANSCRIPT_BASELINE[phase].bytes + REPLAY_FRAME_JITTER * PATCH_OVERHEAD_BYTES,
+      );
+      assert.isAtMost(
+        events[phase].frames,
+        WHOLE_EVENT_BASELINE[phase].frames + REPLAY_FRAME_JITTER,
+      );
+      assert.isAtMost(
+        events[phase].bytes,
+        WHOLE_EVENT_BASELINE[phase].bytes + REPLAY_FRAME_JITTER * PATCH_OVERHEAD_BYTES,
+      );
     }
     return totals;
   }).pipe(Effect.scoped);

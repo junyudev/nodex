@@ -25,6 +25,11 @@ import { TestClock } from "effect/testing";
 import * as Orchestrator from "../Orchestrator.ts";
 import type { ProviderReplayGate } from "@nodex/provider-testing/replayGate";
 
+interface StoredTextLength {
+  readonly itemType: "reasoning" | "assistant_message";
+  readonly length: number;
+}
+
 export type OrchestratorV2ScenarioStep =
   | {
       readonly type: "dispatch";
@@ -100,6 +105,11 @@ export type OrchestratorV2ScenarioStep =
       readonly label: string;
       /** Advance virtual time once the provider is ready to emit this frame. */
       readonly advanceClockBy?: Duration.Input;
+      /**
+       * First hold the provider until the streamed item of this type has stored this much text. The
+       * test clock waits for no real work, so on a busy computer the provider would outrun the store.
+       */
+      readonly afterStoredText?: StoredTextLength;
     }
   | {
       readonly type: "capture_shell_snapshot";
@@ -249,6 +259,28 @@ const SCENARIO_WAIT_DEADLINE_MS = 60_000;
 const scenarioWaitDeadline = () => performance.now() + SCENARIO_WAIT_DEADLINE_MS;
 const scenarioWaitExhausted = (attemptsRemaining: number, deadlineAt: number) =>
   attemptsRemaining <= 0 && performance.now() >= deadlineAt;
+
+/** Time that passes in each turn a scenario holds its provider back for the store. */
+const HELD_PROVIDER_TICK = Duration.millis(10);
+
+/** How much text the latest item of this type has stored, whole or by appends. */
+function storedTextLength(
+  stored: ReadonlyArray<OrchestrationV2StoredEvent>,
+  itemType: StoredTextLength["itemType"],
+): number {
+  let appended: { readonly itemId: string; readonly length: number } | undefined;
+  for (let index = stored.length - 1; index >= 0; index -= 1) {
+    const { event } = stored[index]!;
+    if (event.type === "turn-item.text-appended")
+      appended ??= {
+        itemId: event.payload.itemId,
+        length: event.payload.offset + event.payload.text.length,
+      };
+    if (event.type === "turn-item.updated" && event.payload.type === itemType)
+      return appended?.itemId === event.payload.id ? appended.length : event.payload.text.length;
+  }
+  return 0;
+}
 
 const yieldToRuntime = Effect.yieldNow.pipe(
   Effect.andThen(
@@ -642,7 +674,7 @@ export function runOrchestratorV2Scenario(
       const releaseReplayGate = Effect.fn("scenario.releaseReplayGate")(function* (
         step: Extract<OrchestratorV2ScenarioStep, { readonly type: "release_replay_gate" }>,
       ) {
-        const { label, advanceClockBy } = step;
+        const { label, advanceClockBy, afterStoredText } = step;
         const gate = options.replayGate;
         if (gate === undefined) {
           return yield* new OrchestratorV2ScenarioStepError({
@@ -659,6 +691,23 @@ export function runOrchestratorV2Scenario(
             scenario: scenario.name,
             step: `release_replay_gate:${label}:${Option.isNone(reached) ? "timed_out" : "not_configured"}`,
           });
+        }
+        if (afterStoredText !== undefined) {
+          const { itemType, length } = afterStoredText;
+          const deadlineAt = scenarioWaitDeadline();
+          for (let attempts = SCENARIO_WAIT_ATTEMPTS; ; attempts -= 1) {
+            const stored = storedTextLength(yield* Ref.get(observedStoredEvents), itemType);
+            if (stored >= length) break;
+            if (scenarioWaitExhausted(attempts, deadlineAt)) {
+              return yield* new OrchestratorV2ScenarioStepError({
+                scenario: scenario.name,
+                step: `release_replay_gate:${label}:stored_text:${itemType}:${stored}<${length}`,
+              });
+            }
+            yield* yieldToRuntime;
+            // Text the runtime took late flushes on timers it armed late, so time keeps passing.
+            yield* TestClock.adjust(HELD_PROVIDER_TICK);
+          }
         }
         if (advanceClockBy !== undefined) {
           // Let the previous frame reach the Adapter before advancing its timers.
