@@ -81,7 +81,8 @@ interface PanelGroupTreeProps {
   onMoveTab: (
     tabId: string,
     targetPanelId: PanelId,
-    targetLeafId: string,
+    /** The panel's active group when nobody chose one. */
+    targetLeafId?: string,
     targetIndex?: number,
     splitTarget?: { leafId: string; side: WorkbenchPanelSplitSide },
   ) => void;
@@ -369,7 +370,8 @@ function PanelGroupNode(props: {
   onMoveTab: (
     tabId: string,
     targetPanelId: PanelId,
-    targetLeafId: string,
+    /** The panel's active group when nobody chose one. */
+    targetLeafId?: string,
     targetIndex?: number,
     splitTarget?: { leafId: string; side: WorkbenchPanelSplitSide },
   ) => void;
@@ -577,7 +579,7 @@ function PanelGroupLeaf({
           }
           onPinTab={onPinTab ? (tabId) => onPinTab(leaf.id, tabId) : undefined}
           onMoveTab={(tabId, targetPanelId) =>
-            onMoveTab(tabId, targetPanelId === "bottom" ? "bottom" : "right", leaf.id)
+            onMoveTab(tabId, targetPanelId === "bottom" ? "bottom" : "right")
           }
           onSplitTab={
             tabs.length > 1 ? (tabId, side) => onSplitGroup(leaf.id, side, tabId) : undefined
