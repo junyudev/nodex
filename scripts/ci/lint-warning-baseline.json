@@ -244,10 +244,6 @@
   "src/main/platform/electron/DictationPolicyClient.node.test.ts": {
     "nodex(no-polling-loop-in-tests)": 1
   },
-  "src/main/platform/node/ClaudeSdkBoundary.node.test.ts": {
-    "nodex(no-polling-loop-in-tests)": 2,
-    "nodex(no-real-time-wait-in-tests)": 2
-  },
   "src/main/platform/node/MainFatalIncidentStore.node.test.ts": {
     "nodex(no-explicit-test-timeout)": 1
   },

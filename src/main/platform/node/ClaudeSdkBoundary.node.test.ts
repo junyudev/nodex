@@ -3,9 +3,8 @@
 import { mkdtemp, mkdir, readFile, writeFile, chmod, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { setTimeout as waitForChild } from "node:timers/promises";
 import { it } from "@effect/vitest";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
@@ -13,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import { ClaudeSdk, live } from "./ClaudeSdk";
 import { claudeProfile } from "../../../shared/agents/profile.test-fixtures";
+import { writtenProcessId } from "../../../../scripts/testing/written-process-id";
 import { makeAgentDiscoveryRequests } from "../../ipc/handlers/AgentDiscoveryRequests";
 import { testLayer as mainConfigLayer } from "../../app/MainConfig";
 import { live as shellEnvironmentLive } from "../../host-runtime/HostShellEnvironment";
@@ -182,29 +182,9 @@ it.effect("consumer interruption kills a real SDK child still waiting for initia
         }),
       ),
     );
-    const pid = yield* Effect.promise(async () => {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        try {
-          return Number(await readFile(invocation, "utf8"));
-        } catch {
-          await waitForChild(10);
-        }
-      }
-      throw new Error("Fixture child did not start");
-    });
-    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    const pid = yield* Effect.promise(() => writtenProcessId(invocation));
     yield* requests.cancel(1, "fixture");
     expect(Exit.isFailure(yield* Fiber.await(request))).toBe(true);
-    yield* Effect.promise(async () => {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        try {
-          process.kill(pid, 0);
-        } catch {
-          return;
-        }
-        await waitForChild(10);
-      }
-      throw new Error("SDK cancellation leaked its initializing child");
-    });
+    yield* Effect.promise(() => vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow()));
   }).pipe(Effect.scoped, Effect.provide(sdkLayer)),
 );

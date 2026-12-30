@@ -1,28 +1,18 @@
 import { describe, expect, test, it as itClaudeSdk } from "vite-plus/test";
-import { ASYNC_WAIT_TIMEOUT_MS } from "../../../../config/test-timeouts";
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  readFile,
-  chmod,
-  realpath,
-  rm,
-  symlink,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, chmod, realpath, rm, symlink } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Schedule from "effect/Schedule";
 import {
   claudeDiscoveryFingerprint,
   discoverClaudeSkills,
   parseClaudeSkillFrontmatter,
   probeClaudeVersion,
 } from "./ClaudeDiscovery";
+import { writtenProcessId } from "../../../../scripts/testing/written-process-id";
 import { claudeProfile } from "../../../shared/agents/profile.test-fixtures";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { resolveClaudeIntelligence } from "./ClaudeIntelligence";
@@ -54,12 +44,7 @@ describe("ClaudeDiscovery", () => {
         const probe = yield* probeClaudeVersion(executable, { HOME: root }, root).pipe(
           Effect.forkChild,
         );
-        const pid = Number(
-          yield* Effect.tryPromise(() => readFile(pidPath, "utf8")).pipe(
-            Effect.retry(Schedule.spaced("20 millis")),
-            Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
-          ),
-        );
+        const pid = yield* Effect.promise(() => writtenProcessId(pidPath));
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             try {

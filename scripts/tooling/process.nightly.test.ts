@@ -237,9 +237,9 @@ test.skipIf(process.platform === "win32")(
         command: process.execPath,
         args: [
           "-e",
-          "setInterval(() => { if (require('node:fs').existsSync(" +
+          "setInterval(() => { if (require('node:fs').statSync(" +
             JSON.stringify(pidFile) +
-            ")) process.exit(0) }, 20); setTimeout(() => process.exit(2), 10000)",
+            ", { throwIfNoEntry: false })?.size) process.exit(0) }, 20); setTimeout(() => process.exit(2), 10000)",
         ],
         measureResources: true,
       });
@@ -290,7 +290,7 @@ test.skipIf(process.platform === "win32").each(["exit", "timeout", "cancel"] as 
           const fs = require('node:fs');
           let announced = false;
           setInterval(() => {
-            if (!fs.existsSync(${JSON.stringify(marker)})) return;
+            if (!fs.statSync(${JSON.stringify(marker)}, { throwIfNoEntry: false })?.size) return;
             const pid = Number(fs.readFileSync(${JSON.stringify(marker)}, 'utf8'));
             if (${JSON.stringify(outcome)} === 'exit') process.exit(7);
             if (${JSON.stringify(outcome)} === 'cancel' && !announced) {

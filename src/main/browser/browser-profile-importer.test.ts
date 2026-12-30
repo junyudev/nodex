@@ -29,6 +29,7 @@ import {
   type BrowserSerializedPage,
 } from "./browser-page-store";
 import { makeBrowserHistoryRuntime, type BrowserHistoryRuntime } from "./browser-history-store";
+import { writtenProcessId } from "../../../scripts/testing/written-process-id";
 
 describe("browser-profile-importer", () => {
   describe("browser-profile-importer", () => {
@@ -415,8 +416,7 @@ process.stdin.on("end", () => {
                   }),
                   { startImmediately: true },
                 );
-                yield* Effect.promise(() => expect.poll(() => fs.existsSync(pidPath)).toBe(true));
-                const pid = Number.parseInt(fs.readFileSync(pidPath, "utf8"), 10);
+                const pid = yield* Effect.promise(() => writtenProcessId(pidPath));
                 yield* TestClock.adjust("50 millis");
                 const error = yield* Fiber.join(pending).pipe(Effect.flip);
                 assert.strictEqual(error.operation, "timeout");
