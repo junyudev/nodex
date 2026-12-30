@@ -1,6 +1,6 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { FormattingToolbarExtension } from "@blocknote/core/extensions";
-import { TextSelection, EditorState } from "@tiptap/pm/state";
+import { TextSelection, EditorState, type Transaction } from "@tiptap/pm/state";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Schema, type Node as ProsemirrorNode } from "@tiptap/pm/model";
 import { EditorView } from "@tiptap/pm/view";
@@ -85,6 +85,63 @@ describe("nfm formatting toolbar gesture", () => {
       } finally {
         unrelatedSurface.remove();
       }
+    });
+
+    test("an edit made elsewhere never opens the toolbar, and closes it with the text it was about", () => {
+      const { store } = editor.getExtension(FormattingToolbarExtension)!;
+      const view = editor.prosemirrorView!;
+      const { from, to } = view.state.selection;
+      const elsewhere = (edit: (transaction: Transaction) => Transaction) =>
+        view.dispatch(edit(view.state.tr).setMeta("y-sync$", { isChangeOrigin: true }));
+
+      elsewhere((transaction) => transaction.insertText("!", to + 1));
+      expect(store.state).toBe(true);
+
+      // Dismissed with the keyboard still in the Page, then left for another control.
+      store.setState(false);
+      elsewhere((transaction) => transaction.insertText("!", to + 1));
+      expect(store.state).toBe(false);
+      const composer = document.createElement("input");
+      document.body.append(composer);
+      composer.focus();
+      elsewhere((transaction) => transaction.insertText("!", to + 1));
+      expect(store.state).toBe(false);
+      composer.remove();
+
+      selectText(editor);
+      expect(store.state).toBe(true);
+      elsewhere((transaction) => transaction.delete(from, to));
+      expect(store.state).toBe(false);
+    });
+
+    test("a Block's toolbar goes with the Block, and moving Blocks opens none", () => {
+      const { store } = editor.getExtension(FormattingToolbarExtension)!;
+      const images = ["image-0", "image-1", "image-2"];
+      editor.insertBlocks(
+        images.map((id) => ({ id, type: "image" })),
+        "paragraph-0",
+        "after",
+      );
+      const selectedId = () => editor.getTextCursorPosition().block.id;
+
+      editor.setTextCursorPosition("image-0");
+      expect(store.state).toBe(true);
+      editor.removeBlocks(["image-0"]);
+      expect([selectedId(), store.state]).toEqual(["image-1", false]);
+
+      // The drag handle lies beside the text, and selects the Block it takes hold of.
+      const handle = document.createElement("button");
+      host.after(handle);
+      editor.registerInteractionRoot(handle);
+      handle.dispatchEvent(new Event("dragstart", { bubbles: true }));
+      editor.setTextCursorPosition("image-2");
+      editor.focus();
+      handle.dispatchEvent(new Event("dragend", { bubbles: true }));
+      handle.remove();
+      expect([selectedId(), store.state]).toEqual(["image-2", false]);
+
+      editor.setTextCursorPosition("image-1");
+      expect(store.state).toBe(true);
     });
 
     test("window blur and editor unmount clear transient presentation", () => {

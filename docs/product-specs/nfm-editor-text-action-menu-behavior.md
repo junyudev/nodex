@@ -17,6 +17,13 @@ drag is active. Pointer cancellation, drag completion, window blur, and editor
 unmount all settle the gesture state so a later valid selection cannot remain
 permanently suppressed.
 
+Selecting is what opens the menu. An edit can only close it, along with the text it
+was about, whoever makes the edit: a selection the person has left behind, or whose
+menu they have dismissed, stays quiet while an Agent or another window changes the
+Page. The same holds for the toolbar of a selected image or file: it closes with the
+image and never moves on to the next one. Taking hold of Blocks by their drag handle
+moves them and opens neither.
+
 Collapsed selections, Block-level selections, table-cell selections, Code
 Block selections, and selections owned by a nested editor do not open the text
 action menu. Only the active editor surface paints its selection presentation.
