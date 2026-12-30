@@ -1539,9 +1539,14 @@ const ComposerFileMentionMenuContent = forwardRef<
   );
 });
 
+/** A path that ends in a slash is a folder's, here and in every link to one. */
+function folderPath(path: string): string {
+  return `${path.replace(/\/$/u, "")}/`;
+}
+
 function buildComposerFileItem(file: FileSearchMatch): ComposerContextItemView {
   return {
-    ...(file.kind === "directory" ? { completionQuery: `${file.path.replace(/\/$/u, "")}/` } : {}),
+    ...(file.kind === "directory" ? { completionQuery: folderPath(file.path) } : {}),
     candidate: {
       id: `file:${file.fsPath}`,
       section: "Files and chats",
@@ -1554,7 +1559,7 @@ function buildComposerFileItem(file: FileSearchMatch): ComposerContextItemView {
         mention: {
           kind: "file",
           name: file.label,
-          path: file.path,
+          path: file.kind === "directory" ? folderPath(file.path) : file.path,
           fsPath: file.fsPath,
           description: file.directoryPath,
         },

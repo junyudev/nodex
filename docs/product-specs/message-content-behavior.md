@@ -58,6 +58,7 @@ enter by paste, drop, or the picker. Mentions are indivisible atoms in the text.
 - A mention shows the same icon where it is chosen and in the text: a subagent's avatar, the
   picture a plugin, app or skill brings, or else the icon of its kind. One is always there, also
   after a draft is restored or when a picture cannot be fetched.
+- A folder's path ends in a slash, so the sent message links to a folder that can be opened.
 
 ### Formatting
 

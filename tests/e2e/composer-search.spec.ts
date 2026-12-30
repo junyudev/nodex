@@ -74,6 +74,13 @@ test("keeps local file search responsive and discovers live skill changes", asyn
       "data-mention-fs-path",
       file,
     );
+    // A folder's path ends in a slash, so the sent message links to a folder that can be opened.
+    await composer.fill("@fuzdir");
+    await folder.click();
+    await expect(composer.locator('[data-mention-kind="file"]')).toHaveAttribute(
+      "data-prompt-link-href",
+      "fuzzy-directory/",
+    );
     await composer.fill("@live-added-skill");
     const skillDirectory = path.join(harness.profile.runRoot, ".agents/skills/live-added-skill");
     await mkdir(skillDirectory, { recursive: true });
