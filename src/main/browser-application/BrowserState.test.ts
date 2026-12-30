@@ -66,6 +66,7 @@ class FakeWebContents extends EventEmitter {
     executeJavaScript: async (): Promise<unknown> => this.historyEntry,
     frames: [],
     framesInSubtree: [] as BrowserPageFrame[],
+    frameTreeNodeId: 1,
     origin: "https://example.com",
   };
   audible = false;
@@ -120,8 +121,8 @@ class FakeWebContents extends EventEmitter {
   getURL() {
     return this.url;
   }
-  private asked = 0;
-  /** As in Electron, `findNext` begins a search, and every request has the next number. */
+  private asked = -1;
+  /** As in Electron, `findNext` begins a search, and requests have numbers from 0 on. */
   findInPage(
     query: string,
     { findNext, forward = true }: { findNext: boolean; forward?: boolean },
@@ -313,6 +314,12 @@ const registerTab = (
     initialUrl,
     title: "Browser",
   });
+
+/** Has a page searched, and waits until it is asked. */
+const searchFor = (state: BrowserState, query: string) =>
+  state
+    .handleCommand({ type: "set-find-query", ...identity, query })
+    .pipe(Effect.andThen(TestClock.adjust(0)));
 
 function readTab(state: BrowserState, tabIdentity: BrowserSidebarTabIdentity = identity) {
   const tab = state
@@ -863,17 +870,19 @@ describe("BrowserState semantic capability", () => {
       yield* registerTab(state, "browser:durable", "https://example.com/");
       yield* attachGuest(state);
       const find = (type: "find-next" | "find-previous" | "close-find") =>
-        state.handleCommand({ type, ...identity }).pipe(Effect.andThen(TestClock.adjust(0)));
+        state
+          .handleCommand({ type, ...identity, atMatch: true })
+          .pipe(Effect.andThen(TestClock.adjust(0)));
       const answer = (requestId: number, matches: number, activeMatchOrdinal = 1) => {
         contents.emit("found-in-page", {}, { requestId, matches, activeMatchOrdinal });
         const { findState } = readTab(state);
         return [findState.query, findState.activeMatchOrdinal, findState.matchCount];
       };
 
-      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "words" });
-      expect(answer(1, 3)).toEqual(["words", 1, 3]);
+      yield* searchFor(state, "words");
+      expect(answer(0, 3)).toEqual(["words", 1, 3]);
       yield* find("find-next");
-      expect(answer(2, 3, 2)).toEqual(["words", 2, 3]);
+      expect(answer(1, 3, 2)).toEqual(["words", 2, 3]);
       yield* find("find-previous");
       expect(contents.searches).toEqual([
         "stop",
@@ -883,21 +892,22 @@ describe("BrowserState semantic capability", () => {
       ]);
 
       // The page can still answer the search before this one.
-      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "wo" });
-      expect(answer(3, 3)).toEqual(["wo", null, null]);
-      expect(answer(4, 5)).toEqual(["wo", 1, 5]);
+      yield* searchFor(state, "wo");
+      expect(answer(2, 3)).toEqual(["wo", null, null]);
+      expect(answer(3, 5)).toEqual(["wo", 1, 5]);
 
       // Until the next page has its words, there is nothing to find in it.
       contents.url = "https://example.com/next";
       contents.emit("did-navigate", {}, contents.url);
-      expect(answer(4, 0, 0)).toEqual(["wo", null, null]);
+      expect(answer(3, 0, 0)).toEqual(["wo", null, null]);
       contents.emit("dom-ready");
+      yield* TestClock.adjust(0);
       expect(contents.searches.at(-1)).toBe("search next wo");
-      expect(answer(5, 7)).toEqual(["wo", 1, 7]);
+      expect(answer(4, 7)).toEqual(["wo", 1, 7]);
 
       yield* find("close-find");
       expect(contents.searches.at(-1)).toBe("stop");
-      expect(answer(5, 7)).toEqual(["", null, null]);
+      expect(answer(4, 7)).toEqual(["", null, null]);
       contents.emit("dom-ready");
       expect(contents.searches.at(-1)).toBe("stop");
     }),
@@ -944,22 +954,22 @@ describe("BrowserState semantic capability", () => {
         contents.emit("did-navigate-in-page", {}, url, true);
       };
       const searchesSince = () => contents.searches.splice(0);
-      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "words" });
+      yield* searchFor(state, "words");
       yield* step("find-next");
       // Every search starts at an end of the page: one that went on from the last match could show
       // the first one's number without going there.
       expect(searchesSince()).toEqual(["stop", "search next words"]);
-      yield* answer(1, 0);
+      yield* answer(0, 0);
       yield* step("find-next");
       expect(searchesSince()).toEqual(["stop", "search next words"]);
-      yield* answer(2, 3);
+      yield* answer(1, 3);
       goTo("https://example.com/page#end", "entry-2");
       yield* step("find-next");
-      yield* answer(3, 3);
+      yield* answer(2, 3);
       // Some pages name the part one has scrolled to in their address, and are still the same.
       goTo("https://example.com/page/2");
       yield* step("find-next");
-      yield* answer(4, 3);
+      yield* answer(3, 3);
       expect(searchesSince()).toEqual(["next words", "next words"]);
       goTo("https://example.com/other", "entry-3");
       yield* step("find-previous");
@@ -979,8 +989,9 @@ describe("BrowserState semantic capability", () => {
       const answer = (requestId: number, matches: number) =>
         contents.emit("found-in-page", {}, { requestId, matches, activeMatchOrdinal: 1 });
       const searchesSince = () => contents.searches.splice(0);
-      yield* state.handleCommand({ type: "set-find-query", ...identity, query: "words" });
-      answer(1, 3);
+      yield* searchFor(state, "words");
+      yield* TestClock.adjust("500 millis");
+      answer(0, 3);
       searchesSince();
 
       // It takes its time with each of two steps, and the second begins where the first arrives.
@@ -988,10 +999,10 @@ describe("BrowserState semantic capability", () => {
       yield* next();
       yield* TestClock.adjust("900 millis");
       expect(searchesSince()).toEqual(["next words"]);
-      answer(2, 3);
+      answer(1, 3);
       yield* TestClock.adjust("900 millis");
       expect(searchesSince()).toEqual(["next words"]);
-      answer(3, 3);
+      answer(2, 3);
       yield* TestClock.adjust("5 seconds");
       expect(searchesSince()).toEqual([]);
 
@@ -1003,18 +1014,23 @@ describe("BrowserState semantic capability", () => {
         });
       yield* next();
       yield* TestClock.adjust("5 seconds");
-      answer(4, 3);
+      answer(3, 3);
       finishStep();
       yield* TestClock.adjust("5 seconds");
       expect(searchesSince()).toEqual(["next words"]);
 
-      // It answers everything but the step.
+      // It answers everything but the step, which may take longer the longer counting took.
       contents.mainFrame.executeJavaScript = async () => contents.historyEntry;
       yield* next();
-      yield* TestClock.adjust("1 second");
       yield* TestClock.adjust(0);
-      expect(searchesSince()).toEqual(["next words", "stop", "search next words"]);
-      answer(6, 0);
+      expect(searchesSince()).toEqual(["next words"]);
+      yield* TestClock.adjust("1900 millis");
+      yield* TestClock.adjust(0);
+      expect(searchesSince()).toEqual([]);
+      yield* TestClock.adjust("100 millis");
+      yield* TestClock.adjust(0);
+      expect(searchesSince()).toEqual(["stop", "search next words"]);
+      answer(5, 0);
       yield* TestClock.adjust("5 seconds");
       expect(searchesSince()).toEqual([]);
       expect(readTab(state).findState).toMatchObject({ matchCount: 0, query: "words" });
@@ -2026,6 +2042,7 @@ it.effect("shows the devices a page uses from the moment it is handed one", () =
     let inUse: readonly string[] | undefined;
     contents.mainFrame.framesInSubtree.push({
       frames: [],
+      frameTreeNodeId: 2,
       origin: "https://call.example",
       executeJavaScript: async (script) => {
         if (script.startsWith("window.")) return inUse;

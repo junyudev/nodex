@@ -322,7 +322,7 @@ export const BrowserSidebarCommandSchema = z.union([
     sessionId: BrowserIdSchema,
     point: BrowserContextMenuPointSchema,
   }),
-  TargetedCommandSchema({ type: z.literal("close-find") }),
+  TargetedCommandSchema({ type: z.literal("close-find"), atMatch: z.boolean() }),
   TargetedCommandSchema({ type: z.literal("set-find-query"), query: BrowserTextSchema.min(1) }),
   TargetedCommandSchema({ type: z.literal("find-next") }),
   TargetedCommandSchema({ type: z.literal("find-previous") }),

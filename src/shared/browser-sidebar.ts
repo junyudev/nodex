@@ -569,7 +569,8 @@ export type BrowserSidebarCommand =
         y: number;
       };
     }>
-  | BrowserSidebarTargetedCommand<{ type: "close-find" }>
+  /** At the match, for someone to go on there, or as if nothing had been searched. */
+  | BrowserSidebarTargetedCommand<{ type: "close-find"; atMatch: boolean }>
   | BrowserSidebarTargetedCommand<{ type: "set-find-query"; query: string }>
   | BrowserSidebarTargetedCommand<{ type: "find-next" }>
   | BrowserSidebarTargetedCommand<{ type: "find-previous" }>

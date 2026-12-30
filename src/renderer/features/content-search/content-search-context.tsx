@@ -595,7 +595,9 @@ export function ContentSearchProvider({
   useEffect(() => {
     if (!searchedPage) return;
     const page = browserTargetIdentity(searchedPage);
-    return () => void searchedPage.command({ type: "close-find", ...page });
+    // Someone who closes Find goes on at the match, and one who searches for something else does not.
+    return () =>
+      void searchedPage.command({ type: "close-find", ...page, atMatch: !openRef.current });
   }, [searchedPage]);
 
   const chatTarget = state.domain === "conversation" ? state.chatTarget : null;

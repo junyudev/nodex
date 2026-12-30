@@ -1,13 +1,32 @@
 import { expect, test } from "vite-plus/test";
 import { withEmbeddedPages, type EmbeddedPages } from "../../../scripts/testing/embedded-pages";
+import type { PageSearchFixture } from "../../../tests/fixtures/embedded-page/electron-main";
 
 const HEAD = `<style>
     * { box-sizing: border-box; margin: 0; border: 0; padding: 0; outline: 0 }
     input, iframe, webview, [contenteditable], x-field { display: flex; width: 300px; height: 40px }
-  </style>`;
+  </style>
+  <script>
+    var entered = 0;
+    addEventListener("focusin", ({ target }) => (entered += target.localName !== "a"));
+  </script>`;
+
+/** Beside the field, for a search to find. */
+const LINK = `<a href="/" style="position: absolute; top: 0">link</a>
+  <script>
+    var followed = 0;
+    addEventListener("click", (event) => {
+      if (event.target.localName !== "a") return;
+      event.preventDefault();
+      followed += 1;
+    });
+  </script>`;
 
 const wait = (ms: number) =>
   `for (const start = performance.now(); performance.now() < start + ${ms}; );`;
+/** Leaves a document hardly any time for anything else. */
+const KEEP_BUSY = `var busy = setInterval(() => { ${wait(60)} })`;
+
 /** How far down each document shows its field: they are one below the other. */
 const FIELDS = { window: 20, page: 60, near: 100, far: 140, other: 180 } as const;
 type Place = keyof typeof FIELDS;
@@ -44,9 +63,10 @@ const withPages = (run: (app: EmbeddedPages<Place>) => Promise<void>) =>
           <iframe src="${own}/near"></iframe>
           <iframe src="${other}/far"></iframe>
           <script>const typed = () => field.value;</script>`,
-        near: `${HEAD}<div id="field" contenteditable></div>
+        near: `${HEAD}<div id="field" contenteditable></div>${LINK}
           <script>const typed = () => field.textContent;</script>`,
         far: `${HEAD}<x-field></x-field>
+          ${LINK}
           <script>
             const root = document.querySelector("x-field").attachShadow({ mode: "open" });
             root.innerHTML = "<input style='all: unset; width: 100%'>";
@@ -214,4 +234,192 @@ test("gives an embedded page the keyboard back where it had it", () =>
     // Chromium's confirmation that the page has it takes it away once more.
     await expect.poll(() => run("focused.join()")).toBe("other,field,field");
     await type("window", "word", "word");
+  }));
+
+test("goes on in a page that was searched where someone was in it, or at the match", () =>
+  withPages(async (app) => {
+    const { application, evaluate } = app;
+    const { click, isIn, press, type } = person(app);
+    const search: PageSearchFixture["search"] = (query, options) =>
+      application.evaluate(
+        (_electron, asked) => globalThis.pageSearch.search(asked.query, asked.options),
+        { options, query },
+      );
+    const next = (): ReturnType<PageSearchFixture["step"]> =>
+      application.evaluate(() => globalThis.pageSearch.step(true));
+    const end = (atMatch: boolean) =>
+      application.evaluate((_electron, stay) => globalThis.pageSearch.end(stay), atMatch);
+    const settle = () => application.evaluate(() => globalThis.pageSearch.settle());
+    const run = (script: string) => evaluate("window", script);
+    /** Searches the page as soon as the window has taken the keyboard. Main hears of that last. */
+    const find = (query: string) =>
+      application.evaluate(async ({ BrowserWindow }, words) => {
+        const [window] = BrowserWindow.getAllWindows();
+        await window!.webContents.mainFrame.executeJavaScript("take()");
+        return globalThis.pageSearch.search(words);
+      }, query);
+    /** A menu gives the page the keyboard back as it closes, and then Find opens. */
+    const findFromMenu = async (query: string) => {
+      await run("take()");
+      await isIn("window");
+      await run("before.focus(); take()");
+      await application.evaluate(() => globalThis.hearOfKeyboard());
+      return search(query);
+    };
+    /** Closes Find just before the window gives the page the keyboard back. */
+    const close = (atMatch: boolean) =>
+      application.evaluate(async ({ BrowserWindow }, stay) => {
+        const [window] = BrowserWindow.getAllWindows();
+        globalThis.pageSearch.end(stay);
+        await window!.webContents.mainFrame.executeJavaScript("before.focus()");
+      }, atMatch);
+    /** Closes it once the page is on its way back to the match, where it would have stayed. */
+    const closeLater = async (atMatch: boolean) => {
+      await press("Escape");
+      await application.evaluate(async (_electron, stay) => {
+        await globalThis.hearOfKeyboard();
+        globalThis.pageSearch.end(stay);
+      }, atMatch);
+    };
+
+    // The page has not been searched before, and one of its frames takes a while to count.
+    await click("page");
+    await evaluate("far", KEEP_BUSY);
+    expect(await find("link")).toBe("1/2");
+    await evaluate("far", "clearInterval(busy)");
+    await settle();
+    // It is at the match by the time Find closes.
+    await evaluate("page", "entered = 0");
+    await closeLater(true);
+    await isIn("near");
+    expect(await evaluate("page", "entered")).toBe(0);
+
+    for (const place of FRAMES) {
+      // Someone may go somewhere else in the page while it is still on its way to a match.
+      await click("near");
+      await run("take()");
+      await evaluate("near", KEEP_BUSY);
+      expect(await search("link")).toBe("1/2");
+      // Chromium may only just be moving the focus of the page to the match, wherever one clicks.
+      await evaluate("near", "0");
+      await click(place);
+      await type(place, "ab", "ab");
+      await evaluate("near", "clearInterval(busy)");
+      await settle();
+      await run("take()");
+      await isIn("window");
+      await run("before.focus()");
+      await isIn(place);
+      await press("ArrowLeft");
+
+      // The page is as it was once nothing is found, also before Find closes.
+      expect(await find("nothing")).toBe("0/0");
+      await press("Escape");
+      await isIn(place);
+      await type(place, "-", "a-b");
+      await end(true);
+
+      // They may do something at the match in between.
+      expect(await find("link")).toBe("1/2");
+      await settle();
+      await run("before.focus()");
+      await isIn("near");
+      await application.evaluate(() => globalThis.useKeyboard());
+      await run("take()");
+      await isIn("window");
+      await closeLater(false);
+      await isIn(place);
+      await type(place, "-", "a--b");
+
+      // Something is, but is not wanted any more. The page and the window both have the keyboard go
+      // back then, and a frame that is busy comes to it later than the others.
+      for (const [busy, match, closeFind, reads] of [
+        [place, "1/2", close, "a---b"],
+        ["far", "2/2", closeLater, "a----b"],
+      ] as const) {
+        await evaluate(busy, KEEP_BUSY);
+        expect(await findFromMenu("link")).toBe("1/2");
+        if (match !== "1/2") expect(await next()).toBe(match);
+        await settle();
+        await closeFind(false);
+        await evaluate(busy, "clearInterval(busy)");
+        await settle();
+        await isIn(place);
+        await type(place, "-", reads);
+        expect(await evaluate("near", "getSelection().type")).not.toBe("Range");
+      }
+
+      // One can follow a link that was found.
+      for (const [at, closeFind] of [
+        ["near", close],
+        ["near", closeLater],
+        ["far", close],
+        ["far", closeLater],
+      ] as const) {
+        expect(await find("link")).toBe("1/2");
+        await settle();
+        await evaluate(place, "entered = 0");
+        // Someone may not wait until the page has arrived at the match, as in a busy frame.
+        if (at === "far") {
+          await evaluate(at, KEEP_BUSY);
+          expect(await next()).toBe("2/2");
+        }
+        await closeFind(true);
+        if (at === "far") await evaluate(at, "clearInterval(busy)");
+        await settle();
+        await isIn(at);
+        if (at === "near") expect(await evaluate(place, "entered")).toBe(0);
+        expect(await evaluate(at, "String(getSelection())")).toBe("link");
+        await evaluate(at, "followed = 0");
+        await app.window.keyboard.press("Enter");
+        await expect.poll(() => evaluate(at, "followed")).toBe(1);
+        await click(place);
+      }
+
+      // Another page may come up with Find still open, and someone is already typing in it.
+      await type(place, "c", "a----bc");
+      expect(await search("link", { byItself: true })).toBe("1/2");
+      await settle();
+      await isIn(place);
+      await type(place, "d", "a----bcd");
+      await end(false);
+    }
+
+    // Someone goes somewhere else in the page before they close Find, and is still there then.
+    await click("near");
+    expect(await find("link")).toBe("1/2");
+    await settle();
+    await click("far");
+    await close(false);
+    await settle();
+    await isIn("far");
+    // They can also get there with a key, which nobody hears of.
+    await click("near");
+    expect(await find("link")).toBe("1/2");
+    await settle();
+    await run("before.focus()");
+    await isIn("near");
+    await evaluate("far", "focus(), root.firstChild.focus()");
+    expect(await find("lin")).toBe("1/2");
+    await settle();
+    await close(false);
+    await settle();
+    await isIn("far");
+    // Going on at the match takes them there from wherever they have been,
+    expect(await find("link")).toBe("1/2");
+    await settle();
+    await click("far");
+    await run("take()");
+    await closeLater(true);
+    await settle();
+    await isIn("near");
+    // unless they go somewhere else before the page has come to it.
+    expect(await find("link")).toBe("1/2");
+    await settle();
+    await evaluate("near", KEEP_BUSY);
+    await end(true);
+    await click("far");
+    await evaluate("near", "clearInterval(busy)");
+    await settle();
+    await isIn("far");
   }));

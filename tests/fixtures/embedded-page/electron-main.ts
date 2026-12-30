@@ -1,8 +1,14 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import { app, BrowserWindow, ipcMain, webContents, type WebContents } from "electron";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
+import {
+  BrowserPageSearches,
+  type BrowserPageSearchOptions,
+} from "../../../src/main/browser/browser-page-searches";
 import {
   followKeyboard,
   keyboardArrival,
@@ -10,7 +16,17 @@ import {
 } from "../../../src/main/guests/guest-keyboard";
 import { reportGuestPresses } from "../../../src/main/guests/guest-press";
 
+/** Searches the first page. */
+export interface PageSearchFixture {
+  /** Answers with the match the page goes to and how many it has: "2/6". */
+  readonly search: (query: string, options?: BrowserPageSearchOptions) => Promise<string>;
+  readonly step: (forward: boolean) => Promise<string>;
+  readonly end: (atMatch: boolean) => void;
+  /** Answers once the page has done everything it was asked for so far. */
+  readonly settle: () => Promise<void>;
+}
 declare global {
+  var pageSearch: PageSearchFixture;
   /** Answers once Main has dealt with whatever the window has told it of the keyboard. */
   var hearOfKeyboard: () => Promise<void>;
   /** Answers which document gets what is typed, once a page is also where it is being taken. */
@@ -29,6 +45,7 @@ app.setPath("userData", path.join(argument("--home"), "user-data"));
 /** A window that shares its input and its keyboard with the pages it embeds, as the app's do. */
 const program = Effect.gen(function* () {
   yield* Effect.promise(() => app.whenReady());
+  const fork = yield* FiberSet.makeRuntime();
   const window = new BrowserWindow({
     width: 800,
     height: 600,
@@ -75,6 +92,34 @@ const program = Effect.gen(function* () {
   globalThis.useMouse = (type) =>
     contents.sendInputEvent({ button: "left", clickCount: 1, type, x: 4, y: 4 });
 
+  let query = "";
+  let answer = (_found: string) => {};
+  let work = fork(Effect.void);
+  const answered = () => new Promise<string>((resolve) => (answer = resolve));
+  const searches = new BrowserPageSearches(
+    (next) => (work = fork(next)),
+    (_contents, forward) => searches.begin(contents, query, { forward }),
+  );
+  contents.on("found-in-page", (_event, result) => {
+    const found = searches.read(contents, result);
+    if (found) answer(`${found.activeMatchOrdinal}/${found.matchCount}`);
+  });
+  globalThis.pageSearch = {
+    search: (next, options) => {
+      const found = answered();
+      query = next;
+      searches.begin(contents, query, options);
+      return found;
+    },
+    step: (forward) => {
+      const found = answered();
+      searches.step(contents, query, forward);
+      return found;
+    },
+    end: (atMatch) => searches.end(contents, atMatch),
+    settle: () =>
+      new Promise((resolve) => fork(Effect.andThen(Fiber.await(work), Effect.sync(resolve)))),
+  };
   globalThis.findKeyboard = async () => {
     await globalThis.hearOfKeyboard();
     await keyboardArrival(focused() ?? window.webContents);

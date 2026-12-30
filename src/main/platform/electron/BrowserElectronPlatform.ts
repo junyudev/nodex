@@ -13,7 +13,10 @@ import { getMainIntl } from "../../i18n/main-intl";
 import type { BrowserPageEmulationTarget } from "../../browser/browser-page-emulation";
 import { electronPictures, type ElectronPictures } from "./ElectronPictures";
 
-export type BrowserPageFrame = Pick<WebFrameMain, "executeJavaScript" | "origin"> & {
+export type BrowserPageFrame = Pick<
+  WebFrameMain,
+  "executeJavaScript" | "frameTreeNodeId" | "origin"
+> & {
   readonly frames: readonly BrowserPageFrame[];
 };
 

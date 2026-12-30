@@ -1,21 +1,22 @@
 import { expect, test } from "vite-plus/test";
 import { withEmbeddedPages } from "../../../scripts/testing/embedded-pages";
-import type { PageSearchFixture } from "../../../tests/fixtures/page-search/electron-main";
+import type { PageSearchFixture } from "../../../tests/fixtures/embedded-page/electron-main";
 
 /**
  * Two sites, by turns: a page, a frame of the other site far down in it within a component, one of
  * its own inside that, and a plain one at the end. A screen or more is between the page's words.
  */
 const documents = ({ own, other }: { readonly own: string; readonly other: string }) => ({
-  window: `<input autofocus><webview src="${own}/page"></webview>`,
+  window: `<input autofocus>
+    <webview src="${own}/page" style="position: absolute; top: 60px"></webview>`,
   page: `<p>early word</p>
     <p style="margin: 2000px 0">late word</p>
     <div><template shadowrootmode="open">
-      <iframe src="${other}/frame"></iframe>
+      <iframe src="${other}/frame" width="200"></iframe>
     </template></div>
-    <iframe src="${other}/last"></iframe>`,
+    <iframe src="${other}/last" width="200"></iframe>`,
   frame: `<p>word</p><iframe src="${own}/inside"></iframe><p>word</p>`,
-  inside: "<p>word</p><p>word</p>",
+  inside: "<p>word</p><p>deep word</p><p>deep</p>",
   last: "<p>word</p>",
 });
 
@@ -30,8 +31,9 @@ const KEEP_BUSY = `var painted = false, busy = setInterval(() => {
 const NEXT_FRAMES = `new Promise((painted) =>
   requestAnimationFrame(() => requestAnimationFrame(() => painted())))`;
 
-test("finds every word in a page and its frames while the window has the keyboard", () =>
-  withEmbeddedPages({ fixture: "page-search", documents }, async ({ application, evaluate }) => {
+test("finds every word in a page and its frames, wherever the keyboard is", () =>
+  withEmbeddedPages({ fixture: "embedded-page", documents }, async (app) => {
+    const { application, evaluate, pointAt, window } = app;
     const search = (query: string): ReturnType<PageSearchFixture["search"]> =>
       application.evaluate((_electron, words) => globalThis.pageSearch.search(words), query);
     const steps = async (count: number, forward: boolean) => {
@@ -59,6 +61,33 @@ test("finds every word in a page and its frames while the window has the keyboar
     await expect.poll(place).toBeLessThan(3000);
     expect(await search("early")).toBe("1/1");
     await expect.poll(place).toBe(0);
+
+    // Another one starts at the first match, after going to frames beyond others that had none.
+    expect(await search("deep")).toBe("1/2");
+    expect(await steps(2, true)).toEqual(["2/2", "1/2"]);
+    expect(await search("word")).toBe("1/7");
+
+    // Wherever someone is in the page, a search starts at the first match and goes on from the last.
+    const goTo = async (document: "page" | "inside", place: number) => {
+      await application.evaluate(() => globalThis.pageSearch.settle());
+      await evaluate(document, `focus(), getSelection().setPosition(document.body, ${place})`);
+    };
+    await goTo("inside", 1);
+    expect(await search("word")).toBe("1/7");
+    expect(await steps(3, true)).toEqual(found(2, 3, 4));
+    await goTo("page", 0);
+    expect(await steps(2, true)).toEqual(found(5, 6));
+    await goTo("inside", 0);
+    expect(await steps(2, false)).toEqual(found(5, 4));
+    // Once the page is at the match, this is beside the frames.
+    await application.evaluate(() => globalThis.pageSearch.settle());
+    await pointAt("page", 270, 100);
+    await window.mouse.down();
+    await window.mouse.up();
+    await expect.poll(() => application.evaluate(() => globalThis.findKeyboard())).toBe("page");
+    expect(await steps(4, true)).toEqual(found(5, 6, 7, 1));
+    expect(await steps(4, false)).toEqual(found(7, 6, 5, 4));
+    await window.mouse.click(20, 20);
 
     // A page that names the part in view in its address is still the same page. Another entry in the
     // history with another address is another page.

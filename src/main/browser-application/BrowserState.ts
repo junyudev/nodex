@@ -90,7 +90,10 @@ import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
 import { BrowserPageDevices } from "../browser/browser-page-devices";
 import { BrowserPagePictures } from "../browser/browser-page-pictures";
 import { BrowserPagePresses } from "../browser/browser-page-presses";
-import { BrowserPageSearches } from "../browser/browser-page-searches";
+import {
+  BrowserPageSearches,
+  type BrowserPageSearchOptions,
+} from "../browser/browser-page-searches";
 import { BrowserPageSounds } from "../browser/browser-page-sounds";
 import type { BrowserSiteZooms } from "../browser/browser-site-zoom-store";
 import { type BrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
@@ -394,7 +397,7 @@ export class BrowserState {
     this.searches = new BrowserPageSearches(deps.fork, (contents, forward) => {
       const key = this.webContentsTabIds.get(contents.id);
       const query = key && this.tabs.get(key)?.findState.query;
-      if (key && query) this.searchPage(key, query, forward);
+      if (key && query) this.searchPage(key, query, { forward });
     });
     this.devices = new BrowserPageDevices(deps.fork, (webContentsId, devicesInUse) => {
       const key = this.webContentsTabIds.get(webContentsId);
@@ -673,7 +676,8 @@ export class BrowserState {
     // The window's Find bar goes with its renderer, and nobody looks for its words any more.
     const viewScopeId = this.runtimeRegistry.viewScopeOf(ownerWebContentsId);
     for (const [key, tab] of this.tabs)
-      if (tab.browserViewScopeId === viewScopeId && tab.findState.query) this.endSearch(key, tab);
+      if (tab.browserViewScopeId === viewScopeId && tab.findState.query)
+        this.endSearch(key, tab, false);
     this.runtimeRegistry.releaseOwner(ownerWebContentsId);
     this.webContentsListeners.release(ownerWebContentsId);
     this.events.publish({ kind: "browserUseOwnerReleased", value: { ownerWebContentsId } });
@@ -1986,7 +1990,7 @@ export class BrowserState {
         }
 
         if (command.type === "close-find") {
-          return { ok: true, snapshot: this.endSearch(key, tab) };
+          return { ok: true, snapshot: this.endSearch(key, tab, command.atMatch) };
         }
 
         if (command.type === "set-find-query") {
@@ -2403,10 +2407,14 @@ export class BrowserState {
   }
 
   /** Searches the page a tab has now. The page answers with `found-in-page`. */
-  private searchPage(key: string, query: string, forward?: boolean): BrowserSidebarTabSnapshot {
+  private searchPage(
+    key: string,
+    query: string,
+    options?: BrowserPageSearchOptions,
+  ): BrowserSidebarTabSnapshot {
     const tab = this.updateTab(key, { findState: awaitedFindState(query) });
     const contents = this.getAttachedWebContents(tab);
-    if (contents) this.searches.begin(contents, query, forward);
+    if (contents) this.searches.begin(contents, query, options);
     return tab;
   }
 
@@ -2421,12 +2429,16 @@ export class BrowserState {
     // The search itself goes to the first match.
     if (!contents || !query || matchCount === null) return tab;
     if (matchCount > 0 && this.searches.step(contents, query, forward)) return tab;
-    return this.searchPage(key, query, forward);
+    return this.searchPage(key, query, { forward });
   }
 
-  private endSearch(key: string, tab: BrowserSidebarTabSnapshot): BrowserSidebarTabSnapshot {
+  private endSearch(
+    key: string,
+    tab: BrowserSidebarTabSnapshot,
+    atMatch: boolean,
+  ): BrowserSidebarTabSnapshot {
     const contents = this.getAttachedWebContents(tab);
-    if (contents) this.searches.end(contents);
+    if (contents) this.searches.end(contents, atMatch);
     return this.updateTab(key, { findState: DEFAULT_BROWSER_SIDEBAR_FIND_STATE });
   }
 
@@ -2713,7 +2725,7 @@ export class BrowserState {
         contents.send("browser-annotation-saved", this.tabs.get(tabId)?.annotations ?? []);
         const tab = this.tabs.get(tabId);
         if (tab) this.syncAnnotationPresentation(tab);
-        if (tab?.findState.query) this.searchPage(tabId, tab.findState.query);
+        if (tab?.findState.query) this.searchPage(tabId, tab.findState.query, { byItself: true });
       });
       add("did-navigate", (...args) => {
         const url = readUrlFromEventArgs(args, contents.getURL());
