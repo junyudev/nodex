@@ -387,7 +387,7 @@ pub(super) fn read_host_link_window(
     let rows = connection
         .prepare(
             "SELECT link.section_id, link.host_id, link.remote_section_id, link.sync_state, \
-               link.observed_generation, link.last_error, link.updated_at \
+               link.observed_generation, link.last_error, link.updated_at, link.local_revision \
              FROM workspace_sidebar_section_host_links link \
              WHERE link.library_id = ?1 AND link.host_id = ?2 AND link.section_id > ?3 \
              ORDER BY link.section_id LIMIT ?4",
@@ -409,6 +409,7 @@ pub(super) fn read_host_link_window(
                     observed_generation: row.get(4)?,
                     last_error: row.get(5)?,
                     updated_at: row.get(6)?,
+                    local_revision: row.get(7)?,
                 })
             },
         )?
@@ -942,7 +943,7 @@ pub(super) fn upsert_host_link(
     if let Some(remote_section_id) = &link.remote_section_id {
         validate_id("remote_section_id", remote_section_id)?;
     }
-    require_custom_section(connection, library_id, &link.section_id, false)?;
+    require_linkable_section(connection, library_id, &link.section_id)?;
     let now = sqlite_now(connection)?;
     connection.execute(
         "INSERT INTO workspace_sidebar_section_host_links( \
@@ -950,7 +951,9 @@ pub(super) fn upsert_host_link(
            last_error, updated_at \
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
          ON CONFLICT(library_id, section_id, host_id) DO UPDATE SET \
-           remote_section_id = excluded.remote_section_id, sync_state = excluded.sync_state, \
+           remote_section_id = excluded.remote_section_id, \
+           sync_state = CASE WHEN excluded.sync_state = 'ready' AND local_revision <> ?9 \
+             THEN sync_state ELSE excluded.sync_state END, \
            observed_generation = excluded.observed_generation, last_error = excluded.last_error, \
            updated_at = excluded.updated_at",
         params![
@@ -962,6 +965,7 @@ pub(super) fn upsert_host_link(
             link.observed_generation,
             link.last_error,
             now,
+            link.local_revision,
         ],
     )?;
     finish_section_mutation(
@@ -990,7 +994,7 @@ pub(super) fn delete_host_link(
     section_id: &str,
     host_id: &str,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
-    require_custom_section(connection, library_id, section_id, false)?;
+    require_linkable_section(connection, library_id, section_id)?;
     validate_id("host_id", host_id)?;
     let now = sqlite_now(connection)?;
     connection.execute(
@@ -1477,6 +1481,23 @@ fn require_custom_section(
         .ok_or_else(|| not_found("Custom Sidebar Section is unavailable"))
 }
 
+/// Hosts keep a copy of the pins and of each custom Section. The other lanes are Nodex's alone.
+fn require_linkable_section(
+    connection: &Connection,
+    library_id: &str,
+    section_id: &str,
+) -> Result<(), StoreError> {
+    connection
+        .query_row(
+            "SELECT 1 FROM workspace_sidebar_sections \
+             WHERE section_id = ?1 AND library_id = ?2 AND kind IN ('custom', 'pinned')",
+            params![section_id, library_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .ok_or_else(|| not_found("Sidebar Section has no host copy"))
+}
+
 fn normalize_name(value: &str, allow_default: bool) -> Result<String, StoreError> {
     let normalized = value.trim();
     let normalized = if normalized.is_empty() && allow_default {
@@ -1660,16 +1681,215 @@ mod tests {
     use nodex_core_contracts::collection::CollectionWindowRequest;
     use nodex_core_contracts::workspace::{
         CodexThreadActiveFlag, CodexThreadStatusType, ProjectSessionIntent, ProjectWorkspaceIntent,
-        ProjectWorkspaceRead, ProjectWorkspaceReadValue,
-        ProjectWorkspaceSidebarSectionItemPlacement, ProjectWorkspaceSidebarSectionItemRef,
-        ProjectWorkspaceSidebarSectionKind, ProjectWorkspaceSidebarSectionLifecycle,
-        ProjectWorkspaceThreadPatch, ProjectWorkspaceThreadStatus,
+        ProjectWorkspaceRead, ProjectWorkspaceReadValue, ProjectWorkspaceSidebarSectionHostLink,
+        ProjectWorkspaceSidebarSectionHostSyncState, ProjectWorkspaceSidebarSectionItemPlacement,
+        ProjectWorkspaceSidebarSectionItemRef, ProjectWorkspaceSidebarSectionKind,
+        ProjectWorkspaceSidebarSectionLifecycle, ProjectWorkspaceThreadPatch,
+        ProjectWorkspaceThreadStatus,
     };
 
     use super::super::test_support::{
         apply, create_session_thread, mark_managed, read, seeded_workspace,
     };
     use crate::infrastructure::sqlite::with_immediate_transaction;
+
+    #[test]
+    fn a_pin_changed_during_a_sync_still_waits_for_the_host() {
+        let workspace = seeded_workspace();
+        let module = &workspace.module;
+        let pin = |operation_id: &str, id: &str| {
+            let session_id = format!("session:{id}");
+            apply(
+                module,
+                &format!("create-{id}"),
+                ProjectWorkspaceIntent::CreateSession {
+                    session_id: session_id.clone(),
+                    project_id: None,
+                    title: id.to_owned(),
+                    initial_page_ids: vec![],
+                },
+            );
+            apply(
+                module,
+                operation_id,
+                ProjectWorkspaceIntent::MutateSession {
+                    session_id,
+                    intent: ProjectSessionIntent::SetPinned { pinned: true },
+                },
+            );
+        };
+        let settle = |operation_id: &str, local_revision: i64| {
+            apply(
+                module,
+                operation_id,
+                ProjectWorkspaceIntent::UpsertSidebarSectionHostLink {
+                    link: ProjectWorkspaceSidebarSectionHostLink {
+                        section_id: "sidebar:pinned".into(),
+                        host_id: "local".into(),
+                        remote_section_id: Some("remote:pinned".into()),
+                        sync_state: ProjectWorkspaceSidebarSectionHostSyncState::Ready,
+                        observed_generation: 1,
+                        last_error: None,
+                        updated_at: String::new(),
+                        local_revision,
+                    },
+                },
+            );
+        };
+        let observe = || {
+            let ProjectWorkspaceReadValue::SidebarSectionHostLinkWindow { links } = read(
+                module,
+                ProjectWorkspaceRead::SidebarSectionHostLinkWindow {
+                    host_id: "local".into(),
+                    window: CollectionWindowRequest::default(),
+                },
+            ) else {
+                panic!("Sidebar Section host links")
+            };
+            let [link] = links.items.as_slice() else {
+                panic!("one host link")
+            };
+            (link.sync_state, link.local_revision)
+        };
+
+        settle("link", 0);
+        assert_eq!(
+            observe(),
+            (ProjectWorkspaceSidebarSectionHostSyncState::Ready, 0)
+        );
+        pin("pin-first", "first");
+        let (state, read_revision) = observe();
+        assert_eq!(state, ProjectWorkspaceSidebarSectionHostSyncState::Pending);
+        // The sync read the first pin; the second one arrives before it settles.
+        pin("pin-second", "second");
+        settle("settle-stale", read_revision);
+        let (state, last_revision) = observe();
+        assert_eq!(state, ProjectWorkspaceSidebarSectionHostSyncState::Pending);
+        settle("settle-last", last_revision);
+        assert_eq!(
+            observe().0,
+            ProjectWorkspaceSidebarSectionHostSyncState::Ready
+        );
+    }
+
+    #[test]
+    fn a_chat_that_appears_in_a_lane_waits_for_the_host() {
+        use ProjectWorkspaceSidebarSectionHostSyncState::{Pending, Ready};
+        let workspace = seeded_workspace();
+        let module = &workspace.module;
+        // Settles the pinned lane as a sync does, and tells whether a change was waiting for it.
+        let settle = |operation_id: &str| {
+            let read_link = || {
+                let ProjectWorkspaceReadValue::SidebarSectionHostLinkWindow { links } = read(
+                    module,
+                    ProjectWorkspaceRead::SidebarSectionHostLinkWindow {
+                        host_id: "local".into(),
+                        window: CollectionWindowRequest::default(),
+                    },
+                ) else {
+                    panic!("Sidebar Section host links")
+                };
+                links.items.into_iter().next()
+            };
+            let before = read_link();
+            apply(
+                module,
+                operation_id,
+                ProjectWorkspaceIntent::UpsertSidebarSectionHostLink {
+                    link: ProjectWorkspaceSidebarSectionHostLink {
+                        section_id: "sidebar:pinned".into(),
+                        host_id: "local".into(),
+                        remote_section_id: Some("remote:pinned".into()),
+                        sync_state: Ready,
+                        observed_generation: 1,
+                        last_error: None,
+                        updated_at: String::new(),
+                        local_revision: before.as_ref().map_or(0, |link| link.local_revision),
+                    },
+                },
+            );
+            assert_eq!(read_link().map(|link| link.sync_state), Some(Ready));
+            before.map(|link| link.sync_state)
+        };
+
+        apply(
+            module,
+            "create-draft",
+            ProjectWorkspaceIntent::CreateSession {
+                session_id: "session:draft".into(),
+                project_id: None,
+                title: "Draft".into(),
+                initial_page_ids: vec![],
+            },
+        );
+        apply(
+            module,
+            "pin-draft",
+            ProjectWorkspaceIntent::MutateSession {
+                session_id: "session:draft".into(),
+                intent: ProjectSessionIntent::SetPinned { pinned: true },
+            },
+        );
+        settle("link");
+        // The first message gives the pinned chat a Thread the host was never told about.
+        apply(
+            module,
+            "thread-draft",
+            ProjectWorkspaceIntent::UpsertThread {
+                thread_id: "thread:draft".into(),
+                patch: Box::new(ProjectWorkspaceThreadPatch {
+                    linked_at: Some("2026-12-30T00:00:00.000Z".into()),
+                    ..ProjectWorkspaceThreadPatch::default()
+                }),
+            },
+        );
+        apply(
+            module,
+            "link-draft",
+            ProjectWorkspaceIntent::MutateSession {
+                session_id: "session:draft".into(),
+                intent: ProjectSessionIntent::LinkThread {
+                    thread_id: "thread:draft".into(),
+                    expected_project_id: None,
+                    thread_patch: None,
+                    execution_location: None,
+                },
+            },
+        );
+        assert_eq!(settle("settle-draft"), Some(Pending));
+
+        create_session_thread(module, "loose", "session:loose", "thread:loose", None, 1);
+        assert_eq!(settle("settle-loose"), Some(Ready));
+
+        apply(
+            module,
+            "pin-project",
+            ProjectWorkspaceIntent::SetProjectPinned {
+                project_id: "project:default".into(),
+                pinned: true,
+            },
+        );
+        assert_eq!(settle("settle-project"), Some(Pending));
+        apply(
+            module,
+            "move-loose",
+            ProjectWorkspaceIntent::MoveSession {
+                session_id: "session:loose".into(),
+                project_id: Some("project:default".into()),
+                placement: None,
+            },
+        );
+        assert_eq!(settle("settle-move"), Some(Pending));
+        create_session_thread(
+            module,
+            "child",
+            "session:child",
+            "thread:child",
+            Some("project:default"),
+            1,
+        );
+        assert_eq!(settle("settle-child"), Some(Pending));
+    }
 
     #[test]
     fn session_sidebar_placements_follow_effective_membership_and_omit_unavailable_sessions() {

@@ -56,6 +56,26 @@ deleted. Unknown remote custom Sections may be imported, but ordinary links are 
 identity rather than name. An ambiguous create is reconciled once by a unique unbound same-name
 candidate; otherwise the link becomes an explicit conflict instead of creating duplicates.
 
+Each host link is the outbox of one lane on one host, and counts the local changes to it. A local
+change marks the link waiting, a waiting lane replaces the host's copy, and a settled lane takes the
+chats that the host added or removed. Whatever changes which chats a lane shows is a local change: a
+placement, but also a chat getting its first Thread, moving to another Project or host, or returning
+from the archive. The order of chats goes only from Nodex to the host. A pass can settle only the change it read, so a change made while it ran still waits
+for the next one. The pins are linked the same way as a custom Section: an unpin on either side
+reaches the other. A host's pins have no link until they were compared once, and that comparison
+keeps the pins of both sides because neither is news about the other.
+
+A pass reads the lanes, never the chats outside them. A chat that no remote Section holds is
+outside every Section, so the unsectioned chats need no listing, and the cost of a pass follows how
+much the person organized rather than how many chats exist. A chat leaves a lane here only when the
+host confirms that it keeps that chat outside every Section, because a chat can also be missing
+after the host archived it or never had it. Lists are followed to their end; their length is the
+person's data and not an error. One chat the host refuses to move does not hold back the others.
+
+A host that is not running is not a failure. There is nothing to compare until it returns, and its
+return requests the next pass. The host announces no Section change, so a periodic pass also looks
+for changes made outside Nodex.
+
 Agent tools and renderer commands use the same Core mutations. Structured agent output labels
 Section names as untrusted data and never interpolates them into instructions.
 

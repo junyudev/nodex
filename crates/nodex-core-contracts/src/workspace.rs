@@ -1089,6 +1089,9 @@ pub struct ProjectWorkspaceSidebarSectionHostLink {
     pub observed_generation: i64,
     pub last_error: Option<String>,
     pub updated_at: String,
+    /// Counts the local changes to this lane. A sync sends back the count it read, and Core keeps
+    /// the link waiting when a later change means the host copy is already behind.
+    pub local_revision: i64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

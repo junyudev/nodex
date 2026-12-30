@@ -2999,6 +2999,12 @@ export interface components {
             readonly items: readonly {
                 readonly host_id: string;
                 readonly last_error?: string | null;
+                /**
+                 * Format: int64
+                 * @description Counts the local changes to this lane. A sync sends back the count it read, and Core keeps
+                 *     the link waiting when a later change means the host copy is already behind.
+                 */
+                readonly local_revision: number;
                 /** Format: int64 */
                 readonly observed_generation: number;
                 readonly remote_section_id?: string | null;
@@ -13890,6 +13896,12 @@ export interface components {
         readonly ProjectWorkspaceSidebarSectionHostLink: {
             readonly host_id: string;
             readonly last_error?: string | null;
+            /**
+             * Format: int64
+             * @description Counts the local changes to this lane. A sync sends back the count it read, and Core keeps
+             *     the link waiting when a later change means the host copy is already behind.
+             */
+            readonly local_revision: number;
             /** Format: int64 */
             readonly observed_generation: number;
             readonly remote_section_id?: string | null;

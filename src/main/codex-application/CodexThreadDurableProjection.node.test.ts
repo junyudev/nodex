@@ -22,11 +22,14 @@ import { make, resolveCodexThreadAddedTitlePrompt } from "./CodexThreadDurablePr
 import { ConversationEntityMap } from "./internal/ConversationEntityMap";
 
 import { CodexGateway } from "../codex-runtime/CodexGateway";
-import { codexRuntimeError } from "../codex-runtime/CodexRuntimeError";
+import { CodexRuntimeError, codexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import { ExecutionHostRuntime } from "./ExecutionHostRuntime";
 import { CodexThreadCatalog } from "./CodexThreadCatalog";
 import { CodexThreadDirectory } from "./CodexThreadDirectory";
-import { make as makeCodexSidebarSectionSync } from "./CodexSidebarSectionSync";
+import {
+  CODEX_PINNED_THREAD_SECTION_ID,
+  make as makeCodexSidebarSectionSync,
+} from "./CodexSidebarSectionSync";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
@@ -557,212 +560,169 @@ describe("CodexThreadDurableProjection", () => {
 });
 
 describe("CodexSidebarSectionSync", () => {
-  const make = makeCodexSidebarSectionSync;
-  const section = {
-    section_id: "section:work",
-    kind: "custom" as const,
-    name: "Work",
-    rank_key: 1_000_000_000_000,
-    revision: 1,
-    lifecycle: "active" as "active" | "deleted",
-    direct_item_count: 1,
-    effective_session_count: 1,
-    has_waiting: false,
-    has_running: false,
-    has_unread: false,
-  };
+  type HostLink = Extract<
+    ProjectWorkspaceReadSnapshot["value"],
+    { readonly kind: "sidebar_section_host_link_window" }
+  >["links"]["items"][number];
+  type Intent = Parameters<CoreModuleClients["workspace"]["apply"]>[0]["intent"];
+  interface Lanes {
+    readonly pinned?: readonly string[];
+    readonly work?: readonly string[];
+  }
 
-  const sectionWindow = (current = section) => ({
-    value: {
-      kind: "sidebar_section_window" as const,
-      sections: {
-        items: [current],
-        next_cursor: null,
-        authority: { projection_revision: 1 },
-      },
-    },
-  });
+  const PINNED = "sidebar:pinned";
+  const WORK = "section:work";
+  const REMOTE_WORK = "remote:work";
+  const sessionIdOf = (threadId: string) => `session:${threadId}`;
 
-  const projectWindow = () => ({
-    value: {
-      kind: "project_window" as const,
-      projects: {
-        items: [],
-        next_cursor: null,
-        authority: { projection_revision: 1 },
-      },
-    },
-  });
-
-  const task = {
-    threadId: "thread:work",
-    sessionId: "session:work",
-    projectId: null,
-    projectName: null,
-    title: "Work task",
-    preview: "",
-    cwd: "/workspace",
-    gitBranch: null,
-    projectless: true,
-    pinned: false,
-    pinnedOrder: null,
-    statusType: "idle" as const,
-    statusActiveFlags: [],
-    createdAt: 1,
-    updatedAt: 2,
-  };
-
-  const harness = (
-    mode:
-      | "unsupported"
-      | "supported"
-      | "persistent-failure"
-      | "concurrent-revision"
-      | "deleted-section",
-    backendKind: "codex" | "acp" = "codex",
-  ) => {
-    const alreadySynced = mode === "concurrent-revision" || mode === "deleted-section";
-    let links: Array<{
-      section_id: string;
-      host_id: string;
-      remote_section_id?: string | null;
-      sync_state: "pending" | "ready" | "delete_pending" | "conflict" | "unsupported";
-      observed_generation: number;
-      last_error?: string | null;
-      updated_at: string;
-    }> = alreadySynced
+  /**
+   * Both sides as they behave: Core marks a lane's host link when the lane changes here, and the
+   * host pages its Sections and refuses to be asked for every unsectioned chat.
+   */
+  const harness = (input: {
+    readonly local?: Lanes;
+    readonly remote?: Lanes;
+    /** Chats the host keeps outside every Section. */
+    readonly unsectioned?: readonly string[];
+    /** Chats the host does not know yet. */
+    readonly unsaved?: readonly string[];
+    readonly linked?: "ready" | "pending";
+    readonly driver?: "codex" | "acpRegistry";
+    readonly sectionDeleted?: boolean;
+    readonly remoteName?: string;
+    readonly connected?: boolean;
+    readonly onMove?: (threadId: string, pin: (threadId: string) => void) => void;
+  }) => {
+    const local = new Map([
+      [PINNED, [...(input.local?.pinned ?? [])]],
+      [WORK, [...(input.local?.work ?? [])]],
+    ]);
+    const remote = new Map([
+      [CODEX_PINNED_THREAD_SECTION_ID, [...(input.remote?.pinned ?? [])]],
+      [REMOTE_WORK, [...(input.remote?.work ?? [])]],
+    ]);
+    const unsectioned = new Set(input.unsectioned);
+    const unsaved = new Set(input.unsaved);
+    const remoteSections = new Map([[REMOTE_WORK, input.remoteName ?? "Work"]]);
+    let section = {
+      name: "Work",
+      revision: 1,
+      lifecycle: (input.sectionDeleted ? "deleted" : "active") as "active" | "deleted",
+    };
+    let links: HostLink[] = input.linked
       ? [
-          {
-            section_id: section.section_id,
-            host_id: "local",
-            remote_section_id: "remote:work",
-            sync_state: "ready",
-            observed_generation: 7,
-            last_error: null,
-            updated_at: "2026-01-01T00:00:00.000Z",
-          },
-        ]
+          [PINNED, CODEX_PINNED_THREAD_SECTION_ID],
+          [WORK, REMOTE_WORK],
+        ].map(([sectionId, remoteId]) => ({
+          section_id: sectionId!,
+          host_id: "local",
+          remote_section_id: remoteId!,
+          sync_state: input.linked!,
+          observed_generation: 7,
+          last_error: null,
+          updated_at: "2026-01-01T00:00:00.000Z",
+          local_revision: 0,
+        }))
       : [];
-    const applied: unknown[] = [];
+    const applied: Intent[] = [];
     const requests: Array<{ method: string; params: unknown }> = [];
-    let currentSection: typeof section =
-      mode === "deleted-section" ? { ...section, lifecycle: "deleted", revision: 2 } : section;
-    let sectionReads = 0;
-    let revisionConflictPending = mode === "concurrent-revision";
-    let remoteExists = alreadySynced;
-    let persistentFailure = mode === "persistent-failure";
+    let beforeRename: (() => void) | null = null;
+
+    const changedHere = (sectionId: string) => {
+      links = links.map((link) =>
+        link.section_id === sectionId
+          ? { ...link, sync_state: "pending", local_revision: link.local_revision + 1 }
+          : link,
+      );
+    };
+    const placeHere = (threadId: string, sectionId: string | null) => {
+      for (const [id, threadIds] of local) {
+        if (!threadIds.includes(threadId)) continue;
+        local.set(
+          id,
+          threadIds.filter((candidate) => candidate !== threadId),
+        );
+        changedHere(id);
+      }
+      if (!sectionId) return;
+      local.get(sectionId)?.push(threadId);
+      changedHere(sectionId);
+    };
+    const taskOf = (threadId: string) => ({
+      session: { id: sessionIdOf(threadId), pinned: local.get(PINNED)!.includes(threadId) },
+      thread: {
+        thread_id: threadId,
+        execution_host_id: "local",
+        backend_binding: { driver: input.driver ?? "codex", instanceId: "test" },
+      },
+    });
+    const page = <Item>(items: readonly Item[]) => ({ items, next_cursor: null });
+
+    const readValue = (request: { readonly kind: string }): unknown => {
+      switch (request.kind) {
+        case "sidebar_section_window":
+          return {
+            sections: page([
+              { section_id: PINNED, kind: "pinned", name: null, revision: 1, lifecycle: "active" },
+              { section_id: WORK, kind: "custom", ...section },
+            ]),
+          };
+        case "sidebar_section_host_link_window":
+          return { links: page(links) };
+        case "sidebar_section_item_window":
+          return {
+            items: page(
+              local.get(WORK)!.map((threadId) => ({
+                value: { kind: "session", task: taskOf(threadId) },
+              })),
+            ),
+          };
+        case "sidebar_overview":
+          return { pinned_tasks: page(local.get(PINNED)!.map(taskOf)) };
+        case "project_window":
+          return { projects: page([]) };
+        default:
+          throw new Error(`Unexpected Core read: ${request.kind}`);
+      }
+    };
+    const applyIntent = (intent: Intent) => {
+      if (intent.kind === "upsert_sidebar_section_host_link") {
+        const current = links.find((link) => link.section_id === intent.link.section_id);
+        const stale =
+          current &&
+          intent.link.sync_state === "ready" &&
+          intent.link.local_revision !== current.local_revision;
+        links = [
+          ...links.filter((link) => link !== current),
+          {
+            ...intent.link,
+            sync_state: stale ? current.sync_state : intent.link.sync_state,
+            local_revision: current?.local_revision ?? 0,
+          },
+        ];
+      } else if (intent.kind === "delete_sidebar_section_host_link") {
+        links = links.filter((link) => link.section_id !== intent.section_id);
+      } else if (intent.kind === "rename_sidebar_section") {
+        section = { ...section, name: intent.name, revision: section.revision + 1 };
+        changedHere(WORK);
+      } else if (intent.kind === "move_sidebar_section_item" && intent.item.kind === "session") {
+        placeHere(intent.item.session_id.replace("session:", ""), intent.section_id ?? null);
+      }
+    };
     const workspace = {
       read: (request: { readonly kind: string }) =>
-        Effect.sync(() => {
-          if (request.kind === "sidebar_section_window") {
-            sectionReads += 1;
-            return sectionWindow(currentSection) as never;
-          }
-          if (request.kind === "sidebar_section_host_link_window") {
-            return {
-              value: {
-                kind: "sidebar_section_host_link_window",
-                links: {
-                  items: links,
-                  next_cursor: null,
-                  authority: { projection_revision: 1 },
-                },
-              },
-            } as never;
-          }
-          if (request.kind === "sidebar_section_item_window") {
-            return {
-              value: {
-                kind: "sidebar_section_item_window",
-                items: {
-                  items:
-                    mode === "supported"
-                      ? [
-                          {
-                            placement_id: "session:session:work",
-                            rank_key: 0,
-                            revision: 1,
-                            value: {
-                              kind: "session",
-                              task: {
-                                session: {
-                                  id: "session:work",
-                                  project_id: null,
-                                  display_title: "Work task",
-                                  no_thread_fallback_title: "Work task",
-                                  pinned: false,
-                                  pinned_order: null,
-                                  archived: false,
-                                  archived_at: null,
-                                  unread: false,
-                                  thread_id: "thread:work",
-                                  order: 0,
-                                  created_at: "2026-01-01T00:00:00.000Z",
-                                  updated_at: "2026-01-01T00:00:01.000Z",
-                                },
-                                thread: null,
-                              },
-                            },
-                          },
-                        ]
-                      : [],
-                  next_cursor: null,
-                  authority: { projection_revision: 1 },
-                },
-              },
-            } as never;
-          }
-          if (request.kind === "session_window")
-            return {
-              value: {
-                kind: "session_window",
-                sessions: {
-                  items:
-                    mode === "supported"
-                      ? [
-                          {
-                            task: {
-                              session: {
-                                id: task.sessionId,
-                                project_id: task.projectId,
-                                pinned: task.pinned,
-                              },
-                              thread: {
-                                thread_id: task.threadId,
-                                execution_host_id: "local",
-                                backend_binding: {
-                                  driver: backendKind === "acp" ? "acpRegistry" : backendKind,
-                                  instanceId: backendKind,
-                                },
-                              },
-                            },
-                          },
-                        ]
-                      : [],
-                  next_cursor: null,
-                },
-              },
-            } as never;
-          if (request.kind === "project_window") return projectWindow() as never;
-          throw new Error(`Unexpected Core read: ${request.kind}`);
-        }),
-      apply: (request: {
-        readonly intent: {
-          readonly kind: string;
-          readonly link?: (typeof links)[number];
-          readonly section_id?: string;
-          readonly host_id?: string;
-        };
-      }) =>
+        Effect.sync(() => ({ value: { kind: request.kind, ...(readValue(request) as object) } })),
+      apply: ({ intent }: { readonly intent: Intent }) =>
         Effect.suspend(() => {
-          applied.push(request);
+          applied.push(intent);
+          if (intent.kind === "rename_sidebar_section" && beforeRename) {
+            beforeRename();
+            beforeRename = null;
+          }
           if (
-            request.intent.kind === "rename_sidebar_section" &&
-            mode === "concurrent-revision" &&
-            revisionConflictPending
+            intent.kind === "rename_sidebar_section" &&
+            intent.expected_revision !== section.revision
           ) {
-            revisionConflictPending = false;
-            currentSection = { ...currentSection, name: "Concurrent Work", revision: 2 };
             return Effect.fail(
               coreRuntimeError({
                 operation: "workspace.apply",
@@ -776,135 +736,107 @@ describe("CodexSidebarSectionSync", () => {
               }),
             );
           }
-          if (request.intent.kind === "upsert_sidebar_section_host_link" && request.intent.link) {
-            links = [
-              ...links.filter(
-                (link) =>
-                  link.section_id !== request.intent.link?.section_id ||
-                  link.host_id !== request.intent.link?.host_id,
-              ),
-              request.intent.link,
-            ];
+          applyIntent(intent);
+          return Effect.succeed({ status: "committed" });
+        }),
+    };
+
+    const answer = (method: string, params: Record<string, unknown>): unknown => {
+      switch (method) {
+        case "threadSection/list":
+          return {
+            data: [...remoteSections].map(([id, name]) => ({ id, name, appearance: null })),
+            nextCursor: null,
+          };
+        case "threadSection/delete":
+          remoteSections.delete(params.sectionId as string);
+          return {};
+        case "thread/list": {
+          const included = params.includedThreadIds as readonly string[] | undefined;
+          if (!params.sectionId && !included) {
+            throw new Error("Every unsectioned chat was listed");
           }
-          if (request.intent.kind === "delete_sidebar_section_host_link") {
-            links = links.filter(
-              (link) =>
-                link.section_id !== request.intent.section_id ||
-                link.host_id !== request.intent.host_id,
+          const matching = params.sectionId
+            ? (remote.get(params.sectionId as string) ?? [])
+            : [...unsectioned].filter((threadId) => included!.includes(threadId));
+          const start = Number(params.cursor ?? 0);
+          const end = start + (params.limit as number);
+          return {
+            data: matching.slice(start, end).map((id) => ({ id })),
+            nextCursor: end < matching.length ? String(end) : null,
+          };
+        }
+        case "thread/section/move": {
+          const threadId = params.threadId as string;
+          if (unsaved.has(threadId)) {
+            throw codexRuntimeError({
+              operation: "gateway.request",
+              reason: "request",
+              retryable: false,
+              hostId: "local",
+              method,
+              cause: new Error("thread not found"),
+            });
+          }
+          input.onMove?.(threadId, (pinned) => placeHere(pinned, PINNED));
+          for (const [id, threadIds] of remote) {
+            remote.set(
+              id,
+              threadIds.filter((candidate) => candidate !== threadId),
             );
           }
-          return Effect.succeed({
-            status: "committed",
-            commit: { commit_seq: applied.length, store_epoch: "epoch:test" },
-            outcome: { affected_project_ids: [], affected_thread_ids: [] },
-          } as never);
-        }),
+          unsectioned.delete(threadId);
+          const target = params.sectionId ? remote.get(params.sectionId as string) : undefined;
+          if (!target) unsectioned.add(threadId);
+          const before = params.beforeThreadId as string | null;
+          target?.splice(before ? target.indexOf(before) : target.length, 0, threadId);
+          return {};
+        }
+        default:
+          throw new Error(`Unexpected gateway request: ${method}`);
+      }
     };
     const gateway = CodexGateway.of({
       localHostId: "local",
       events: Stream.empty,
-      connection: () => Effect.succeed({ kind: "ready" as const, hostId: "local", generation: 7 }),
-      requestOnHost: (_hostId: string, method: string, params: unknown) => {
-        requests.push({ method, params });
-        if (method === "threadSection/list") {
-          if (mode === "unsupported") {
-            return Effect.fail(
+      connection: () =>
+        input.connected === false
+          ? Effect.fail(
               codexRuntimeError({
-                operation: "gateway.request",
-                reason: "request",
-                retryable: false,
+                operation: "gateway.connection",
+                reason: "host-unavailable",
+                retryable: true,
                 hostId: "local",
-                generation: 7,
-                method,
+                cause: new Error("Host is stopped"),
               }),
-            );
-          }
-          return Effect.succeed({
-            data: remoteExists
-              ? [
-                  {
-                    id: "remote:work",
-                    name: mode === "concurrent-revision" ? "Remote Work" : "Work",
-                    appearance: null,
-                  },
-                ]
-              : [],
-            nextCursor: null,
-          });
-        }
-        if (method === "threadSection/create") {
-          remoteExists = true;
-          return Effect.succeed({
-            section: { id: "remote:work", name: "Work", appearance: null },
-          });
-        }
-        if (method === "threadSection/delete") {
-          remoteExists = false;
-          return Effect.succeed({});
-        }
-        if (method === "thread/list") {
-          const listParams = params as {
-            sectionId?: string | null;
-            sortKey?: string | null;
-          };
-          if (
-            listParams.sortKey === "section_position" &&
-            typeof listParams.sectionId !== "string"
-          ) {
-            return Effect.fail(
-              codexRuntimeError({
-                operation: "gateway.request",
-                reason: "request",
-                retryable: false,
-                hostId: "local",
-                generation: 7,
-                method,
-                cause: new Error("section-position sorting requires a section filter"),
-              }),
-            );
-          }
-          if (persistentFailure) {
-            return Effect.fail(
-              codexRuntimeError({
-                operation: "gateway.request",
-                reason: "request",
-                retryable: false,
-                hostId: "local",
-                generation: 7,
-                method,
-                cause: new Error("persistent test failure"),
-              }),
-            );
-          }
-          const sectionId = listParams.sectionId;
-          return Effect.succeed({
-            data: sectionId === null ? [{ id: "thread:work" }] : [],
-            nextCursor: null,
-          });
-        }
-        if (method === "thread/section/move") return Effect.succeed({});
-        throw new Error(`Unexpected gateway request: ${method}`);
-      },
+            )
+          : Effect.succeed({ kind: "ready" as const, hostId: "local", generation: 7 }),
+      requestOnHost: (_hostId: string, method: string, params: Record<string, unknown>) =>
+        Effect.try({
+          try: () => {
+            requests.push({ method, params });
+            return answer(method, params);
+          },
+          catch: (error) => {
+            if (error instanceof CodexRuntimeError) return error;
+            throw error;
+          },
+        }),
     } as unknown as CodexGateway["Service"]);
     const directory = CodexThreadDirectory.of({
-      resolve: () =>
-        Effect.succeed({
-          durable: {
-            executionHostId: "local",
-            backendBinding:
-              backendKind === "codex"
-                ? { driver: "codex", instanceId: "codex" }
-                : { driver: "acpRegistry", instanceId: "claude-main" },
-          },
-        } as never),
+      resolve: () => Effect.succeed({ durable: { executionHostId: "local" } } as never),
     } as unknown as CodexThreadDirectory["Service"]);
     const catalog = CodexThreadCatalog.of({
-      ensureSession: () => Effect.succeed(null),
+      ensureSession: (threadId: string) =>
+        Effect.sync(() => ({
+          id: sessionIdOf(threadId),
+          archived: false,
+          pinned: local.get(PINNED)!.includes(threadId),
+        })),
+      setPinned: (threadId: string, pinned: boolean) =>
+        Effect.sync(() => placeHere(threadId, pinned ? PINNED : null)),
     } as unknown as CodexThreadCatalog["Service"]);
-    const hosts = ExecutionHostRuntime.of({
-      hosts: () => Effect.succeed(mode === "persistent-failure" ? [{ hostId: "local" }] : []),
-    } as unknown as ExecutionHostRuntime["Service"]);
-    const runtime = make.pipe(
+    const runtime = makeCodexSidebarSectionSync.pipe(
       Effect.provideService(CodexGateway, gateway),
       Effect.provideService(CodexThreadCatalog, catalog),
       Effect.provideService(CodexThreadDirectory, directory),
@@ -912,79 +844,195 @@ describe("CodexSidebarSectionSync", () => {
         CoreModules,
         CoreModules.of({ workspace } as unknown as CoreModules["Service"]),
       ),
-      Effect.provideService(ExecutionHostRuntime, hosts),
+      Effect.provideService(
+        ExecutionHostRuntime,
+        ExecutionHostRuntime.of({
+          hosts: () => Effect.succeed([]),
+        } as unknown as ExecutionHostRuntime["Service"]),
+      ),
     );
     return {
       applied,
       requests,
       runtime,
-      readLinks: () => links,
-      readSectionReads: () => sectionReads,
-      setPersistentFailure: (value: boolean) => {
-        persistentFailure = value;
+      sync: Effect.scoped(runtime.pipe(Effect.flatMap((service) => service.syncHost("local")))),
+      placeHere,
+      placeOnHost: (threadId: string, sectionId: string | null) =>
+        answer("thread/section/move", { threadId, sectionId, beforeThreadId: null }),
+      saveOnHost: (threadId: string) => {
+        unsaved.delete(threadId);
+        unsectioned.add(threadId);
       },
+      archiveOnHost: (threadId: string) => {
+        for (const [id, threadIds] of remote) {
+          remote.set(
+            id,
+            threadIds.filter((candidate) => candidate !== threadId),
+          );
+        }
+      },
+      renameHereDuringNextRename: (name: string) => {
+        beforeRename = () => {
+          section = { ...section, name, revision: section.revision + 1 };
+        };
+      },
+      lanes: () => ({
+        local: { pinned: local.get(PINNED), work: local.get(WORK) },
+        remote: {
+          pinned: remote.get(CODEX_PINNED_THREAD_SECTION_ID),
+          work: remote.get(REMOTE_WORK),
+        },
+      }),
+      readLinks: () => links,
     };
   };
 
   it.effect("restarts reconciliation from fresh Core state after a Section revision conflict", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const test = harness("concurrent-revision");
-        const service = yield* test.runtime;
+    Effect.gen(function* () {
+      const test = harness({ linked: "ready", remoteName: "Remote Work" });
+      test.renameHereDuringNextRename("Concurrent Work");
 
-        const result = yield* service.syncHost("local", "local-mutation");
+      const result = yield* test.sync;
 
-        assert.strictEqual(result.capability, "supported");
-        assert.isAtLeast(test.readSectionReads(), 2);
-        const renameIntents = test.applied.flatMap((entry) => {
-          const intent = (entry as { intent?: Record<string, unknown> }).intent;
-          return intent?.kind === "rename_sidebar_section" ? [intent] : [];
-        });
-        assert.deepEqual(
-          renameIntents.map((intent) => intent.expected_revision),
-          [1, 2],
-        );
-      }),
-    ),
+      assert.strictEqual(result.capability, "supported");
+      assert.deepEqual(
+        test.applied.flatMap((intent) =>
+          intent.kind === "rename_sidebar_section" ? [intent.expected_revision] : [],
+        ),
+        [1, 2],
+      );
+    }),
   );
 
   it.effect("a Section deleted here is deleted on the host and does not come back", () =>
+    Effect.gen(function* () {
+      const test = harness({ linked: "ready", sectionDeleted: true });
+
+      const result = yield* test.sync;
+
+      assert.strictEqual(result.importedSections, 0);
+      assert.deepEqual(
+        test.requests.flatMap(({ method, params }) =>
+          method === "threadSection/delete" ? [params] : [],
+        ),
+        [{ sectionId: REMOTE_WORK }],
+      );
+      assert.isFalse(test.applied.some(({ kind }) => kind === "create_sidebar_section"));
+      assert.isFalse(test.readLinks().some(({ section_id }) => section_id === WORK));
+    }),
+  );
+
+  it.effect("never projects an ACP Thread into Codex-owned remote Sections", () =>
+    Effect.gen(function* () {
+      const test = harness({ linked: "pending", driver: "acpRegistry", local: { work: ["a"] } });
+
+      yield* test.sync;
+
+      assert.isFalse(test.requests.some(({ method }) => method === "thread/section/move"));
+    }),
+  );
+
+  it.effect("syncs Sections of any length without listing the chats outside them", () =>
+    Effect.gen(function* () {
+      const many = Array.from({ length: 2_500 }, (_, index) => `chat-${index}`);
+      const test = harness({
+        linked: "ready",
+        local: { work: many },
+        remote: { work: many },
+        unsectioned: ["new"],
+      });
+      test.placeHere("new", WORK);
+
+      const result = yield* test.sync;
+
+      assert.strictEqual(result.projectedThreads, 1);
+      assert.deepEqual(test.lanes().remote.work, [...many, "new"]);
+    }),
+  );
+
+  it.effect("keeps the pins of both sides the first time they meet", () =>
+    Effect.gen(function* () {
+      const test = harness({
+        local: { pinned: ["here"] },
+        remote: { pinned: ["there"] },
+        unsectioned: ["here"],
+      });
+
+      yield* test.sync;
+
+      const { local, remote } = test.lanes();
+      assert.sameMembers(local.pinned!, ["here", "there"]);
+      assert.deepEqual(remote.pinned, local.pinned);
+      assert.isTrue(test.readLinks().every(({ sync_state }) => sync_state === "ready"));
+    }),
+  );
+
+  it.effect("carries an unpin to the other side, whichever side made it", () =>
+    Effect.gen(function* () {
+      const pinned = ["here", "there", "archived", "kept"];
+      const test = harness({ linked: "ready", local: { pinned }, remote: { pinned } });
+
+      test.placeHere("here", null);
+      yield* test.sync;
+      assert.deepEqual(test.lanes().remote.pinned, ["there", "archived", "kept"]);
+      assert.deepEqual(test.lanes().local.pinned, ["there", "archived", "kept"]);
+
+      // A chat the host no longer lists was not unpinned there.
+      test.placeOnHost("there", null);
+      test.archiveOnHost("archived");
+      yield* test.sync;
+      assert.deepEqual(test.lanes().local.pinned, ["archived", "kept"]);
+    }),
+  );
+
+  it.effect("keeps a pin that was made while a sync was running", () =>
+    Effect.gen(function* () {
+      let pinDuringSync = true;
+      const test = harness({
+        linked: "ready",
+        unsectioned: ["first", "second"],
+        onMove: (_threadId, pin) => {
+          if (!pinDuringSync) return;
+          pinDuringSync = false;
+          pin("second");
+        },
+      });
+      test.placeHere("first", PINNED);
+
+      yield* test.sync;
+      yield* test.sync;
+
+      assert.deepEqual(test.lanes().local.pinned, ["first", "second"]);
+      assert.deepEqual(test.lanes().remote.pinned, ["first", "second"]);
+    }),
+  );
+
+  it.effect("keeps a pin whose chat the host had not saved yet", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const test = harness("deleted-section");
+        const test = harness({ linked: "ready", unsaved: ["new"] });
         const service = yield* test.runtime;
+        test.placeHere("new", PINNED);
+        yield* service.syncHost("local");
 
-        const result = yield* service.syncHost("local", "local-mutation");
+        test.saveOnHost("new");
+        yield* service.syncHost("local");
 
-        assert.strictEqual(result.importedSections, 0);
-        assert.deepEqual(
-          test.requests.flatMap(({ method, params }) =>
-            method === "threadSection/delete" ? [params] : [],
-          ),
-          [{ sectionId: "remote:work" }],
-        );
-        assert.isFalse(
-          test.applied.some(
-            (entry) =>
-              (entry as { intent: { kind: string } }).intent.kind === "create_sidebar_section",
-          ),
-        );
-        assert.deepEqual(test.readLinks(), []);
+        assert.deepEqual(test.lanes().local.pinned, ["new"]);
+        assert.deepEqual(test.lanes().remote.pinned, ["new"]);
       }),
     ),
   );
 
-  it.effect("never projects an ACP Thread into Codex-owned remote Sections", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const test = harness("supported", "acp");
-        const service = yield* test.runtime;
+  it.effect("asks nothing of a host that is not running", () =>
+    Effect.gen(function* () {
+      const test = harness({ connected: false, local: { pinned: ["a"] } });
 
-        yield* service.syncHost("local", "manual");
+      const result = yield* test.sync;
 
-        assert.isFalse(test.requests.some(({ method }) => method === "thread/section/move"));
-      }),
-    ),
+      assert.strictEqual(result.capability, "unavailable");
+      assert.deepEqual(test.requests, []);
+    }),
   );
 });
 
