@@ -1065,7 +1065,9 @@ describe("CodexAttachments", () => {
           // On this computer text is kept without asking Codex, which another Agent may not have.
           localCodexHome = path.join(local, ".codex");
           const own = yield* attachments.createPastedText({ text: "local text" });
-          assert.isTrue(own.file.fsPath.startsWith(`${localCodexHome}/attachments/`));
+          assert.isTrue(
+            own.file.fsPath.startsWith(path.join(localCodexHome, "attachments") + path.sep),
+          );
           assert.strictEqual(
             yield* Effect.promise(() => readFile(own.file.fsPath, "utf8")),
             "local text",
