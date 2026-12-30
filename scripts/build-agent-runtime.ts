@@ -49,6 +49,40 @@ export function buildAgentRuntime(
   return withAgentRuntimeBuildLock(root, () => buildLockedAgentRuntime(root, mode, packaged));
 }
 
+/** Bundles the Agent Runtime's own code. What stays external has to be put beside the output. */
+export function bundleAgentRuntime(input: {
+  readonly root: string;
+  readonly mode: NodeBuildMode;
+  readonly output: string;
+  readonly metafile?: string;
+}): void {
+  execFileSync(
+    vitePlusCommand([]).command,
+    [
+      ...vitePlusCommand(["exec", "esbuild"]).args,
+      "packages/agent-runtime/src/nodex/entry.ts",
+      "--bundle",
+      "--splitting",
+      "--platform=node",
+      "--format=esm",
+      "--target=node24",
+      ...nodeBuildOptimizationArguments(input.mode),
+      // Authors' names in licence comments are not always ASCII, and one such character
+      // would double what a chunk takes in memory. The notices ship beside the chunks.
+      "--legal-comments=external",
+      "--external:@anthropic-ai/claude-agent-sdk",
+      "--external:@ff-labs/fff-node",
+      "--external:node-pty",
+      '--banner:js=import { createRequire as nodexCreateRequire } from "node:module"; const require = nodexCreateRequire(import.meta.url);',
+      `--outdir=${input.output}`,
+      "--out-extension:.js=.mjs",
+      "--chunk-names=chunks/[name]-[hash]",
+      ...(input.metafile ? [`--metafile=${input.metafile}`] : []),
+    ],
+    { cwd: input.root, stdio: "inherit" },
+  );
+}
+
 function buildLockedAgentRuntime(
   root: string,
   mode: NodeBuildMode,
@@ -125,31 +159,7 @@ function buildLockedAgentRuntime(
       output: temporaryOutput,
       metafile: temporaryMetafile,
       bundle: () =>
-        execFileSync(
-          vitePlusCommand([]).command,
-          [
-            ...vitePlusCommand(["exec", "esbuild"]).args,
-            "packages/agent-runtime/src/nodex/entry.ts",
-            "--bundle",
-            "--splitting",
-            "--platform=node",
-            "--format=esm",
-            "--target=node24",
-            ...nodeBuildOptimizationArguments(mode),
-            // Authors' names in licence comments are not always ASCII, and one such character
-            // would double what a chunk takes in memory. The notices ship beside the chunks.
-            "--legal-comments=external",
-            "--external:@anthropic-ai/claude-agent-sdk",
-            "--external:@ff-labs/fff-node",
-            "--external:node-pty",
-            '--banner:js=import { createRequire as nodexCreateRequire } from "node:module"; const require = nodexCreateRequire(import.meta.url);',
-            `--outdir=${temporaryOutput}`,
-            "--out-extension:.js=.mjs",
-            "--chunk-names=chunks/[name]-[hash]",
-            `--metafile=${temporaryMetafile}`,
-          ],
-          { cwd: root, stdio: "inherit" },
-        ),
+        bundleAgentRuntime({ root, mode, output: temporaryOutput, metafile: temporaryMetafile }),
     });
     // Keep the SDK outside ASAR for stock Node. Where Claude Code ships with the app,
     // preserve the SDK-relative layout of the native executable.
