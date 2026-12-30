@@ -1,6 +1,6 @@
 import { useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import {
   NodexDialog,
@@ -200,16 +200,17 @@ function FolderPluginDialog({
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const staged = useRef<string | null>(null);
+  const prepare = useEffectEvent(management.prepareFolder);
+  const discard = useEffectEvent(management.discardFolder);
 
   useEffect(() => {
     let current = true;
-    void management.prepareFolder({ folder }).then((result) => {
+    void prepare({ folder }).then((result) => {
       if (pluginMutationSucceeded(result)) {
         const value = result.value;
         if (value.status === "ready") staged.current = value.preview.stagingId;
         if (current) setState({ kind: "result", result: value });
-        else if (value.status === "ready")
-          void management.discardFolder({ stagingId: value.preview.stagingId });
+        else if (value.status === "ready") void discard({ stagingId: value.preview.stagingId });
       } else if (current) {
         setState({ kind: "failed", message: result.error.message });
       }
@@ -217,8 +218,6 @@ function FolderPluginDialog({
     return () => {
       current = false;
     };
-    // The folder identifies one review; management is recreated on every render.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Prepare once per folder.
   }, [folder]);
 
   const close = () => {

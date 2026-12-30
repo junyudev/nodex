@@ -38,8 +38,8 @@ const chineseHome = localizedPath("home", "zh-CN");
     } catch {
       // Browser language remains available when storage is blocked.
     }
-    const useChinese = preference === "zh-CN" ||
-      (preference !== "en" && /^zh(?:-|$)/i.test(navigator.language));
+    const useChinese =
+      preference === "zh-CN" || (preference !== "en" && /^zh(?:-|$)/i.test(navigator.language));
     if (!useChinese) return;
 
     root.dataset.languageRedirect = "true";

@@ -475,12 +475,10 @@ describe("EditorHistoryRuntime", () => {
             apply: (_access, received) =>
               Effect.gen(function* () {
                 calls.push(received);
-                if (
-                  !(
-                    received.operation.kind === "apply_structural_edit" &&
-                    received.operation.command.kind === "release_history"
-                  )
-                )
+                if (!(
+                  received.operation.kind === "apply_structural_edit" &&
+                  received.operation.command.kind === "release_history"
+                ))
                   return yield* Deferred.await(outcome);
                 yield* Deferred.succeed(cleanup, received);
                 return rejected;

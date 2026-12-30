@@ -41,7 +41,7 @@
 .axis {
   --hour: max(48px, var(--minimum-hour));
   position: relative;
-  height: calc(var(--hours)*var(--hour) + 16px);
+  height: calc(var(--hours) * var(--hour) + 16px);
   margin-top: 8px;
   min-width: 0;
 }
@@ -50,7 +50,7 @@
 }
 .hour {
   position: absolute;
-  top: calc(var(--at)*var(--hour));
+  top: calc(var(--at) * var(--hour));
   inset-inline: 0;
   color: var(--muted-foreground);
 }
@@ -79,10 +79,10 @@
 }
 .event {
   position: absolute;
-  top: calc(var(--at)*var(--hour) + 2px);
-  height: calc(var(--duration)*var(--hour) - 4px);
-  left: calc(var(--lane)*100%/var(--lanes) + var(--lane)*8px/var(--lanes));
-  width: calc((100% - (var(--lanes) - 1) *8px) /var(--lanes));
+  top: calc(var(--at) * var(--hour) + 2px);
+  height: calc(var(--duration) * var(--hour) - 4px);
+  left: calc(var(--lane) * 100% / var(--lanes) + var(--lane) * 8px / var(--lanes));
+  width: calc((100% - (var(--lanes) - 1) * 8px) / var(--lanes));
   border-radius: 8px;
   background: linear-gradient(
     110deg,
@@ -160,7 +160,7 @@ button.event-body:focus-visible {
 }
 .now {
   position: absolute;
-  top: calc(var(--at)*var(--hour));
+  top: calc(var(--at) * var(--hour));
   left: 48px;
   right: 0;
   border-top: 2px solid var(--red);

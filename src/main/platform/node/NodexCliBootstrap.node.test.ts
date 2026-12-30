@@ -107,18 +107,17 @@ describe("Nodex per-Turn CLI connection", () => {
                 ...(sessionId ? { CODEX_SESSION_ID: sessionId } : {}),
               },
             });
+          const connection = await issueFirst(task.threadId);
+          const otherConnection = await issueFirst("thread-b", otherProject.id);
           await Promise.all([
             Effect.runPromise(
-              buildNodexCliBootstrap(firstConfig, {
-                ...task,
-                scopedConnection: await issueFirst(task.threadId),
-              }),
+              buildNodexCliBootstrap(firstConfig, { ...task, scopedConnection: connection }),
             ),
             Effect.runPromise(
               buildNodexCliBootstrap(firstConfig, {
                 ...task,
                 threadId: "thread-b",
-                scopedConnection: await issueFirst("thread-b", otherProject.id),
+                scopedConnection: otherConnection,
               }),
             ),
           ]);

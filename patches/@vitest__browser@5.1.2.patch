@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index 7a2898d7162dde4031217a44adae8084a279a06f..046b3c45c5876c008420afd15b2d85a0b26313ca 100644
+index 9bf09b868df8b466a0aa941b936c421a2d5ac760..3149cd43944e586c271902c347c8f42de55c2c5f 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -3073,8 +3073,8 @@
+@@ -3092,8 +3092,8 @@ function setupBrowserRpc(globalServer, defaultMockerRegistry, factoryExportResol
  				missedPongs++;
  				ws.ping();
  			}, heartbeatInterval).unref() : undefined;

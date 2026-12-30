@@ -1,8 +1,8 @@
-diff --git a/dist/chunks/index.ER9afepi.js b/dist/chunks/index.ER9afepi.js
-index 184bf78f508cad3e06eb92c684ba8eb86add687e..3c1f312a3c323cc9d9f7b219fece1806c2ddcfcb 100644
---- a/dist/chunks/index.ER9afepi.js
-+++ b/dist/chunks/index.ER9afepi.js
-@@ -4874,14 +4874,14 @@
+diff --git a/dist/chunks/index.6pLw0FLK.js b/dist/chunks/index.6pLw0FLK.js
+index 9d3cebdca220b524b371f1d1674f69647f8eccf0..bbcce2df744a296f0556ef941928ffcdabc37d42 100644
+--- a/dist/chunks/index.6pLw0FLK.js
++++ b/dist/chunks/index.6pLw0FLK.js
+@@ -4874,14 +4874,14 @@ async function maybeCollectChromiumGarbage(project, sessionId) {
  		// https://source.chromium.org/chromium/chromium/src/+/main:base/files/file_util_posix.cc
  		const tempDirectory = process.env.TMPDIR || "/tmp";
  		let operationStart = performance.now();
@@ -23,7 +23,7 @@ index 184bf78f508cad3e06eb92c684ba8eb86add687e..3c1f312a3c323cc9d9f7b219fece1806
  		operationStart = performance.now();
  		// `detach` is available only internally and not on CDPSession type
  		const cdp = await provider.getCDPSession(sessionId);
-@@ -4897,15 +4897,19 @@
+@@ -4897,15 +4897,19 @@ async function maybeCollectChromiumGarbage(project, sessionId) {
  			});
  			diagnostics.cdpDetachMs = performance.now() - operationStart;
  		}

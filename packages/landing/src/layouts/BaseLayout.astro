@@ -54,12 +54,25 @@ const preview = image ?? {
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
-    {localizedPage && [locale, alternateLocale(locale)].map((language) => (
-      <link rel="alternate" hreflang={language} href={new URL(localizedPath(localizedPage, language), Astro.site).href} />
-    ))}
-    {localizedPage && <link rel="alternate" hreflang="x-default" href={new URL(localizedPath(localizedPage, "en"), Astro.site).href} />}
+    {localizedPage &&
+      [locale, alternateLocale(locale)].map((language) => (
+        <link
+          rel="alternate"
+          hreflang={language}
+          href={new URL(localizedPath(localizedPage, language), Astro.site).href}
+        />
+      ))}
+    {localizedPage && (
+      <link
+        rel="alternate"
+        hreflang="x-default"
+        href={new URL(localizedPath(localizedPage, "en"), Astro.site).href}
+      />
+    )}
     <meta property="og:locale" content={locale === "zh-CN" ? "zh_CN" : "en_US"} />
-    {localizedPage && <meta property="og:locale:alternate" content={locale === "zh-CN" ? "en_US" : "zh_CN"} />}
+    {localizedPage && (
+      <meta property="og:locale:alternate" content={locale === "zh-CN" ? "en_US" : "zh_CN"} />
+    )}
     {noindex ? <meta name="robots" content="noindex" /> : null}
     <meta property="og:site_name" content="Nodex" />
     <meta property="og:title" content={ogTitle} />
