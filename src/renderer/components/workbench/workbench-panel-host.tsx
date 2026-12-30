@@ -16,7 +16,7 @@ interface WorkbenchPanelHostCommands {
   readonly moveTab: (
     tabId: string,
     targetPanelId: PanelId,
-    targetLeafId: string,
+    targetLeafId?: string,
     targetIndex?: number,
     splitTarget?: {
       readonly leafId: string;
