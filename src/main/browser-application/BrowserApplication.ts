@@ -114,6 +114,8 @@ export interface BrowserGuestHost {
     sourceUrl: string,
     dragToken: string,
   ) => boolean;
+  /** The person has pressed in a guest's page. */
+  readonly notePress: BrowserState["notePersonPress"];
   /** Loads a guest's page again, or returns false when the guest shows no Browser page. */
   readonly reloadPage: BrowserState["reloadGuest"];
   /** Zooms the site of a guest's page, or returns false when the guest shows no Browser page. */
@@ -332,6 +334,7 @@ export const live = (
         revokeAttachment: (attachToken) => state.revokeAuthorizedWebviewAttachment(attachToken),
         startImageDrag: (guestWebContentsId, sourceUrl, dragToken) =>
           state.startBrowserImageDrag(guestWebContentsId, sourceUrl, dragToken),
+        notePress: (guestWebContentsId) => state.notePersonPress(guestWebContentsId),
         reloadPage: (guestWebContentsId, ignoreCache) =>
           state.reloadGuest(guestWebContentsId, ignoreCache),
         zoomPage: (guestWebContentsId, zoom) => state.zoomGuest(guestWebContentsId, zoom),

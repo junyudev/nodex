@@ -664,6 +664,11 @@ export const live: Layer.Layer<
         ]);
       }),
     );
+    yield* ipc.on("browser-page-pressed", (event) =>
+      Effect.sync(() => {
+        if (ownerForGuest(guest, event)) guest.notePress(event.sender.id);
+      }),
+    );
     yield* ipc.on("browser-navigation-button", (event, rawDirection: unknown) => {
       const owner = ownerForGuest(guest, event);
       const identity = guest.getIdentity(event.sender.id);
