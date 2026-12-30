@@ -56,9 +56,13 @@ const image =
   <SiteNav />
   <main class="mx-auto w-full max-w-[760px] px-6 pt-10 pb-24 sm:pt-14">
     <nav aria-label="Breadcrumb" class="flex items-center gap-2 text-[13px] text-ink-3">
-      <a href="/changelog/" class="transition-colors hover:text-ink">Changelog</a>
+      <a href="/changelog/" class="transition-colors hover:text-ink">
+        Changelog
+      </a>
       <span aria-hidden="true">/</span>
-      <a href={release} class="tabular-nums transition-colors hover:text-ink">v{entry.version}</a>
+      <a href={release} class="tabular-nums transition-colors hover:text-ink">
+        v{entry.version}
+      </a>
     </nav>
 
     <header class="mt-7">
@@ -67,7 +71,9 @@ const image =
           <span class:list={["size-2 rounded-full", CHANGE_TONE[kind] ?? "bg-ink-3"]} />
           {kind}
         </span>
-        <time datetime={entry.date} class="tabular-nums">{formatReleaseDate(entry.date)}</time>
+        <time datetime={entry.date} class="tabular-nums">
+          {formatReleaseDate(entry.date)}
+        </time>
         <button
           type="button"
           data-copy-link
@@ -80,29 +86,31 @@ const image =
         class="mt-3 text-[28px] leading-[1.2] font-semibold tracking-[-0.03em] text-balance sm:text-[32px] [&_code]:font-mono [&_code]:text-[0.86em]"
         set:html={inlineHtml(lead.replace(/[.:]$/u, ""))}
       />
-      {
-        rest ? (
-          <p
-            class="mt-4 text-[17px] leading-[1.65] text-pretty text-ink-2 [&_code]:rounded-[5px] [&_code]:bg-ink/[0.07] [&_code]:px-[0.32em] [&_code]:py-[0.06em] [&_code]:font-mono [&_code]:text-[0.84em] [&_code]:text-ink"
-            set:html={inlineHtml(rest)}
-          />
-        ) : null
-      }
+      {rest ? (
+        <p
+          class="mt-4 text-[17px] leading-[1.65] text-pretty text-ink-2 [&_code]:rounded-[5px] [&_code]:bg-ink/[0.07] [&_code]:px-[0.32em] [&_code]:py-[0.06em] [&_code]:font-mono [&_code]:text-[0.84em] [&_code]:text-ink"
+          set:html={inlineHtml(rest)}
+        />
+      ) : null}
     </header>
 
-    {
-      entry.media.length > 0 ? (
-        <div class="mt-10 flex flex-col gap-10">
-          {entry.media.map((media, index) => (
-            <ChangeMedia media={media} actions eager={index === 0} sizes="(min-width: 808px) 712px, 100vw" />
-          ))}
-        </div>
-      ) : null
-    }
+    {entry.media.length > 0 ? (
+      <div class="mt-10 flex flex-col gap-10">
+        {entry.media.map((media, index) => (
+          <ChangeMedia
+            media={media}
+            actions
+            eager={index === 0}
+            sizes="(min-width: 808px) 712px, 100vw"
+          />
+        ))}
+      </div>
+    ) : null}
 
     <footer class="mt-14 border-t border-line pt-6">
       <a href={release} class="text-[14px] text-ink-2 transition-colors hover:text-ink">
-        ← Everything in v{entry.version}{headline ? <span class="text-ink-3"> · {headline}</span> : null}
+        ← Everything in v{entry.version}
+        {headline ? <span class="text-ink-3"> · {headline}</span> : null}
       </a>
     </footer>
   </main>

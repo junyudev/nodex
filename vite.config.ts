@@ -232,6 +232,8 @@ export default defineConfig({
       "eslint/no-empty-pattern": "off",
       "eslint/no-shadow": "off",
       "eslint/no-underscore-dangle": "off",
+      // The compiler's noUnusedLocals also sees the ones an Effect generator uses.
+      "eslint/no-unused-private-class-members": "off",
       "eslint/no-useless-escape": "off",
       "oxc/no-map-spread": "off",
       "oxc/no-accumulating-spread": "off",
@@ -248,6 +250,7 @@ export default defineConfig({
       "typescript/no-unnecessary-type-assertion": "off",
       "typescript/no-unnecessary-type-conversion": "off",
       "typescript/no-unnecessary-type-parameters": "off",
+      "typescript/no-unsafe-class-instance-assignment": "off",
       "typescript/no-unsafe-type-assertion": "off",
       "typescript/restrict-template-expressions": "off",
       "typescript/unbound-method": "off",

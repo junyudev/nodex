@@ -295,6 +295,11 @@ async function provision(
   };
 }
 
+/** Two chats of one Runtime, ready to connect at the same time. */
+async function provisionBoth(context: TestContext) {
+  return [await provision(context), await provision(context, threadB)] as const;
+}
+
 async function connect(
   info: Awaited<ReturnType<typeof provision>>,
   headers: HeadersInit = info.headers,
@@ -652,10 +657,8 @@ describe("Desktop Tools", () => {
         async (context) => {
           context.setMode("auto");
           context.setDecision("acceptForSession");
-          const [a, b] = await Promise.all([
-            connect(await provision(context)),
-            connect(await provision(context, threadB)),
-          ]);
+          const [chatA, chatB] = await provisionBoth(context);
+          const [a, b] = await Promise.all([connect(chatA), connect(chatB)]);
           const before = await b.js("ok");
           context.waitForAnswer();
           const asking = a.js("elicit");
@@ -681,10 +684,8 @@ describe("Desktop Tools", () => {
       fixture(async (context) => {
         context.manualPolicy();
         context.setMode("auto");
-        const [a, b] = await Promise.all([
-          connect(await provision(context)),
-          connect(await provision(context, threadB)),
-        ]);
+        const [chatA, chatB] = await provisionBoth(context);
+        const [a, b] = await Promise.all([connect(chatA), connect(chatB)]);
         const identityB = identity(threadB);
         context.tools.prepareRun(identity(threadA), "auto", []);
         context.tools.prepareRun(identityB, "auto", []);
@@ -713,10 +714,8 @@ describe("Desktop Tools", () => {
     "tells Main that a turn is over while another chat's call still runs",
     () =>
       fixture(async (context) => {
-        const [a, b] = await Promise.all([
-          connect(await provision(context)),
-          connect(await provision(context, threadB)),
-        ]);
+        const [chatA, chatB] = await provisionBoth(context);
+        const [a, b] = await Promise.all([connect(chatA), connect(chatB)]);
         await a.js("ok");
         const working = b.js("slow");
         await vi.waitFor(async () =>
@@ -841,12 +840,8 @@ describe("Desktop Tools", () => {
 
   it.live("starts a chat's REPL with its first call, not when the chat connects", () =>
     fixture(async (context) => {
-      const a = await provision(context);
-      const chats = await Promise.all([
-        connect(a),
-        connect(a),
-        connect(await provision(context, threadB)),
-      ]);
+      const [a, b] = await provisionBoth(context);
+      const chats = await Promise.all([connect(a), connect(a), connect(b)]);
       for (const { client } of chats) expect((await client.listTools()).tools).toHaveLength(3);
       // Every connection reads one shared listing, whose REPL ends once it is read.
       const [listing, ...others] = await startedPids(context);

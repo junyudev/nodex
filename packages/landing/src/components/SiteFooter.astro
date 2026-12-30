@@ -20,9 +20,15 @@ const zh = Astro.props.locale === "zh-CN";
         <GitHubMark className="size-3.5" />
         GitHub
       </a>
-      <a href={CHANGELOG_URL} class="hover:text-ink">{zh ? "更新日志" : "Changelog"}</a>
-      <a href="/privacy/" class="hover:text-ink">{zh ? "隐私政策" : "Privacy"}</a>
-      <a href="/terms/" class="hover:text-ink">{zh ? "使用条款" : "Terms"}</a>
+      <a href={CHANGELOG_URL} class="hover:text-ink">
+        {zh ? "更新日志" : "Changelog"}
+      </a>
+      <a href="/privacy/" class="hover:text-ink">
+        {zh ? "隐私政策" : "Privacy"}
+      </a>
+      <a href="/terms/" class="hover:text-ink">
+        {zh ? "使用条款" : "Terms"}
+      </a>
     </div>
   </div>
 </footer>

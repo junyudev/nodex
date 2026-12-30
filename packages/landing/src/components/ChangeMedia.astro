@@ -62,104 +62,100 @@ const display = (file: ShownMediaFile) => file.sources[0]?.url ?? file.src;
 ---
 
 <figure data-change-media>
-  {
-    files.map(([theme, file]) => {
-      const size = cssSize(file);
-      const shape = shapeOf(file);
-      const fills = shape === "fill";
-      const frame = (
-        <div
-          class:list={[
-            "flex items-center justify-center overflow-hidden rounded-[12px] bg-ink/[0.035] ring-1 ring-line",
-            frameShape[shape],
-          ]}
-        >
-          {file.type === "video" ? (
-            <video
-              data-change-video
-              class:list={[
-                fills ? "size-full object-cover" : "h-auto max-h-[560px] w-auto rounded-[8px] ring-1 ring-line",
-              ]}
-              style={fills ? undefined : `max-width: min(100%, ${size.width}px)`}
-              width={size.width}
-              height={size.height}
-              poster={file.poster}
-              preload="metadata"
-              muted
-              loop
-              playsinline
-              aria-label={media.caption}
-            >
-              <source src={file.src} type="video/mp4" />
-            </video>
-          ) : (
-            <img
-              class={pictureShape[shape]}
-              style={fills ? undefined : `max-width: min(100%, ${size.width}px)`}
-              src={display(file)}
-              srcset={srcset(file)}
-              sizes={sizes}
-              width={size.width}
-              height={size.height}
-              alt={media.caption}
-              loading={eager ? "eager" : "lazy"}
-              decoding="async"
-            />
-          )}
-        </div>
-      );
-      return href && file.type === "image" ? (
-        <a
-          href={href}
-          class:list={[
-            "rounded-[12px] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2",
-            themed(theme, "block"),
-          ]}
-        >
-          {frame}
-        </a>
-      ) : (
-        <div class={themed(theme, "block")}>{frame}</div>
-      );
-    })
-  }
+  {files.map(([theme, file]) => {
+    const size = cssSize(file);
+    const shape = shapeOf(file);
+    const fills = shape === "fill";
+    const frame = (
+      <div
+        class:list={[
+          "flex items-center justify-center overflow-hidden rounded-[12px] bg-ink/[0.035] ring-1 ring-line",
+          frameShape[shape],
+        ]}
+      >
+        {file.type === "video" ? (
+          <video
+            data-change-video
+            class:list={[
+              fills
+                ? "size-full object-cover"
+                : "h-auto max-h-[560px] w-auto rounded-[8px] ring-1 ring-line",
+            ]}
+            style={fills ? undefined : `max-width: min(100%, ${size.width}px)`}
+            width={size.width}
+            height={size.height}
+            poster={file.poster}
+            preload="metadata"
+            muted
+            loop
+            playsinline
+            aria-label={media.caption}
+          >
+            <source src={file.src} type="video/mp4" />
+          </video>
+        ) : (
+          <img
+            class={pictureShape[shape]}
+            style={fills ? undefined : `max-width: min(100%, ${size.width}px)`}
+            src={display(file)}
+            srcset={srcset(file)}
+            sizes={sizes}
+            width={size.width}
+            height={size.height}
+            alt={media.caption}
+            loading={eager ? "eager" : "lazy"}
+            decoding="async"
+          />
+        )}
+      </div>
+    );
+    return href && file.type === "image" ? (
+      <a
+        href={href}
+        class:list={[
+          "rounded-[12px] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2",
+          themed(theme, "block"),
+        ]}
+      >
+        {frame}
+      </a>
+    ) : (
+      <div class={themed(theme, "block")}>{frame}</div>
+    );
+  })}
   <figcaption class="mt-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] text-ink-3">
     <span class="text-pretty">{media.caption}</span>
-    {
-      more > 0 && href ? (
-        <a href={href} class="tabular-nums text-ink-2 transition-colors hover:text-ink">
-          {more} more
-        </a>
-      ) : null
-    }
-    {
-      actions ? (
-        <span class="ml-auto flex items-center gap-1">
-          {files.some(([, file]) => file.type === "image") ? (
-            <button
-              type="button"
-              data-copy-image
-              data-light={media.light?.type === "image" ? media.light.src : undefined}
-              data-dark={media.dark?.type === "image" ? media.dark.src : undefined}
-              class="h-7 rounded-full px-2.5 text-[12px] font-medium text-ink-2 ring-1 ring-line transition-colors hover:text-ink hover:ring-ink/20"
-            >
-              Copy image
-            </button>
-          ) : null}
-          {files.map(([theme, file]) => (
-            <a
-              href={file.src}
-              class:list={[
-                "h-7 items-center rounded-full px-2.5 text-[12px] font-medium text-ink-2 ring-1 ring-line transition-colors hover:text-ink hover:ring-ink/20",
-                themed(theme, "inline-flex"),
-              ]}
-            >
-              {file.type === "video" ? "Open video" : "Open original"}
-            </a>
-          ))}
-        </span>
-      ) : null
-    }
+    {more > 0 && href ? (
+      <a href={href} class="tabular-nums text-ink-2 transition-colors hover:text-ink">
+        {more} more
+      </a>
+    ) : null}
+    {actions ? (
+      <span class="ml-auto flex items-center gap-1">
+        {files.some(([, file]) => file.type === "image") ? (
+          <button
+            type="button"
+            data-copy-image
+            data-light={media.light?.type === "image" ? media.light.src : undefined}
+            data-dark={media.dark?.type === "image" ? media.dark.src : undefined}
+            class="h-7 rounded-full px-2.5 text-[12px] font-medium text-ink-2 ring-1 ring-line transition-colors hover:text-ink hover:ring-ink/20"
+          >
+            Copy image
+          </button>
+        ) : null}
+        {files.map(([theme, file]) => (
+          <a
+            href={file.src}
+            class:list={[
+              "h-7 items-center rounded-full px-2.5 text-[12px] font-medium text-ink-2 ring-1 ring-line transition-colors hover:text-ink hover:ring-ink/20",
+              themed(theme, "inline-flex"),
+            ]}
+          >
+            {file.type === "video" ? "Open video" : "Open original"}
+          </a>
+        ))}
+      </span>
+    ) : null}
   </figcaption>
 </figure>
 
@@ -188,7 +184,10 @@ const display = (file: ShownMediaFile) => file.sources[0]?.url ?? file.src;
     const label = button.textContent;
     button.addEventListener("click", async () => {
       const dark = document.documentElement.dataset.theme === "dark";
-      const url = (dark ? button.dataset.dark : button.dataset.light) ?? button.dataset.light ?? button.dataset.dark;
+      const url =
+        (dark ? button.dataset.dark : button.dataset.light) ??
+        button.dataset.light ??
+        button.dataset.dark;
       if (!url) return;
       try {
         const blob = fetch(url, { mode: "cors" }).then((response) => {

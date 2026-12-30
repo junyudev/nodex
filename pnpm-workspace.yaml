@@ -8,10 +8,10 @@ catalog:
   # Nodex and Mermaid share the sanitizer for diagram previews and exports.
   dompurify: 3.5.1
   # CI's bootstrap and every workspace importer resolve the same toolchain.
-  vite-plus: 1.8.0
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
-  vitest: 5.1.1
-  "@vitest/browser-playwright": 5.1.1
+  vite-plus: 1.12.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vitest: 5.1.2
+  "@vitest/browser-playwright": 5.1.2
 
 patchedDependencies:
   node-gyp@12.4.0: patches/node-gyp.patch
@@ -22,10 +22,10 @@ patchedDependencies:
   y-prosemirror@1.3.7: patches/y-prosemirror@1.3.7.patch
   yjs@13.6.33: patches/yjs@13.6.33.patch
   "@base-ui/react@1.9.0": patches/@base-ui__react@1.9.0.patch
-  "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
-  "vitest@5.1.1": patches/vitest@5.1.1.patch
+  "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
+  "vitest@5.1.2": patches/vitest@5.1.2.patch
   prosemirror-view@1.42.8: patches/prosemirror-view@1.42.8.patch
-  "@voidzero-dev/vite-plus-core@8.3.8001": patches/@voidzero-dev__vite-plus-core@8.3.8001.patch
+  "@voidzero-dev/vite-plus-core@8.4.5000": patches/@voidzero-dev__vite-plus-core@8.4.5000.patch
   "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
   dir-compare@4.2.0: patches/dir-compare@4.2.0.patch
   "@redocly/openapi-core@1.34.17": patches/@redocly__openapi-core@1.34.17.patch
@@ -77,14 +77,14 @@ overrides:
   lodash-es: 4.18.1
   mermaid: 12.3.0
   # Legacy tooling callsites are patched to the named matcher and Matcher APIs.
-  minimatch: 11.0.10
+  minimatch: 11.0.30
   nanoid: 3.3.18
   node-abi: 4.40.0
   # Expo CLI and its certificate helper both use the Forge 1.x API.
   "@expo/cli>node-forge": 1.5.0
   "@expo/code-signing-certificates>node-forge": 1.5.0
   picomatch: 4.0.4
-  postcss: 8.5.34
+  postcss: 8.5.35
   prosemirror-model: 1.25.13
   prosemirror-transform: 1.12.5
   prosemirror-view: 1.42.8
@@ -97,10 +97,10 @@ overrides:
   "semver@^6": 6.3.2
   "semver@^7": 7.8.6
   # node-gyp streams checksummed headers through tar's input option.
-  "node-gyp@12.4.0>tar": 8.0.5
-  "node-gyp@13.1.0>tar": 8.0.5
-  "app-builder-lib@26.18.0>tar": 8.0.5
-  "skills@1.8.1>tar": 8.0.5
+  "node-gyp@12.4.0>tar": 8.2.3
+  "node-gyp@13.1.0>tar": 8.2.3
+  "app-builder-lib@26.18.0>tar": 8.2.3
+  "skills@1.8.1>tar": 8.2.3
   # Vite+ and Metro both use the Terser 5.x minifier API.
   "@voidzero-dev/vite-plus-core>terser": 5.51.3
   "metro-minify-terser>terser": 5.51.3
