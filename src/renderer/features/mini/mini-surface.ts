@@ -1,3 +1,5 @@
+import { NODEX_FLOATING_CONTENT_SELECTOR } from "@/components/ui/floating-surface";
+
 /**
  * Mini's one material, in the app's light or dark: an opaque elevated surface with a hairline and
  * a shadow deep enough to lift it off whatever app is beneath.
@@ -11,3 +13,19 @@ export const MINI_SURFACE_CLASS =
  */
 export const CENTERED_ON_DOCK =
   "relative left-(--mini-dock-x) transform-[translateX(clamp(calc(12px_-_var(--mini-dock-x)),-50%,calc(100vw_-_12px_-_var(--mini-dock-x)_-_100%)))]";
+
+const DRAWN_SELECTOR = [
+  "[data-mini-drawn]",
+  "button",
+  "form",
+  "[role='menu']",
+  "[role='listbox']",
+  NODEX_FLOATING_CONTENT_SELECTOR,
+].join(",");
+
+/**
+ * What Mini draws under a pointer target, its popups included. Null where Mini is transparent:
+ * there the pointer reaches the app beneath.
+ */
+export const miniDrawnSurface = (target: EventTarget | null): Element | null =>
+  target instanceof Element ? target.closest(DRAWN_SELECTOR) : null;

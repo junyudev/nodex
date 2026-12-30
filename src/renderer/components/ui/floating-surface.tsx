@@ -16,15 +16,25 @@ export const NODEX_FLOATING_SURFACE_AVAILABLE_HEIGHT = "--nodex-floating-surface
 export const NODEX_FLOATING_SURFACE_ANCHOR_WIDTH = "--nodex-floating-surface-anchor-width";
 export const NODEX_FLOATING_SURFACE_ANCHOR_HEIGHT = "--nodex-floating-surface-anchor-height";
 
-const OPEN_FLOATING_ESCAPE_LAYER_SELECTOR = [
-  '[data-slot="popover-content"][data-open]',
-  '[data-slot="dropdown-content"][data-open]',
-  '[data-slot="dropdown-submenu-content"][data-open]',
-  '[data-slot="context-menu-content"][data-open]',
-  '[data-slot="context-menu-subcontent"][data-open]',
-  '[data-slot="hover-card-content"][data-state="open"]',
-  '[data-slot="tooltip-content"][data-open]',
-].join(",");
+/** What each non-dialog floating layer draws, and how it says it is open. */
+const FLOATING_CONTENT = [
+  ['[data-slot="popover-content"]', "[data-open]"],
+  ['[data-slot="dropdown-content"]', "[data-open]"],
+  ['[data-slot="dropdown-submenu-content"]', "[data-open]"],
+  ['[data-slot="context-menu-content"]', "[data-open]"],
+  ['[data-slot="context-menu-subcontent"]', "[data-open]"],
+  ['[data-slot="hover-card-content"]', '[data-state="open"]'],
+  ['[data-slot="tooltip-content"]', "[data-open]"],
+] as const;
+
+/** Matches the surface of any popover, menu, hover card or tooltip, without its positioner. */
+export const NODEX_FLOATING_CONTENT_SELECTOR = FLOATING_CONTENT.map(([content]) => content).join(
+  ",",
+);
+
+const OPEN_FLOATING_ESCAPE_LAYER_SELECTOR = FLOATING_CONTENT.map(
+  ([content, open]) => `${content}${open}`,
+).join(",");
 
 type FloatingSurfaceBoundaryStyle = CSSProperties & {
   [NODEX_FLOATING_SURFACE_AVAILABLE_WIDTH]?: string;

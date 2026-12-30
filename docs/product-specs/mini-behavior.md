@@ -163,14 +163,16 @@ follow their usual rules.
   the person decides where it sits rather than Nodex moving it away. Opening a
   Page, Inbox, or chat from Mini brings the personal Workbench forward.
 - Mini first appears at bottom center. Drag it anywhere in the work area, including onto
-  another display. A press that travels less than a few pixels stays a click. Hold Option
+  another display. A press that travels less than a few pixels stays a click, and a press in a
+  text field or an open menu or popup, such as on the model menu's effort slider, never moves
+  Mini. Hold Option
   (⌥) on macOS or Alt on Windows when releasing to snap to a corner or the center of the
   top or bottom edge. Cards and the composer grow away from the nearer top or bottom edge
   as Mini moves.
 - Nodex remembers the dock's position for each display. If the last display is unavailable,
   Mini uses an available display's saved position or falls back to the last position. The dock
   stays inside the work area when display geometry changes. The pointer reaches the app
-  beneath transparent areas outside Mini's content.
+  beneath transparent areas outside Mini's content and its open menus and popups.
 - Mini stays outside Window Session restoration. If its renderer stops
   unexpectedly, Main prepares a fresh panel for an enabled Mini.
 

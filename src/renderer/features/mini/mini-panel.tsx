@@ -31,20 +31,10 @@ import {
 import { MINI_BASE_FOLD, MINI_BASE_OPEN, MINI_FADE, MINI_STACK_SPRING } from "./mini-motion";
 import { readbackVisibleDuration, usePausableTimeout } from "../readback/readback-timing";
 import { MiniStack } from "./mini-stack";
-import { CENTERED_ON_DOCK, MINI_SURFACE_CLASS } from "./mini-surface";
+import { CENTERED_ON_DOCK, MINI_SURFACE_CLASS, miniDrawnSurface } from "./mini-surface";
 import { useMiniDockLayout } from "./use-mini-dock-layout";
 import { useMiniActivity } from "./use-mini-activity";
 import { startMiniDrag } from "./mini-drag";
-
-/** Pointer targets Mini draws; everywhere else the pointer reaches the app beneath. */
-const DRAWN_SELECTOR = [
-  "[data-mini-drawn]",
-  "button",
-  "form",
-  "[role='menu']",
-  "[role='listbox']",
-  "[role='tooltip']",
-].join(", ");
 
 /** Cards that follow their chat live; the rest show how they stand. */
 const FOLLOWED_CARDS = 3;
@@ -148,8 +138,7 @@ export function MiniPanel() {
       reported.current = over;
       miniHost.pointer(over);
     };
-    const onMove = (event: PointerEvent) =>
-      report(event.target instanceof Element && event.target.closest(DRAWN_SELECTOR) !== null);
+    const onMove = (event: PointerEvent) => report(miniDrawnSurface(event.target) !== null);
     const onLeave = () => report(false);
     window.addEventListener("pointermove", onMove);
     document.documentElement.addEventListener("pointerleave", onLeave);
@@ -268,7 +257,7 @@ export function MiniPanel() {
       <div
         ref={frameRef}
         data-mini-frame
-        onPointerDown={(event) => startMiniDrag(event, DRAWN_SELECTOR)}
+        onPointerDown={startMiniDrag}
         className={cn(
           "fixed inset-0 overflow-hidden select-none",
           presentation.kind === "hidden" && "invisible",
