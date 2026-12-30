@@ -629,16 +629,19 @@ describe.skipIf(process.platform === "win32")("Chrome native host installer", ()
   });
 });
 
-test("parses the exact code-signing identity reported by codesign", () => {
-  const identity = readChromeNativeHostIdentity("/runtime/native-host", (command, args) => {
-    expect(command).toBe("/usr/bin/codesign");
-    expect(args).toEqual(["-dv", "--verbose=4", "/runtime/native-host"]);
-    return [
-      "Executable=/runtime/native-host",
-      "Identifier=com.openai.chrome-host",
-      "TeamIdentifier=TESTTEAM1A",
-    ].join("\n");
-  });
+test("parses the exact code-signing identity reported by codesign", async () => {
+  const identity = await readChromeNativeHostIdentity(
+    "/runtime/native-host",
+    async (command, args) => {
+      expect(command).toBe("/usr/bin/codesign");
+      expect(args).toEqual(["-dv", "--verbose=4", "/runtime/native-host"]);
+      return [
+        "Executable=/runtime/native-host",
+        "Identifier=com.openai.chrome-host",
+        "TeamIdentifier=TESTTEAM1A",
+      ].join("\n");
+    },
+  );
 
   expect(identity).toEqual(peerIdentity);
 });

@@ -108,7 +108,7 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
       transport: makeTransport({ directory }),
     });
 
-    const snapshot = await registry.start();
+    const snapshot = await registry.refresh();
     expect(snapshot).toEqual({
       instances: [
         {
@@ -256,7 +256,8 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
       transport: makeTransport({ directory }),
     });
     try {
-      expect((await registry.start()).providerReady).toBe(false);
+      registry.start();
+      expect((await registry.refresh()).providerReady).toBe(false);
       await makeBackend(directory, "extension.sock", {}, []);
       await expect.poll(() => registry.snapshot().providerReady).toBe(true);
     } finally {
@@ -286,7 +287,8 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
         },
       },
     });
-    await registry.start();
+    registry.start();
+    await registry.refresh();
     try {
       let release = () => {};
       reachable = new Promise((resolve) => (release = resolve));
@@ -347,7 +349,7 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
       requestTimeoutMs: 500,
       transport: makeTransport({ directory }),
     });
-    await registry.start();
+    await registry.refresh();
 
     // Expire the original connection deadline while focusTab is awaiting its reply.
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);

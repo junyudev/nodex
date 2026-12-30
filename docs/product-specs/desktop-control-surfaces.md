@@ -13,6 +13,8 @@ The built-in Browser is available to local Agents on macOS and Windows when the 
 
 Whether a chat can control the user's own browsers depends on the installation, never on which of them are open. An Agent looks up the connected browsers whenever it chooses one, so it can use a browser that connects while its chat is running.
 
+Nodex sets up control of the user's browsers in the background, so the app opens without waiting for it. A turn that starts before the setup is done waits for it, for at most ten seconds.
+
 A browser's host says once which browser it serves. The browser then counts as connected until that
 host ends, so a host that answers late or a busy computer never looks like a disconnected browser.
 

@@ -328,14 +328,14 @@ export class ChromeExtensionPipeRegistry {
     return publicSnapshot(this.instances, this.revision, this.probeFailure);
   }
 
-  async start(): Promise<ChromeExtensionPipeRegistrySnapshot> {
-    if (this.started) return this.snapshot();
+  /** Keeps looking for hosts from now on. `refresh` waits for what a look finds. */
+  start(): void {
+    if (this.started) return;
     this.started = true;
     this.stopped = false;
-    this.unsubscribeTransport =
-      this.transport.subscribe?.(() => this.scheduleWatchedRefresh()) ?? null;
+    this.unsubscribeTransport = this.transport.subscribe?.(() => this.lookForHosts()) ?? null;
     if (this.discovery.signal.aborted) this.discovery = new AbortController();
-    return this.refresh();
+    this.lookForHosts();
   }
 
   stop(): void {
@@ -439,14 +439,14 @@ export class ChromeExtensionPipeRegistry {
     }
   }
 
-  private scheduleWatchedRefresh(): void {
+  private lookForHosts(): void {
     if (!this.started || this.stopped) return;
-    // A check under way may have listed the hosts before this one started.
+    // A check under way may have listed the hosts before the newest one started.
     const listed = this.refreshPromise?.catch(() => undefined) ?? Promise.resolve();
     void listed
       .then(() => this.refresh())
       .catch((error) => {
-        this.onDiagnostic({ code: "watch-refresh-failed", detail: safeErrorCode(error) });
+        this.onDiagnostic({ code: "refresh-failed", detail: safeErrorCode(error) });
       });
   }
 

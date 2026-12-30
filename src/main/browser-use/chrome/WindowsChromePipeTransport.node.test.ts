@@ -114,7 +114,7 @@ test("discovers a trusted foreign host and focuses the exact instance on the sam
   });
   try {
     expect(
-      (await registry.start()).instances.map(({ extensionInstanceId }) => extensionInstanceId),
+      (await registry.refresh()).instances.map(({ extensionInstanceId }) => extensionInstanceId),
     ).toEqual(["exact"]);
     expect(writes.some(({ endpoint }) => endpoint === wrongPeer)).toBe(false);
     const focus = { extensionInstanceId: "exact", sessionId: "session", tabId: "42" };

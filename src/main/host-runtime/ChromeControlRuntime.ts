@@ -114,7 +114,7 @@ export interface ChromeControlExtensionRegistryPort {
   readonly focusPresentation: (input: ChromeExtensionFocusInput) => Promise<void>;
   readonly refresh: () => Promise<ChromeExtensionPipeRegistrySnapshot>;
   readonly snapshot: () => ChromeExtensionPipeRegistrySnapshot;
-  readonly start: () => Promise<ChromeExtensionPipeRegistrySnapshot>;
+  readonly start: () => void;
   readonly stop: () => void;
   readonly subscribe: (
     listener: (snapshot: ChromeExtensionPipeRegistrySnapshot) => void,
@@ -173,7 +173,6 @@ function makeSnapshot(input: {
   readonly installFailure: ChromeControlRuntimeError | null;
   readonly nativeHostInstalled: boolean;
   readonly registry: ChromeExtensionPipeRegistrySnapshot;
-  readonly registryFailure: string | null;
   readonly requested: boolean;
   readonly runtimeUnavailableReason: string | null;
   readonly browserRuntimeUnavailableReason?: BrowserRuntimeUnavailableReason;
@@ -210,7 +209,7 @@ function makeSnapshot(input: {
       status: "runtime-unavailable",
     };
   }
-  const failure = input.registryFailure ?? input.registry.probeFailure;
+  const failure = input.registry.probeFailure;
   if (!input.nativeHostInstalled || failure) {
     return {
       bundleSupported: true,
@@ -286,7 +285,6 @@ export const makeChromeControlRuntime = (
     let installFailure: ChromeControlRuntimeError | null = null;
     let nativeHostInstalled = false;
     let registry: ChromeControlExtensionRegistryPort | null = null;
-    let registryFailure: string | null = null;
 
     if (ports.bundleSupported && ports.registrationKind !== "disabled") {
       const installResult = yield* Effect.acquireRelease(
@@ -313,16 +311,7 @@ export const makeChromeControlRuntime = (
       if (installResult) {
         nativeHostInstalled = true;
         registry = ports.makeRegistry(installResult.peerIdentity);
-        yield* Effect.tryPromise({
-          try: () => registry!.start(),
-          catch: (cause) => new ChromeControlRuntimeError({ operation: "start-registry", cause }),
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.sync(() => {
-              registryFailure = boundedReason(error);
-            }),
-          ),
-        );
+        registry.start();
       }
     }
     yield* Effect.addFinalizer(() => Effect.sync(() => registry?.stop()));
@@ -336,7 +325,6 @@ export const makeChromeControlRuntime = (
         installFailure,
         nativeHostInstalled,
         registry: registrySnapshot(),
-        registryFailure,
         requested: ports.requested,
         runtimeUnavailableReason: ports.runtimeUnavailableReason,
         browserRuntimeUnavailableReason: ports.browserRuntimeUnavailableReason,
@@ -373,7 +361,6 @@ export const makeChromeControlRuntime = (
                 installFailure,
                 nativeHostInstalled,
                 registry: next,
-                registryFailure,
                 requested: ports.requested,
                 runtimeUnavailableReason: ports.runtimeUnavailableReason,
               }),
@@ -531,18 +518,19 @@ function makeWindowsChromeControlRuntime(
       }).pipe(lane.withPermit),
     );
 
-    const reconcile = (action?: ChromeControlSettingsAction) =>
+    const register = async (action?: ChromeControlSettingsAction) => {
+      if (action?.kind === "disable" || action?.kind === "repair") stopRegistry();
+      registration = await windows.reconcile(action);
+      failure = null;
+      if (registration.status !== "usable") return stopRegistry();
+      if (registry) return;
+      registry = windows.makeRegistry();
+      unsubscribe = registry.subscribe(publish);
+      registry.start();
+    };
+    const setUp = (steps: () => Promise<void>) =>
       Effect.tryPromise(async () => {
-        if (action?.kind === "disable" || action?.kind === "repair") stopRegistry();
-        registration = await windows.reconcile(action);
-        failure = null;
-        if (registration.status !== "usable") stopRegistry();
-        else if (registry) await registry.refresh();
-        else {
-          registry = windows.makeRegistry();
-          await registry.start();
-          unsubscribe = registry.subscribe(publish);
-        }
+        await steps();
         publish();
         return snapshot();
       }).pipe(
@@ -564,7 +552,12 @@ function makeWindowsChromeControlRuntime(
         Effect.uninterruptible,
         lane.withPermit,
       );
-    yield* reconcile();
+    const reconcile = (action?: ChromeControlSettingsAction) =>
+      setUp(async () => {
+        await register(action);
+        await registry?.refresh();
+      });
+    yield* setUp(register);
     return ChromeControlRuntime.of({
       browserInventory: (refresh) => readBrowserInventory(ports, snapshot, () => registry, refresh),
       changes: Stream.callback(
@@ -1015,7 +1008,6 @@ function waitingSnapshot(options: ChromeControlRuntimeOptions) {
     installFailure: null,
     nativeHostInstalled: false,
     registry: EMPTY_REGISTRY_SNAPSHOT,
-    registryFailure: null,
     requested: false,
     runtimeUnavailableReason: runtime.status === "unavailable" ? runtime.message : null,
     browserRuntimeUnavailableReason: runtime.status === "unavailable" ? runtime.reason : undefined,
@@ -1156,12 +1148,12 @@ export const live = (
 ): Layer.Layer<ChromeControlRuntime, never, WindowsDesktopTools | ScopedCallbackRuntime> => {
   if (options.windowsComponentChanges)
     return windowsComponentChromeLayer(options, options.windowsComponentChanges);
-  const browserReady = options.windowsBrowserReady ?? options.componentBrowserReady;
-  if (!browserReady) return chromeControlLayer(options);
+  const browserReady = options.windowsBrowserReady ?? options.componentBrowserReady ?? Effect.void;
   return Layer.effect(
     ChromeControlRuntime,
     Effect.gen(function* () {
-      // Native host registration begins only after the runtime has been verified.
+      // Native host registration begins only after the runtime has been verified, and the app opens
+      // without waiting for either.
       let current: ChromeControlRuntime["Service"] | undefined;
       const initializing = yield* browserReady.pipe(
         Effect.andThen(Layer.build(chromeControlLayer(options))),
