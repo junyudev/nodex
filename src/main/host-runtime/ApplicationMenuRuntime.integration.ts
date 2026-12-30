@@ -138,14 +138,12 @@ async function withWindow(
           text: key,
           unmodifiedText: key,
         };
-        const presses = how === "held" ? [false, true, true] : [false];
-        for (const autoRepeat of presses)
-          await keyboard.send("Input.dispatchKeyEvent", {
-            ...event,
-            autoRepeat,
-            type: "rawKeyDown",
-          });
-        await keyboard.send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+        const dispatch = (type: "rawKeyDown" | "keyUp", autoRepeat = false) =>
+          keyboard.send("Input.dispatchKeyEvent", { ...event, type, autoRepeat });
+        for (const autoRepeat of how === "held" ? [false, true, true] : [false])
+          await dispatch("rawKeyDown", autoRepeat);
+        // Nobody answers for the key's release once its page has made way for the reloaded one.
+        void dispatch("keyUp").catch(() => undefined);
       },
       told: () => running.evaluate(() => globalThis.toldToWindow),
     });
