@@ -118,7 +118,8 @@ jobs:
 
   ios:
     name: iOS distribution
-    runs-on: macos-26
+    # The App Store takes only builds made with the iOS 27 SDK, which macos-26 does not carry.
+    runs-on: xcode-27
     environment: mobile-distribution
     env:
       RELEASE_OUTPUT: ${{ github.workspace }}/.generated/release-mobile/ios

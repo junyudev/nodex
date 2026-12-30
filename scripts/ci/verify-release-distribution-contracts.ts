@@ -11,6 +11,8 @@ import {
 const TARGETS = [...RELEASE_ARCHITECTURES].sort();
 const WINDOWS_WORKFLOW = "./.github/workflows/_windows-distribution.yml";
 const MOBILE_WORKFLOW = "./.github/workflows/_mobile-distribution.yml";
+/** The image whose Xcode carries the iOS SDK the App Store requires. */
+const IOS_RUNNER = "xcode-27";
 /** Only a stable release opens a build to the public TestFlight beta. */
 const TESTFLIGHT_CALLERS = new Set(["release.yml"]);
 const RELEASE_CALLERS = ["release.yml", "nightly-release.yml", "release-rehearsal.yml"];
@@ -313,7 +315,7 @@ export function verifyReleaseDistributionWorkflows(
   );
   for (const [platform, runner] of [
     ["android", "ubuntu-latest"],
-    ["ios", "macos-26"],
+    ["ios", IOS_RUNNER],
   ] as const) {
     const job = requireRecord(mobile[platform], `Mobile ${platform}`);
     if (job["runs-on"] !== runner || job.environment !== "mobile-distribution")
@@ -364,8 +366,10 @@ export function verifyReleaseDistributionWorkflows(
     const testflight = callerJobs.testflight;
     if (TESTFLIGHT_CALLERS.has(filename)) {
       const job = requireRecord(testflight, `${filename} TestFlight`);
-      if (job.uses || job.environment !== "testflight" || job["runs-on"] !== "macos-26")
-        throw new Error(`${filename} TestFlight must stay in a direct protected macOS job.`);
+      if (job.uses || job.environment !== "testflight" || job["runs-on"] !== IOS_RUNNER)
+        throw new Error(
+          `${filename} TestFlight must stay in a direct protected ${IOS_RUNNER} job.`,
+        );
       assertNeeds(job, ["homebrew", "skills"], filename);
     } else if (testflight !== undefined) {
       throw new Error(`${filename} must not publish to TestFlight; only stable releases do.`);

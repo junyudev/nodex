@@ -249,6 +249,18 @@ export function buildAndroidDistribution(options: MobileBuildOptions): MobileBui
   });
 }
 
+/** The App Store refuses builds made with an older iOS SDK, from April 2027. */
+const MINIMUM_IOS_SDK = 27;
+
+const requireIosSdk = (): string => {
+  const sdk = output("xcrun", ["--sdk", "iphoneos", "--show-sdk-version"]).trim();
+  if (!(Number.parseInt(sdk, 10) >= MINIMUM_IOS_SDK))
+    throw new Error(
+      `iOS distribution needs the iOS ${MINIMUM_IOS_SDK} SDK or later; the selected Xcode has ${sdk}.`,
+    );
+  return sdk;
+};
+
 const plistValue = (plist: string, key: string): string =>
   output("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist]).trim();
 
@@ -258,6 +270,7 @@ const plistValue = (plist: string, key: string): string =>
  */
 export function buildIosDistribution(options: MobileBuildOptions): MobileBuildManifest {
   if (process.platform !== "darwin") throw new Error("iOS distribution builds on macOS.");
+  const iosSdk = requireIosSdk();
   const { cwd, identity, outputDirectory, mobile, env } = prepare(options);
   const { APPLE_API_KEY_B64, APPLE_API_KEY_ID, APPLE_API_ISSUER, ...archiveEnv } = env;
   if (!APPLE_API_KEY_B64 || !APPLE_API_KEY_ID || !APPLE_API_ISSUER)
@@ -340,6 +353,7 @@ export function buildIosDistribution(options: MobileBuildOptions): MobileBuildMa
     verifyIpa(ipa, identity, work);
     return record("ios", identity, ipa, outputDirectory, APPLE_TEAM_IDENTIFIER, {
       xcode: toolVersion("xcodebuild", ["-version"]),
+      iosSdk,
       cocoapods: toolVersion("pod", ["--version"]),
     });
   } finally {
