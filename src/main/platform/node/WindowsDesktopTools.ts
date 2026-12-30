@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { z } from "zod";
+import { windowsJobCommand, type WindowsJobLaunch } from "../../../shared/windows-job-command";
 
 const MAX_REQUEST = 384 * 1024;
 const MAX_RESPONSE = 4 * 1024 * 1024;
@@ -80,30 +81,6 @@ export type WindowsProcessIdentity = z.infer<typeof processIdentity>;
 export type RegistryValue = z.infer<typeof registryValue>;
 export type RegistrationReceipt = z.infer<typeof registration>;
 export type NativeMessagingKey = Readonly<z.infer<typeof nativeMessagingKey>>;
-export interface JobLaunch {
-  readonly executable: string;
-  readonly args: readonly string[];
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string>>;
-}
-/** The same native job command supports MCP stdio and a supervised helper stream. */
-export function windowsJobCommand(
-  command: string,
-  launch: JobLaunch,
-  stdio: "inherit" | "relay",
-): { command: string; args: string[] } {
-  return {
-    command,
-    args: [
-      "--desktop-tools-job",
-      stdio,
-      launch.executable,
-      launch.cwd,
-      JSON.stringify(launch.env),
-      ...launch.args,
-    ],
-  };
-}
 
 export interface WindowsJobStdio {
   readonly identity: WindowsProcessIdentity;
@@ -149,7 +126,7 @@ export interface WindowsDesktopToolsService {
   ) => NativeEffect<readonly WindowsProcessIdentity[]>;
   readonly terminateSubtree: (root: WindowsProcessIdentity) => NativeEffect<readonly number[]>;
   /** Launch with relayed stdio and stop the job when the surrounding Scope closes. */
-  readonly spawnInJob: (launch: JobLaunch) => NativeEffect<WindowsJobStdio, Scope.Scope>;
+  readonly spawnInJob: (launch: WindowsJobLaunch) => NativeEffect<WindowsJobStdio, Scope.Scope>;
   readonly readRegistration: (key: NativeMessagingKey) => NativeEffect<RegistryValue | null>;
   readonly writeRegistration: (
     key: NativeMessagingKey,
@@ -211,7 +188,7 @@ class NativeSession {
   #error: Error | undefined;
   #closing: Promise<void> | undefined;
 
-  constructor(executable: string, launch?: JobLaunch) {
+  constructor(executable: string, launch?: WindowsJobLaunch) {
     if (!isAbsolute(executable))
       throw new Error("Expected the absolute packaged Core executable path");
     const command = launch
@@ -379,7 +356,7 @@ const nativeError = (operation: string, cause: unknown) =>
   new WindowsDesktopToolsError({ kind: "native", operation, cause });
 
 export function makeWindowsDesktopTools(coreExecutable: string): WindowsDesktopToolsService {
-  const session = (operation: string, launch?: JobLaunch) =>
+  const session = (operation: string, launch?: WindowsJobLaunch) =>
     Effect.acquireRelease(
       Effect.try({
         try: () => new NativeSession(coreExecutable, launch),

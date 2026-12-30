@@ -32,6 +32,7 @@ import {
   CHROME_NATIVE_HOST_NAME,
   parseBrowserRuntimeManifest,
 } from "../../shared/browser-runtime-metadata";
+import { desktopToolAttachmentFromRepl } from "../../shared/desktop-tool-attachment";
 import { resolveBrowserRuntimeBundle } from "./browser-runtime-bundle";
 import type { WindowsBrowserRuntimeVerifierPort } from "./browser-runtime-windows-verifier-port";
 import { appComponentStoreRoot } from "../app-components/AppComponentStore";
@@ -386,6 +387,10 @@ test.each(["arm64", "x64"] as const)(
     } as const;
     const plugin = builder.buildDesktopTools(plugins);
     expect(definition).toMatchObject(plugin!.server);
+    expect(desktopToolAttachmentFromRepl(definition)).toEqual({
+      browserBackends: ["iab"],
+      computerUse: false,
+    });
     expect(plugin?.server.command).toBe(windows.jobLauncher);
     const [mode, stdio, image, , environment] = plugin!.server.args;
     expect(mode).toBe("--desktop-tools-job");
@@ -419,6 +424,7 @@ test.each(["arm64", "x64"] as const)(
       const withComputerUse = builder.buildResult();
       if (withComputerUse.status !== "available") throw new Error(withComputerUse.message);
       const desktopTools = builder.buildDesktopTools(plugins)!;
+      expect(desktopToolAttachmentFromRepl(desktopTools.server)?.computerUse).toBe(true);
       expect(withComputerUse.config["mcp_servers.node_repl"]).toMatchObject(desktopTools.server);
       expect(desktopTools.pluginRoots).toContain(plugins.computerUse.pluginRoot);
       const replEnv = JSON.parse(desktopTools.server.args[4]!);

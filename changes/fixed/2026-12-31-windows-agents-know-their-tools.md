@@ -1,0 +1,1 @@
+On Windows, an Agent that checks which tools it has now learns that it can use the Browser and Computer Use. Before, it was always told that they were not available in its chat, so it could give up on a browser task, above all right after Nodex had opened.
