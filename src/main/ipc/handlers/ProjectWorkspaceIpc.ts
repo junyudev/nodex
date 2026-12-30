@@ -693,7 +693,7 @@ export const live: Layer.Layer<
           catalogCommand(
             "project-sessions:set-pinned",
             command,
-            projectSessions.setPinned(command),
+            syncSectionsAfter(projectSessions.setPinned(command)),
           ),
         ),
       ),

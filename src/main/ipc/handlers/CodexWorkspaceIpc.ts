@@ -73,6 +73,7 @@ import { CodexConversationHistoryExport } from "../../codex-application/CodexCon
 import { CodexConversationResumeRuntime } from "../../codex-application/CodexConversationResumeRuntime";
 import { CodexQueuedFollowUps } from "../../codex-application/CodexQueuedFollowUps";
 import { CodexServerRequestResponses } from "../../codex-application/CodexServerRequestResponses";
+import { CodexSidebarSectionSync } from "../../codex-application/CodexSidebarSectionSync";
 import { CodexSidebarSyncRuntime } from "../../codex-application/CodexSidebarSyncRuntime";
 import { CodexSideChatCommands } from "../../codex-application/CodexSideChatCommands";
 import { CodexSubagentDirectory } from "../../codex-application/CodexSubagentDirectory";
@@ -235,6 +236,7 @@ export const live = Layer.effectDiscard(
     const threadGoals = yield* CodexThreadGoalRuntime;
     const threadSettings = yield* CodexThreadSettingsRuntime;
     const threadCatalog = yield* CodexThreadCatalog;
+    const sectionSync = yield* CodexSidebarSectionSync;
     const threadTargets = yield* CodexThreadTargets;
     const createdThreadResolution = yield* CodexCreatedThreadResolution;
     const threadTitles = yield* CodexThreadTitlePersistence;
@@ -627,13 +629,12 @@ export const live = Layer.effectDiscard(
     );
 
     registerEffectPlainCommand("codex:threads:pinned:set", (_, threadId: string, input) =>
-      threadCatalog
-        .setPinned(threadId, input.pinned)
-        .pipe(
-          Effect.mapError(
-            (cause) => new CodexIpcError({ operation: "codex:threads:pinned:set", cause }),
-          ),
+      threadCatalog.setPinned(threadId, input.pinned).pipe(
+        Effect.tap(() => sectionSync.request("local-mutation")),
+        Effect.mapError(
+          (cause) => new CodexIpcError({ operation: "codex:threads:pinned:set", cause }),
         ),
+      ),
     );
 
     registerEffectPlainCommand("codex:thread:ensure-session", (_, threadId: string) =>

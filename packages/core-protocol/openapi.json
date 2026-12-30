@@ -12185,7 +12185,8 @@
                 "host_id",
                 "sync_state",
                 "observed_generation",
-                "updated_at"
+                "updated_at",
+                "local_revision"
               ],
               "properties": {
                 "host_id": {
@@ -12196,6 +12197,11 @@
                     "string",
                     "null"
                   ]
+                },
+                "local_revision": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Counts the local changes to this lane. A sync sends back the count it read, and Core keeps\nthe link waiting when a later change means the host copy is already behind."
                 },
                 "observed_generation": {
                   "type": "integer",
@@ -57956,7 +57962,8 @@
           "host_id",
           "sync_state",
           "observed_generation",
-          "updated_at"
+          "updated_at",
+          "local_revision"
         ],
         "properties": {
           "host_id": {
@@ -57967,6 +57974,11 @@
               "string",
               "null"
             ]
+          },
+          "local_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counts the local changes to this lane. A sync sends back the count it read, and Core keeps\nthe link waiting when a later change means the host copy is already behind."
           },
           "observed_generation": {
             "type": "integer",
