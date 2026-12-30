@@ -709,6 +709,27 @@ describe("Desktop Tools", () => {
       }),
   );
 
+  it.live.skipIf(process.platform !== "darwin")(
+    "tells Main that a turn is over while another chat's call still runs",
+    () =>
+      fixture(async (context) => {
+        const [a, b] = await Promise.all([
+          connect(await provision(context)),
+          connect(await provision(context, threadB)),
+        ]);
+        await a.js("ok");
+        const working = b.js("slow");
+        await vi.waitFor(async () =>
+          expect(await readFile(context.trace, "utf8")).toContain('"code":"slow"'),
+        );
+        context.tools.retire(threadA, () => true, "completed");
+        const told = vi.waitFor(() => expect(context.observed).toContain("ended"));
+        expect(await Promise.race([told.then(() => "told"), working])).toBe("told");
+        await working;
+        await Promise.all([a.client.close(), b.client.close()]);
+      }),
+  );
+
   /** Starts a call over a raw request, so the test can stop waiting for it in each way. */
   async function startCall(info: Awaited<ReturnType<typeof provision>>, code: "long" | "slow") {
     const { client, transport, js } = await connect(info);
@@ -791,13 +812,16 @@ describe("Desktop Tools", () => {
         if (abandoned) await call.stopWaiting("socket");
         context.setRunning(false);
         for (let i = 0; i < 2; i++) context.tools.retire(threadA, () => true, "interrupted");
-        await vi.waitFor(() => expect(context.observed).toEqual(["started", "ended"]));
-        const log = await readFile(context.trace, "utf8");
-        expect(log.match(/"event":"turn_ended"/g)).toHaveLength(1);
-        expect(log).toContain('"hook_event_name":"Interrupt"');
         await vi.waitFor(async () =>
           expect(await kernelEvents(context)).toEqual(["js", "cancelled"]),
         );
+        const log = await vi.waitFor(async () => {
+          const written = await readFile(context.trace, "utf8");
+          expect(written).toContain('"hook_event_name":"Interrupt"');
+          return written;
+        });
+        expect(log.match(/"event":"turn_ended"/g)).toHaveLength(1);
+        expect(context.observed).toEqual(["started", "ended"]);
         context.setAttempt("attempt:after-stop");
         context.setRunning(true);
         expect((await call.js("after Stop")).content).toEqual(

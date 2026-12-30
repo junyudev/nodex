@@ -152,10 +152,10 @@ because nothing bounds them:
 - A question whose Run attempt ended has no request left to cancel. The Runtime
   resets that Thread's kernel, which frees the REPL.
 
-The end-of-turn hook also takes its turn in the REPL, so it has a long timeout,
-and Main hears that the turn ended after a short grace whether or not the hook
-has run. A crash of the process ends the kernel of every Thread in it; each
-starts a fresh one with its next call.
+The end-of-turn hook also takes its turn in the REPL, so it has a long timeout.
+Main hears that the turn ended without waiting for it, because the pages the turn
+held are the person's again from then on. A crash of the process ends the kernel
+of every Thread in it; each starts a fresh one with its next call.
 
 On macOS and Linux, a watchdog above the signed launcher leads the REPL process
 group. It ends the group when the Runtime's private IPC channel closes, including

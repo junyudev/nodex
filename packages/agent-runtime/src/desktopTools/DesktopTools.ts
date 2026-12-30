@@ -57,7 +57,7 @@ const turnMetadataKey = "x-codex-turn-metadata";
 const timeout = 65 * 60_000;
 /** A turn's hook waits behind JavaScript that other chats are running, as their calls do. */
 const hookTimeout = 10 * 60_000;
-/** How long the end of a turn waits for its hook before it is reported without it. */
+/** How long giving up a kernel waits for the hooks that still need it. */
 const hookGrace = 3_000;
 
 export interface DesktopCaller {
@@ -388,7 +388,11 @@ export function makeDesktopTools(
                 session_id: turn.metadata.session_id,
                 turn_id: turn.metadata.turn_id,
               },
-              ...(turn.executionPolicy ? { _meta: sandboxMetadata(turn.executionPolicy) } : {}),
+              // Without it, a REPL that several chats share cannot tell whose hook this is.
+              _meta: {
+                [turnMetadataKey]: turn.metadata,
+                ...sandboxMetadata(turn.executionPolicy),
+              },
             },
             { timeout: hookTimeout },
           );
@@ -399,7 +403,8 @@ export function makeDesktopTools(
           releaseWhenIdle();
         });
       hooks.add(cleanup);
-      const retiring = Promise.all([turn.started, briefly(cleanup)])
+      // The hook may have to wait for another chat's call. What the turn held in the app does not.
+      const retiring = turn.started
         .then(() => observe(turn, { phase: "ended", completed: hook === "Stop" }))
         .finally(() => {
           retirements.delete(retiring);

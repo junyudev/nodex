@@ -121,10 +121,12 @@ const fixturePool = async (
     },
   };
 };
+/** A shared REPL refuses a call that does not say which chat it is from. */
+const _meta = { "x-codex-turn-metadata": { thread_id: "chat" } };
 const js = async (lease: ReplLease, code: string, signal?: AbortSignal) =>
   (
     await lease.callTool(
-      { name: "js", arguments: { code } },
+      { name: "js", arguments: { code }, _meta },
       { timeout: 10_000, ...(signal ? { signal } : {}) },
     )
   ).structuredContent as { pid: number; kernel: string; cwd: string; tmpDir: string };
@@ -239,10 +241,10 @@ it.skipIf(!posix)(
       const [first, second] = [pool.chat(), pool.chat()];
       const [a, b] = await Promise.all([first.get(null), second.get(null)]);
       const { pid, kernel } = await js(a, "before");
-      const asking = a.callTool({ name: "js", arguments: { code: "elicit" } }, {});
+      const asking = a.callTool({ name: "js", arguments: { code: "elicit" }, _meta }, {});
       await asked;
       // The question holds the REPL, so a call already queued behind it leaves as well.
-      const ended = b.callTool({ name: "turn_ended", arguments: {} }, {});
+      const ended = b.callTool({ name: "turn_ended", arguments: {}, _meta }, {});
       await expect(js(b, "queued")).rejects.toThrow(ReplHeldError);
       await expect(js(b, "later")).rejects.toThrow(ReplHeldError);
       expect((await js(await pool.chat().get(null), "elsewhere")).pid).not.toBe(pid);
