@@ -1117,7 +1117,9 @@ Run `vp run check:changed` for fast local feedback. It checks changed-file
 formatting and lint warnings, validates i18n for changes under `src/`, runs
 incremental TypeScript checks, and compiles changed renderer files with the
 React Compiler. The lint and compiler ratchets flag new and stale counts in
-changed files and stale counts for deleted files. For Rust changes it runs
+changed files and stale counts for deleted files. For changes under `src/` it also
+checks the contracts that read the whole source tree in seconds: icon, renderer UI and
+renderer command boundaries, class utilities, and version surfaces. For Rust changes it runs
 `cargo check` for the touched crates and checks that the search kernel's
 committed WASM digest is still current.
 

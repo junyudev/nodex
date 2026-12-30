@@ -99,6 +99,15 @@ function rustSteps(plan: CiGatePlan | null): CheckStep[] {
 
 const touchesSource = (files: readonly string[]) => files.some((file) => file.startsWith("src/"));
 
+/** Contracts over the whole source tree that only read it, in a few seconds each. */
+const SOURCE_CONTRACTS: ReadonlySet<string> = new Set([
+  "class-utilities",
+  "icon-boundaries",
+  "renderer-command-boundaries",
+  "renderer-ui-boundaries",
+  "version-surfaces",
+]);
+
 function feedbackSteps(
   files: readonly string[],
   present: readonly string[],
@@ -314,6 +323,17 @@ export function planFastCheckSteps(
     }),
     ...(compiler.length
       ? [{ name: "static ui-contracts", kind: "command" as const, commands: compiler }]
+      : []),
+    ...(touchesSource(files)
+      ? [
+          {
+            name: "static source contracts",
+            kind: "command" as const,
+            commands: STATIC_CHECKS.filter(({ id }) => SOURCE_CONTRACTS.has(id)).map(
+              (check): StepCommand => ({ args: check.command, label: check.name }),
+            ),
+          },
+        ]
       : []),
     ...(classifyChangedPaths(files).staticGroups.includes("dependency-security")
       ? [
