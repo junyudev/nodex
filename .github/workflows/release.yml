@@ -388,7 +388,8 @@ jobs:
     name: publish Nodex Mobile to TestFlight
     needs: [resolve, homebrew, skills]
     if: ${{ !cancelled() && needs.homebrew.result == 'success' && needs.skills.result == 'success' }}
-    runs-on: macos-26
+    # Xcode's altool uploads the build, so it comes from the Xcode that made it.
+    runs-on: xcode-27
     environment: testflight
     permissions:
       actions: read

@@ -159,8 +159,10 @@ for Nightly and Rehearsal:
   people who installed the APK can update through Play.
   Gradle runs up to three times when a plugin or dependency repository cannot
   be reached; any other build failure is final.
-- **iOS** builds on `macos-26`. Xcode archives with an ad hoc signature to
-  preserve the target entitlements. The App Store Connect key authorizes
+- **iOS** builds on `xcode-27`, and TestFlight publishing uploads from the same
+  image. From April 2027 the App Store takes only builds made with the iOS 27 SDK
+  or later, so the build stops at once on an older one. Xcode archives with an ad
+  hoc signature to preserve the target entitlements. The App Store Connect key authorizes
   cloud-managed App Store signing during export. The IPA must carry the
   release's versions and the Nodex team for the app and its notification, share,
   and action extensions. The app needs production push, the app and notification

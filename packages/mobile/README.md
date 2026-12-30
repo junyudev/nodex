@@ -14,7 +14,7 @@ Dependency validation uses the installed Expo SDK's native module ranges. When u
 React Native, pin `@react-native/metro-config` to the same version for the community CLI
 and Worklets, then run `vp exec pnpm peers check` from the workspace root.
 
-For iOS, install Xcode with an iOS Simulator runtime and put CocoaPods on your PATH. For Android, install JDK 21, the Android SDK command-line tools, and an emulator with a system image. Set the SDK and Java paths and install the build tools.
+For iOS, install Xcode 27 or later with an iOS Simulator runtime and put CocoaPods on your PATH. For Android, install JDK 21, the Android SDK command-line tools, and an emulator with a system image. Set the SDK and Java paths and install the build tools.
 
 ```sh
 export ANDROID_HOME="$HOME/Library/Android/sdk"
@@ -73,7 +73,7 @@ beside the desktop downloads, and an App Store-signed build for the public TestF
 TestFlight publishing.
 
 To give internal testers this checkout's iOS build, run the same path from a clean checkout on a
-Mac with Xcode and CocoaPods, using a team API key with the App Manager or Admin role:
+Mac with Xcode 27 or later and CocoaPods, using a team API key with the App Manager or Admin role:
 
 ```sh
 APPLE_API_KEY_ID=KEY_ID APPLE_API_ISSUER=ISSUER_ID \
