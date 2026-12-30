@@ -8,6 +8,7 @@ import {
   InlineContentSchema,
   StyleSchema,
 } from "../../../schema/index.js";
+import { detachedDocument } from "../../../util/browser.js";
 import {
   serializeBlocksExternalHTML,
   serializeInlineContentExternalHTML,
@@ -41,7 +42,7 @@ export const createExternalHTMLExporter = <
   return {
     exportBlocks: (
       blocks: PartialBlock<BSchema, I, S>[],
-      options: { document?: Document },
+      { document: doc = detachedDocument() }: { document?: Document },
     ) => {
       const html = serializeBlocksExternalHTML(
         editor,
@@ -49,25 +50,25 @@ export const createExternalHTMLExporter = <
         serializer,
         new Set<string>(["numberedListItem"]),
         new Set<string>(["bulletListItem", "checkListItem", "toggleListItem"]),
-        options,
+        { document: doc },
       );
-      const div = document.createElement("div");
+      const div = doc.createElement("div");
       div.append(html);
       return div.innerHTML;
     },
 
     exportInlineContent: (
       inlineContent: InlineContent<I, S>[],
-      options: { document?: Document },
+      { document: doc = detachedDocument() }: { document?: Document },
     ) => {
       const domFragment = serializeInlineContentExternalHTML(
         editor,
         inlineContent as any,
         serializer,
-        options,
+        { document: doc },
       );
 
-      const parent = document.createElement("div");
+      const parent = doc.createElement("div");
       parent.append(domFragment.cloneNode(true));
 
       return parent.innerHTML;
