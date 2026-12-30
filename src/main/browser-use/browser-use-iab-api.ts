@@ -28,6 +28,7 @@ import {
   isSupportedBrowserUseInputMethod,
   type BrowserUseInputTranslationResult,
 } from "./browser-use-input-translation";
+import { returnPageClipboard } from "./browser-use-page-clipboard";
 import { readBrowserPage, type BrowserPageReading } from "./browser-use-page-reading";
 import { captureScreenshot, takeFirstFrame, type PicturedPage } from "./browser-use-pictures";
 import type { BrowserUsePolicyReader } from "./browser-use-policy-store";
@@ -59,17 +60,14 @@ const BrowserUseSessionParamsSchema = z
   .passthrough();
 
 const BrowserUseTabIdSchema = z.number().int().positive();
+/** The client names a frame by its session or its target, or by both where it answers an event of it. */
 const BrowserUseTargetSchema = z
   .object({
     tabId: BrowserUseTabIdSchema,
     sessionId: z.string().trim().min(1).max(512).optional(),
     targetId: z.string().trim().min(1).max(512).optional(),
   })
-  .strict()
-  .refine(
-    (target) => !(target.sessionId && target.targetId),
-    "CDP target must use either sessionId or targetId",
-  );
+  .strict();
 
 const BrowserUseCdpParamsSchema = BrowserUseSessionParamsSchema.extend({
   target: BrowserUseTargetSchema,
@@ -1266,7 +1264,9 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
   /** Ends the Agent's work in a page's debugger session, and all that it set there. */
   private leaveDebugger(tab: ControlledBrowserUseTab): void {
     const contents = this.endDebuggerSession(tab);
-    if (contents) this.browser.releaseDebugger(contents);
+    if (!contents) return;
+    this.browser.releaseDebugger(contents);
+    returnPageClipboard(contents);
   }
 
   private forgetControlledTab(tab: ControlledBrowserUseTab): void {
