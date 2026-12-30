@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { createContext, runInContext } from "node:vm";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -146,6 +147,7 @@ class FakeWebContents extends EventEmitter {
             url: this.url,
           },
     ),
+    framesInSubtree: [] as { executeJavaScript(code: string): Promise<unknown> }[],
   };
   readonly navigationHistory = {
     getActiveIndex: () => 0,
@@ -625,6 +627,41 @@ describe("BrowserUseIabApi", () => {
       expect(await listTabs(api)).toMatchObject([{ id: guide?.id, sessionControlled: false }]);
     }),
   );
+
+  it.effect("gives a page back the clipboard that its client took the place of", () =>
+    withApi(async ({ api, service }) => {
+      // The debugger puts the client's into every new document until it is let go of.
+      const returned: { readonly frame: string; readonly debuggerReleases: number }[] = [];
+      for (const frame of ["page", "frame"]) {
+        const cleanup = () => {
+          returned.push({ frame, debuggerReleases: service.debuggerReleases });
+        };
+        const globals = createContext({ __browserUseClipboardBridge: { cleanup } });
+        service.contents.mainFrame.framesInSubtree.push({
+          executeJavaScript: async (code) => runInContext(code, globals),
+        });
+      }
+      const untouched = createContext({});
+      service.contents.mainFrame.framesInSubtree.push(
+        { executeJavaScript: async (code) => runInContext(code, untouched) },
+        {
+          executeJavaScript: () => {
+            throw new Error("Render frame was disposed");
+          },
+        },
+      );
+      service.open("browser:guide", "https://docs.example/guide");
+      const [guide] = await listTabs(api);
+      await api.dispatch("attach", { session_id: "thread-1", tabId: guide?.id });
+      expect(returned).toEqual([]);
+      await api.turnEnded();
+      expect(returned).toEqual([
+        { frame: "page", debuggerReleases: 1 },
+        { frame: "frame", debuggerReleases: 1 },
+      ]);
+    }),
+  );
+
   it.effect("tells its client when a page's debugger session ends, and has it attach again", () =>
     withApi(async ({ api, service }) => {
       const heard = listenToPages(api);
@@ -1577,6 +1614,20 @@ describe("BrowserUseIabApi", () => {
             targetId: "frame-target-1",
           },
         },
+      });
+
+      // It answers an event where that came from, as it does when a frame asks for the clipboard.
+      const { source } = heard[0]!.params as { source: Record<string, unknown> };
+      await api.dispatch("executeCdp", {
+        session_id: "thread-1",
+        turn_id: "turn-1",
+        target: source,
+        method: "Runtime.evaluate",
+        commandParams: { expression: "answer" },
+      });
+      expect(service.contents.debugger.commands.at(-1)).toMatchObject({
+        method: "Runtime.evaluate",
+        sessionId: "frame-session-1",
       });
     }),
   );
