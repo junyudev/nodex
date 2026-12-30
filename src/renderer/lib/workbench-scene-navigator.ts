@@ -142,6 +142,8 @@ export interface PresentWorkbenchPanelSurfaceInput {
     readonly placement?: WorkbenchSurfaceRelativePlacement;
     /** Insert immediately after the relative source; ordinary same-group opens still append. */
     readonly afterSource?: boolean;
+    /** A tab that is open already comes to this panel; otherwise it is shown where it is. */
+    readonly bringOpenTab?: boolean;
   };
   readonly mode: "durable" | "preview";
   readonly navigation: "select-owner" | "background";

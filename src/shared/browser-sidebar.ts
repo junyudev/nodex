@@ -19,9 +19,12 @@ export interface BrowserSidebarTabIdentity {
   browserTabId: string;
 }
 
+/** A Browser page asks for a tab. The identity is that of the page. */
 export interface BrowserSidebarOpenNewTabRequest extends BrowserSidebarTabIdentity {
   url: string;
   background: boolean;
+  /** The tab that opens, once an Agent has its page. Otherwise the window names a new one. */
+  openedTabId?: string;
   /** The receiving Workbench opens this Browser tab in a detached window. */
   openInNewWindow?: boolean;
 }

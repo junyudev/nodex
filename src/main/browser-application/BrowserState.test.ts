@@ -11,6 +11,7 @@ import { describe, expect, vi } from "vite-plus/test";
 import {
   BROWSER_SIDEBAR_PARTITION,
   type BrowserSidebarDestroyWebviewRequest,
+  type BrowserSidebarOpenNewTabRequest,
   type BrowserSidebarTabIdentity,
   type BrowserUsePresentationRequest,
 } from "../../shared/browser-sidebar";

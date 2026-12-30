@@ -48,6 +48,7 @@ import {
   type BrowserSidebarPhysicalHostIdentity,
   type BrowserSidebarLocalServerThumbnailRequest,
   type BrowserSidebarLocalServerThumbnailResult,
+  type BrowserSidebarOpenNewTabRequest,
   type BrowserSidebarStateSnapshot,
   type BrowserSidebarTabSnapshot,
   type BrowserSidebarTabIdentity,
@@ -947,6 +948,14 @@ export class BrowserState {
     return () => this.navigationBlockedListeners.delete(listener);
   }
 
+  private readonly newTabTakers = new Set<(request: BrowserSidebarOpenNewTabRequest) => boolean>();
+
+  /** Offers an Agent each tab that a page opens and its person did not ask for. */
+  offerNewTabs(take: (request: BrowserSidebarOpenNewTabRequest) => boolean): () => void {
+    this.newTabTakers.add(take);
+    return () => this.newTabTakers.delete(take);
+  }
+
   /** Has the window of a page show a tab beside it. */
   openNewTab(request: BrowserSidebarOpenNewTabRequest): void {
     this.events.publish({ kind: "openNewTab", value: request });
@@ -955,6 +964,12 @@ export class BrowserState {
   /** The person has pressed or typed something in a page. */
   notePersonPress(guestWebContentsId: number): void {
     this.presses.note(guestWebContentsId, "person");
+  }
+
+  /** An Agent is about to press or type something in a page. */
+  noteAgentPress(identity: BrowserSidebarTabIdentity): void {
+    const webContentsId = this.tabs.get(browserTabKey(identity))?.webContentsId;
+    if (webContentsId != null) this.presses.note(webContentsId, "agent");
   }
 
   assertBrowserUseNavigationAllowed(identity: BrowserSidebarTabIdentity, url: string): void {
@@ -1061,6 +1076,7 @@ export class BrowserState {
     };
     const presser = this.presses.openTab(webContentsId);
     const open = () => {
+      if (presser !== "person" && [...this.newTabTakers].some((take) => take(request))) return;
       this.openNewTab(request);
     };
     if (presser) return open();
@@ -2134,17 +2150,11 @@ export class BrowserState {
         },
         openLink: (url) => {
           if (!isHttpUrl(url)) return;
-          this.events.publish({
-            kind: "openNewTab",
-            value: { ...identity, url, background: false },
-          });
+          this.openNewTab({ ...identity, url, background: false });
         },
         openWindow: (url) => {
           if (!isHttpUrl(url)) return;
-          this.events.publish({
-            kind: "openNewTab",
-            value: { ...identity, url, background: false, openInNewWindow: true },
-          });
+          this.openNewTab({ ...identity, url, background: false, openInNewWindow: true });
         },
         reload: () => {
           if (!contents.isDestroyed()) contents.reload();

@@ -3254,13 +3254,7 @@ export function WorkbenchRuntime({
     (owner: WorkbenchSceneOwner | null) =>
       createWorkbenchLinkPresenter({
         getOwner: () => owner,
-        getScene: (owner) =>
-          linkWindowOwner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(owner)] ??
-          materializeInitialWorkbenchScene(owner),
-        updateScene: (owner, update) =>
-          linkWindowOwner.setScene(owner, (previous) =>
-            update(previous ?? materializeInitialWorkbenchScene(owner)),
-          ),
+        windowOwner: linkWindowOwner,
         getBrowserState: (owner) => {
           const state = browserSidebarRendererStateStore.getSnapshot();
           const browserConversationId = makeWorkbenchBrowserConversationId(owner);
