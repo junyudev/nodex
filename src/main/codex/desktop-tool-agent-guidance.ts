@@ -101,7 +101,7 @@ function browserSkillSections(platform: NodeJS.Platform): string {
       : "";
   return `## Setup
 
-If \`mcp__node_repl__js\` isn't in your tool list and you have a tool search, search for \`node_repl js\`. If you still can't find it, browser control isn't attached to this chat: call \`get_app_capabilities\` for the reason, tell the user, and stop. Never launch \`node_repl\`, a browser, or an MCP client yourself. The \`nodex\` CLI has no browser commands, nothing in the application bundle or running processes needs inspecting, and no browser needs to be started with remote debugging.
+If \`mcp__node_repl__js\` isn't in your tool list and you have a tool search, search for \`node_repl js\`. If you still can't find it, call \`get_app_capabilities\`. When it says this chat has the Browser, the tool is still starting, which can take some seconds after Nodex opens: wait a little and look for it again. Otherwise browser control isn't attached to this chat: tell the user the reason it gives, and stop. Never launch \`node_repl\`, a browser, or an MCP client yourself. The \`nodex\` CLI has no browser commands, nothing in the application bundle or running processes needs inspecting, and no browser needs to be started with remote debugging.
 
 Use \`const\` for handles that stay and \`let\` for values that change. Reassign instead of redeclaring, and never use \`globalThis\`. If the import fails, stop and tell the user that browser control in Nodex needs repair; never substitute another \`browser-client\` library.
 
@@ -159,6 +159,12 @@ After selecting a browser, read its complete documentation in one call before us
 If setup or selection fails, read \`await agent.documentation.get("bootstrap-troubleshooting")\` before resetting the JavaScript session or trying anything else. For the user's own browser, use the connection facts to tell an unsupported browser, blocked host setup and a disconnected extension apart. If the browser is closed, ask the user to open it. Send the user to Browser Settings in Nodex for host setup, or to the browser itself to turn on the ChatGPT extension.
 
 When you chose the browser yourself and navigation shows it lacks the sign-in the task needs, you may select another available browser in the same session before asking the user to sign in. Keep bindings that are still useful; existing tabs stay with the browser that created them.
+
+To type into a field in a frame from another origin, such as an embedded checkout or editor, use the field's locator through \`tab.playwright.frameLocator(...)\`, or click the field and send keys with \`tab.cua.keypress\`. \`tab.cua.type\` reaches only the page itself and frames of its own origin; in any other frame it types nothing and reports no error.
+
+The opened list of a select box never shows for you, so choose an option with the locator's \`selectOption\`.
+
+When a link or a script in an in-app Browser page you control opens another tab, that tab is yours to work in too: \`browser.tabs.selected()\` returns it, or find it in \`browser.tabs.list()\`. If the page it came from was one you opened, it closes at the end of the turn like that page, unless you mark it.
 
 Only the \`js\` tool controls these browsers. Don't use other browser-control MCP servers, separate automation tools or other browser skills for them. References to Playwright mean the documented \`tab.playwright\` API.`;
 }
