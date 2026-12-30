@@ -498,6 +498,30 @@ describe("ComposerPromptEditor", () => {
     expect(editorRef.current?.getPersistedText()).not.toContain(asset.light);
     expect(editorRef.current?.getPersistedText()).not.toContain(asset.dark);
   });
+
+  test("shows the icon of a mention's kind once its own cannot be fetched", async () => {
+    const { editor, editorRef } = renderPromptEditor({ value: "" });
+    await act(async () => {
+      editorRef.current?.insertMention({
+        kind: "plugin",
+        name: "figma",
+        displayName: "Figma",
+        path: "plugin://figma@catalog",
+        iconUrl: "https://icons.invalid/figma.png",
+        iconUrlDark: "https://icons.invalid/figma-dark.png",
+      });
+      await Promise.resolve();
+    });
+    const mention = editor.querySelector("[data-mention-kind='plugin']")!;
+    const images = mention.querySelectorAll("img");
+    expect(images).toHaveLength(2);
+    expect(mention.querySelector("svg")).toBeNull();
+    fireEvent.error(images[0]!);
+    expect(mention.querySelectorAll("img")).toHaveLength(1);
+    expect(mention.querySelectorAll("svg")).toHaveLength(1);
+    expect(mention.textContent).toBe("Figma");
+  });
+
   test("question editors keep mention suggestions while disabling slash commands", async () => {
     const { editorRef } = renderPromptEditor({ value: "/plan", allowSlashCommands: false });
     expect(editorRef.current?.getSuggestionState().active).toBe(false);

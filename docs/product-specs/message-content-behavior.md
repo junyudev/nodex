@@ -53,6 +53,12 @@ queued messages, search and the Agent all hold the same Markdown.
 Images sit in one attachment row above the text, with the same thumbnails in every Composer, and
 enter by paste, drop, or the picker. Mentions are indivisible atoms in the text.
 
+### Mentions
+
+- A mention shows the same icon where it is chosen and in the text: a subagent's avatar, the
+  picture a plugin, app or skill brings, or else the icon of its kind. One is always there, also
+  after a draft is restored or when a picture cannot be fetched.
+
 ### Formatting
 
 - A Composer draws bold, italic, strikethrough, inline code, links, bulleted, numbered and task

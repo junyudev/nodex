@@ -2,11 +2,7 @@ import { LruCache } from "@/lib/lru-cache";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { NEW_CHAT_TITLE } from "../../../../../shared/session-title";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
-import {
-  ComposerCapabilityIcon,
-  SkillMentionIcon,
-  normalizeSafeIconUrl,
-} from "@/components/shared/skill-mention-icon";
+import { normalizeSafeIconUrl } from "@/components/shared/skill-mention-icon";
 import { isHostedChat } from "@/lib/hosted-chat";
 import { buildPageDeepLink } from "@/lib/page-deeplink";
 import { useComposerPageSuggestions } from "./use-composer-page-suggestions";
@@ -25,20 +21,14 @@ import {
   useSyncExternalStore,
   type ForwardedRef,
   type ReactNode,
-  type SVGProps,
 } from "react";
 import { RecordIcon } from "@/components/shared/icons/customize-action-icons";
 import { SplitIcon } from "@/components/shared/icons/generic-icons";
 import {
   GoalTargetIcon,
-  PageIcon,
-  FileIcon,
-  FolderIcon,
-  SidePanelBrowserIcon,
   ComposerAddFilesIcon,
   ComposerAppshotIcon,
   ComposerPlanModeIcon,
-  PluginsIcon,
   CheckmarkIcon,
   ChatIcon,
   PlusIcon,
@@ -63,7 +53,6 @@ import type {
   NewChatProjectSelectorModel,
   ThreadComposerShellBackgroundAgentRowModel,
 } from "../../thread-stage-types";
-import { SubagentAvatar } from "../shared/subagent-avatar";
 import { composerContextOperations } from "../../composer-context-operations";
 import {
   buildComposerContextSuggestionSections,
@@ -72,6 +61,7 @@ import {
   shouldDismissComposerSuggestionMenu,
   type ComposerContextSuggestionCandidate,
 } from "./composer-context-suggestions";
+import { ComposerMentionIcon } from "./composer-mention-icon";
 import {
   normalizeComposerAppMentionName,
   type ComposerPromptMentionInput,
@@ -98,7 +88,8 @@ type ComposerContextSelection =
 interface ComposerContextItemView {
   readonly candidate: ComposerContextSuggestionCandidate<ComposerContextSelection>;
   readonly completionQuery?: string;
-  readonly icon: ReactNode;
+  /** A mention shows the icon it has in the message, so only other rows bring their own. */
+  readonly icon?: ReactNode;
   readonly active: boolean;
   readonly plugin?: CodexComposerPlugin;
   readonly pluginName?: string;
@@ -260,29 +251,6 @@ function ComposerAppshotTargetIcon({ target }: { readonly target: CodexComposerA
   );
 }
 
-function ComposerSitesProjectIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
-      <path
-        d="M22 19.2727C22 20.779 20.779 22 19.2727 22H14.7273C13.221 22 12 20.779 12 19.2727V12H19.2727C20.779 12 22 13.221 22 14.7273V19.2727Z"
-        fill="#68C4FF"
-      />
-      <path
-        d="M20 2C21.1046 2 22 2.89543 22 4V7C22 8.10457 21.1046 9 20 9H17C15.8954 9 15 8.10457 15 7V4C15 2.89543 15.8954 2 17 2H20Z"
-        fill="#0C79D8"
-      />
-      <path
-        d="M7 15C8.10457 15 9 15.8954 9 17V20C9 21.1046 8.10457 22 7 22H4C2.89543 22 2 21.1046 2 20V17C2 15.8954 2.89543 15 4 15H7Z"
-        fill="#0C79D8"
-      />
-      <path
-        d="M12 12H4.72727C3.22104 12 2 10.779 2 9.27273V4.72727C2 3.22104 3.22104 2 4.72727 2H9.27273C10.779 2 12 3.22104 12 4.72727V12Z"
-        fill="#2E9EFF"
-      />
-    </svg>
-  );
-}
-
 function buildComposerAppItem(app: ProtocolAppInfo, intl: IntlShape): ComposerContextItemView {
   return {
     candidate: {
@@ -304,14 +272,6 @@ function buildComposerAppItem(app: ProtocolAppInfo, intl: IntlShape): ComposerCo
         },
       },
     },
-    icon: (
-      <ComposerCapabilityIcon
-        iconUrl={app.logoUrl}
-        iconUrlDark={app.logoUrlDark}
-        brandColor={null}
-        fallback={<PluginsIcon className="size-3.5" />}
-      />
-    ),
     active: false,
     appName: app.name,
     scopeLabel: intl.formatMessage({
@@ -336,7 +296,6 @@ function buildComposerSkillItem(
       searchTerms: [skill.name, skill.path, skill.scope, skill.description],
       value: { kind: "mention", mention: buildComposerSkillMention(skill) },
     },
-    icon: <SkillMentionIcon iconUrl={skill.iconUrl} brandColor={skill.brandColor} />,
     active: false,
     scopeLabel: formatComposerSkillScopeLabel(intl, {
       scope: skill.scope,
@@ -380,7 +339,6 @@ function buildComposerSiteItem(site: CodexComposerSite): ComposerContextItemView
         },
       },
     },
-    icon: <ComposerSitesProjectIcon className="size-4 shrink-0" />,
     active: false,
   };
 }
@@ -418,7 +376,6 @@ function buildComposerChatGptConversationItem(
         },
       },
     },
-    icon: <ChatIcon className="size-4 shrink-0" />,
     active: false,
   };
 }
@@ -454,7 +411,11 @@ function ComposerContextRow({
       onClick={onSelect}
     >
       <span className="flex w-full items-center gap-2">
-        {item.icon}
+        {item.candidate.value.kind === "mention" ? (
+          <ComposerMentionIcon mention={item.candidate.value.mention} />
+        ) : (
+          item.icon
+        )}
         <span
           className={cn(
             "truncate",
@@ -815,20 +776,6 @@ const ComposerAddContextRootMenuContent = forwardRef<
             },
           },
         },
-        icon: (
-          <ComposerCapabilityIcon
-            iconUrl={plugin.iconUrl}
-            iconUrlDark={plugin.iconUrlDark}
-            brandColor={plugin.brandColor}
-            fallback={
-              plugin.id.startsWith("browser@") ? (
-                <SidePanelBrowserIcon className="size-3.5" />
-              ) : (
-                <PluginsIcon className="size-3.5" />
-              )
-            }
-          />
-        ),
         active: false,
         plugin,
         pluginName: plugin.displayName,
@@ -1019,7 +966,6 @@ const ComposerAddContextRootMenuContent = forwardRef<
         ...candidate,
         value: { kind: "mention", mention: candidate.value },
       },
-      icon: <SubagentAvatar seed={candidate.value.conversationId} className="size-3.5 shrink-0" />,
       active: false,
     }));
     const threadSuggestions = normalizedQuery
@@ -1038,7 +984,7 @@ const ComposerAddContextRootMenuContent = forwardRef<
                 value: {
                   kind: "mention",
                   mention: {
-                    kind: "agent",
+                    kind: "thread",
                     name: title,
                     displayName: title,
                     path: `thread://${chat.threadId}`,
@@ -1046,7 +992,6 @@ const ComposerAddContextRootMenuContent = forwardRef<
                   },
                 },
               },
-              icon: <ChatIcon className="size-4 shrink-0" />,
               active: false,
             },
           ];
@@ -1085,7 +1030,6 @@ const ComposerAddContextRootMenuContent = forwardRef<
             },
           },
         },
-        icon: <PageIcon className="icon-xs shrink-0" />,
         active: false,
       })),
       ...agentSuggestions,
@@ -1616,12 +1560,6 @@ function buildComposerFileItem(file: FileSearchMatch): ComposerContextItemView {
         },
       },
     },
-    icon:
-      file.kind === "directory" ? (
-        <FolderIcon className="size-4 shrink-0" />
-      ) : (
-        <FileIcon className="size-4 shrink-0" />
-      ),
     active: false,
   };
 }

@@ -2,6 +2,7 @@ import {
   humanizeComposerSkillName,
   inlineSkillMentionClassName,
 } from "@/lib/skill-mention-presentation";
+import { normalizeSafeIconUrl } from "@/components/shared/skill-mention-icon";
 import { subscribeAppLocale } from "@/lib/i18n";
 import { buildPageDeepLink, parsePageDeepLink } from "@/lib/page-deeplink";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
@@ -13,7 +14,7 @@ import {
 } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import type { EditorView, NodeView } from "@tiptap/pm/view";
-import { resolveSubagentAvatarAsset } from "../shared/subagent-avatar";
+import { createComposerMentionIcon } from "./composer-mention-icon";
 
 export type ComposerPromptMentionKind =
   | "agent"
@@ -81,21 +82,6 @@ export interface ComposerPromptMentionMetadataInventory {
   }[];
 }
 
-function normalizeMentionIconUrl(value: unknown): string {
-  if (typeof value !== "string") return "";
-  const normalized = value.trim();
-  if (!normalized) return "";
-  if (/^data:image\/(?:png|gif|jpeg|webp|svg\+xml);base64,/iu.test(normalized)) {
-    return normalized;
-  }
-  try {
-    const url = new URL(normalized);
-    return url.protocol === "https:" || url.protocol === "app:" ? url.toString() : "";
-  } catch {
-    return "";
-  }
-}
-
 export function normalizeComposerAppMentionName(name: string): string {
   const normalized = name
     .toLocaleLowerCase()
@@ -115,8 +101,8 @@ export function normalizePromptMention(
     path: input.path.trim(),
     description: input.description?.trim() ?? "",
     fsPath: input.fsPath?.trim() || input.path.trim(),
-    iconUrl: normalizeMentionIconUrl(input.iconUrl),
-    iconUrlDark: normalizeMentionIconUrl(input.iconUrlDark),
+    iconUrl: normalizeSafeIconUrl(input.iconUrl ?? null) ?? "",
+    iconUrlDark: normalizeSafeIconUrl(input.iconUrlDark ?? null) ?? "",
     brandColor: /^#[\da-f]{3,8}$/iu.test(input.brandColor?.trim() ?? "")
       ? input.brandColor!.trim()
       : "",
@@ -211,20 +197,20 @@ export function parseComposerPromptMentionLink(
     ? "plugin"
     : path.startsWith("app://")
       ? "app"
-      : path.startsWith("thread://") ||
-          path.startsWith("agent://") ||
-          path.startsWith("subagent://")
-        ? "agent"
-        : path.startsWith("chatgpt-conversation://")
-          ? "chatgpt-conversation"
-          : path.startsWith("site://") || path.startsWith("sites-project://")
-            ? "site"
-            : prefix === "$" && !isUrlLikeComposerMentionPath(path)
-              ? "skill"
-              : !isUrlLikeComposerMentionPath(path) &&
-                  (prefix === null || isLikelyComposerFileMentionPath(path))
-                ? "file"
-                : null;
+      : path.startsWith("thread://")
+        ? "thread"
+        : path.startsWith("agent://") || path.startsWith("subagent://")
+          ? "agent"
+          : path.startsWith("chatgpt-conversation://")
+            ? "chatgpt-conversation"
+            : path.startsWith("site://") || path.startsWith("sites-project://")
+              ? "site"
+              : prefix === "$" && !isUrlLikeComposerMentionPath(path)
+                ? "skill"
+                : !isUrlLikeComposerMentionPath(path) &&
+                    (prefix === null || isLikelyComposerFileMentionPath(path))
+                  ? "file"
+                  : null;
   if (kind === null) return null;
 
   const skillLabel = kind === "skill" ? parseComposerSkillPromptLabel(unprefixedLabel) : null;
@@ -298,7 +284,7 @@ function parseAgentMentionDom(element: HTMLElement): ComposerPromptMentionAttrs 
   const path = readRequiredMentionDomAttribute(element, "agent-mention-path");
   if (!name || !path) return false;
   return normalizePromptMention({
-    kind: "agent",
+    kind: path.startsWith("thread://") ? "thread" : "agent",
     name,
     displayName: element.getAttribute("agent-mention-display-name") ?? name,
     conversationId: element.getAttribute("agent-mention-conversation-id"),
@@ -356,41 +342,6 @@ function parseSitesProjectMentionDom(element: HTMLElement): ComposerPromptMentio
   });
 }
 
-/** Identity is rebuilt from the persisted target; asset URLs never enter the draft. */
-function buildSubagentMentionIcon(attrs: ComposerPromptMentionAttrs): DOMOutputSpec | null {
-  if (attrs.kind !== "agent") return null;
-  const pathThreadId = /^(?:agent|subagent):\/\/(.+)$/u.exec(attrs.path)?.[1];
-  const threadId = attrs.conversationId || pathThreadId;
-  if (!threadId) return null;
-  const asset = resolveSubagentAvatarAsset(threadId);
-  return [
-    "span",
-    {
-      "aria-hidden": "true",
-      "data-subagent-avatar-seed": threadId,
-      class: "relative h-[1lh] w-3.5 shrink-0",
-    },
-    [
-      "img",
-      {
-        src: asset.light,
-        alt: "",
-        draggable: "false",
-        class: "absolute top-1/2 size-3.5 -translate-y-1/2 [html[data-theme=dark]_&]:hidden",
-      },
-    ],
-    [
-      "img",
-      {
-        src: asset.dark,
-        alt: "",
-        draggable: "false",
-        class: "absolute top-1/2 hidden size-3.5 -translate-y-1/2 [html[data-theme=dark]_&]:block",
-      },
-    ],
-  ];
-}
-
 function buildMentionDom(node: ProseMirrorNode): DOMOutputSpec {
   const attrs = node.attrs as ComposerPromptMentionAttrs;
   const label = mentionLabel(attrs);
@@ -445,69 +396,10 @@ function buildMentionDom(node: ProseMirrorNode): DOMOutputSpec {
     }
   }
 
-  const icon: DOMOutputSpec =
-    buildSubagentMentionIcon(attrs) ??
-    (attrs.iconUrl
-      ? attrs.iconUrlDark && attrs.iconUrlDark !== attrs.iconUrl
-        ? [
-            "span",
-            {
-              "aria-hidden": "true",
-              class: "relative h-[1lh] w-4 shrink-0",
-            },
-            [
-              "img",
-              {
-                src: attrs.iconUrlDark,
-                alt: "",
-                draggable: "false",
-                referrerpolicy: "no-referrer",
-                class:
-                  "icon-xs absolute top-1/2 hidden -translate-y-1/2 rounded-2xs object-contain dark:block",
-              },
-            ],
-            [
-              "img",
-              {
-                src: attrs.iconUrl,
-                alt: "",
-                draggable: "false",
-                referrerpolicy: "no-referrer",
-                class:
-                  "icon-xs absolute top-1/2 -translate-y-1/2 rounded-2xs object-contain dark:hidden",
-              },
-            ],
-          ]
-        : [
-            "span",
-            {
-              "aria-hidden": "true",
-              class: "relative h-[1lh] w-4 shrink-0",
-            },
-            [
-              "img",
-              {
-                src: attrs.iconUrl,
-                alt: "",
-                draggable: "false",
-                referrerpolicy: "no-referrer",
-                class: "icon-xs absolute top-1/2 -translate-y-1/2 rounded-2xs object-contain",
-              },
-            ],
-          ]
-      : [
-          "span",
-          {
-            "aria-hidden": "true",
-            class: "relative h-[1lh] w-4 shrink-0 text-center text-[10px] leading-[1lh]",
-          },
-          "",
-        ]);
-
   return [
     "span",
     domAttrs,
-    icon,
+    createComposerMentionIcon(attrs),
     ["span", { class: "min-w-0 break-words" }, mentionDisplayText(attrs)],
   ];
 }
@@ -515,7 +407,7 @@ function buildMentionDom(node: ProseMirrorNode): DOMOutputSpec {
 export function createMentionNodeView(node: ProseMirrorNode, view: EditorView): NodeView {
   const { dom } = DOMSerializer.renderSpec(view.dom.ownerDocument, buildMentionDom(node));
   const attrs = node.attrs as ComposerPromptMentionAttrs;
-  if (attrs.kind !== "thread" && !(attrs.kind === "agent" && attrs.path.startsWith("thread://"))) {
+  if (attrs.kind !== "thread") {
     return { dom };
   }
   const label = dom instanceof HTMLElement ? dom.lastElementChild : null;

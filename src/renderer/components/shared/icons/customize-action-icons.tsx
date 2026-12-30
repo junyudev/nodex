@@ -1,3 +1,4 @@
+import { FOLDER_PATH } from "../../../../shared/icon-geometry";
 import { PlusMd20Glyph } from "./outline-glyphs";
 import { IconGlyph, type IconGlyphProps } from "./icon-glyph";
 
@@ -271,12 +272,7 @@ export function PersonCircleIcon(props: IconGlyphProps) {
 export function FolderIcon(props: IconGlyphProps) {
   return (
     <IconGlyph size={16} viewBox="0 0 16 16" {...props}>
-      <path
-        d="M5.55957 2.14136C6.06503 2.14136 6.55801 2.30207 6.9668 2.59937L7.81836 3.21851C8.04765 3.38523 8.32392 3.47534 8.60742 3.47534H11.9668C13.2877 3.47534 14.3584 4.54606 14.3584 5.86694V11.4666C14.3584 12.7874 13.2877 13.8582 11.9668 13.8582H4.0332C2.71253 13.8579 1.6416 12.7873 1.6416 11.4666V4.53296C1.64185 3.21244 2.71268 2.1416 4.0332 2.14136H5.55957ZM2.69238 7.85913V11.4666C2.69238 12.2074 3.29243 12.8081 4.0332 12.8083H11.9668C12.7078 12.8083 13.3086 12.2075 13.3086 11.4666V7.85913H2.69238ZM4.0332 3.19214C3.29258 3.19238 2.69263 3.79234 2.69238 4.53296V6.80835H13.3086V5.86694C13.3086 5.12596 12.7078 4.52515 11.9668 4.52515H8.60742C8.10196 4.52515 7.60898 4.36541 7.2002 4.06812L6.34863 3.448C6.11941 3.28145 5.84292 3.19214 5.55957 3.19214H4.0332Z"
-        fillRule="evenodd"
-        clipRule="evenodd"
-        fill="currentColor"
-      />
+      <path d={FOLDER_PATH} fillRule="evenodd" clipRule="evenodd" fill="currentColor" />
     </IconGlyph>
   );
 }

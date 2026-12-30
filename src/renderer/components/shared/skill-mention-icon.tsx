@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Sparkles } from "./icons/generic-icons";
-import { cn } from "@/lib/utils";
+import { useDocumentTheme } from "@/lib/use-document-theme";
 
 function isSafeBrandColor(value: string | null): value is string {
   return Boolean(value && /^#[\da-f]{3,8}$/iu.test(value));
@@ -20,6 +20,7 @@ export function normalizeSafeIconUrl(value: string | null): string | null {
   }
 }
 
+/** A capability's own icon, or `fallback` when it has none or its icon cannot be fetched. */
 export function ComposerCapabilityIcon({
   iconUrl,
   iconUrlDark,
@@ -31,46 +32,31 @@ export function ComposerCapabilityIcon({
   readonly brandColor: string | null;
   readonly fallback: ReactNode;
 }) {
-  const safeIconUrl = normalizeSafeIconUrl(iconUrl);
-  const safeDarkIconUrl = normalizeSafeIconUrl(iconUrlDark);
+  const theme = useDocumentTheme();
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const lightUrl = normalizeSafeIconUrl(iconUrl);
+  const url =
+    lightUrl && theme === "dark" ? (normalizeSafeIconUrl(iconUrlDark) ?? lightUrl) : lightUrl;
   const safeBrandColor = isSafeBrandColor(brandColor) ? brandColor : undefined;
-
-  if (!safeIconUrl) {
-    return (
-      <span
-        aria-hidden="true"
-        className="flex size-4 shrink-0 items-center justify-center text-token-foreground/80"
-        style={safeBrandColor ? { color: safeBrandColor } : undefined}
-      >
-        {fallback}
-      </span>
-    );
-  }
 
   return (
     <span
       aria-hidden="true"
-      className="relative flex size-4 shrink-0 items-center justify-center overflow-hidden"
+      className="flex size-4 shrink-0 items-center justify-center"
+      style={safeBrandColor ? { color: safeBrandColor } : undefined}
     >
-      {safeDarkIconUrl && safeDarkIconUrl !== safeIconUrl ? (
+      {url && url !== failedUrl ? (
         <img
-          src={safeDarkIconUrl}
+          src={url}
           alt=""
           draggable={false}
           referrerPolicy="no-referrer"
-          className="hidden size-4 object-contain dark:block"
+          className="size-4 rounded-2xs object-contain"
+          onError={() => setFailedUrl(url)}
         />
-      ) : null}
-      <img
-        src={safeIconUrl}
-        alt=""
-        draggable={false}
-        referrerPolicy="no-referrer"
-        className={cn(
-          "size-4 object-contain",
-          safeDarkIconUrl && safeDarkIconUrl !== safeIconUrl ? "dark:hidden" : null,
-        )}
-      />
+      ) : (
+        fallback
+      )}
     </span>
   );
 }
