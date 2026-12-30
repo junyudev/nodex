@@ -118,6 +118,7 @@ import {
 import { requestTerminalFocus, returnFocusFromPanel } from "@/lib/terminal-focus";
 import { createSecureRuntimeId } from "../../../shared/secure-runtime-id";
 import { BrowserSidebarHiddenWebviewHosts } from "@/features/browser-sidebar/browser-sidebar-hidden-webview-hosts";
+import { browserSidebarRendererWebviewManager } from "@/features/browser-sidebar/browser-sidebar-webview-manager";
 import {
   useBrowserSidebarRendererState,
   browserSidebarRendererStateStore,
@@ -263,6 +264,7 @@ import {
   makeBrowserSidebarConversationScopeKey,
   type BrowserSidebarOpenNewTabRequest,
 } from "../../../shared/browser-sidebar";
+import { isBlankBrowserUrl } from "../../../shared/browser-url";
 import {
   APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR,
   SelectedAppShellHeaderContent,
@@ -1210,6 +1212,19 @@ export function WorkbenchRuntime({
     getScene: (owner) =>
       workbenchWindow.owner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(owner)],
     presentDurable: (input, surface) => sceneCommands.present(input, surface),
+    keepKeyboardInSight: (owner, change) =>
+      workbenchWindow.owner.keepKeyboardInSight(owner, change, (tabId) => {
+        // Opening an address gives the keyboard to its page, wherever it was opened.
+        const surface =
+          workbenchWindow.owner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(owner)]
+            ?.panelSurfacesById[tabId];
+        if (surface?.kind !== "browser" || isBlankBrowserUrl(surface.config.url)) return;
+        browserSidebarRendererWebviewManager.focusPage({
+          browserConversationId: makeWorkbenchBrowserConversationId(owner),
+          browserViewScopeId: windowSessionId,
+          browserTabId: surface.config.browserTabId,
+        });
+      }),
     hasConversation(sessionId) {
       return hasSessionConversation(sessionCatalog.findById(sessionId)?.domain ?? null);
     },

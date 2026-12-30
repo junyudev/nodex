@@ -258,13 +258,14 @@ export function SidebarHomeScopeList({
     onOpenChange(next);
   };
   // Closing hands focus back to where the person was when the list opened, read before the list
-  // takes focus. Only when that place is gone, such as the menu item that opened the list, does
-  // focus land on the heading the list hangs under.
+  // takes focus and kept until it opens again. Only when that place is gone, such as the menu item
+  // that opened the list, does focus land on the heading the list hangs under.
   const [opening, setOpening] = useState<{
     readonly open: boolean;
     readonly returnTo: HTMLElement | null;
   }>({ open, returnTo: null });
-  if (opening.open !== open) setOpening({ open, returnTo: open ? focusedElement() : null });
+  if (opening.open !== open)
+    setOpening({ open, returnTo: open ? focusedElement() : opening.returnTo });
   // The heading may sit below the fold; the list opens where the person can see it.
   useEffect(() => {
     if (open) anchor?.scrollIntoView({ block: "nearest" });

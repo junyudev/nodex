@@ -182,6 +182,7 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     private readonly input: ResolvedSyncWebviewInput,
     /** The page has come on screen or started running, so it may be able to take the keyboard. */
     private readonly onShown: () => void,
+    private readonly onHidden: () => void,
   ) {
     this.hostKind = input.hostKind;
     this.hostGeneration = input.hostGeneration;
@@ -361,9 +362,10 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
       : "pointer-events-none";
     this.container.setAttribute("data-browser-sidebar-webview-visible", String(frame !== null));
     this.container.setAttribute("data-browser-sidebar-webview-painting", String(paints));
-    const appears = frame !== null && !this.presented;
+    const wasPresented = this.presented;
     this.presented = frame !== null;
-    if (appears) this.onShown();
+    if (this.presented && !wasPresented) this.onShown();
+    if (!this.presented && wasPresented) this.onHidden();
   }
 
   private ensureLifecycleListeners(): void {
@@ -504,7 +506,11 @@ export class BrowserSidebarRendererWebviewManager {
     const existing = this.hosts.get(key);
     if (existing && !existing.disposed) return existing;
     existing?.dispose();
-    const host = new BrowserSidebarRendererWebviewHost(input, () => this.landPageFocus(key));
+    const host = new BrowserSidebarRendererWebviewHost(
+      input,
+      () => this.landPageFocus(key),
+      () => this.releasePageFocus(key),
+    );
     this.hosts.set(key, host);
     this.emitPageOverlayHostsChanged();
     return host;
@@ -861,6 +867,19 @@ export class BrowserSidebarRendererWebviewManager {
   private landPageFocus(key: string): void {
     if (this.pageFocus?.key !== key) return;
     if (this.pageFocus.attempt.moved() || this.hosts.get(key)?.focus()) this.pageFocus = null;
+  }
+
+  /**
+   * What someone types must not go to a page they do not see. One that is only on its way to
+   * another place, such as a group of its own, has the keyboard again when it shows there, unless
+   * another page is to have it by then.
+   */
+  private releasePageFocus(key: string): void {
+    const webview = this.hosts.get(key)?.webview;
+    if (!webview || document.activeElement !== webview) return;
+    if (!this.pageFocus || this.pageFocus.attempt.moved())
+      this.pageFocus = { key, attempt: beginWorkbenchFocus() };
+    webview.blur();
   }
 
   resyncAttachedHosts(): void {

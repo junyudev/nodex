@@ -3,8 +3,8 @@ import {
   captureCommandPaletteFocus,
   readCommandPaletteSelectionQuery,
 } from "./command-palette-focus";
-import { act, render, fireEvent } from "@testing-library/react";
-import { createElement, useState } from "react";
+import { act, render, fireEvent, waitFor } from "@testing-library/react";
+import { createElement, createRef, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { userEvent } from "vite-plus/test/browser";
 import {
   dispatchFocusedHistory,
@@ -21,6 +21,32 @@ import {
   type CommandKeymapState,
 } from "../../shared/command-keybindings";
 import { useWorkbenchShortcuts, type WorkbenchShortcutActions } from "./use-workbench-shortcuts";
+import { NodexDropdownItem, NodexDropdownMenu } from "@/components/ui/dropdown";
+import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
+import { SidebarHomeScopeList } from "@/components/workbench/sidebar-home-scope";
+import { ALL_HOME_SCOPE } from "../../shared/home-scope";
+import { browserPagePlaceMarks, markBrowserPageLayer } from "./browser-page-place";
+import { listenForAppShortcuts, matchesKeyboardActionCommand } from "./keyboard-action-runtime";
+import { resolveCodexRendererCommandPlatform } from "./codex-window-runtime";
+import {
+  createWorkbenchSceneSurface,
+  activateWorkbenchSceneSurface,
+  makeWorkbenchSceneKey,
+  materializeInitialWorkbenchScene,
+  splitWorkbenchSceneLeaf,
+  type WorkbenchSceneSnapshot,
+} from "../../shared/workbench-scene";
+import { createDefaultWorkbenchLayoutSnapshot } from "../../shared/workbench-layout";
+import {
+  createMaitaiStore,
+  createScopeHandle,
+  disposeMaitaiStore,
+  getMaitaiRootView,
+} from "./maitai/maitai-store";
+import { readWorkbenchAgentContext } from "./workbench-agent-context";
+import { beginWorkbenchFocus, mayTakeWorkbenchFocus } from "./workbench-focus-landing";
+import { getWorkbenchWindowOwner } from "./workbench-window-owner";
+import { embedPage, enterEmbeddedPage, hearEmbeddedPages } from "../test/embedded-page";
 import "../globals.css";
 
 describe("command palette focus", () => {
@@ -582,6 +608,160 @@ describe("closing menus", () => {
       }
     } finally {
       view.unmount();
+    }
+  });
+});
+
+describe("changing tabs", () => {
+  const sceneOwner = { kind: "library" } as const;
+  const sceneKey = makeWorkbenchSceneKey(sceneOwner);
+
+  /** The field of a tab. That of a New tab takes the keyboard on its own when it appears. */
+  function TabField({ name }: { readonly name: string }) {
+    const field = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+      if (name === "In new" && field.current && mayTakeWorkbenchFocus(field.current))
+        field.current.focus();
+    }, [name]);
+    return <input ref={field} aria-label={name} />;
+  }
+
+  /** A Scene whose tabs each show one field, as the panel groups of the Workbench lay them out. */
+  function createTabs(...tabIds: string[]) {
+    const store = createMaitaiStore();
+    const scene = tabIds.reduce<WorkbenchSceneSnapshot>(
+      (current, id) =>
+        createWorkbenchSceneSurface(current, {
+          panelId: "right",
+          surface: {
+            id,
+            kind: "page_stage",
+            titleSnapshot: id,
+            config: { pageId: id },
+            state: null,
+            stateKey: 0,
+          },
+        }),
+      materializeInitialWorkbenchScene(sceneOwner),
+    );
+    const owner = getWorkbenchWindowOwner(createScopeHandle(getMaitaiRootView(store)), {
+      ...createDefaultWorkbenchLayoutSnapshot(),
+      location: sceneOwner,
+      scenesByOwnerKey: { [sceneKey]: scene },
+    });
+    owner.initialize();
+    function Tabs() {
+      const state = useSyncExternalStore(owner.subscribe, owner.read);
+      return (
+        <main data-workbench-scene-owner={sceneKey}>
+          <input aria-label="Message" />
+          {readWorkbenchAgentContext(state, sceneOwner)
+            ?.groups.filter((group) => group.visible)
+            .map(({ panelId, groupId, tabIds, selectedTabId }) => (
+              <aside key={groupId} data-app-shell-focus-area={`${panelId}-panel`}>
+                <div data-panel-tab-row={`${panelId}:${groupId}`}>
+                  {tabIds.map((id) => (
+                    <span key={id} data-panel-tab-owner={sceneKey} data-panel-tab-id={id}>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-controls={`panel-${id}`}
+                        aria-selected={id === selectedTabId}
+                      >
+                        {id}
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div
+                  role="tabpanel"
+                  key={selectedTabId}
+                  id={`panel-${selectedTabId}`}
+                  data-panel-tab-owner={sceneKey}
+                >
+                  <TabField name={`In ${selectedTabId}`} />
+                </div>
+              </aside>
+            ))}
+        </main>
+      );
+    }
+    const change = (update: (scene: WorkbenchSceneSnapshot, leafId: string) => typeof scene) =>
+      act(() =>
+        owner.keepKeyboardInSight(sceneOwner, async () => {
+          owner.setScene(sceneOwner, (current = scene) =>
+            update(current, current.panels.right.layout.activeLeafId),
+          );
+        }),
+      );
+    return { Tabs, change, dispose: () => disposeMaitaiStore(store) };
+  }
+
+  test("keeps the keyboard with what someone sees", async () => {
+    const { Tabs, change, dispose } = createTabs("notes", "plan");
+    const view = render(<Tabs />);
+    const show = (tabId: string) =>
+      change((scene, leafId) => activateWorkbenchSceneSurface(scene, "right", leafId, tabId));
+    const enter = (name: string) => act(() => view.getByRole("textbox", { name }).focus());
+    const tab = (name: string) => view.getByRole("tab", { name });
+    try {
+      enter("In plan");
+      const opened = beginWorkbenchFocus();
+      await show("notes");
+      await waitFor(() => expect(document.activeElement).toBe(tab("notes")));
+      // What the same action opened may be ready only now, and still takes the keyboard.
+      expect(opened.moved()).toBe(false);
+
+      // Its own group takes a tab along with what someone types in it.
+      enter("In notes");
+      await change((scene, leafId) =>
+        splitWorkbenchSceneLeaf(scene, {
+          panelId: "right",
+          leafId,
+          side: "right",
+          surfaceId: "notes",
+        }),
+      );
+      await waitFor(() => expect(document.activeElement).toBe(tab("notes")));
+      expect(view.getByRole("textbox", { name: "In plan" })).toBeVisible();
+
+      enter("Message");
+      await show("notes");
+      await settleFocus();
+      expect(document.activeElement).toBe(view.getByRole("textbox", { name: "Message" }));
+    } finally {
+      view.unmount();
+      dispose();
+    }
+  });
+
+  test("a New tab takes the keyboard when it is opened, not from a tab that moves away", async () => {
+    const { Tabs, change, dispose } = createTabs("new", "plan");
+    const view = render(<Tabs />);
+    const show = (tabId: string) =>
+      change((scene, leafId) => activateWorkbenchSceneSurface(scene, "right", leafId, tabId));
+    const tab = (name: string) => view.getByRole("tab", { name });
+    try {
+      act(() => view.getByRole("textbox", { name: "In plan" }).focus());
+      await show("new");
+      await settleFocus();
+      expect(document.activeElement).toBe(view.getByRole("textbox", { name: "In new" }));
+
+      await show("plan");
+      act(() => tab("plan").focus());
+      await change((scene, leafId) =>
+        splitWorkbenchSceneLeaf(scene, {
+          panelId: "right",
+          leafId,
+          side: "right",
+          surfaceId: "plan",
+        }),
+      );
+      await waitFor(() => expect(document.activeElement).toBe(tab("plan")));
+      expect(view.getByRole("textbox", { name: "In new" })).toBeVisible();
+    } finally {
+      view.unmount();
+      dispose();
     }
   });
 });
