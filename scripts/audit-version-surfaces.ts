@@ -748,8 +748,7 @@ const filesUnder = (root: string): string[] => {
   });
 };
 
-const declaration =
-  /^(?:(?:export|pub(?:\([^\n)]+\))?) )?const ([A-Z][A-Z0-9_]*VERSION(?:S)?)\b/gmu;
+const declaration = /^(?:(?:export|pub(?:\([^\n)]+\))?) )?const ([A-Z][A-Z0-9_]*_VERSIONS?)\b/gmu;
 const observed = new Set<string>();
 for (const file of ["crates", "src", "scripts", "packages"].flatMap(filesUnder)) {
   for (const match of fs.readFileSync(file, "utf8").matchAll(declaration)) {
