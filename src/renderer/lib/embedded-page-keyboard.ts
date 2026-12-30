@@ -1,3 +1,4 @@
+import type { IpcEvents } from "../../shared/ipc-api";
 import { embeddedPageId } from "./embedded-page-input";
 
 type PageElement = Electron.WebviewTag & { readonly contentWindow?: Window | null };
@@ -13,11 +14,12 @@ type PageElement = Electron.WebviewTag & { readonly contentWindow?: Window | nul
  * one way for both.
  *
  * `settle` is called when the window has moved the keyboard, to the page with an id or away from all
- * of them, and answers once Chromium has nothing more to say about that.
+ * of them, with the last press in a page that the window had heard of. It answers once Chromium has
+ * nothing more to say about the move.
  */
 export function installEmbeddedPageKeyboard(
   view: Window & typeof globalThis,
-  settle: (to?: number) => Promise<void>,
+  settle: (heardPress: number, to?: number) => Promise<void>,
 ): void {
   const { document, HTMLElement, HTMLIFrameElement } = view;
   const Page = view.customElements.get("webview");
@@ -25,6 +27,9 @@ export function installEmbeddedPageKeyboard(
   const { blur, focus } = HTMLElement.prototype;
   const tell = (page: PageElement, type: string, relatedTarget: Element | null = null) =>
     page.dispatchEvent(new view.FocusEvent(type, { bubbles: true, composed: true, relatedTarget }));
+
+  let heardPress: IpcEvents["embedded-page:pressed"] = 0;
+  view.api?.on("embedded-page:pressed", (press) => (heardPress = press as typeof heardPress));
 
   /** The last page that was given the keyboard, and what has asked for it since. */
   let given: { readonly page: PageElement; next?: HTMLElement | null } | null = null;
@@ -40,7 +45,7 @@ export function installEmbeddedPageKeyboard(
     // Chromium confirms that the page has the keyboard, and that takes it from whatever has it by
     // then. A menu that closes over a page and gives it the keyboard back would leave none for the
     // dialog its command opens. The one who asked last keeps it.
-    await settle(embeddedPageId(page));
+    await settle(heardPress, embeddedPageId(page));
     if (given !== giving) return;
     given = null;
     if (giving.next === undefined || document.activeElement !== page) return;
@@ -54,7 +59,7 @@ export function installEmbeddedPageKeyboard(
     },
     true,
   );
-  view.addEventListener("focus", () => void settle());
+  view.addEventListener("focus", () => void settle(heardPress));
 
   Object.assign(Page.prototype, {
     focus(this: PageElement) {

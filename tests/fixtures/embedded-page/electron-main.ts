@@ -62,10 +62,10 @@ const program = Effect.gen(function* () {
       resolve(page);
     }),
   );
-  const hear = async (movedAt: number, to?: number) => {
+  const hear = async (heardPress: number, to?: number) => {
     // oxlint-disable-next-line nodex/no-real-time-wait-in-tests -- What Chromium tells Main about the keyboard takes another way, and can be there first.
     await setTimeout(10);
-    const settled = settleKeyboard(window, movedAt, to);
+    const settled = settleKeyboard(window, heardPress, to);
     if (to !== undefined) globalThis.meanwhile(webContents.fromId(to));
     await settled;
   };
@@ -77,8 +77,8 @@ const program = Effect.gen(function* () {
     one?.sendInputEvent({ keyCode: "Shift", type: "keyDown" });
   globalThis.meanwhile = globalThis.useKeyboard;
   let heard = Promise.resolve();
-  ipcMain.handle("embedded-page:keyboard-moved", (_event, movedAt, to) => {
-    const dealtWith = hear(movedAt, to);
+  ipcMain.handle("embedded-page:keyboard-moved", (_event, heardPress, to) => {
+    const dealtWith = hear(heardPress, to);
     heard = heard.then(() => dealtWith);
     return dealtWith;
   });
