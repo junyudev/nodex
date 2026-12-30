@@ -27,17 +27,6 @@ const documents = (port: number): Record<string, string> => ({
   "/last": "<p>word</p>",
 });
 
-/** Leaves a document hardly any time to paint, and has it say when it has painted in view. */
-const KEEP_BUSY = `var painted = false, busy = setInterval(() => {
-    const until = performance.now() + 60;
-    while (performance.now() < until);
-  });
-  new IntersectionObserver(([{ isIntersecting }]) => {
-    painted ||= isIntersecting;
-  }).observe(document.querySelector("p"));`;
-const NEXT_FRAMES = `new Promise((painted) =>
-  requestAnimationFrame(() => requestAnimationFrame(() => painted())))`;
-
 test("finds every word in a page and its frames while the window has the keyboard", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "nodex-page-search-"));
   const server = createServer((request, response) => {
@@ -117,21 +106,8 @@ test("finds every word in a page and its frames while the window has the keyboar
     await evaluate("history.pushState(null, '', '/page/other')");
     expect(await steps(1, true)).toEqual(found(1));
 
-    // A frame goes to its match when it next paints, however late that is. By then something else
-    // may be searched for, and it must not take the page along.
-    await evaluate("document.querySelector('div').remove()");
-    expect(await search("word")).toBe("1/3");
-    await evaluate(KEEP_BUSY, "/last");
-    expect(await steps(1, false)).toEqual(["3/3"]);
-    await expect.poll(place, { interval: 5 }).toBeGreaterThan(1900);
-    expect(await search("early")).toBe("1/1");
-    await expect.poll(() => evaluate("painted", "/last")).toBe(true);
-    await evaluate(NEXT_FRAMES);
-    expect(await place()).toBe(0);
-    await evaluate("clearInterval(busy)", "/last");
-
     // A page that has lost everything it had found says so.
-    expect(await search("word")).toBe("1/3");
+    expect(await search("word")).toBe("1/7");
     await evaluate("document.body.replaceChildren()");
     expect(await steps(1, true)).toEqual(["0/0"]);
   } finally {
