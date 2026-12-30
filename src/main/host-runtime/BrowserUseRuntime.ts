@@ -14,7 +14,6 @@ import {
   preferredBrowserExtension,
   projectBrowserConnectionFacts,
   type BrowserConnectionFacts,
-  type BrowserConnectionInventory,
   type DefaultBrowserIdentity,
 } from "../browser-use/chrome/browser-connection-facts";
 import { makeBrowserUseIabApi, type BrowserUseRoute } from "../browser-use/browser-use-iab-api";
@@ -49,7 +48,10 @@ export class BrowserUseRuntime extends Context.Service<
   {
     readonly readConnectedBrowsers: Effect.Effect<BrowserConnectionFacts["connectedBrowsers"]>;
     readonly preferredExtensionInstanceId?: Effect.Effect<string | undefined>;
+    /** What this installation can control. Which of the person's browsers are open is no part of it. */
     readonly availableBackends: () => readonly BrowserRuntimeBackend[];
+    /** Ends once `availableBackends` is known, or when finding out takes too long. */
+    readonly ready: Effect.Effect<void>;
     readonly captureRoute: (route: BrowserUseRoute) => Effect.Effect<void, BrowserUseRuntimeError>;
     readonly focusPresentation: (input: {
       readonly sessionId: string;
@@ -97,7 +99,7 @@ export interface BrowserUseRuntimePorts {
   readonly readConnectedBrowsers?: BrowserUseRuntime["Service"]["readConnectedBrowsers"];
   readonly browserEvents: Stream.Stream<BrowserSidebarEvent>;
   readonly preferredExtensionInstanceId?: Effect.Effect<string | undefined>;
-  readonly chromeProviderReady?: () => boolean;
+  readonly existingBrowsers?: Pick<ChromeControlRuntime["Service"], "isSetUp" | "ready">;
   readonly makeRegistry: Effect.Effect<BrowserUseRegistryPort, BrowserUseRuntimeError, Scope.Scope>;
   readonly releaseCredentialOwner: (ownerWebContentsId: number) => Effect.Effect<void>;
 }
@@ -119,6 +121,9 @@ const adaptSessionRuntime = (runtime: BrowserUseSessionRuntime): BrowserUseRegis
     turnStarted: (input) => adapt(runtime.turnStarted(input)),
   };
 };
+
+/** How long a chat's Turn waits to learn whether it can control the person's browsers. */
+const SET_UP_WAIT = "10 seconds";
 
 const logFailure = (operation: string, cause: unknown): Effect.Effect<void> =>
   Effect.logWarning("Browser Use runtime operation failed").pipe(
@@ -158,12 +163,19 @@ const make = (
 
     const availableBackends = (): readonly BrowserRuntimeBackend[] => {
       const backends = registry.availableBackends().filter((backend) => backend !== "chrome");
-      if (ports.chromeProviderReady?.()) return [...backends, "chrome"];
+      if (ports.existingBrowsers?.isSetUp()) return [...backends, "chrome"];
       return backends;
     };
+    const ready = (ports.existingBrowsers?.ready ?? Effect.void).pipe(
+      Effect.timeoutOrElse({
+        duration: SET_UP_WAIT,
+        orElse: () => Effect.logWarning("Control of the person's browsers is still being set up"),
+      }),
+    );
 
     return BrowserUseRuntime.of({
       availableBackends,
+      ready,
       preferredExtensionInstanceId: ports.preferredExtensionInstanceId,
       readConnectedBrowsers: ports.readConnectedBrowsers ?? Effect.succeed([]),
       captureRoute,
@@ -199,13 +211,6 @@ export const live = (
     Effect.gen(function* () {
       const browser = yield* BrowserApplication;
       const chrome = yield* ChromeControlRuntime;
-      const readBrowserInventory = (refresh: boolean): Effect.Effect<BrowserConnectionInventory> =>
-        chrome.browserInventory?.(refresh) ??
-        Effect.sync(() => ({
-          instances: [],
-          families: [],
-          status: chrome.snapshot().status,
-        }));
       const readBrowserConnections = (refresh: boolean) =>
         Effect.gen(function* () {
           const identity = yield* Effect.tryPromise(options.readDefaultBrowserIdentity).pipe(
@@ -214,7 +219,7 @@ export const live = (
           return projectBrowserConnectionFacts(
             options.platform,
             identity,
-            yield* readBrowserInventory(refresh),
+            yield* chrome.browserInventory(refresh),
           );
         });
       const profile = yield* BrowserProfileRuntime;
@@ -242,15 +247,17 @@ export const live = (
       });
       return yield* make({
         browserEvents: browser.events.events,
-        chromeProviderReady: chrome.available,
-        readConnectedBrowsers: readBrowserInventory(false).pipe(
-          Effect.map(
-            (inventory) =>
-              projectBrowserConnectionFacts(options.platform, null, inventory).connectedBrowsers,
+        existingBrowsers: chrome,
+        readConnectedBrowsers: chrome
+          .browserInventory(false)
+          .pipe(
+            Effect.map(
+              (inventory) =>
+                projectBrowserConnectionFacts(options.platform, null, inventory).connectedBrowsers,
+            ),
           ),
-        ),
         preferredExtensionInstanceId: Effect.suspend(() =>
-          chrome.available()
+          chrome.snapshot().providerReady
             ? readBrowserConnections(false).pipe(Effect.map(preferredBrowserExtension))
             : Effect.succeed(undefined),
         ),

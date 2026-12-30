@@ -28,6 +28,7 @@ await Effect.runPromise(
           });
           const lease = pool.lease(
             {
+              key: "fixture",
               command: process.execPath,
               args: [fileURLToPath(new URL("./repl.mjs", import.meta.url)), trace, "lifetime"],
               env: { CODEX_HOME: codexHome },

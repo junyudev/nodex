@@ -150,7 +150,7 @@ async function setup(
       meta: { codex_approval_kind: "mcp_tool_call", persist: ["session"] },
     });`,
   );
-  const server = realRoot
+  const { command, args, env } = realRoot
     ? nodeReplServerDefinition({
         codexCliPath: join(realRoot, "codex-cli/bin/codex"),
         nodePath: join(realRoot, "bin/node"),
@@ -172,6 +172,7 @@ async function setup(
         args: [fileURLToPath(new URL("./fixtures/repl.mjs", import.meta.url)), trace],
         env: {},
       };
+  const server = { key: "fixture", command, args, env };
   const double: RuntimeApprovals["Service"] = {
     ask: (request) =>
       Effect.promise(async () => {
@@ -922,6 +923,33 @@ describe("Desktop Tools", () => {
       expect(third.content).toEqual(withFreshSessionNotice("the chat's working directory changed"));
       expect((await js("ok")).content).toEqual(fixtureContent);
       expect(isAlive(Number(second.structuredContent?.pid))).toBe(false);
+      await client.close();
+    }),
+  );
+
+  it.live("goes on in a chat's session while its server stays the same one", () =>
+    fixture(async (context) => {
+      const info = await provision(context);
+      const { client, js } = await connect(info);
+      const first = await js("ok");
+      const prepare = (launch: Partial<typeof context.server>) =>
+        context.tools.prepare(info.config, info.config.endpoint, {
+          tools: { server: { ...context.server, ...launch }, pluginRoots: [] },
+          cwd: context.home,
+        });
+      const newest = join(context.home, "newest.jsonl");
+      await prepare({ args: [context.server.args[0]!, newest] });
+      const second = await js("ok");
+      expect(second.structuredContent?.kernel).toBe(first.structuredContent?.kernel);
+      expect(second.content).toEqual(fixtureContent);
+      // What the host resolved last applies from the next process on.
+      expect((await js("crash")).isError).toBe(true);
+      const third = await js("ok");
+      expect(await readFile(newest, "utf8")).toContain(`"pid":${third.structuredContent?.pid}`);
+      await prepare({ key: "another" });
+      const fourth = await js("ok");
+      expect(fourth.structuredContent?.pid).not.toBe(third.structuredContent?.pid);
+      expect(fourth.content).toEqual(withFreshSessionNotice("the JavaScript runtime restarted"));
       await client.close();
     }),
   );

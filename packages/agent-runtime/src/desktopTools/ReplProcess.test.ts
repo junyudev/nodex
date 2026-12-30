@@ -101,6 +101,7 @@ const fixturePool = async (
     questionGraceMs: 50,
   });
   const server = {
+    key: "fixture",
     command,
     args: [replFixture, join(home, "trace.jsonl")],
     env: { TMPDIR: join(home, "ambient-tmp") },
@@ -108,7 +109,7 @@ const fixturePool = async (
   return {
     parent,
     home,
-    chat: () => makeRepl(pool, server),
+    chat: () => makeRepl(pool, () => server),
     receipts: () => readdir(join(home, "desktop-repl")),
     trace: async () =>
       (await readFile(join(home, "trace.jsonl"), "utf8"))

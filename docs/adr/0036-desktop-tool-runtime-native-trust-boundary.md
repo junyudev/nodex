@@ -39,12 +39,15 @@ Startup cancellation waits for opened files and native inspectors to close befor
 releasing the verification operation.
 
 Browser, Chrome, native PiP, and Computer Use remain independently gated.
-The macOS Desktop Tool runtime supports Apple Silicon. Chrome is
-advertised only while its attested native host and an allowed exact extension
-instance are ready. Computer Use is installed and configured only when its
-architecture and operating-system capability verifies. One unavailable
-capability does not weaken another. The Browser skill serves both browser backends,
-and a failed native host removes the existing-browser backend from discovery.
+The macOS Desktop Tool runtime supports Apple Silicon. The backend for
+the user's own browsers is advertised wherever its attested native host is
+installed. Which allowed extension instances are connected is live state that a
+session reads when it chooses a browser. It is no part of a session's launch, so a
+browser that comes or goes never replaces a session or its tools. Computer Use
+is installed and configured only when its architecture and operating-system
+capability verifies. One unavailable capability does not weaken another. The
+Browser skill serves both browser backends, and a failed native host removes the
+existing-browser backend from discovery.
 
 Packaging signs Nodex-owned artifacts, restores the entire vendor-signed Desktop
 Tool closure, refreshes the enclosing manifests, and reseals the outer app. It

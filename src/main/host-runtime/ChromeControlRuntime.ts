@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -87,13 +88,16 @@ export class ChromeControlRuntimeError extends Schema.TaggedError<ChromeControlR
 export class ChromeControlRuntime extends Context.Service<
   ChromeControlRuntime,
   {
-    readonly available: () => boolean;
-    readonly browserInventory?: (refresh: boolean) => Effect.Effect<BrowserConnectionInventory>;
+    readonly browserInventory: (refresh: boolean) => Effect.Effect<BrowserConnectionInventory>;
     readonly changes: Stream.Stream<ChromeControlRuntimeChange>;
     readonly focusPresentation: (
       input: ChromeExtensionFocusInput,
     ) => Effect.Effect<void, ChromeControlRuntimeError>;
     readonly isConnectedInstance: (family: string, extensionInstanceId: string) => boolean;
+    /** Whether Nodex can control the person's own browsers here. None has to be connected. */
+    readonly isSetUp: () => boolean;
+    /** Ends once `isSetUp` is known. A runtime that is not installed yet is not waited for. */
+    readonly ready: Effect.Effect<void>;
     readonly refresh: Effect.Effect<ChromeControlRuntimeSnapshot, ChromeControlRuntimeError>;
     readonly resolveBrowserIconPath: (
       family: string,
@@ -380,7 +384,6 @@ export const makeChromeControlRuntime = (
     );
 
     return ChromeControlRuntime.of({
-      available: () => snapshot().providerReady,
       browserInventory: (refresh) => readBrowserInventory(ports, snapshot, () => registry, refresh),
       changes,
       focusPresentation: (input) => {
@@ -405,6 +408,8 @@ export const makeChromeControlRuntime = (
             instance.family === family && instance.extensionInstanceId === extensionInstanceId,
         );
       },
+      isSetUp: () => nativeHostInstalled,
+      ready: Effect.void,
       refresh: registry
         ? Effect.tryPromise({
             try: () => registry!.refresh(),
@@ -561,7 +566,6 @@ function makeWindowsChromeControlRuntime(
       );
     yield* reconcile();
     return ChromeControlRuntime.of({
-      available: () => snapshot().providerReady,
       browserInventory: (refresh) => readBrowserInventory(ports, snapshot, () => registry, refresh),
       changes: Stream.callback(
         (queue) =>
@@ -595,6 +599,8 @@ function makeWindowsChromeControlRuntime(
               instance.family === family && instance.extensionInstanceId === extensionInstanceId,
           ) ??
           false),
+      isSetUp: () => !failure && registration?.status === "usable",
+      ready: Effect.void,
       refresh: reconcile(),
       updateWindowsRegistration: reconcile,
       resolveBrowserIconPath: (family) => ports.browserIconPaths?.get(family) ?? null,
@@ -1016,6 +1022,22 @@ function waitingSnapshot(options: ChromeControlRuntimeOptions) {
   });
 }
 
+const waitingInventory = (snapshot: () => ChromeControlRuntimeSnapshot) =>
+  Effect.sync((): BrowserConnectionInventory => ({
+    families: [],
+    instances: [],
+    status: snapshot().status,
+  }));
+
+const browserControlUnavailable = Effect.suspend(() =>
+  Effect.fail(
+    new ChromeControlRuntimeError({
+      operation: "focus-presentation",
+      cause: new Error("Browser control is unavailable"),
+    }),
+  ),
+);
+
 function windowsComponentChromeLayer(
   options: ChromeControlRuntimeOptions,
   pins: Stream.Stream<VerifiedBrowserRuntimeBundle | null>,
@@ -1030,6 +1052,7 @@ function windowsComponentChromeLayer(
           : undefined;
       const updates = yield* PubSub.sliding<ChromeControlRuntimeChange>(64);
       const lane = yield* Semaphore.make(1);
+      const firstPin = yield* Deferred.make<void>();
       let current: ChromeControlRuntime["Service"] | undefined;
       let pinScope: Scope.Closeable | undefined;
       let revision = 0;
@@ -1087,7 +1110,7 @@ function windowsComponentChromeLayer(
                 startImmediately: true,
               });
               yield* publish();
-            }),
+            }).pipe(Effect.ensuring(Deferred.succeed(firstPin, undefined))),
           ),
         ),
         Effect.forkScoped({ startImmediately: true }),
@@ -1101,25 +1124,18 @@ function windowsComponentChromeLayer(
         lane.withPermit,
       );
       return ChromeControlRuntime.of({
-        available: () => current?.available() ?? false,
         browserInventory: (refresh) =>
-          Effect.suspend(
-            () =>
-              current?.browserInventory?.(refresh) ??
-              Effect.succeed({ families: [], instances: [], status: snapshot().status }),
-          ),
+          useCurrent((service) => service.browserInventory(refresh), waitingInventory(snapshot)),
         changes: Stream.fromPubSub(updates),
         focusPresentation: (input) =>
-          useCurrent(
-            (service) => service.focusPresentation(input),
-            Effect.fail(
-              new ChromeControlRuntimeError({
-                operation: "focus-presentation",
-                cause: new Error("Browser control is unavailable"),
-              }),
-            ),
-          ),
+          useCurrent((service) => service.focusPresentation(input), browserControlUnavailable),
         isConnectedInstance: (family, id) => current?.isConnectedInstance(family, id) ?? false,
+        isSetUp: () => current?.isSetUp() ?? false,
+        ready: Effect.suspend(() =>
+          options.browserRuntime.status === "available"
+            ? Deferred.await(firstPin).pipe(Effect.andThen(lane.withPermit(Effect.void)))
+            : Effect.void,
+        ),
         refresh,
         resolveBrowserIconPath: (family, id) => current?.resolveBrowserIconPath(family, id) ?? null,
         snapshot,
@@ -1157,21 +1173,23 @@ export const live = (
         ),
         Effect.forkScoped({ startImmediately: true }),
       );
-      const ready = Fiber.join(initializing);
-      const snapshot = () => {
-        if (current) return current.snapshot();
-        return waitingSnapshot(options);
-      };
+      const initialized = Fiber.join(initializing);
+      const snapshot = () => current?.snapshot() ?? waitingSnapshot(options);
+      /** Nothing waits for a Component that is not installed: it may never come. */
+      const useService = <A, E>(
+        use: (service: ChromeControlRuntime["Service"]) => Effect.Effect<A, E>,
+        waiting: Effect.Effect<A, E>,
+      ) =>
+        Effect.suspend(() =>
+          options.componentBrowserReady && options.browserRuntime.status === "unavailable"
+            ? waiting
+            : initialized.pipe(Effect.flatMap(use)),
+        );
       return ChromeControlRuntime.of({
-        available: () => current?.available() ?? false,
         browserInventory: (refresh) =>
-          Effect.suspend(
-            () =>
-              current?.browserInventory?.(refresh) ??
-              Effect.succeed({ families: [], instances: [], status: snapshot().status }),
-          ),
+          useService((service) => service.browserInventory(refresh), waitingInventory(snapshot)),
         changes: Stream.unwrap(
-          ready.pipe(
+          initialized.pipe(
             Effect.map((service) =>
               options.componentBrowserReady
                 ? Stream.concat(
@@ -1187,27 +1205,16 @@ export const live = (
           ),
         ),
         focusPresentation: (input) =>
-          Effect.suspend(() =>
-            options.componentBrowserReady && options.browserRuntime.status === "unavailable"
-              ? Effect.fail(
-                  new ChromeControlRuntimeError({
-                    operation: "focus-presentation",
-                    cause: new Error(options.browserRuntime.message),
-                  }),
-                )
-              : ready.pipe(Effect.flatMap((service) => service.focusPresentation(input))),
-          ),
+          useService((service) => service.focusPresentation(input), browserControlUnavailable),
         isConnectedInstance: (family, id) => current?.isConnectedInstance(family, id) ?? false,
-        refresh: Effect.suspend(() =>
-          options.componentBrowserReady && options.browserRuntime.status === "unavailable"
-            ? Effect.sync(snapshot)
-            : ready.pipe(Effect.flatMap((service) => service.refresh)),
-        ),
+        isSetUp: () => current?.isSetUp() ?? false,
+        ready: useService(() => Effect.void, Effect.void),
+        refresh: useService((service) => service.refresh, Effect.sync(snapshot)),
         resolveBrowserIconPath: (family, id) => current?.resolveBrowserIconPath(family, id) ?? null,
         snapshot,
         updateWindowsRegistration: options.windowsBrowserReady
           ? (action) =>
-              ready.pipe(
+              initialized.pipe(
                 Effect.flatMap(
                   (service) => service.updateWindowsRegistration?.(action) ?? service.refresh,
                 ),

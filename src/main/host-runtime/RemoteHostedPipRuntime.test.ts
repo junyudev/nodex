@@ -7,9 +7,11 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
 import type { CodexServerNotification } from "../codex-runtime/CodexApplicationProtocol";
 import { makeRemoteHostedPipPreferences } from "../remote-hosted-pip-preference-store";
@@ -780,7 +782,7 @@ describe("BrowserUseRuntime", () => {
     Effect.gen(function* () {
       const events: string[] = [];
       let registryReleased = 0;
-      let chromeProviderReady = false;
+      let isSetUp = false;
       const browserEvents = yield* PubSub.unbounded<BrowserSidebarEvent>();
       const registry = {
         availableBackends: () => ["iab"] as const,
@@ -805,7 +807,7 @@ describe("BrowserUseRuntime", () => {
       const context = yield* Layer.buildWithScope(
         testLayer({
           browserEvents: Stream.fromPubSub(browserEvents),
-          chromeProviderReady: () => chromeProviderReady,
+          existingBrowsers: { isSetUp: () => isSetUp, ready: Effect.never },
           makeRegistry: Effect.addFinalizer(() =>
             Effect.sync(() => {
               registryReleased += 1;
@@ -819,9 +821,13 @@ describe("BrowserUseRuntime", () => {
       const runtime = Context.get(context, BrowserUseRuntime);
 
       assert.deepEqual(runtime.availableBackends(), ["iab"]);
-      chromeProviderReady = true;
+      isSetUp = true;
       assert.deepEqual(runtime.availableBackends(), ["iab", "chrome"]);
-      chromeProviderReady = false;
+      isSetUp = false;
+      // A set-up that hangs does not keep a chat from starting.
+      const ready = yield* runtime.ready.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(ready);
       yield* runtime.captureRoute({
         browserConversationId: "conversation",
         browserViewScopeId: "scope",

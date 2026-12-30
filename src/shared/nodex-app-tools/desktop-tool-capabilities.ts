@@ -44,9 +44,7 @@ export function projectDesktopToolCapabilities(evidence: DesktopToolCapabilityEv
   const canUseInApp =
     attachment?.browserBackends.includes("iab") && browserBackends.includes("iab");
   const canUseExisting =
-    attachment?.browserBackends.includes("chrome") &&
-    browserBackends.includes("chrome") &&
-    connectedBrowsers.length > 0;
+    attachment?.browserBackends.includes("chrome") && browserBackends.includes("chrome");
   // Several profiles can connect from the same browser app.
   const browserNames = canUseExisting
     ? Array.from(

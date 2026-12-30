@@ -9,7 +9,9 @@ releases its files the next time it starts.
 
 ## Availability
 
-The built-in Browser is available to local Agents on macOS and Windows when the verified runtime and its transport are ready. Control of an existing browser profile additionally requires a supported browser family, the installed native host, and a connected allowed extension instance. Browser Settings reports the live provider state as checking, unavailable, not registered, registered elsewhere, needs repair, waiting for extension, or ready. Agents can select the existing-browser backend only in the ready state.
+The built-in Browser is available to local Agents on macOS and Windows when the verified runtime and its transport are ready. Control of the user's own browsers additionally requires the installed native host, and a browser takes part while it has a supported family and a connected allowed extension instance. Browser Settings reports the live provider state as checking, unavailable, not registered, registered elsewhere, needs repair, waiting for extension, or ready.
+
+Whether a chat can control the user's own browsers depends on the installation, never on which of them are open. An Agent looks up the connected browsers whenever it chooses one, so it can use a browser that connects while its chat is running.
 
 A browser's host says once which browser it serves. The browser then counts as connected until that
 host ends, so a host that answers late or a busy computer never looks like a disconnected browser.
@@ -47,9 +49,9 @@ approvals are macOS features.
 
 ### How Agents find them
 
-Every local chat that receives desktop tools gets one JavaScript tool, `js`, and the skills that explain it. The tool's description names what that chat can control (the in-app Browser, the user's connected browsers, apps through Computer Use) and gives the absolute path of each skill. One **Browser** skill, `browser:control-browsers`, covers the in-app Browser and every connected browser. It imports its client by absolute path, so an Agent never resolves a plugin location itself. A browser the user names decides the selection; “Browser” and “browser-use” name the capability, not a browser. Browser and desktop control have no `nodex` CLI command.
+Every local chat that receives desktop tools gets one JavaScript tool, `js`, and the skills that explain it. The tool's description names what that chat can control (the in-app Browser, the user's own browsers, apps through Computer Use) and gives the absolute path of each skill. One **Browser** skill, `browser:control-browsers`, covers the in-app Browser and every connected browser. It imports its client by absolute path, so an Agent never resolves a plugin location itself. A browser the user names decides the selection; “Browser” and “browser-use” name the capability, not a browser. Browser and desktop control have no `nodex` CLI command.
 
-Nodex installs the Browser skill and its lifecycle hooks in each Codex home it manages, including the homes of API-key connections. A chat whose Codex home belongs to the user, or whose plugin setup failed, still gets `js` and reads the Browser skill from the path its description gives. `get_app_capabilities` tells an Agent whether its chat has desktop tools and, when it doesn't, why. Right after Nodex opens, `js` can still be starting when a Codex chat's first turn begins. It then joins that turn as soon as it is ready, and the Browser skill tells the Agent to look for it again instead of giving up.
+Nodex installs the Browser skill and its lifecycle hooks in each Codex home it manages, including the homes of API-key connections. A chat whose Codex home belongs to the user, or whose plugin setup failed, still gets `js` and reads the Browser skill from the path its description gives. `get_app_capabilities` tells an Agent whether its chat has desktop tools, which of the user's browsers are connected and, when a tool is missing, why. Right after Nodex opens, `js` can still be starting when a Codex chat's first turn begins. It then joins that turn as soon as it is ready, and the Browser skill tells the Agent to look for it again instead of giving up.
 
 Local chats receive the desktop tools alongside the user's own MCP servers. Codex chats also receive Desktop features. When desktop tools cannot be prepared, the chat continues without them. The built-in Browser opens in the window that sent the message. A turn that no window sent, such as a queued, scheduled, or Agent-started turn, keeps the Browser window the chat already had. Archiving or deleting a chat releases its Browser pages and closes its Runtime-owned JavaScript session. A chat's JavaScript session keeps the bindings its Agent built while the chat is in use; after 30 minutes with no turn using it, the session closes, and the chat's next JavaScript call starts a fresh session.
 
@@ -91,10 +93,12 @@ The Profile keeps its recovery receipts at `runtime/agent/chrome-control/windows
 Outside Codex, each chat has its own JavaScript session, which starts with the chat's first
 JavaScript call; a chat that never makes one has none. On macOS those sessions normally run in
 one shared process, which closes with the last of them. While its kernel is live, bindings survive
-chat turns and provider restarts. A change to the effective execution policy or working directory starts
-a fresh kernel. Stopping a running JavaScript call resets its bindings. Host-managed kernels are
-released after 30 minutes without activity and when their Runtime closes. After a reset, the next
-JavaScript result tells the Agent why its previous bindings are gone. A fork has its own session.
+chat turns and provider restarts. A change to the effective execution policy, the working directory or
+what the chat can control, such as turning off control of the user's own browsers, starts a fresh
+kernel. A browser that opens, quits or reconnects does not. Stopping a running JavaScript call resets
+its bindings. Host-managed kernels are released after 30 minutes without activity and when their
+Runtime closes. After a reset, the next JavaScript result tells the Agent why its previous bindings
+are gone. A fork has its own session.
 
 The shared process runs one script at a time, so a chat's script can wait for another chat's to
 finish. It does not wait for a person: when another chat's script has been waiting a few seconds for

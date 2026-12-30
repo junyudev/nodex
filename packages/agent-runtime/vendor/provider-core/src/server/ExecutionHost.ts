@@ -69,6 +69,11 @@ export interface HostWorkspaceEnvironment {
  */
 export interface HostDesktopTools {
   readonly server: {
+    /**
+     * Launches with the same key start the same server, whatever else they differ in: chats share
+     * a running one, and a chat keeps its own.
+     */
+    readonly key: string;
     readonly command: string;
     readonly args: readonly string[];
     readonly env: Readonly<Record<string, string>>;

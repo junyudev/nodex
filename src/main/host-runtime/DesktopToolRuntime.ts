@@ -131,6 +131,7 @@ interface DesktopToolRuntimeLayerOptions {
   readonly windows?: DesktopToolRuntimeOptions["windows"];
   readonly platform?: string;
   readonly availableBackends: () => readonly BrowserRuntimeBackend[];
+  readonly browsersReady?: Effect.Effect<void>;
   readonly preferredExtensionInstanceId?: Effect.Effect<string | undefined>;
   readonly codexDesktopToolsCompatible?: () => boolean;
   readonly hostPlugins?: (
@@ -222,9 +223,15 @@ const make = (options: DesktopToolRuntimeLayerOptions) =>
         (cause) => new DesktopToolRuntimeError({ operation: "computer-use-ready", cause }),
       ),
     );
-    const ensureNativeTools = (options.windows?.ready ?? Effect.void).pipe(
-      Effect.andThen(ensureComputerUse),
-    );
+    // A chat's JavaScript session starts over when what it can control changes, so the first Turn
+    // after the app opens waits until that is known.
+    const ensureNativeTools = Effect.all(
+      [
+        (options.windows?.ready ?? Effect.void).pipe(Effect.andThen(ensureComputerUse)),
+        options.browsersReady ?? Effect.void,
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map(([computerUse]) => computerUse));
     const ensureReady = ensureNativeTools.pipe(
       Effect.flatMap(() =>
         options.codexDesktopToolsCompatible?.() === false
@@ -504,6 +511,7 @@ export const live = (
       });
       return yield* make({
         availableBackends: browserUse.availableBackends,
+        browsersReady: browserUse.ready,
         preferredExtensionInstanceId: browserUse.preferredExtensionInstanceId,
         get browserRuntime() {
           return options.browserRuntime;

@@ -156,7 +156,8 @@ describe("ChromeControlRuntime", () => {
         );
 
         expect(installedPeerIdentity).toEqual(peerIdentity);
-        expect(runtime.available()).toBe(false);
+        // Chats keep their tools while browsers come and go, so this never follows a connection.
+        expect(runtime.isSetUp()).toBe(true);
         expect(runtime.snapshot()).toMatchObject({
           bundleSupported: true,
           nativeHostInstalled: true,
@@ -177,7 +178,6 @@ describe("ChromeControlRuntime", () => {
         yield* Effect.promise(() => registry.subscribed);
 
         registry.connect("profile-a");
-        expect(runtime.available()).toBe(true);
         expect(runtime.isConnectedInstance("chrome", "profile-a")).toBe(true);
         expect(runtime.isConnectedInstance("edge", "profile-a")).toBe(false);
         expect(runtime.isConnectedInstance("chrome", "profile-b")).toBe(false);
@@ -214,6 +214,7 @@ describe("ChromeControlRuntime", () => {
           },
         ]);
         expect(runtime.isConnectedInstance("chrome", "profile-a")).toBe(false);
+        expect(runtime.isSetUp()).toBe(true);
         expect(registry.focused).toEqual([
           { extensionInstanceId: "profile-a", sessionId: "thread-1", tabId: "7" },
         ]);
@@ -273,6 +274,7 @@ describe("ChromeControlRuntime", () => {
         );
 
         expect(registryCreations).toBe(0);
+        expect(runtime.isSetUp()).toBe(false);
         expect(runtime.snapshot()).toMatchObject({
           nativeHostInstalled: false,
           providerReady: false,
@@ -445,12 +447,14 @@ describe("ChromeControlRuntime", () => {
             providerReady: false,
             windows: { owner: "app" },
           });
+          expect(runtime.isSetUp()).toBe(false);
           expect(
             yield* runtime.updateWindowsRegistration!({ kind: "takeover", token: "test" }),
           ).toMatchObject({
             status: "extension-disconnected",
             windows: { canGiveBack: true },
           });
+          expect(runtime.isSetUp()).toBe(true);
           registry.connect("windows-instance");
           expect(runtime.snapshot().status).toBe("ready");
           expect(yield* runtime.updateWindowsRegistration!({ kind: "disable" })).toMatchObject({
@@ -458,6 +462,7 @@ describe("ChromeControlRuntime", () => {
             providerReady: false,
             requested: false,
           });
+          expect(runtime.isSetUp()).toBe(false);
           expect(registry.stopped).toBe(true);
         }),
       ),
@@ -499,6 +504,7 @@ describe("RemoteHostedPipIntegration", () => {
         const browserUse = BrowserUseRuntime.of({
           readConnectedBrowsers: Effect.succeed([]),
           availableBackends: () => ["iab"],
+          ready: Effect.void,
           captureRoute: () => Effect.void,
           focusPresentation: (input) =>
             Effect.sync(() => {
@@ -510,8 +516,10 @@ describe("RemoteHostedPipIntegration", () => {
           turnStarted: () => Effect.void,
         });
         const chrome = ChromeControlRuntime.of({
-          available: () => true,
+          browserInventory: () => Effect.die("unused"),
           changes: Stream.fromQueue(chromeChanges),
+          isSetUp: () => true,
+          ready: Effect.void,
           focusPresentation: (input) =>
             Effect.sync(() => {
               chromeFocusCallCount += 1;
