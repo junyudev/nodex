@@ -82,6 +82,7 @@ export interface BrowserDownloadRuntimeOptions {
   /** Told once the download is listed, so its page can point there. */
   readonly onDownloadStarted?: (webContentsId: number, downloadId: string) => void;
   readonly onDownloadDone?: (downloadId: string, status: BrowserDownloadDoneStatus) => void;
+  readonly platform?: NodeJS.Platform;
   readonly resolveIdentity: (webContentsId: number) => BrowserSidebarTabIdentity | null;
   readonly session: BrowserDownloadSession;
   readonly shell: BrowserDownloadShell;
@@ -134,16 +135,40 @@ const safeDownloadFilename = (value: string): string => {
   return fileName || "download";
 };
 
-const uniqueSavePath = (downloadsDirectory: string, fileName: string): string => {
-  const initial = join(downloadsDirectory, fileName);
-  if (!existsSync(initial)) return initial;
-  const extension = extname(fileName);
-  const stem = extension ? fileName.slice(0, -extension.length) : fileName;
-  for (let sequence = 1; sequence <= 10_000; sequence += 1) {
-    const candidate = join(downloadsDirectory, `${stem} (${sequence})${extension}`);
-    if (!existsSync(candidate)) return candidate;
+/** The longest name, in bytes, that every file system takes in a folder. */
+const longestFileName = (folder: string, platform: NodeJS.Platform): number =>
+  // Windows takes no more than 259 characters for the folder and the name together.
+  platform === "win32" ? Math.min(255, 259 - join(folder, "x").length + 1) : 255;
+/** What follows the last dot of a name is its extension only when it is short. */
+const MAX_EXTENSION_BYTES = 32;
+
+/** The name with `mark` before its extension, and as much of the rest as `longest` bytes hold. */
+const markedFileName = (fileName: string, mark: string, longest: number): string => {
+  const found = extname(fileName);
+  const extension = Buffer.byteLength(found) <= MAX_EXTENSION_BYTES ? found : "";
+  let stem = "";
+  let room = longest - Buffer.byteLength(mark + extension);
+  for (const character of fileName.slice(0, fileName.length - extension.length)) {
+    room -= Buffer.byteLength(character);
+    if (room < 0) break;
+    stem += character;
   }
-  return join(downloadsDirectory, `${stem}-${randomUUID()}${extension}`);
+  return `${stem}${mark}${extension}`;
+};
+
+const freeSavePath = (
+  folder: string,
+  fileName: string,
+  platform: NodeJS.Platform,
+  isTaken: (path: string) => boolean,
+): string => {
+  const longest = longestFileName(folder, platform);
+  const pathWith = (mark: string) => join(folder, markedFileName(fileName, mark, longest));
+  for (let sequence = 0; sequence <= 10_000; sequence += 1) {
+    const candidate = pathWith(sequence === 0 ? "" : ` (${sequence})`);
+    if (!isTaken(candidate)) return candidate;
+  }
+  return pathWith(`-${randomUUID()}`);
 };
 
 export const makeBrowserDownloadRuntime = (
@@ -167,6 +192,11 @@ export const makeBrowserDownloadRuntime = (
     }).pipe(Effect.mapError((cause) => runtimeError("read-history", cause)));
     /** The downloads of this run that can still be paused, resumed or cancelled. */
     const liveItems = new Map<string, BrowserDownloadItem>();
+    /** Where they go. A file is there only once its first bytes are. */
+    const livePaths = new Map<string, string>();
+    const isTaken = (path: string): boolean =>
+      existsSync(path) ||
+      [...livePaths.values()].some((taken) => taken.toLowerCase() === path.toLowerCase());
 
     const snapshot = (): BrowserDownloadsSnapshot => ({
       downloads: [...file.current().values()].reverse(),
@@ -245,15 +275,19 @@ export const makeBrowserDownloadRuntime = (
 
       const timestamp = now();
       const id = idFactory();
-      const fileName = safeDownloadFilename(item.getFilename());
-      const savePath = uniqueSavePath(options.downloadsDirectory, fileName);
+      const savePath = freeSavePath(
+        options.downloadsDirectory,
+        safeDownloadFilename(item.getFilename()),
+        options.platform ?? process.platform,
+        isTaken,
+      );
       item.setSavePath(savePath);
       const record: BrowserDownloadRecord = {
         id,
         browserConversationId: identity.browserConversationId,
         browserViewScopeId: identity.browserViewScopeId,
         browserTabId: identity.browserTabId,
-        fileName,
+        fileName: basename(savePath),
         savePath,
         sourceOrigin: readSourceOrigin(item),
         status: "starting",
@@ -277,6 +311,7 @@ export const makeBrowserDownloadRuntime = (
       });
       item.on("done", (_doneEvent, status) => {
         liveItems.delete(id);
+        livePaths.delete(id);
         runCallback(
           Effect.sync(() => options.onDownloadDone?.(id, status)).pipe(
             Effect.andThen(
@@ -291,6 +326,7 @@ export const makeBrowserDownloadRuntime = (
         );
       });
       liveItems.set(id, item);
+      livePaths.set(id, savePath);
       runCallback(
         file
           .change((downloads) => withDownload(downloads, record), STATUS_SAVE_DELAY)
