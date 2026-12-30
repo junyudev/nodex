@@ -7,6 +7,7 @@ import { renderWithMaitai } from "@/test/thread-maitai";
 import { installWindowApi } from "@/test/browser-globals";
 import { buildComposerShellFixture } from "@/test/composer-shell-fixture";
 import { buildComposerActions } from "@/test/composer-actions-fixture";
+import { readMessage } from "@/test/message-editor";
 import {
   clearPersistedAtomStoreForTests,
   getPersistedAtomTransport,
@@ -139,7 +140,8 @@ describe("task suggestion Composer handoff", () => {
         await userEvent.click(use!);
         await Promise.resolve();
       });
-      await waitFor(() => expect(editor.textContent).toBe("Raw **prompt**"));
+      await waitFor(() => expect(editor.textContent).toBe("Raw prompt"));
+      expect(readMessage(editor)).toBe("Raw **prompt**");
       expect(handoffs[0]?.projectId).toBe("source-project");
       await waitFor(() => expect(document.activeElement).toBe(editor));
       expect(
