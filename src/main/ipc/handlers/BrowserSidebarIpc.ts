@@ -36,7 +36,7 @@ import {
   filterBrowserStateForViewScope,
   filterBrowserUseStateForViewScope,
 } from "../../browser/browser-event-routing";
-import { BrowserPresentationRuntime } from "../../host-runtime/BrowserPresentationRuntime";
+import { BrowserProfileRuntime } from "../../host-runtime/BrowserProfileRuntime";
 import { safeBroadcastToWindows, safeSendToWebContents } from "../../ipc-safe-send";
 import { TemporaryAssets } from "../../local-store/TemporaryAssets";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
@@ -76,7 +76,7 @@ export const live: Layer.Layer<
   never,
   never,
   | BrowserApplication
-  | BrowserPresentationRuntime
+  | BrowserProfileRuntime
   | ElectronIpc
   | ElectronWindowHost
   | MainConfig
@@ -84,8 +84,8 @@ export const live: Layer.Layer<
   | WindowSessionCatalog
 > = Layer.effectDiscard(
   Effect.gen(function* () {
-    const presentation = yield* BrowserPresentationRuntime;
     const browser = yield* BrowserApplication;
+    const { download } = yield* BrowserProfileRuntime;
     const { events, history, localServers, localServerThumbnail, projection } = browser;
     const config = yield* MainConfig;
     const assets = yield* TemporaryAssets;
@@ -271,7 +271,7 @@ export const live: Layer.Layer<
                         .pipe(
                           Effect.as({ ok: true as const } satisfies BrowserSidebarCommandResult),
                         )
-                    : presentation
+                    : browser
                         .applyCommand(command, {
                           browserViewScopeId,
                           ownerWebContentsId: event.sender.id,
@@ -328,13 +328,15 @@ export const live: Layer.Layer<
             parse("parse-browsing-data-kind", () => BrowserBrowsingDataKindSchema.parse(rawKind)),
           ),
           Effect.flatMap((kind) =>
-            presentation
-              .clearBrowsingData(kind)
-              .pipe(
-                Effect.mapError(
-                  (cause) => new BrowserSidebarIpcError({ operation: "clear-browser-data", cause }),
-                ),
+            Effect.gen(function* () {
+              if (kind !== "downloads") return yield* browser.clearBrowsingData(kind);
+              yield* download.clearHistory;
+              return { ok: true } as const;
+            }).pipe(
+              Effect.mapError(
+                (cause) => new BrowserSidebarIpcError({ operation: "clear-browser-data", cause }),
               ),
+            ),
           ),
         ),
     );

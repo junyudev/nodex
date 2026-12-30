@@ -139,7 +139,7 @@ interface BrowserStateDeps {
   siteZooms: BrowserSiteZooms;
   pageEmulation: BrowserPageEmulationRuntime;
   fork: (effect: Effect.Effect<void>) => void;
-  siteStatus: Pick<SiteStatusPolicyRuntime, "cachedCommentModeBlocked">;
+  siteStatus: SiteStatusPolicyRuntime;
   saveBrowserImage: TemporaryAssetsService["saveUploadedImage"];
 }
 
@@ -366,7 +366,7 @@ export class BrowserState {
   private readonly runtimeRegistry: BrowserRuntimeRegistry;
   private readonly webContentsListeners: BrowserWebContentsListenerRuntime;
   private readonly saveBrowserImage: TemporaryAssetsService["saveUploadedImage"];
-  private readonly siteStatus: Pick<SiteStatusPolicyRuntime, "cachedCommentModeBlocked">;
+  private readonly siteStatus: SiteStatusPolicyRuntime;
   private pageStore: BrowserPageRuntime | null;
   private historyStore: Pick<BrowserHistoryRuntime, "clear" | "record"> | null;
   private readonly siteZooms: BrowserSiteZooms;
@@ -498,6 +498,10 @@ export class BrowserState {
     event: Electron.Event,
     input: Electron.Input,
   ): void {
+    if (this.letsGoOfSpace(contents, input)) {
+      event.preventDefault();
+      return;
+    }
     const keyboardEvent = browserShortcutEvent(input);
     if (
       !this.guestShortcuts ||
@@ -510,6 +514,20 @@ export class BrowserState {
     if (!commandId) return;
     if (input.isAutoRepeat || this.dispatchGuestShortcut(contents, commandId))
       event.preventDefault();
+  }
+
+  /**
+   * Someone who annotates a page holds Space to use it in between, and may have the keyboard in a
+   * frame of another site or in the page's next document when they let go. Main hears that in any
+   * case. It must not keep the held key itself from the page, which does so on its own: Chromium
+   * does not tell when a key comes up that the app has kept from a page.
+   */
+  private letsGoOfSpace(contents: BrowserWebContentsLike, input: Electron.Input): boolean {
+    if (input.type !== "keyUp" || input.code !== "Space") return false;
+    const key = this.webContentsTabIds.get(contents.id);
+    if (!key || !this.tabs.get(key)?.annotationSuspended) return false;
+    this.updateTab(key, { annotationSuspended: false });
+    return true;
   }
 
   private getPermissionPage(webContentsId: number): BrowserPermissionPage | null {
@@ -1787,8 +1805,8 @@ export class BrowserState {
               ok: false,
               message: "The Browser page is unavailable. Your draft has not been saved",
             };
-          const result = this.annotationOwner(key).save(command.input, tab.url, tab.title);
-          return result;
+          const pageUrl = readCommittedPageUrl(tab, this.getAttachedWebContents(tab));
+          return this.annotationOwner(key).save(command.input, pageUrl, tab.title);
         }
         if (command.type === "set-annotation-presentation") {
           return {
@@ -1930,11 +1948,14 @@ export class BrowserState {
               ok: false,
               message: "The Agent controls this page. Annotating resumes when control ends",
             };
+          if (command.mode === "comment" && this.refusesAnnotating(tab))
+            return { ok: true, snapshot: tab };
           const snapshot = this.updateTab(key, {
             interactionMode: command.mode,
             annotationFlow: command.flow ?? "batch",
             annotationSuspended: false,
           });
+          this.askAboutAnnotating(key);
           return { ok: true, snapshot };
         }
 
@@ -1943,11 +1964,13 @@ export class BrowserState {
             return { ok: false, message: "The Agent controls this page" };
           const contents = this.getAttachedWebContents(tab);
           if (!contents) return { ok: false, message: "Browser webview is not attached" };
+          if (this.refusesAnnotating(tab)) return { ok: true, snapshot: tab };
           const snapshot = this.updateTab(key, {
             interactionMode: "comment",
             annotationFlow: "quick",
             annotationSuspended: false,
           });
+          this.askAboutAnnotating(key);
           contents.send("browser-annotation-mode", {
             enabled: true,
             selectionMode: "inspect",
@@ -2337,6 +2360,39 @@ export class BrowserState {
     this.annotations.get(browserTabKey(identity))?.evidence(annotation.id, annotation, result);
   }
 
+  /** Whether the site that a tab shows is known to take no notes. Its person hears of it then. */
+  private refusesAnnotating(tab: BrowserSidebarTabSnapshot): boolean {
+    const url = readCommittedPageUrl(tab, this.getAttachedWebContents(tab));
+    if (this.siteStatus.cachedCommentModeBlocked(url) !== true) return false;
+    this.events.publish({
+      kind: "contextMenuAction",
+      value: { ...browserIdentity(tab), action: "annotating-refused" },
+    });
+    return true;
+  }
+
+  /**
+   * Few sites take no notes, and it can be a while before that is known. So annotating starts at
+   * once, and ends where the site turns out to refuse it. The next one it goes on to is asked too.
+   */
+  private askAboutAnnotating(key: string): void {
+    const annotated = () => {
+      const tab = this.tabs.get(key);
+      return tab?.interactionMode === "comment" ? tab : null;
+    };
+    const asked = annotated();
+    if (!asked) return;
+    this.fork(
+      this.siteStatus.isCommentModeBlocked(asked.url).pipe(
+        Effect.map(() => {
+          const tab = annotated();
+          if (tab && this.refusesAnnotating(tab))
+            this.updateTab(key, { interactionMode: "browse" });
+        }),
+      ),
+    );
+  }
+
   private syncAnnotationPresentation(tab: BrowserSidebarTabSnapshot): void {
     this.getAttachedWebContents(tab)?.send("browser-annotation-presentation", {
       suspended: tab.annotationSuspended ?? false,
@@ -2676,10 +2732,11 @@ export class BrowserState {
         // What Find asks for is searched again once the new page has its words.
         this.searches.forget(contents);
         // A tab that was emptied has a page to keep again.
-        const { browserStorageId, findState } = this.tabs.get(tabId) ?? {};
+        const { browserStorageId, documentVersion = 0, findState } = this.tabs.get(tabId) ?? {};
         if (browserStorageId) this.invalidatedPageStorageIds.delete(browserStorageId);
         this.updateTabForWebContents(webContentsId, contents, {
           url,
+          documentVersion: documentVersion + 1,
           failure: undefined,
           errorMessage: undefined,
           isWaitingForResponse: false,
@@ -2688,6 +2745,10 @@ export class BrowserState {
         });
         // Chromium picks a zoom from records of its own, which the app's zoom gets into as well.
         this.syncPageZoom(tabId);
+        this.askAboutAnnotating(tabId);
+        // Space may be held since the document before, and would scroll this one as it loads.
+        const tab = this.tabs.get(tabId);
+        if (tab?.annotationSuspended) this.syncAnnotationPresentation(tab);
         this.fork(this.persistPageSnapshotForWebContents(webContentsId, contents));
       });
       add("did-navigate-in-page", (...args) => {
@@ -2849,8 +2910,10 @@ export class BrowserState {
     description?: string,
   ): void {
     this.navigations.set(contents, { url, phase: "failed" });
+    const { documentVersion = 0 } = this.tabs.get(key) ?? {};
     this.refreshSnapshotFromWebContents(key, contents, {
       url,
+      documentVersion: documentVersion + 1,
       isLoading: false,
       isWaitingForResponse: false,
       pendingUrl: undefined,

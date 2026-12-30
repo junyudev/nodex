@@ -8,6 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import { z } from "zod";
 import type { ChatGptDesktopError } from "../codex-application/ChatGptDesktop";
 import type { ChatGptDesktopRequestInput } from "../codex/chatgpt-desktop-request";
+import { resolveLinkSite } from "../../shared/link-site";
 
 export const BROWSER_USE_SITE_STATUS_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 
@@ -52,20 +53,15 @@ class SiteStatusResponseError extends Schema.TaggedError<SiteStatusResponseError
   { operation: Schema.String, cause: Schema.Defect() },
 ) {}
 
-const commentModeCacheKey = (url: string): string | null => {
-  try {
-    const parsedUrl = new URL(url);
-    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return null;
-    const hostname = parsedUrl.hostname.trim().toLowerCase();
-    if (hostname.length === 0) return null;
-    return hostname.startsWith("www.") ? hostname.slice(4) : hostname;
-  } catch {
-    return null;
-  }
+/** The site a decision is about. One on a private network has none, and is not to be told about. */
+const publicSite = (url: string): string | null => {
+  const site = resolveLinkSite(url);
+  return site && site.kind !== "private" ? site.host : null;
 };
 
+/** Asks about the site alone: which of its pages someone reads makes no difference to the answer. */
 const siteStatusPath = (url: string): string =>
-  `/aura/site_status?${new URLSearchParams({ site_url: url }).toString()}`;
+  `/aura/site_status?${new URLSearchParams({ site_url: `${new URL(url).origin}/` }).toString()}`;
 
 export const makeSiteStatusPolicyRuntime = (
   deps: SiteStatusPolicyRuntimeDependencies,
@@ -134,7 +130,7 @@ export const makeSiteStatusPolicyRuntime = (
         );
 
     const cachedCommentModeBlocked = (url: string): boolean | null => {
-      const cacheKey = commentModeCacheKey(url);
+      const cacheKey = publicSite(url);
       if (cacheKey === null) return false;
       const cached = Ref.getUnsafe(decisions).get(cacheKey);
       return cached !== undefined && cached.expiresAtMs > now() ? cached.blocked : null;
@@ -145,7 +141,7 @@ export const makeSiteStatusPolicyRuntime = (
     ) => {
       const cached = cachedCommentModeBlocked(url);
       if (cached !== null) return Effect.succeed(cached);
-      const cacheKey = commentModeCacheKey(url);
+      const cacheKey = publicSite(url);
       if (cacheKey === null) return Effect.succeed(false);
       const admitted: Effect.Effect<SiteStatusAdmission> = admission.withPermits(1)(
         Effect.gen(function* () {

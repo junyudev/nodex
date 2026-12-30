@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, vi, test } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { useLayoutEffect } from "react";
+import type { BrowserAnnotatingState } from "../../../shared/browser-annotation";
 import {
   type BrowserSidebarBrowserUseStateSnapshot,
   type BrowserSidebarFindState,
@@ -430,6 +431,156 @@ describe("BrowserSidebarPanel chrome", () => {
     view.unmount();
   });
 
+  test("a note borrows the keyboard from its page, unless someone types elsewhere", async () => {
+    const view = render(
+      <>
+        <textarea aria-label="Message" />
+        <BrowserSidebarPanel
+          tab={loadedBrowserTab}
+          activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
+          browserViewScopeId="window-session-1"
+          isVisible
+          onRefreshSessions={async () => []}
+        />
+      </>,
+    );
+    await settleAsyncRender();
+    await givePageRoom(view.container);
+    const page = document.querySelector<HTMLElement>("webview")!;
+    page.tabIndex = -1;
+    await act(async () => void page.dispatchEvent(new Event("dom-ready")));
+    const { url } = loadedBrowserTab.config;
+    const showPage = (state: Parameters<typeof makeBrowserPageFixture>[0]) =>
+      emitApiEvent("browser-sidebar-state", {
+        tabs: [makeBrowserPageFixture({ interactionMode: "comment", url, ...state })],
+      });
+    const sessionId = readBrowserCommandCalls("configure-annotations").at(-1)?.sessionId as string;
+    const pickTarget = async () => {
+      await act(async () => page.focus());
+      const { browserConversationId, browserViewScopeId, browserTabId } = makeBrowserPageFixture();
+      await emitApiEvent("browser-annotation-selection", {
+        browserConversationId,
+        browserViewScopeId,
+        browserTabId,
+        selection: {
+          sessionId,
+          multiSelect: false,
+          anchor: {
+            id: "target",
+            kind: "element",
+            pageUrl: url,
+            selector: "#target",
+            rect: { x: 0, y: 0, width: 10, height: 10 },
+          },
+        },
+      });
+    };
+    const note = () => view.queryByRole("textbox", { name: "Annotation note" });
+    const message = view.getByRole("textbox", { name: "Message" });
+
+    await showPage({});
+    await pickTarget();
+    expect(document.activeElement).toBe(note());
+    await act(async () => void fireEvent.keyDown(note()!, { key: "Escape" }));
+    expect(note()).toBeNull();
+    expect(document.activeElement).toBe(page);
+
+    // An Agent takes the page over and lets it go, while a message is being written.
+    await pickTarget();
+    await showPage({ annotationAgentControlled: true });
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => message.focus());
+    await showPage({});
+    expect(note()).not.toBeNull();
+    expect(document.activeElement).toBe(message);
+
+    // What is being typed is not meant for another page, once that one shows.
+    await act(async () => note()!.focus());
+    const another = "https://another.example/";
+    await showPage({ url: another, pendingUrl: another });
+    expect(document.activeElement).toBe(note());
+    await showPage({ url: another, documentVersion: 2 });
+    expect(note()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    view.unmount();
+  });
+
+  test("annotating goes on in the page's next document, and rests while Space is held", async () => {
+    const view = render(
+      <BrowserSidebarPanel
+        tab={loadedBrowserTab}
+        activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
+        browserViewScopeId="window-session-1"
+        isVisible
+        onRefreshSessions={async () => []}
+      />,
+    );
+    await settleAsyncRender();
+    await givePageRoom(view.container);
+    const page = document.querySelector<HTMLElement>("webview")!;
+    page.tabIndex = -1;
+    const told = vi.fn<(channel: string, state: BrowserAnnotatingState) => void>();
+    Object.assign(page, { send: told });
+    const showDocument = () => act(async () => void page.dispatchEvent(new Event("dom-ready")));
+    await showDocument();
+    const { url } = loadedBrowserTab.config;
+    await emitApiEvent("browser-sidebar-state", {
+      tabs: [makeBrowserPageFixture({ interactionMode: "comment", url })],
+    });
+    const annotating = told.mock.lastCall;
+    expect(annotating).toEqual([
+      "browser-annotation-mode",
+      expect.objectContaining({ enabled: true, targets: [] }),
+    ]);
+    const target = {
+      id: "target",
+      kind: "element",
+      pageUrl: url,
+      selector: "#target",
+      rect: { x: 0, y: 0, width: 10, height: 10 },
+    };
+    const { browserConversationId, browserViewScopeId, browserTabId } = makeBrowserPageFixture();
+    await emitApiEvent("browser-annotation-selection", {
+      browserConversationId,
+      browserViewScopeId,
+      browserTabId,
+      selection: { sessionId: annotating?.[1].sessionId, multiSelect: false, anchor: target },
+    });
+    told.mockClear();
+    await showDocument();
+    expect(told.mock.calls).toEqual([
+      ["browser-annotation-mode", { ...annotating![1], targets: [target] }],
+    ]);
+
+    const holds = () => {
+      const calls = readBrowserCommandCalls("set-annotation-presentation");
+      return calls.map(({ suspended }) => suspended);
+    };
+    const control = view.getByRole("button", { name: "Exit comment mode" });
+    const space = { key: " ", code: "Space" };
+    await act(async () => {
+      control.focus();
+      fireEvent.keyDown(control, space);
+      fireEvent.keyDown(control, { ...space, repeat: true });
+    });
+    expect(holds()).toEqual([true]);
+    // They click in the page. Now it is the page that Space comes up in.
+    await act(async () => {
+      page.focus();
+      fireEvent.blur(window);
+    });
+    expect(holds()).toEqual([true]);
+    // This time they go to another app.
+    await act(async () => {
+      control.focus();
+      fireEvent.keyDown(control, space);
+      fireEvent.blur(window);
+    });
+    expect(holds()).toEqual([true, true, false]);
+    view.unmount();
+    expect(told.mock.lastCall?.[1].enabled).toBe(false);
+  });
+
   test("typing the size a page has from its panel holds the page at it", async () => {
     const room = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
@@ -547,20 +698,7 @@ describe("BrowserSidebarPanel chrome", () => {
     const view = render(renderPanel(true));
     await settleAsyncRender();
 
-    const reactHost = view.container.querySelector<HTMLElement>(
-      "[data-browser-sidebar-webview-host-root]",
-    );
-    if (!reactHost) throw new Error("Expected Browser webview host");
-    setElementRect(reactHost, {
-      left: 24,
-      top: 48,
-      width: 320,
-      height: 240,
-    });
-    await act(async () => {
-      window.dispatchEvent(new Event("resize"));
-      await Promise.resolve();
-    });
+    await givePageRoom(view.container);
 
     const managerRoot = document.body.querySelector<HTMLElement>(
       "[data-browser-sidebar-webview-manager-root]",
@@ -596,6 +734,19 @@ function readBrowserCommandCalls(type: string): Array<Record<string, unknown>> {
     if (call[0] !== "browser-sidebar-command") return [];
     const command = call[1] as Record<string, unknown> | undefined;
     return command?.type === type ? [command] : [];
+  });
+}
+
+/** The layout has room for the page, which jsdom would not give it. */
+async function givePageRoom(container: HTMLElement) {
+  const reactHost = container.querySelector<HTMLElement>(
+    "[data-browser-sidebar-webview-host-root]",
+  );
+  if (!reactHost) throw new Error("Expected Browser webview host");
+  setElementRect(reactHost, { left: 24, top: 48, width: 320, height: 240 });
+  await act(async () => {
+    window.dispatchEvent(new Event("resize"));
+    await Promise.resolve();
   });
 }
 

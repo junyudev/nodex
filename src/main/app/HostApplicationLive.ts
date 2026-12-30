@@ -61,10 +61,6 @@ import { ManagedWorktreeRuntime } from "../codex-application/ManagedWorktreeRunt
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { CodexRequestScheduler } from "../codex-runtime/CodexRequestScheduler";
 import {
-  BrowserPresentationRuntime,
-  live as browserPresentationRuntimeLive,
-} from "../host-runtime/BrowserPresentationRuntime";
-import {
   BrowserProfileRuntime,
   BrowserProfileRuntimeError,
   live as browserProfileRuntimeLive,
@@ -266,7 +262,6 @@ const browserUse = Layer.unwrap(
     });
   }),
 ).pipe(Layer.provideMerge(Layer.merge(browserProfile, chromeControl)));
-const browserPresentation = browserPresentationRuntimeLive.pipe(Layer.provideMerge(browserUse));
 const externalSuggestions = composerExternalSuggestionsLive.pipe(Layer.provideMerge(chatGpt));
 
 const computerUse = Layer.unwrap(
@@ -364,7 +359,7 @@ const desktopTools = Layer.unwrap(
   }),
 ).pipe(
   Layer.provide(CodexSessionTransport.nodeLive),
-  Layer.provideMerge(Layer.mergeAll(browserPresentation, computerUse)),
+  Layer.provideMerge(Layer.mergeAll(browserUse, computerUse)),
 );
 
 const workspaceRuntime = Layer.unwrap(
@@ -408,7 +403,6 @@ export const live: Layer.Layer<
   | BrowserApplication
   | BrowserProfileRuntime
   | BrowserUseRuntime
-  | BrowserPresentationRuntime
   | ComputerUseRuntime
   | RemoteHostedPipNativePlatform
   | ChromeControlRuntime

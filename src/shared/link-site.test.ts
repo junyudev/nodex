@@ -6,6 +6,7 @@ describe("link sites", () => {
     ["https://github.com/acme/web/pull/7", { kind: "glyph", glyph: "github", host: "github.com" }],
     ["https://www.example.com/a?b=1", { kind: "favicon", host: "example.com" }],
     ["http://docs.python.org/3/", { kind: "favicon", host: "docs.python.org" }],
+    ["https://www.example.com./a", { kind: "favicon", host: "example.com" }],
   ] as const)("%s", (href, site) => {
     expect(resolveLinkSite(href)).toEqual(site);
   });
@@ -20,6 +21,7 @@ describe("link sites", () => {
     "http://[::1]:3000",
     "http://printer.local",
     "http://nas.lan",
+    "http://nas.lan.",
     "http://intranet",
   ])("keeps %s on this device", (href) => {
     expect(resolveLinkSite(href)?.kind).toBe("private");

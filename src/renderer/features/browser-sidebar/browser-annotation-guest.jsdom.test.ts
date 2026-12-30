@@ -29,15 +29,18 @@ test("same-mode synchronization preserves selected targets and saved pins surviv
     ([channel]) => channel === "browser-annotation-selection",
   )?.[1] as BrowserAnnotationSelectionEvent;
   expect(selection.anchor.selector).toBe("#target");
-  mode({}, { enabled: true, sessionId: "editor", selectionMode: "inspect" });
-  guest.listeners.get("browser-annotation-design-preview")!(
+  mode(
     {},
     {
+      enabled: true,
       sessionId: "editor",
-      anchorId: selection.anchor.id,
-      property: "fontSize",
-      after: "24px",
-      originalView: false,
+      selectionMode: "inspect",
+      designPreview: {
+        anchorId: selection.anchor.id,
+        property: "fontSize",
+        before: "13px",
+        after: "24px",
+      },
     },
   );
   expect(target.style.fontSize).toBe("24px");
@@ -92,6 +95,93 @@ test("same-mode synchronization preserves selected targets and saved pins surviv
   expect(document.querySelectorAll("[data-nodex-browser-annotation-marker]")).toHaveLength(0);
   sync({}, []);
   target.remove();
+});
+
+test("a note that is being written when its page loads again finds its target there", async () => {
+  await import("../../../preload/browser-guest");
+  const target = document.body.appendChild(document.createElement("button"));
+  target.id = "loaded-again";
+  const mode = guest.listeners.get("browser-annotation-mode")!;
+  const state = { enabled: true, sessionId: "reload-editor", selectionMode: "inspect" };
+  const anchor = {
+    id: "from-the-document-before",
+    kind: "element",
+    pageUrl: location.href,
+    selector: "#loaded-again",
+    rect: { x: 1, y: 2, width: 3, height: 4 },
+  };
+  guest.send.mockClear();
+  try {
+    mode(
+      {},
+      {
+        ...state,
+        targets: [anchor],
+        designPreview: { anchorId: anchor.id, property: "opacity", before: "1", after: "0.5" },
+      },
+    );
+    expect(target.style.opacity).toBe("0.5");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(guest.send).toHaveBeenCalledWith("browser-annotation-anchor-update", {
+      sessionId: "reload-editor",
+      anchor: expect.objectContaining({
+        id: anchor.id,
+        // Where it is now, in a document that has no layout here.
+        rect: { x: 0, y: 0, width: 0, height: 0 },
+      }),
+    });
+    mode({}, state);
+    expect(target.style.opacity).toBe("");
+  } finally {
+    mode({}, { enabled: false });
+    target.remove();
+  }
+});
+
+test("a note being written goes along when its page changes its own address, a saved one stays", async () => {
+  await import("../../../preload/browser-guest");
+  const target = document.body.appendChild(document.createElement("button"));
+  target.id = "written-about";
+  const mode = guest.listeners.get("browser-annotation-mode")!;
+  const save = guest.listeners.get("browser-annotation-saved")!;
+  const address = location.href;
+  const anchorAt = async (pageUrl: string) => {
+    guest.send.mockClear();
+    history.replaceState(null, "", pageUrl);
+    // jsdom has no Navigation API to tell of it.
+    window.dispatchEvent(new Event("resize"));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return guest.send.mock.calls
+      .filter(([channel]) => channel === "browser-annotation-anchor-update")
+      .map(([, update]) => (update as { anchor: { id: string; pageUrl: string } }).anchor)
+      .filter(({ id }) => id === anchor.id)
+      .map(({ pageUrl: at }) => at);
+  };
+  const pins = () =>
+    [...document.querySelectorAll("[data-nodex-browser-annotation-marker]")].map(
+      (pin) => pin.textContent,
+    );
+  guest.send.mockClear();
+  mode({}, { enabled: true, sessionId: "address-editor", selectionMode: "inspect" });
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const { anchor } = guest.send.mock.calls.find(
+    ([channel]) => channel === "browser-annotation-selection",
+  )?.[1] as BrowserAnnotationSelectionEvent;
+  try {
+    const written = `${address}#written`;
+    expect(await anchorAt(written)).toEqual([written]);
+    save({}, [{ id: "note", number: 1, pageUrl: written, anchors: [anchor] }]);
+    expect(pins()).toEqual(["1"]);
+    expect(await anchorAt(`${address}#elsewhere`)).toEqual([]);
+    expect(pins()).toEqual([]);
+    expect(await anchorAt(written)).toEqual([written]);
+    expect(pins()).toEqual(["1"]);
+  } finally {
+    history.replaceState(null, "", address);
+    save({}, []);
+    mode({}, { enabled: false });
+    target.remove();
+  }
 });
 
 test.each(["released outside the page", "blur", "pagehide"])(

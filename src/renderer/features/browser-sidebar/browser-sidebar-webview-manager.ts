@@ -9,7 +9,7 @@ import {
   type BrowserSidebarWebviewDestroyed,
   type BrowserSidebarWebviewHostKind,
 } from "../../../shared/browser-sidebar";
-import type { BrowserAnnotationDesignChange } from "../../../shared/browser-annotation";
+import type { BrowserAnnotatingState } from "../../../shared/browser-annotation";
 import {
   DEFAULT_BROWSER_PAGE_SIZE,
   type BrowserDeviceToolbar,
@@ -148,7 +148,8 @@ interface ManagedBrowserWebviewHost {
   ): void;
   resync(): void;
   shouldDestroyForHostRequest(request: BrowserSidebarDestroyWebviewRequest): boolean;
-  send(channel: string, ...args: unknown[]): void;
+  /** Tells the document that the page shows. Without one that is ready, nobody hears it. */
+  send(channel: string, message: unknown): void;
   sync(input: ResolvedSyncWebviewInput): void;
 }
 
@@ -173,13 +174,14 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   private filledSize: BrowserPageSize | null = null;
   private picture: PagePicture | null = null;
   private readonly disposers: Array<() => void> = [];
-  private readonly pendingMessages = new Map<string, unknown[]>();
   private domReady = false;
   private paints = false;
   private presented = false;
 
   constructor(
     private readonly input: ResolvedSyncWebviewInput,
+    /** The page has another document, which can be told things from now on. */
+    private readonly onDocument: () => void,
     /** The page has come on screen or started running, so it may be able to take the keyboard. */
     private readonly onShown: () => void,
     private readonly onHidden: () => void,
@@ -229,7 +231,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
   dispose(): void {
     if (this.disposed) return;
     for (const dispose of this.disposers.splice(0)) dispose();
-    this.pendingMessages.clear();
     this.container.remove();
     this.disposed = true;
   }
@@ -245,17 +246,12 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     return true;
   }
 
-  send(channel: string, ...args: unknown[]): void {
-    if (this.disposed) return;
-    if (!this.domReady) {
-      this.pendingMessages.set(channel, args);
-      return;
-    }
+  send(channel: string, message: unknown): void {
+    if (this.disposed || !this.domReady) return;
     try {
-      this.webview.send?.(channel, ...args);
+      this.webview.send?.(channel, message);
     } catch {
       this.domReady = false;
-      this.pendingMessages.set(channel, args);
     }
   }
 
@@ -373,13 +369,12 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
 
     const ready = () => {
       this.domReady = true;
-      this.flushPendingMessages();
+      this.onDocument();
       this.onShown();
     };
     const disposed = () => {
       this.disposed = true;
       this.domReady = false;
-      this.pendingMessages.clear();
       this.container.remove();
     };
     this.webview.addEventListener("dom-ready", ready);
@@ -388,16 +383,6 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
       () => this.webview.removeEventListener("dom-ready", ready),
       () => this.webview.removeEventListener("destroyed", disposed),
     );
-  }
-
-  private flushPendingMessages(): void {
-    if (!this.domReady || this.disposed) return;
-    const pending = [...this.pendingMessages];
-    this.pendingMessages.clear();
-    for (const [channel, args] of pending) {
-      this.send(channel, ...args);
-      if (!this.domReady) return;
-    }
   }
 }
 
@@ -408,26 +393,7 @@ export class BrowserSidebarRendererWebviewManager {
   private nextMountGeneration = 1;
   private nextHostGeneration = 1;
   private readonly reservedHostGenerations = new Map<string, number>();
-  private readonly annotationModes = new Map<
-    string,
-    {
-      enabled: boolean;
-      selectionMode: "inspect" | "region";
-      sessionId: string;
-      shortcuts?: {
-        bindings: string[];
-        platform: import("../../../shared/runtime-platform").RuntimePlatform;
-      };
-    }
-  >();
-  private readonly annotationDesignPreviews = new Map<
-    string,
-    {
-      change: BrowserAnnotationDesignChange | null;
-      originalView: boolean;
-      sessionId: string;
-    }
-  >();
+  private readonly documentListeners = new Set<(key: string) => void>();
   private readonly pageOverlayHostListeners = new Set<() => void>();
   private readonly hostClaims = new Map<string, Map<string, BrowserSidebarHostClaim>>();
   private readonly hostReconciliations = new Map<string, BrowserSidebarHostReconciliation>();
@@ -508,6 +474,9 @@ export class BrowserSidebarRendererWebviewManager {
     existing?.dispose();
     const host = new BrowserSidebarRendererWebviewHost(
       input,
+      () => {
+        for (const listener of this.documentListeners) listener(key);
+      },
       () => this.landPageFocus(key),
       () => this.releasePageFocus(key),
     );
@@ -526,20 +495,6 @@ export class BrowserSidebarRendererWebviewManager {
     const host = this.getWebview(resolvedInput);
     this.reservedHostGenerations.delete(key);
     host.sync(resolvedInput);
-    const annotationMode = this.annotationModes.get(key);
-    if (annotationMode) {
-      host.send("browser-annotation-mode", annotationMode);
-    }
-    const designPreview = this.annotationDesignPreviews.get(key);
-    if (designPreview) {
-      host.send("browser-annotation-design-preview", {
-        after: designPreview.change?.after ?? "",
-        anchorId: designPreview.change?.anchorId ?? "",
-        originalView: designPreview.originalView,
-        property: designPreview.change?.property ?? "",
-        sessionId: designPreview.sessionId,
-      });
-    }
     return host;
   }
 
@@ -839,11 +794,7 @@ export class BrowserSidebarRendererWebviewManager {
       teardownId: request.teardownId,
       disposition: shouldDestroy ? "destroyed" : "rejected",
     });
-    if (shouldDestroy) {
-      this.reservedHostGenerations.delete(key);
-      this.annotationModes.delete(key);
-      this.annotationDesignPreviews.delete(key);
-    }
+    if (shouldDestroy) this.reservedHostGenerations.delete(key);
   }
 
   /**
@@ -886,49 +837,22 @@ export class BrowserSidebarRendererWebviewManager {
     for (const host of this.hosts.values()) host.resync();
   }
 
-  setAnnotationMode(
-    input: WebviewHostKey,
-    enabled: boolean,
-    sessionId: string,
-    selectionMode: "inspect" | "region" = "inspect",
-    shortcuts?: {
-      bindings: string[];
-      platform: import("../../../shared/runtime-platform").RuntimePlatform;
-    },
-  ): void {
-    const key = makeHostKey(input);
-    this.annotationModes.set(key, { enabled, sessionId, selectionMode, shortcuts });
-    const host = this.hosts.get(key);
-    if (!host || host.disposed) return;
-    host.send("browser-annotation-mode", {
-      enabled,
-      selectionMode,
-      sessionId,
-      shortcuts,
-    });
+  /**
+   * Calls back whenever a tab's page has another document: a link, a reload or an address leaves
+   * nothing of what the one before was told.
+   */
+  onDocument(input: WebviewHostKey, listener: () => void): () => void {
+    const own = makeHostKey(input);
+    const hear = (key: string) => {
+      if (key === own) listener();
+    };
+    this.documentListeners.add(hear);
+    return () => void this.documentListeners.delete(hear);
   }
 
-  setAnnotationDesignPreview(
-    input: WebviewHostKey,
-    sessionId: string,
-    change: BrowserAnnotationDesignChange | null,
-    originalView: boolean,
-  ): void {
-    const key = makeHostKey(input);
-    this.annotationDesignPreviews.set(key, {
-      change,
-      originalView,
-      sessionId,
-    });
-    const host = this.hosts.get(key);
-    if (!host || host.disposed) return;
-    host.send("browser-annotation-design-preview", {
-      after: change?.after ?? "",
-      anchorId: change?.anchorId ?? "",
-      originalView,
-      property: change?.property ?? "",
-      sessionId,
-    });
+  /** Tells the document that a tab's page shows now how it takes notes. */
+  tellAnnotating(input: WebviewHostKey, state: BrowserAnnotatingState): void {
+    this.hosts.get(makeHostKey(input))?.send("browser-annotation-mode", state);
   }
 
   disposeAll(): void {
@@ -938,8 +862,6 @@ export class BrowserSidebarRendererWebviewManager {
     for (const host of this.hosts.values()) host.dispose();
     this.hosts.clear();
     this.reservedHostGenerations.clear();
-    this.annotationModes.clear();
-    this.annotationDesignPreviews.clear();
     this.hostClaims.clear();
     for (const state of this.hostReconciliations.values()) {
       if (state.retryTimeout !== null) clearTimeout(state.retryTimeout);

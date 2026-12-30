@@ -498,25 +498,31 @@ shortcuts apply to the focused page. Text editing stays with the Browser page.
 
 ### Browser annotations
 
-Annotate selects an element, text, or region and opens a comment editor beside it,
-or below or above it when neither side has room. Entered from the toolbar, the
-shortcut, or the page menu's Annotate, Enter saves the annotation and
+Annotate selects an element, text, or region and opens a comment editor beside
+it, or below or above it when neither side has room. Entered from the toolbar,
+the shortcut, or the page menu's Annotate, Enter saves the annotation and
 Cmd/Ctrl+Enter sends it as its own chat message. Entered from the page menu's
 Quick annotate, which starts at the clicked target, the two are swapped. The
 editor shows both actions and their shortcuts. Shift+Enter adds a line. Escape
 cancels an editor or gesture first, then leaves annotation mode when neither is
-open. Escape and hold-Space apply when focus is in that Browser or its annotation
-editor. Focused menus, dialogs and Find handle Escape first. Hold Space to
-temporarily interact with the page while annotating. Region selection follows
-the held primary pointer. Returning to the page after releasing outside it,
-losing focus, or leaving the page cancels the region.
+open, as long as focus is in that Browser or its editor. The editor takes the
+keyboard from the page it opens over, and the page has it again once the note is
+saved, sent, removed or cancelled. Focused menus, dialogs and Find handle Escape
+first. Hold Space, in the page, its toolbar or the note, to use the page as
+usual. That lasts until Space is let go of, also when a link opens another page
+meanwhile, and the page itself hears nothing of the key. Region selection
+follows the held primary pointer. Returning to the page after releasing outside
+it, losing focus, or leaving the page cancels the region.
 
 Saved notes have numbered pins and chat composer attachments. The Annotate
 control shows the saved count. A pin reopens its note for editing or removal.
 Leaving annotation mode, switching tabs or Scenes, and reopening the Browser
 panel retain saved notes. Pins follow their targets and appear only on their
 original page; a toolbar control hides or shows them. Discard asks for confirmation.
-Closing the Browser tab removes its annotations.
+Closing the Browser tab removes its annotations. A note that is still being written
+stays with its target when the page loads again or changes its own address, as pages
+do that name the section you have scrolled to, and is saved for the address the page
+has then. Opening another page drops it.
 
 Notes are saved before screenshots are captured. Capture failure retains the note
 and its chip says `No screenshot`. Direct sends wait for capture to settle and use
@@ -530,6 +536,8 @@ the included set; notes created during that send remain pending.
 A Session Browser delivers to that chat, including before its first message. A
 Project Browser targets its Agent Dock's selected chat or existing new-chat draft.
 If no destination exists, Annotate explains that a chat or Agent Dock is needed.
+Annotating starts at once and goes on in whatever page the tab opens next. When a
+site turns out to refuse it, the mode ends there and Nodex says so.
 A direct handoff without an available composer falls back to saved notes.
 Removing a composer attachment removes its saved note and pin. Ordinary chat sends
 include their saved annotations as text with any available screenshots.
@@ -537,10 +545,8 @@ include their saved annotations as text with any available screenshots.
 Cmd/Ctrl+Shift+. toggles annotation mode and can be rebound in keyboard shortcuts.
 With focus in a Page editor the same shortcut
 [annotates the Page selection](nfm-editor-text-action-menu-behavior.md#annotations) instead.
-Holding Space over the page temporarily restores ordinary page interaction;
-releasing it resumes annotation. An Agent controlling the page temporarily disables
-annotation interaction and the control explains why. The requested mode and draft
-resume when control ends.
+An Agent controlling the page temporarily disables annotation interaction and the
+control explains why. The requested mode and draft resume when control ends.
 
 Element and text targets retain their selectors, open shadow-host chain, and
 same-origin frame path. Text selections retain UTF-16 offsets, direction, and a
