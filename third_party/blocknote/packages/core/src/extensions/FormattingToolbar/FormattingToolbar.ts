@@ -1,12 +1,27 @@
-import { TextSelection } from "prosemirror-state";
+import {
+  Plugin,
+  PluginKey,
+  type Selection,
+  TextSelection,
+} from "prosemirror-state";
 
+import { getNearestBlockPos } from "../../api/getBlockInfoFromPos.js";
 import {
   createExtension,
   createStore,
 } from "../../editor/BlockNoteExtension.js";
 
+/** The Blocks in which a selection that is not empty begins and ends. */
+const outerBlockIds = ({ $from, from, to }: Selection) =>
+  [from, to - 1]
+    .map((pos) => getNearestBlockPos($from.doc, pos).node.attrs.id)
+    .join();
+
 export const FormattingToolbarExtension = createExtension(({ editor }) => {
   const store = createStore(false);
+  // Selection presentation becomes eligible only after its pointer or drag
+  // gesture settles.
+  let gesturePhase: "idle" | "selecting" | "dragging" = "idle";
 
   const shouldShow = () => {
     return editor.transact((tr) => {
@@ -49,27 +64,35 @@ export const FormattingToolbarExtension = createExtension(({ editor }) => {
   return {
     key: "formattingToolbar",
     store,
+    prosemirrorPlugins: [
+      new Plugin({
+        key: new PluginKey("FormattingToolbarPlugin"),
+        view: () => ({
+          // Selecting opens the toolbar. An edit can only close it, whoever
+          // makes it: the selection may be one the person has left behind, or
+          // have come to rest on a Block they never chose.
+          update({ state: { doc, selection } }, previous) {
+            if (gesturePhase !== "idle") return;
+            if (doc !== previous.doc) {
+              store.setState(
+                store.state &&
+                  shouldShow() &&
+                  outerBlockIds(selection) === outerBlockIds(previous.selection),
+              );
+            } else if (!selection.eq(previous.selection)) {
+              store.setState(shouldShow());
+            }
+          },
+        }),
+      }),
+    ],
     mount({ dom, root, signal }) {
       const ownerDocument = dom.ownerDocument;
-      // Selection presentation becomes eligible only after its pointer or drag
-      // gesture settles.
-      let gesturePhase: "idle" | "selecting" | "dragging" = "idle";
 
-      const settleGesture = () => {
+      const settleGesture = (selects = true) => {
         gesturePhase = "idle";
-        store.setState(editor.isFocused() ? shouldShow() : false);
+        store.setState(selects && editor.isFocused() && shouldShow());
       };
-
-      const unsubscribeOnChange = editor.onChange(() => {
-        if (gesturePhase !== "idle") return;
-        // re-evaluate whether the toolbar should be shown
-        store.setState(shouldShow());
-      });
-      const unsubscribeOnSelectionChange = editor.onSelectionChange(() => {
-        if (gesturePhase !== "idle") return;
-        // re-evaluate whether the toolbar should be shown
-        store.setState(shouldShow());
-      });
 
       dom.addEventListener(
         "pointerdown",
@@ -111,26 +134,25 @@ export const FormattingToolbarExtension = createExtension(({ editor }) => {
         { signal, capture: true },
       );
 
+      // Captured, so that what a drag selects as it begins opens nothing.
       root.addEventListener(
         "dragstart",
         (event) => {
-          if (editor.getInteractionOwnership(event) === "other") {
-            gesturePhase = "idle";
-            store.setState(false);
-            return;
-          }
-          if (!event.target || !dom.contains(event.target as Node)) return;
-          gesturePhase = "dragging";
+          const ownership = editor.getInteractionOwnership(event);
+          if (ownership === "none") return;
+          gesturePhase = ownership === "self" ? "dragging" : "idle";
           store.setState(false);
         },
-        { signal },
+        { signal, capture: true },
       );
 
       ownerDocument.addEventListener(
         "dragend",
-        () => {
+        (event) => {
           if (gesturePhase !== "dragging") return;
-          settleGesture();
+          // The drag handle takes hold of Blocks to move them, not to format
+          // them.
+          settleGesture(dom.contains(event.target as Node));
         },
         { signal },
       );
@@ -157,8 +179,6 @@ export const FormattingToolbarExtension = createExtension(({ editor }) => {
 
       signal.addEventListener("abort", () => {
         gesturePhase = "idle";
-        unsubscribeOnChange();
-        unsubscribeOnSelectionChange();
         store.setState(false);
       });
     },
