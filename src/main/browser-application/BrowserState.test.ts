@@ -1012,6 +1012,7 @@ describe("BrowserState semantic capability", () => {
       contents.mainFrame.executeJavaScript = async () => contents.historyEntry;
       yield* next();
       yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust(0);
       expect(searchesSince()).toEqual(["next words", "stop", "search next words"]);
       answer(6, 0);
       yield* TestClock.adjust("5 seconds");
