@@ -138,6 +138,7 @@ describe("CI change classification", () => {
       ["packages/effect-codex-app-server/src/example.test.ts", "effect-codex"],
       ["src/shared/block-documents/yjs-yrs-conformance.test.ts", "core-client"],
       ["src/main/example.test.ts", "main"],
+      ["src/main/browser-use/example.browser.test.ts", "browser"],
       ["src/host/example.test.ts", "main"],
       ["src/host/example.node.test.ts", "core-client"],
       ["src/host/example.integration.ts", "integration"],
@@ -154,6 +155,13 @@ describe("CI change classification", () => {
   test("routes host implementation changes through the application suites", () => {
     expect(classifyChangedPaths(["src/host/HostKernel.ts"])).toMatchObject({
       appTestSuites: ["core-client", "main", "integration"],
+      testMode: "related",
+    });
+  });
+
+  test("checks what an Agent does in a web page in Chromium too", () => {
+    expect(classifyChangedPaths(["src/main/browser-use/example.ts"])).toMatchObject({
+      appTestSuites: ["core-client", "main", "integration", "browser"],
       testMode: "related",
     });
   });
