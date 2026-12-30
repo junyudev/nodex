@@ -128,7 +128,7 @@ testOnWindows(
       Effect.gen(function* () {
         const service = yield* WindowsDesktopTools;
         const listener = yield* service.listenPipe(prefix);
-        expect((yield* service.enumeratePipes(prefix, 4)).names).toContain(listener.endpoint);
+        expect(yield* service.enumeratePipes(prefix)).toEqual([listener.endpoint]);
         const child = yield* Effect.acquireRelease(
           Effect.sync(() =>
             execFile(

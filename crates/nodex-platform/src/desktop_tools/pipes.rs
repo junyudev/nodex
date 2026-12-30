@@ -1,18 +1,14 @@
 use super::files::invalid;
 use super::processes::{ProcessIdentity, identify, open_process};
 use crate::local_endpoint::{desktop_instance, pipe_peer_pid, random_endpoint};
-use crate::windows::{logon_sid, wide};
-use serde::Serialize;
+use crate::windows::logon_sid;
 use std::io;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer};
 use tokio::sync::{Mutex, watch};
-use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE,
-};
-use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const PREFIX: &str = r"\\.\pipe\";
@@ -111,75 +107,4 @@ impl PipeConnection {
             closed: watch::channel(()).0,
         })
     }
-}
-
-#[derive(Serialize)]
-pub struct PipeNames {
-    names: Vec<String>,
-    truncated: bool,
-}
-
-struct Search(HANDLE);
-impl Drop for Search {
-    fn drop(&mut self) {
-        unsafe {
-            FindClose(self.0);
-        }
-    }
-}
-
-/// Cap both matched names and namespace work. Callers treat names as discovery
-/// hints and authenticate peers on the actual connection.
-pub fn enumerate_pipes(prefix: &str, limit: usize) -> io::Result<PipeNames> {
-    if !simple_name(prefix) || !(1..=256).contains(&limit) {
-        return Err(invalid("invalid pipe prefix or enumeration limit"));
-    }
-    let wildcard = wide(format!("{PREFIX}*"))?;
-    let mut data = WIN32_FIND_DATAW::default();
-    let raw = unsafe { FindFirstFileW(wildcard.as_ptr(), &mut data) };
-    let mut names = Vec::new();
-    if raw == INVALID_HANDLE_VALUE {
-        let error = io::Error::last_os_error();
-        return if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) {
-            Ok(PipeNames {
-                names,
-                truncated: false,
-            })
-        } else {
-            Err(error)
-        };
-    }
-    let search = Search(raw);
-    let prefix = prefix.to_ascii_lowercase();
-    for _ in 0..4096 {
-        let end = data
-            .cFileName
-            .iter()
-            .position(|&ch| ch == 0)
-            .unwrap_or(data.cFileName.len());
-        if let Ok(name) = String::from_utf16(&data.cFileName[..end])
-            && simple_name(&name)
-            && name.to_ascii_lowercase().starts_with(&prefix)
-        {
-            if names.len() == limit {
-                break;
-            }
-            names.push(format!("{PREFIX}{name}"));
-        }
-        if unsafe { FindNextFileW(search.0, &mut data) } == 0 {
-            let error = io::Error::last_os_error();
-            return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                Ok(PipeNames {
-                    names,
-                    truncated: false,
-                })
-            } else {
-                Err(error)
-            };
-        }
-    }
-    Ok(PipeNames {
-        names,
-        truncated: true,
-    })
 }

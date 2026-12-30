@@ -24,7 +24,7 @@ it.effect("all Windows platform operations fail closed on a different OS", () =>
       tools.ancestors(root),
       tools.listenPipe("nodex"),
       tools.connectPipe("endpoint"),
-      tools.enumeratePipes("nodex", 1),
+      tools.enumeratePipes("nodex"),
       tools.processIdentity(123),
       tools.descendants(root),
       tools.terminateSubtree(root),

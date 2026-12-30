@@ -46,10 +46,7 @@ test("discovers a trusted foreign host and focuses the exact instance on the sam
       enumeratePipes: (prefix) =>
         Effect.sync(() => {
           expect(prefix).toBe("codex-browser-use");
-          return {
-            names: listed,
-            truncated: false,
-          };
+          return listed;
         }),
       connectPipe: (endpoint) =>
         Effect.acquireRelease(

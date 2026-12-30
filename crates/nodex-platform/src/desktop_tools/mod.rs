@@ -10,7 +10,7 @@ pub use authenticode::verify_authenticode;
 pub use files::inspect_path;
 pub(crate) use files::verify_store_boundary;
 pub use job_stdio::run_job;
-pub use pipes::{PipeConnection, PipeListener, connect_pipe, enumerate_pipes};
+pub use pipes::{PipeConnection, PipeListener, connect_pipe};
 pub use processes::{ProcessIdentity, descendants, process_identity, terminate_subtree};
 pub use registry::{
     HostKey, read_registration, restore_installation_registrations, restore_registration,
@@ -66,10 +66,6 @@ enum Start {
     },
     TerminateSubtree {
         root: ProcessIdentity,
-    },
-    EnumeratePipes {
-        prefix: String,
-        limit: usize,
     },
     ListenPipe {
         prefix: String,
@@ -174,7 +170,6 @@ fn run_once(command: Start) -> io::Result<Value> {
         Start::ProcessIdentity { pid } => value(process_identity(pid)?),
         Start::Descendants { root } => value(descendants(&root)?),
         Start::TerminateSubtree { root } => value(terminate_subtree(&root)?),
-        Start::EnumeratePipes { prefix, limit } => value(enumerate_pipes(&prefix, limit)?),
         Start::ReadRegistration { key } => value(read_registration(&key)?),
         Start::WriteRegistration {
             key,
