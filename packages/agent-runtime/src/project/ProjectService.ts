@@ -44,8 +44,6 @@ export interface ProjectUpdateInput extends ProjectUpdatePayload {
   readonly projectId: ProjectId;
 }
 
-export interface ProjectBootstrapInput extends ProjectCreateInput {}
-
 export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -58,19 +56,6 @@ export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundErro
 ) {
   override get message(): string {
     return `Project ${this.projectId} was not found.`;
-  }
-}
-
-export class ProjectConflictError extends Schema.TaggedError<ProjectConflictError>()(
-  "ProjectConflictError",
-  {
-    projectId: ProjectId,
-    workspaceRoot: Schema.String,
-    conflictingProjectId: ProjectId,
-  },
-) {
-  override get message(): string {
-    return `Workspace ${this.workspaceRoot} already belongs to project ${this.conflictingProjectId}.`;
   }
 }
 
@@ -106,7 +91,6 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
 
 export type ProjectServiceError =
   | ProjectNotFoundError
-  | ProjectConflictError
   | ProjectNotEmptyError
   | ProjectOperationError;
 
@@ -114,20 +98,10 @@ export class ProjectService extends Context.Service<
   ProjectService,
   {
     readonly create: (input: ProjectCreateInput) => Effect.Effect<Project, ProjectServiceError>;
-    readonly bootstrap: (
-      input: ProjectBootstrapInput,
-    ) => Effect.Effect<
-      { readonly project: Project; readonly created: boolean },
-      ProjectServiceError
-    >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
-      options?: { readonly includeDeleted?: boolean },
-    ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
-    readonly getByWorkspaceRoot: (
-      workspaceRoot: string,
       options?: { readonly includeDeleted?: boolean },
     ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
     readonly snapshot: Effect.Effect<ProjectSnapshot, ProjectOperationError>;
@@ -155,10 +129,8 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  // Commands for one project run in order. Commands that claim a workspace root
-  // also hold that root, so two projects cannot both claim it.
+  // Commands for one project run in order.
   const projectLocks = yield* KeyedLock.make<ProjectId>();
-  const workspaceLocks = yield* KeyedLock.make<string>();
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -218,31 +190,22 @@ export const make = Effect.gen(function* () {
       );
 
   /**
-   * Plan one command against rows read under its locks, then commit its event or
+   * Plan one command against the row read under its lock, then commit its event or
    * its rejection. A reused command id resolves to the receipt it already has.
    */
   const commit = Effect.fn("ProjectService.commit")(function* (command: ProjectCommand) {
     const { projectId } = command;
     const dispatchError = (cause: unknown) =>
       new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause });
-    const workspaceRoot = command.type === "project.delete" ? undefined : command.workspaceRoot;
     const planAndCommit = Effect.gen(function* () {
       const project = Option.getOrUndefined(yield* readRow(projectId, { includeDeleted: true }));
-      const workspaceOwner =
-        workspaceRoot === undefined
-          ? undefined
-          : Option.getOrUndefined(
-              yield* projects
-                .findActiveByWorkspaceRoot(workspaceRoot)
-                .pipe(Effect.mapError(dispatchError)),
-            );
       const now = yield* DateTime.now;
       const eventId = yield* idAllocator.allocate
         .event({ commandId: command.commandId })
         .pipe(Effect.mapError(dispatchError));
       const planned = planProjectCommand({
         command,
-        state: { project, workspaceOwner },
+        state: { project },
         eventId,
         now,
       });
@@ -265,12 +228,7 @@ export const make = Effect.gen(function* () {
       });
     });
     const receipt = yield* projectLocks
-      .withLock(
-        projectId,
-        workspaceRoot === undefined
-          ? planAndCommit
-          : workspaceLocks.withLock(workspaceRoot, planAndCommit),
-      )
+      .withLock(projectId, planAndCommit)
       .pipe(Effect.mapError(dispatchError));
     if (receipt.projectId !== projectId || receipt.commandType !== command.type) {
       return yield* dispatchError(
@@ -281,20 +239,11 @@ export const make = Effect.gen(function* () {
     // first receipt, not the new plan, decides the outcome.
     if (receipt.status === "accepted") return;
     const rejection = Option.getOrUndefined(decodeProjectCommandRejection(receipt.error));
-    switch (rejection?._tag) {
-      case "ProjectWorkspaceConflictError":
-        return yield* new ProjectConflictError({
-          projectId,
-          workspaceRoot: rejection.workspaceRoot,
-          conflictingProjectId: rejection.conflictingProjectId,
-        });
-      case "ProjectCommandMissingProjectError":
-        return yield* new ProjectNotFoundError({ projectId });
-      default:
-        return yield* dispatchError(
-          rejection ?? receipt.error ?? "The command was previously rejected.",
-        );
-    }
+    if (rejection?._tag === "ProjectCommandMissingProjectError")
+      return yield* new ProjectNotFoundError({ projectId });
+    return yield* dispatchError(
+      rejection ?? receipt.error ?? "The command was previously rejected.",
+    );
   });
 
   const readCommitted = Effect.fn("ProjectService.readCommitted")(function* (projectId: ProjectId) {
@@ -315,26 +264,6 @@ export const make = Effect.gen(function* () {
       return Option.isNone(row) ? Option.none() : Option.some(yield* hydrate(row.value));
     },
   );
-
-  const getByWorkspaceRoot: ProjectService["Service"]["getByWorkspaceRoot"] = Effect.fn(
-    "ProjectService.getByWorkspaceRoot",
-  )(function* (workspaceRoot, options) {
-    const normalized = yield* normalizeWorkspaceRoot({ workspaceRoot });
-    const row = yield* (
-      options?.includeDeleted === true
-        ? projects
-            .list({ includeDeleted: true })
-            .pipe(
-              Effect.map((rows) =>
-                Option.fromUndefinedOr(rows.find((row) => row.workspaceRoot === normalized)),
-              ),
-            )
-        : projects.findActiveByWorkspaceRoot(normalized)
-    ).pipe(
-      Effect.mapError((cause) => new ProjectOperationError({ operation: "list-projects", cause })),
-    );
-    return Option.isNone(row) ? Option.none() : Option.some(yield* hydrate(row.value));
-  });
 
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
@@ -391,14 +320,6 @@ export const make = Effect.gen(function* () {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }
       return yield* readCommitted(input.projectId);
-    },
-  );
-
-  const bootstrap: ProjectService["Service"]["bootstrap"] = Effect.fn("ProjectService.bootstrap")(
-    function* (input) {
-      const existing = yield* getByWorkspaceRoot(input.workspaceRoot);
-      if (Option.isSome(existing)) return { project: existing.value, created: false };
-      return { project: yield* create(input), created: true };
     },
   );
 
@@ -584,11 +505,9 @@ export const make = Effect.gen(function* () {
 
   return ProjectService.of({
     create,
-    bootstrap,
     update,
     delete: deleteProject,
     getById,
-    getByWorkspaceRoot,
     snapshot,
     getShell,
     listShells,

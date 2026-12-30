@@ -47,7 +47,7 @@ const script = (id: string): ProjectScript => ({
 const plan = (command: ProjectCommand, state: Partial<ProjectCommandState> = {}) =>
   planProjectCommand({
     command,
-    state: { project: undefined, workspaceOwner: undefined, ...state },
+    state: { project: undefined, ...state },
     eventId: EventId.make("event:planned"),
     now,
   });
@@ -177,42 +177,6 @@ describe("planProjectCommand", () => {
         "ProjectCommandInvariantError",
       );
     }
-  });
-
-  it("rejects a workspace root held by another active project", () => {
-    const owner = row({
-      projectId: ProjectId.make("project-existing"),
-      workspaceRoot: "/tmp/project",
-    });
-    const create = failureOf(
-      plan(
-        {
-          type: "project.create",
-          commandId: CommandId.make("cmd-duplicate-root"),
-          projectId: ProjectId.make("project-duplicate-root"),
-          title: "Duplicate",
-          workspaceRoot: "/tmp/project",
-        },
-        { workspaceOwner: owner },
-      ),
-    );
-    assert.equal(create._tag, "ProjectWorkspaceConflictError");
-    assert.equal(
-      create.message,
-      "Active project 'project-existing' already exists for workspace root '/tmp/project'.",
-    );
-    const move = failureOf(
-      plan(
-        {
-          type: "project.meta.update",
-          commandId: CommandId.make("cmd-move-root"),
-          projectId,
-          workspaceRoot: "/tmp/project",
-        },
-        { project: row(), workspaceOwner: owner },
-      ),
-    );
-    assert.equal(move._tag, "ProjectWorkspaceConflictError");
   });
 
   it("requires the project to exist, and to be absent on create", () => {
