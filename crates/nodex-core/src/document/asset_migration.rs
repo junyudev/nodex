@@ -216,12 +216,7 @@ pub(crate) fn migrate_document_assets(
     if evidence.changed_documents > 0 || evidence.changed_versions > 0 {
         // Old renderer Yrs caches and structural Undo tokens cannot replay their
         // pre-import source identities into the normalized Document generation.
-        let epoch = crate::domain::identity::random_uuid_v7()
-            .map_err(|_| corrupt("Asset migration epoch entropy failed"))?;
-        connection.execute(
-            "UPDATE block_store_metadata SET store_epoch = ?1, updated_at = ?2 WHERE id = 1",
-            params![format!("epoch:{epoch}"), now],
-        )?;
+        crate::infrastructure::store_epoch::rotate(connection, now)?;
     }
     Ok(evidence)
 }

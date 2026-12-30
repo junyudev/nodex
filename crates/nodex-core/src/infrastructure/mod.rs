@@ -33,6 +33,7 @@ pub mod request_execution;
 pub mod schema;
 pub mod sqlite;
 pub mod store;
+pub(crate) mod store_epoch;
 pub mod store_lock;
 pub mod store_replacement;
 pub(crate) mod store_validation;

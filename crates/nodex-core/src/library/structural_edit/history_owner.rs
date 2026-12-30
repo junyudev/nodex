@@ -205,8 +205,20 @@ pub(crate) fn close(
             false,
         ));
     }
-    let owner = trusted_owner(context)?;
     bind_owner(connection, context, store_epoch, "closed")?;
+    end_lifetime(connection, context, operation_id, store_epoch, request_hash)
+}
+
+/// Commits the end of a recorded lifetime. A request proves that it owns the lifetime before it
+/// gets here; maintenance acts on the row itself and has nothing further to prove.
+fn end_lifetime(
+    connection: &Connection,
+    context: &BoundModuleContext,
+    operation_id: &str,
+    store_epoch: &str,
+    request_hash: &str,
+) -> Result<LibraryApplyOutcome, StoreError> {
+    let owner = trusted_owner(context)?;
     let now = sqlite_now(connection)?;
     let committed = durable_mutation::run(
         connection,
@@ -590,7 +602,7 @@ pub(crate) fn reap(
                 let operation_id = crate::domain::identity::random_uuid_v7()
                     .map_err(|_| internal("History cleanup operation identity is unavailable"))?;
                 let hash = sha256(format!("close-editor-history\0{id}\0{epoch}").as_bytes());
-                close(connection, &context, &operation_id, &epoch, &hash)?;
+                end_lifetime(connection, &context, &operation_id, &epoch, &hash)?;
                 // A dead Host cannot return, but cascading its remaining children
                 // here would turn bounded discovery into an unbounded cleanup.
                 if !owner_has_retention(connection, &id)? {
@@ -1105,6 +1117,30 @@ mod tests {
             assert_eq!(transaction.query_row("SELECT count(*) FROM editor_history_local_roots", [], |row| row.get::<_, i64>(0))?, 0);
             Ok(())
         })).expect("liveness contract");
+    }
+
+    #[test]
+    fn a_lifetime_from_a_replaced_epoch_is_released_with_the_others() {
+        let profile = nodex_platform::test_support::tempdir().expect("Profile");
+        let kernel = SqliteStoreKernel::open_test(profile.path()).expect("Store");
+        kernel.writer().call(|connection| with_immediate_transaction(connection, |transaction| {
+            transaction.execute_batch("INSERT INTO profiles(id, created_at, updated_at) VALUES ('profile', 'now', 'now');
+                INSERT INTO libraries(id, profile_id, created_at, updated_at) VALUES ('library', 'profile', 'now', 'now');
+                INSERT INTO block_store_metadata(id, store_epoch, created_at, updated_at) VALUES (1, 'epoch', 'now', 'now');
+                INSERT INTO editor_history_owners VALUES ('former', 'library', 'former-epoch', 42, 'closed', 0);
+                INSERT INTO editor_history_owners VALUES ('later', 'library', 'epoch', 43, 'closed', 7);
+                INSERT INTO editor_history_local_sets VALUES ('former', 'surface', '', 'document', 1, 1, 'hash', 0, 1);
+                INSERT INTO editor_history_local_roots VALUES ('former', 'surface', 'former-block');
+                INSERT INTO editor_history_local_sets VALUES ('later', 'surface', '', 'document', 1, 1, 'hash', 0, 1);
+                INSERT INTO editor_history_local_roots VALUES ('later', 'surface', 'later-block');")?;
+            assert_eq!(reap(transaction, "profile", "library", 0, |_| false)?.0, 2);
+            while drain_cleanup(transaction, "profile", "library")?.pending {}
+            assert_eq!(reap(transaction, "profile", "library", 0, |_| false)?.0, 2);
+            for table in ["editor_history_owners", "editor_history_local_sets", "editor_history_local_roots"] {
+                assert_eq!(transaction.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get::<_, i64>(0))?, 0, "{table}");
+            }
+            Ok(())
+        })).expect("former epoch release");
     }
 
     #[test]

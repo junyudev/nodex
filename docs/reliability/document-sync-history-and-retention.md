@@ -87,9 +87,12 @@ and one accumulated lifetime cannot monopolize a maintenance transaction.
 A sleeping process, connection loss or access-check uncertainty cannot
 release live history. Reload, main-document navigation and renderer loss end the
 old window generation; retained editor remount, same-document navigation and
-subframe navigation do not. Store replacement ends all old-epoch structural,
-transfer and clipboard capabilities, including those without a Host owner, and
-drops ephemeral roots in the epoch transition. Before that offline transition,
+subframe navigation do not. Replacing the Store epoch, by restore or by upgrade,
+is one operation with ending all old-epoch structural, transfer and clipboard
+capabilities, including those without a Host owner, and dropping ephemeral
+roots, so no epoch can be replaced and leave its lifetimes behind. Maintenance
+still releases an owner of any earlier epoch, and its stages run independently:
+one that fails is retried without holding back the others. Before that offline transition,
 it completes dormant-source publication through individually committed legacy
 artifact conversions. Interrupted preparation resumes without exposing a new
 epoch or losing unowned content provenance. Interactive Undo is not restored
