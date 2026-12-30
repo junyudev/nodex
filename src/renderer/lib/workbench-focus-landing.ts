@@ -173,13 +173,6 @@ interface FocusObservation {
    * window is told that the keyboard went there, but no focus event says that it came from there.
    */
   page: HTMLElement | null;
-  /** The embedded page the app gave the keyboard to last. */
-  handover: {
-    readonly page: HTMLElement;
-    readonly at: number;
-    /** What has asked for the keyboard since, or null when the page has only been let go. */
-    successor?: HTMLElement | null;
-  } | null;
   takenAlong: { readonly isElsewhere: () => boolean; readonly interaction: number } | null;
   pointerOrigin: HTMLElement | null;
   pointerTarget: EventTarget | null;
@@ -187,9 +180,6 @@ interface FocusObservation {
   overlayOrigins: WeakMap<Element, HTMLElement>;
 }
 const focusObservations = new WeakMap<Document, FocusObservation>();
-
-/** How long the process of an embedded page may take to answer that it has the keyboard. */
-const PAGE_ANSWER_MS = 1_000;
 
 function observeFocus(doc: Document) {
   const observed = focusObservations.get(doc);
@@ -199,7 +189,6 @@ function observeFocus(doc: Document) {
     last: null,
     previous: null,
     page: null,
-    handover: null,
     takenAlong: null,
     pointerOrigin: null,
     pointerTarget: null,
@@ -210,30 +199,7 @@ function observeFocus(doc: Document) {
     const active = readWorkbenchFocusedElement(doc);
     if (active?.localName === "webview") state.last = state.page = active;
   };
-  /**
-   * A page that is given the keyboard answers from its own process, and the answer takes the
-   * keyboard from whatever has it by then. So a menu that closes over a page and gives it the
-   * keyboard back would leave none for the dialog its command opens, and leave it in the page when
-   * the command covers that. The one who asked last keeps it, and a page that was let go stays
-   * without, unless a press in the page has said otherwise.
-   */
-  const settleHandover = () => {
-    const { handover, interaction } = state;
-    if (handover?.successor === undefined || performance.now() - handover.at > PAGE_ANSWER_MS)
-      return;
-    requestAnimationFrame(() => {
-      if (state.handover !== handover || state.interaction !== interaction) return;
-      state.handover = null;
-      const { page, successor } = handover;
-      if (readWorkbenchFocusedElement(doc) !== page) return;
-      if (!successor) page.blur();
-      else if (canReceiveWorkbenchFocus(successor)) successor.focus({ preventScroll: true });
-    });
-  };
-  doc.defaultView?.addEventListener("blur", () => {
-    notePage();
-    settleHandover();
-  });
+  doc.defaultView?.addEventListener("blur", notePage);
   doc.addEventListener(
     "pointerdown",
     (event) => {
@@ -254,13 +220,6 @@ function observeFocus(doc: Document) {
     true,
   );
   doc.addEventListener(
-    "focusout",
-    ({ target }) => {
-      if (state.handover?.page === target) state.handover.successor = null;
-    },
-    true,
-  );
-  doc.addEventListener(
     "focusin",
     (event) => {
       const target = event.target;
@@ -272,13 +231,11 @@ function observeFocus(doc: Document) {
         return;
       state.revision += 1;
       state.last = target;
-      if (target.localName === "webview") state.handover = { page: target, at: performance.now() };
-      else if (state.handover) state.handover.successor = target;
       const overlay = target.closest(OVERLAY);
       const previous =
         event.relatedTarget instanceof HTMLElement ? event.relatedTarget : state.page;
       state.previous = previous;
-      state.page = null;
+      state.page = target.localName === "webview" ? target : null;
       if (overlay && previous && previous !== doc.body && !overlay.contains(previous))
         state.overlayOrigins.set(overlay, previous);
     },

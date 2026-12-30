@@ -1,5 +1,6 @@
 import { ipcRenderer } from "electron";
 import { installEmbeddedPageInput } from "../../../src/renderer/lib/embedded-page-input";
+import { installEmbeddedPageKeyboard } from "../../../src/renderer/lib/embedded-page-keyboard";
 
 /** The window's half, over the part of the app's preload that it needs. */
 const api: Pick<NonNullable<Window["api"]>, "on"> = {
@@ -11,3 +12,9 @@ const api: Pick<NonNullable<Window["api"]>, "on"> = {
 };
 Object.defineProperty(window, "api", { value: api });
 installEmbeddedPageInput(window);
+// The app's own script runs once the document has been read, and Electron knows of pages by then.
+window.addEventListener("DOMContentLoaded", () =>
+  installEmbeddedPageKeyboard(window, (to) =>
+    ipcRenderer.invoke("embedded-page:keyboard-moved", Date.now(), to),
+  ),
+);

@@ -19,6 +19,7 @@ import {
 import { BrowserAnnotations } from "../browser/BrowserAnnotations";
 import { randomUUID } from "node:crypto";
 import { BrowserPageDialogs } from "../browser/BrowserPageDialogs";
+import { noteKeyboardIn } from "../guests/guest-keyboard";
 import { onGuestPress } from "../guests/guest-press";
 import { installBrowserPageDialogAdapter } from "../platform/electron/BrowserPageDialogAdapter";
 import type { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
@@ -2592,7 +2593,10 @@ export class BrowserState {
       this.pageDialogs.set(webContentsId, dialogs);
       const releaseDialogs = installBrowserPageDialogAdapter(
         contents,
-        (info, callback) => dialogs.open(info, contents.getURL(), callback),
+        (info, callback) => {
+          noteKeyboardIn(contents);
+          dialogs.open(info, contents.getURL(), callback);
+        },
         () => dialogs.settle(),
       );
       const disposers: Array<() => void> = [

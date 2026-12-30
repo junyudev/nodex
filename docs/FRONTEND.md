@@ -361,6 +361,12 @@ measured vertical caption clearance. See [Windows host behavior](product-specs/w
   `keydown`, on the element the guest shows in. Listen for them as anywhere else; do
   not add guest listeners per feature. A Browser page floats above the layout, so ask
   `placeInLayout` in `browser-page-place.ts` what surrounds it.
+- An embedded guest takes and leaves the keyboard like any other element. `focus()` and
+  `blur()` on its `webview` work from anywhere, another guest included, and raise
+  `focusin` and `focusout`. Chromium itself hands the keyboard to a guest's main document
+  and nowhere else; `src/renderer/lib/embedded-page-keyboard.ts` and
+  `src/main/guests/guest-keyboard.ts` take it on to the frame and field that had it. Return
+  focus to a guest as to any element; do not remember its frames or fields per feature.
 - A gesture that follows a pressed pointer across the window (resize handles,
   sashes, splitters) starts through `usePointerDrag` in
   `src/renderer/lib/pointer-drag.ts`, never hand-written `pointerup` listeners.

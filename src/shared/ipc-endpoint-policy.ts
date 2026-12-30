@@ -390,6 +390,7 @@ type ControlEndpointPolicy =
   | "clipboard:structural-settle"
   | "surface-history:bind"
   | "surface-history:publish"
+  | "embedded-page:keyboard-moved"
   | "clipboard:write-claimed-presentation"
   | "remote-hosted-pip:host-layout:report"
   | "codex:realtime-voice:prepare"

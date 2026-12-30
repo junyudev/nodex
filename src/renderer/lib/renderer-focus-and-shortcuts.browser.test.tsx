@@ -836,41 +836,6 @@ describe("embedded pages", () => {
     }
   });
 
-  test("one that answers late does not take the keyboard from what asked for it since", async () => {
-    beginWorkbenchFocus();
-    const view = render(
-      <main>
-        <input aria-label="Title" />
-        <div data-testid="file" />
-      </main>,
-    );
-    const field = view.getByRole("textbox", { name: "Title" });
-    const page = embedPage(view.getByTestId("file"), 7);
-    try {
-      // A palette gives the page the keyboard back, and the dialog its command opens asks for it.
-      page.focus();
-      field.focus();
-      enterEmbeddedPage(page);
-      await settleFocus();
-      expect(document.activeElement).toBe(field);
-
-      // The answer is in, so from now on only a press in the page looks like this.
-      enterEmbeddedPage(page);
-      await settleFocus();
-      expect(document.activeElement).toBe(page);
-
-      // What the command opened hides the page before it has answered.
-      field.focus();
-      page.focus();
-      page.blur();
-      enterEmbeddedPage(page);
-      await settleFocus();
-      expect(document.activeElement).toBe(document.body);
-    } finally {
-      view.unmount();
-    }
-  });
-
   test("a shortcut one has no use for reaches the app from where the page shows", () => {
     const view = render(<PagesBesideSurfaces onPress={() => {}} onClick={() => {}} />);
     const layer = document.createElement("div");

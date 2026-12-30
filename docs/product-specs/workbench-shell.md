@@ -66,6 +66,11 @@ A menu or popover that closes returns focus to its trigger, or to what a chosen
 command names. A press on a field or an embedded page closes it as well and keeps
 the focus there.
 
+An embedded page gets the keyboard back in the field that had it, with the cursor
+where it was, also when that field is in a frame of the page. Whoever answers a question
+the page asked, such as an alert, goes on in the page as well. `Tab` enters a page at its
+first field.
+
 ## Layout
 
 - Navigation rail: two groups separated by a hairline. Places holds Home, Space, Automations, then Customize; Insights sits alone below the hairline. Insights sits beside the Home sidebar, as specified in [Insights Behavior](./insights-behavior.md); the others own a contextual sidebar, and Customize opens on Instructions, its sidebar listing Instructions, Skills, Plugins, the person's instructions with their switches and the installed plugins; its pages are specified in [Agent Instructions](./agent-instructions-behavior.md) and [Plugins Behavior](./plugins-behavior.md). The rail remains visible when the contextual sidebar is collapsed and while Settings is open. Selection follows the Workbench location, including the return location while in Settings. Every destination previews its sidebar on hover, and empty rail previews the routed destination's while the sidebar is collapsed.

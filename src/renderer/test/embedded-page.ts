@@ -14,7 +14,7 @@ export function embedPage(host: Element, webContentsId: number): HTMLElement {
 /**
  * Gives an embedded page the keyboard, or takes it back, with what Chromium tells the window of
  * it: that it lost the keyboard and has it again, but never where it went or came from. That is
- * how a press in the page looks from the window, and also the page's answer to `page.focus()`.
+ * how a press in the page looks from the window.
  */
 export const enterEmbeddedPage = (page: HTMLElement) => {
   const keepQuiet = (event: Event) => event.stopImmediatePropagation();

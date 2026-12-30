@@ -11,6 +11,7 @@ import { WindowSessionNewWindowRequestSchema } from "../../../shared/schemas/win
 import { isTrustedAppRendererIpcSender } from "../../app-renderer-ipc-authorization";
 import { MainConfig } from "../../app/MainConfig";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
+import { settleKeyboard } from "../../guests/guest-keyboard";
 import { ApplicationWindowRuntime } from "../../window-runtime/ApplicationWindowRuntime";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import { ApplicationMenuRuntime } from "../../host-runtime/ApplicationMenuRuntime";
@@ -126,6 +127,20 @@ export const live = (
             parse("parse-history-publication", () => FocusedHistoryPublicationSchema.parse(input)),
           ),
           Effect.flatMap((publication) => menu.publishHistory(event.sender.id, publication)),
+        ),
+      );
+      yield* ipc.handleControl("embedded-page:keyboard-moved", (event, movedAt, to) =>
+        authorize(event, "The keyboard of embedded pages").pipe(
+          Effect.andThen(
+            Effect.tryPromise({
+              try: async () => {
+                const window = windows.get(event.sender.id);
+                if (window) await settleKeyboard(window, movedAt, to);
+              },
+              catch: (cause) =>
+                new ApplicationWindowIpcError({ operation: "settle-keyboard", cause }),
+            }),
+          ),
         ),
       );
       yield* ipc.handlePlainCommand("window:new", (event, input: unknown = {}) =>

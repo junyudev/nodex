@@ -33,6 +33,7 @@ import type {
 } from "../codex/renderer-client-runtime-contracts";
 import { resolveBundledElectronPreload } from "../electron-preload-path";
 import type { DesktopNotificationRuntime } from "../host-runtime/DesktopNotificationRuntime";
+import { followKeyboard } from "../guests/guest-keyboard";
 import { reportGuestPresses } from "../guests/guest-press";
 import type { PageFileHtmlRuntime } from "../host-runtime/PageFileHtmlRuntime";
 import type { McpAppSandboxRuntime } from "../host-runtime/McpAppSandboxRuntime";
@@ -230,6 +231,7 @@ export const live = (
             preload: resolveBundledElectronPreload(__dirname, "browser-guest.js"),
           });
         });
+        followKeyboard(window);
         window.webContents.on("did-attach-webview", (_event, guest) => {
           reportGuestPresses(window, guest);
           if (pageFileHtmlHost.handleDidAttach(guest)) return;

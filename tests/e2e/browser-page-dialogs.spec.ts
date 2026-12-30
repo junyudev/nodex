@@ -5,6 +5,7 @@ import {
   browserPageHtml,
   browserTab,
   clickAboveBrowserPage,
+  clickInBrowserPage,
   openBrowserPage,
   startBrowserSite,
   visibleBrowserGuest,
@@ -18,8 +19,10 @@ const PAGES = {
     [
       `<button id="confirm" style="${buttonStyle}" onclick="document.title = confirm('Delete it?') ? 'Confirmed' : 'Declined'">Confirm</button>`,
       `<button id="alert" style="${buttonStyle}" onclick="alert('Saved'); document.title = 'Alerted'">Alert</button>`,
+      `<iframe id="note" src="/note"></iframe>`,
     ].join(""),
   ),
+  "/note": browserPageHtml("Note", `<textarea style="width:100%;height:120px"></textarea>`),
 };
 
 test("A Browser page's dialog is answered in its tab, by a person or an Agent @automatic", async () => {
@@ -70,10 +73,22 @@ test("A Browser page's dialog is answered in its tab, by a person or an Agent @a
         await clickAboveBrowserPage(page, dialog.getByRole("button", { name: "OK", exact: true }));
         await expect(browserTab(page, "Confirmed")).toBeVisible();
 
-        await ask("alert");
+        // Whoever has answered goes on where they were in the page last, not where they were before.
+        const keyboardIn = async () =>
+          await harness.application.evaluate(({ BrowserWindow }) => {
+            const [window] = BrowserWindow.getAllWindows();
+            return window?.webContents.focusedFrame?.url;
+          });
+        await clickInBrowserPage(harness, page, guest, "note");
+        await expect.poll(keyboardIn).toBe(`${site.origin}/note`);
+        const clicked = clickInBrowserPage(harness, page, guest, "alert");
         await expect(dialog).toContainText("Saved");
-        await dialog.getByRole("button", { name: "OK", exact: true }).press("Enter");
+        await expect(dialog.getByRole("button", { name: "OK", exact: true })).toBeFocused();
+        await page.keyboard.press("Enter");
+        await clicked;
         await expect(browserTab(page, "Alerted")).toBeVisible();
+        await expect(dialog).toHaveCount(0);
+        await expect.poll(keyboardIn).toBe(`${site.origin}/dialogs`);
 
         // An Agent answers the same dialog through its own page session, and the tab lets go.
         await harness.application.evaluate(async ({ webContents }, id) => {

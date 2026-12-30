@@ -1,0 +1,262 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
+import {
+  webContents,
+  webFrameMain,
+  type BrowserWindow,
+  type WebContents,
+  type WebFrameMain,
+} from "electron";
+import { hearOut, onGuestPress } from "./guest-press";
+
+/**
+ * Where the keyboard is in the pages that a window embeds, so that each gets it back there.
+ *
+ * A window can only hand the keyboard to a page as a whole. Chromium puts it in the page's main
+ * document then, and a field in one of its frames that had it before loses it for good: what
+ * someone types once they have closed a menu over the page would go nowhere. So Main remembers the
+ * frame, the frame remembers its field, and Main takes the page back there.
+ */
+interface EmbeddedPage {
+  readonly contents: WebContents;
+  readonly window: BrowserWindow;
+  /** Where the page has the keyboard, or gets it back. */
+  place?: KeyboardPlace;
+  /** Nobody has pressed or typed in the page since it lost the keyboard. */
+  isAway: boolean;
+  /** When someone pressed in the page last. */
+  pressedAt: number;
+  /** The page is still being taken there. */
+  move?: Promise<void>;
+}
+
+export interface KeyboardPlace {
+  readonly frameId: number;
+  /** Who has had the frame keep its field, which it may have lost since. */
+  readonly keptBy?: Keeper;
+}
+
+/** What takes someone out of a field. Both can at once, so a document remembers it for each. */
+type Keeper = "keyboard" | "search";
+
+type PageKey = Pick<WebContents, "id">;
+
+const pages = new WeakMap<PageKey, EmbeddedPage>();
+/** The page that has the keyboard of a window, as of the last look. */
+const holders = new WeakMap<BrowserWindow, EmbeddedPage>();
+
+/**
+ * Follows the keyboard through a window's own document and the pages it embeds. Nothing tells Main
+ * when it moves, so Main looks where it is at every key and every movement of the mouse. Looking
+ * once a button is let go of would not do: a frame of another site gets it only a moment later.
+ */
+export function followKeyboard(window: BrowserWindow): void {
+  const lookAtInputTo = (contents: WebContents, page?: EmbeddedPage) => {
+    contents.on("before-input-event", (_event, { type }) =>
+      look(window, type === "keyDown" ? page : undefined),
+    );
+    contents.on("before-mouse-event", () => look(window));
+  };
+  lookAtInputTo(window.webContents);
+  window.webContents.on("did-attach-webview", (_event, contents) => {
+    const page: EmbeddedPage = { contents, isAway: true, pressedAt: 0, window };
+    pages.set(contents, page);
+    lookAtInputTo(contents, page);
+    // The person puts the keyboard somewhere else in the page, and it is there once they let go.
+    onGuestPress(contents, () => {
+      page.isAway = false;
+      page.place = undefined;
+      page.pressedAt = Date.now();
+    });
+    readyFramesForFirstPress(page);
+  });
+}
+
+/**
+ * Keeps the first press in a page where it is, also when that is in a frame.
+ *
+ * Every process that shows a part of a page has to know which document has its keyboard. One of
+ * another site that does not know decides on the main document once the page gets the keyboard for
+ * the first time, and takes it there from the field that was pressed. So each is told beforehand,
+ * unless a frame has the focus of the page already and would lose it.
+ */
+function readyFramesForFirstPress(page: EmbeddedPage): void {
+  const { contents, window } = page;
+  const tell = async (frame: WebFrameMain) => {
+    const isInFrame = "!!document.activeElement?.contentWindow";
+    if (await contents.mainFrame.executeJavaScript(isInFrame)) return;
+    if (holders.get(window) !== page) await frame.executeJavaScript("top.focus()");
+  };
+  contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame, ...frameId) => {
+    const frame = isMainFrame ? undefined : webFrameMain.fromId(...frameId);
+    if (frame && frame.processId !== contents.mainFrame.processId)
+      void tell(frame).catch(() => undefined);
+  });
+}
+
+/**
+ * Notes where someone is in a page that asks them something, before the window takes the keyboard.
+ * A button that was tapped asks at once, with no other key or movement of the mouse in between.
+ */
+export function noteKeyboardIn(key: PageKey): void {
+  const page = pages.get(key);
+  if (page) look(page.window);
+}
+
+/** Takes a page to where someone goes on in it, now or once it gets the keyboard. */
+export async function takeKeyboardTo(key: PageKey, place: KeyboardPlace): Promise<void> {
+  const page = pages.get(key);
+  if (!page) return;
+  page.place = place;
+  await goToPlace(page);
+}
+
+/** Has a page get the keyboard in a place. Someone who is in the page already stays where they are. */
+export function awaitKeyboardAt(key: PageKey, place: KeyboardPlace): void {
+  const page = pages.get(key);
+  if (!page) return;
+  look(page.window);
+  if (page.isAway) page.place = place;
+}
+
+/** Answers once a page is where it was being taken. */
+export async function keyboardArrival(key: PageKey): Promise<void> {
+  const move = pages.get(key)?.move;
+  if (!move) return;
+  await move;
+  // Meanwhile it may have been asked to go on to somewhere else.
+  await keyboardArrival(key);
+}
+
+/**
+ * Called when a window has moved the keyboard, to the page with an id or away from its pages.
+ * Answers once Chromium and the window agree on where it is.
+ *
+ * Main hears of it a moment after it happened. The window may have moved the keyboard on by then,
+ * and someone may have pressed in a page, which is where they are.
+ */
+export async function settleKeyboard(
+  window: BrowserWindow,
+  movedAt: number,
+  to?: number,
+): Promise<void> {
+  const isPressedSince = ({ pressedAt }: EmbeddedPage) => pressedAt >= movedAt;
+  const holder = holders.get(window);
+  if (holder && !isPressedSince(holder)) hold(window, undefined);
+  const contents = to === undefined ? undefined : webContents.fromId(to);
+  const page = contents && pages.get(contents);
+  const known = answered(hearOut(window));
+  // Also if the window has taken it again. The page has lost its place then as well, and Find, for
+  // which that may have been, would not know where someone was.
+  if (page && !isPressedSince(page)) void goToPlace(page, known);
+  await known;
+  if (window.isDestroyed()) return;
+  look(window);
+  await answered(hearOut(window));
+}
+
+/**
+ * Takes a page to its place, one time after the other. Frames of several sites that took the
+ * keyboard at once could each be left to believe that another one has it.
+ */
+async function goToPlace(page: EmbeddedPage, handover?: Promise<unknown>): Promise<void> {
+  const { contents, move: before, window } = page;
+  const move = (async () => {
+    await before;
+    // Main can hear of it before Chromium does, which would then take the keyboard away again.
+    await handover;
+    const { place } = page;
+    if (!place || contents.isDestroyed()) return;
+    if (place.keptBy) return ask(contents, place, goBackToField(place.keptBy));
+    // Handing the keyboard over may have taken it from a frame that Chromium still says has it, but
+    // never from the main document.
+    const { focusedFrame, mainFrame } = contents;
+    if (focusedFrame !== mainFrame || !isAt(place, mainFrame))
+      await ask(contents, place, "focus()");
+  })();
+  page.move = move;
+  await move;
+  if (page.move !== move) return;
+  page.move = undefined;
+  if (!window.isDestroyed()) look(window);
+}
+
+function look(window: BrowserWindow, typedIn?: EmbeddedPage): void {
+  const { frame, page } = locate(window);
+  hold(window, page);
+  // A page that is being taken somewhere is not there yet.
+  if (!page || !frame || page.move) return;
+  // Nor is one that the window has only just handed the keyboard. Main may hear of that later.
+  if (page.isAway && page !== typedIn) return;
+  page.isAway = false;
+  page.place = { frameId: frame.frameTreeNodeId };
+}
+
+function locate(window: BrowserWindow) {
+  const frame = window.webContents.focusedFrame;
+  const contents = frame && webContents.fromFrame(frame);
+  return { frame, page: contents ? pages.get(contents) : undefined };
+}
+
+/** Notes which page has the keyboard. */
+function hold(window: BrowserWindow, page: EmbeddedPage | undefined): void {
+  const before = holders.get(window);
+  if (before === page) return;
+  if (page) holders.set(window, page);
+  else holders.delete(window);
+  if (before && !before.contents.isDestroyed()) leave(before);
+}
+
+/** While the keyboard is somewhere else, a field still has the focus of its own document. */
+function leave(page: EmbeddedPage): void {
+  const { contents, isAway, place } = page;
+  page.isAway = true;
+  // The main document does not lose its field.
+  if (isAway || !place || isAt(place, contents.mainFrame)) return;
+  page.place = { ...place, keptBy: "keyboard" };
+  void ask(contents, place, keepFieldBy("keyboard"));
+}
+
+const isAt = (place: KeyboardPlace, frame: WebFrameMain): boolean =>
+  place.frameId === frame.frameTreeNodeId;
+
+/** Runs a script in the frame of a place, unless that is gone. */
+async function ask(contents: WebContents, place: KeyboardPlace, script: string): Promise<void> {
+  const frame = contents.mainFrame.framesInSubtree.find((one) => isAt(place, one));
+  if (frame) await answered(frame.executeJavaScript(script));
+}
+
+/** A document that is busy for longer is not waited for, and one that is gone never answers. */
+const answered = (answer: Promise<unknown>) =>
+  Promise.race([answer.catch(() => undefined), setTimeout(1_000)]);
+
+/** The element of a document that has its focus, also one within components. */
+export const FOCUSED_ELEMENT = `(function focusedIn({ activeElement }) {
+  return activeElement?.shadowRoot?.activeElement
+    ? focusedIn(activeElement.shadowRoot)
+    : activeElement;
+})(document)`;
+
+const secret = randomUUID();
+const keptBy = (keeper: Keeper) => `globalThis[Symbol.for("${secret} ${keeper}")]`;
+/** Has a document keep the field that someone is in, and where the cursor or the selection is. */
+export const keepFieldBy = (keeper: Keeper): string => `(() => {
+  const field = ${FOCUSED_ELEMENT} ?? document.documentElement;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = field.getRootNode().getSelection();
+  const nodes = [field, anchorNode, focusNode].map((node) => node && new WeakRef(node));
+  ${keptBy(keeper)} = { nodes, offsets: [anchorOffset, focusOffset] };
+})()`;
+/** A text field has a cursor or a selection of its own, which comes back with the focus. */
+const goBackToField = (keeper: Keeper) => `(() => {
+  const { nodes, offsets } = ${keptBy(keeper)} ?? {};
+  const [field, start, end] = nodes?.map((node) => node?.deref()) ?? [];
+  const selection = field?.getRootNode().getSelection();
+  try {
+    if (selection?.rangeCount === 0)
+      selection.setBaseAndExtent(start, offsets[0], end, offsets[1]);
+  } catch {
+    // Nothing was selected, or the page has changed the text since.
+  }
+  focus();
+  field?.focus({ preventScroll: true });
+})()`;

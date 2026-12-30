@@ -1,8 +1,17 @@
 import { useIntl } from "@/lib/i18n";
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import type { BrowserPageDialog } from "../../../shared/browser/browser-page-dialogs";
 import type { BrowserSidebarTabIdentity } from "../../../shared/browser-sidebar";
 import { NodexButton } from "@/components/ui/button";
+import { findBrowserPage } from "@/lib/browser-page-place";
+import { beginWorkbenchFocus, returnWorkbenchFocus } from "@/lib/workbench-focus-landing";
 import { BrowserPageOverlay } from "./browser-page-overlay";
 import { readPermissionSiteLabel } from "./browser-permission-prompt";
 
@@ -33,7 +42,12 @@ export function BrowserPageDialogOverlay({
   if (!dialog) return null;
   return (
     <BrowserPageOverlay identity={identity}>
-      <BrowserPageDialogCard key={dialog.id} dialog={dialog} onRespond={onRespond} />
+      <BrowserPageDialogCard
+        key={dialog.id}
+        identity={identity}
+        dialog={dialog}
+        onRespond={onRespond}
+      />
     </BrowserPageOverlay>
   );
 }
@@ -45,25 +59,36 @@ function focusIsFreeForPage(): boolean {
 }
 
 export function BrowserPageDialogCard({
+  identity,
   dialog,
   onRespond,
 }: {
+  readonly identity: BrowserSidebarTabIdentity;
   readonly dialog: BrowserPageDialog;
   readonly onRespond: BrowserPageDialogOverlayProps["onRespond"];
 }) {
   const intl = useIntl();
   const headingId = useId();
   const messageId = useId();
+  const cardRef = useRef<HTMLFormElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
   const [suppress, setSuppress] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const site = readPermissionSiteLabel(dialog.origin);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const card = cardRef.current;
     // A page's dialog takes the keyboard from its own page, never from a chat being typed in.
     if (focusIsFreeForPage()) confirmRef.current?.focus({ preventScroll: true });
-  }, []);
+    return () => {
+      if (!card?.contains(document.activeElement)) return;
+      // Whoever has answered goes on in the page, unless its tab has gone or there is another dialog.
+      const attempt = beginWorkbenchFocus();
+      const moved = () => card.isConnected || attempt.moved();
+      returnWorkbenchFocus(findBrowserPage(document, identity), { ...attempt, moved });
+    };
+  }, [identity]);
 
   const respond = async (accept: boolean) => {
     if (pending) return;
@@ -88,6 +113,7 @@ export function BrowserPageDialogCard({
   return (
     <div className="pointer-events-auto absolute inset-0 flex items-start justify-center bg-[#00000022] px-4 pt-6">
       <form
+        ref={cardRef}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={headingId}
@@ -132,7 +158,6 @@ export function BrowserPageDialogCard({
               type="checkbox"
               className="size-4 accent-current"
               checked={suppress}
-              disabled={pending}
               onChange={(event) => setSuppress(event.target.checked)}
             />
             {intl.formatMessage({
@@ -156,6 +181,7 @@ export function BrowserPageDialogCard({
               variant="secondary"
               size="sm"
               disabled={pending}
+              focusableWhenDisabled
               onClick={() => void respond(false)}
             >
               {intl.formatMessage({
@@ -164,7 +190,13 @@ export function BrowserPageDialogCard({
               })}
             </NodexButton>
           ) : null}
-          <NodexButton ref={confirmRef} type="submit" size="sm" disabled={pending}>
+          <NodexButton
+            ref={confirmRef}
+            type="submit"
+            size="sm"
+            disabled={pending}
+            focusableWhenDisabled
+          >
             {intl.formatMessage({ id: "browser.browserPageDialog.confirm", defaultMessage: "OK" })}
           </NodexButton>
         </div>

@@ -1731,6 +1731,7 @@ export interface IpcApi
     args: [publication: import("./surface-history").FocusedHistoryPublication];
     result: void;
   };
+  "embedded-page:keyboard-moved": { args: [movedAt: number, to?: number]; result: void };
   "native-context-menu:show": {
     args: [items: NativeContextMenuItem[], options?: NativeContextMenuOptions];
     result: NativeContextMenuChoice | null;

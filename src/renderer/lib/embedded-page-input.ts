@@ -31,16 +31,19 @@ export function installEmbeddedPageInput(view: Window): () => void {
   };
 }
 
-function findEmbeddedPage(document: Document, webContentsId: number): HTMLElement | null {
-  for (const page of document.querySelectorAll<Electron.WebviewTag>("webview")) {
-    try {
-      if (page.getWebContentsId() === webContentsId) return page;
-    } catch {
-      // Nothing has been loaded into this one yet.
-    }
+/** The id of the page that an element shows, once something has been loaded into it. */
+export function embeddedPageId(element: Electron.WebviewTag): number | undefined {
+  try {
+    return element.getWebContentsId();
+  } catch {
+    return undefined;
   }
-  return null;
 }
+
+const findEmbeddedPage = (document: Document, webContentsId: number): HTMLElement | undefined =>
+  [...document.querySelectorAll<Electron.WebviewTag>("webview")].find(
+    (element) => embeddedPageId(element) === webContentsId,
+  );
 
 /** What the Pointer Events specification keeps for events that no pointing device made. */
 const NO_POINTER_ID = -1;

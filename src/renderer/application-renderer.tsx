@@ -14,6 +14,8 @@ import {
 import { enableAssistantStreamingDebug } from "./lib/assistant-streaming-debug";
 import { enableRendererFrameHealth } from "./lib/frame-health";
 import { installEmbeddedPageInput } from "./lib/embedded-page-input";
+import { installEmbeddedPageKeyboard } from "./lib/embedded-page-keyboard";
+import { settleEmbeddedPageKeyboard } from "./lib/embedded-page-keyboard-adapter";
 import { installGuestPointerBoundary } from "./lib/guest-pointer-boundary";
 import { renderFailureRootOptions } from "./lib/render-failure-reporting";
 import { enableRendererRuntimeWork } from "./lib/runtime-work";
@@ -34,6 +36,7 @@ export async function mountApplicationRenderer({
   initializeApplicationAppearance();
   installGuestPointerBoundary(window);
   installEmbeddedPageInput(window);
+  installEmbeddedPageKeyboard(window, settleEmbeddedPageKeyboard);
   if (runtimeCapabilities.assistantStreamingDebug) enableAssistantStreamingDebug();
   if (runtimeCapabilities.enabledDevelopmentFeatures.includes("runtime-metrics")) {
     enableRendererRuntimeWork();
