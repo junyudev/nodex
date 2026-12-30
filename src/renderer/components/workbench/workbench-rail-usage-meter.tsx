@@ -9,9 +9,9 @@ import {
   describeUsageMeterLabel,
   describeUsageRing,
   drawUsageRing,
-  drawUsageRingHalfMark,
+  drawUsageRingArcMark,
   isUsageWindowAwaited,
-  usageRingHalf,
+  usageRingArc,
   USAGE_RING_VIEW_BOX,
   describeUsageProvenance,
   formatRateLimitResetLabel,
@@ -68,7 +68,7 @@ const RING_TONE: Readonly<Record<UsageRingStroke["tone"], string>> = {
   critical: "var(--red-text)",
 };
 
-/** Paints a ring's strokes, or the small mark that names one of its halves. */
+/** Paints a ring's strokes, or the small mark that names one of its arcs. */
 function RingStrokes({
   strokes,
   className,
@@ -85,9 +85,9 @@ function RingStrokes({
     >
       {strokes.map((stroke) => (
         <path
-          key={`${stroke.part}:${stroke.half}`}
+          key={`${stroke.part}:${stroke.arc}`}
           data-usage-ring-part={stroke.part}
-          data-usage-ring-half={stroke.half ?? undefined}
+          data-usage-ring-arc={stroke.arc ?? undefined}
           data-usage-ring-tone={stroke.tone}
           d={stroke.path}
           strokeWidth={stroke.width}
@@ -133,10 +133,10 @@ function UsageProviderMark({
 
 /**
  * The rail's usage glyph: the provider's mark inside its ring, which `@nodex/mobile-protocol` draws.
- * The left half is the short window and the right half the long one, both rising from the bottom, so
- * the higher side has more left. An account with one limit has the whole ring, which its level fills
- * clockwise from the top. Only a low side takes color; a healthy meter stays as quiet as the rail
- * around it.
+ * The short arc over the top is the short window and the long one below it the long window, as the
+ * card lists them; each empties from its right end. An account with one limit has the whole ring,
+ * which its level fills clockwise from the top. Only a low arc takes color; a healthy meter stays as
+ * quiet as the rail around it.
  */
 export function UsageRingGlyph({
   provider,
@@ -299,10 +299,10 @@ function UsageWindowRow({
     >
       <UsageRowHeading
         icon={
-          view.halves ? (
+          view.arcs ? (
             <RingStrokes
-              strokes={drawUsageRingHalfMark(
-                usageRingHalf(view, window),
+              strokes={drawUsageRingArcMark(
+                usageRingArc(view, window),
                 window.state === "elapsed" ? "ink" : SEVERITY_RING_TONE[window.severity],
               )}
               className="size-3 shrink-0 self-center"

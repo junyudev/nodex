@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   resolveUsageSeverity,
   type UsageRingGauge,
-  type UsageRingHalf,
+  type UsageRingArc,
   type UsageRingLevel,
 } from "./usage-ring";
 
@@ -113,7 +113,7 @@ export interface UsageBalanceView extends UsageBalance {
   readonly severity: UsageSeverity;
 }
 
-export interface UsageHalves {
+export interface UsageArcs {
   readonly short: UsageWindowView;
   readonly long: UsageWindowView;
 }
@@ -129,13 +129,13 @@ export interface UsageView<Reading extends UsageLevels = UsageLevels> {
   readonly binding: MeasuredUsageWindowView | null;
   /** The balance and how loudly it should speak; null without one. */
   readonly balance: UsageBalanceView | null;
-  /** What a ring without halves draws: the binding window, else the balance since its last top-up. */
+  /** What a ring without arcs draws: the binding window, else the balance since its last top-up. */
   readonly level: { readonly remainingPercent: number; readonly severity: UsageSeverity } | null;
   /**
-   * The two windows the ring's halves show: the longest of the quota that runs out first, and the
+   * The two windows the ring's arcs show: the longest of the quota that runs out first, and the
    * shorter one with the least left. Null when that quota has only one window of known length.
    */
-  readonly halves: UsageHalves | null;
+  readonly arcs: UsageArcs | null;
   readonly windows: readonly UsageWindowView[];
   /** The reading is old enough that use elsewhere on the account may have moved it. */
   readonly stale: boolean;
@@ -183,10 +183,10 @@ function leastLeft(windows: readonly UsageWindowView[]): UsageWindowView | null 
   );
 }
 
-function windowHalves(
+function windowArcs(
   windows: readonly UsageWindowView[],
   binding: MeasuredUsageWindowView | null,
-): UsageHalves | null {
+): UsageArcs | null {
   if (binding?.scope !== "account" || binding.durationMins === null) return null;
   const quota = windows.filter(
     (window) =>
@@ -199,13 +199,13 @@ function windowHalves(
   return short && long ? { short, long } : null;
 }
 
-/** Which half of the account's ring shows this window; null when the ring leaves it out. */
-export function usageRingHalf(
-  { halves }: Pick<UsageView, "halves">,
+/** Which arc of the account's ring shows this window; null when the ring leaves it out. */
+export function usageRingArc(
+  { arcs }: Pick<UsageView, "arcs">,
   window: UsageWindowView,
-): UsageRingHalf | null {
-  if (halves?.short.id === window.id) return "short";
-  return halves?.long.id === window.id ? "long" : null;
+): UsageRingArc | null {
+  if (arcs?.short.id === window.id) return "short";
+  return arcs?.long.id === window.id ? "long" : null;
 }
 
 /**
@@ -213,15 +213,15 @@ export function usageRingHalf(
  * or it is the ring's short one and runs out before the long one.
  */
 export function isUsageWindowAwaited(
-  { halves }: Pick<UsageView, "halves">,
+  { arcs }: Pick<UsageView, "arcs">,
   window: UsageWindowView,
 ): boolean {
   if (window.state === "elapsed") return false;
   if (window.severity === "exhausted") return true;
   return (
-    halves?.short.id === window.id &&
-    halves.long.state === "measured" &&
-    window.remainingPercent < halves.long.remainingPercent
+    arcs?.short.id === window.id &&
+    arcs.long.state === "measured" &&
+    window.remainingPercent < arcs.long.remainingPercent
   );
 }
 
@@ -275,7 +275,7 @@ export function describeUsageMeter<Reading extends UsageLevels>(
             severity: balance.severity,
           }
         : null,
-    halves: windowHalves(windows, binding),
+    arcs: windowArcs(windows, binding),
     windows,
     stale,
     nextChangeAt: upcoming.length > 0 ? Math.min(...upcoming) : null,
@@ -293,16 +293,16 @@ export interface UsageRing {
 
 /** One meter's ring, for whichever screen draws it. */
 export function describeUsageRing(view: UsageView): UsageRing {
-  const { level, halves } = view;
+  const { level, arcs } = view;
   const show = (remainingPercent: number, severity: UsageSeverity): UsageRingLevel => ({
     percent: remainingPercent,
     tone: severity === "exhausted" && view.creditsInUse ? "credits" : severity,
   });
-  const half = (window: UsageWindowView): UsageRingLevel =>
+  const arc = (window: UsageWindowView): UsageRingLevel =>
     window.state === "elapsed" ? "unknown" : show(window.remainingPercent, window.severity);
   return {
-    gauge: halves
-      ? { kind: "halves", short: half(halves.short), long: half(halves.long) }
+    gauge: arcs
+      ? { kind: "arcs", short: arc(arcs.short), long: arc(arcs.long) }
       : {
           kind: "whole",
           level:

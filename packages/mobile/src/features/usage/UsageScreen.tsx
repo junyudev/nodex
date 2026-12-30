@@ -6,7 +6,7 @@ import { useUsage } from "../../runtime";
 import { cn } from "../../ui/cn";
 import { EmptyState, Txt } from "../../ui/primitives";
 import { useNow } from "../../ui/use-now";
-import { UsageHalfMark, UsageRing } from "./UsageRing";
+import { UsageArcMark, UsageRing } from "./UsageRing";
 import {
   usageAccountLine,
   usageLines,
@@ -22,7 +22,7 @@ const TEXT: Readonly<Record<UsageTone, string>> = {
   faint: "text-ink-3",
 };
 
-const HALF_TONE = {
+const ARC_TONE = {
   ink: "ink",
   warning: "low",
   danger: "critical",
@@ -67,9 +67,9 @@ const LevelBar = ({
 const Line = ({ line, faded }: { readonly line: UsageLine; readonly faded: boolean }) => (
   <View accessible className="gap-1.5">
     <View className="flex-row items-baseline gap-2">
-      {line.half === undefined ? null : (
+      {line.arc === undefined ? null : (
         <View className="self-center">
-          <UsageHalfMark half={line.half} tone={HALF_TONE[line.tone]} />
+          <UsageArcMark arc={line.arc} tone={ARC_TONE[line.tone]} />
         </View>
       )}
       <Txt className="text-sm">{line.label}</Txt>

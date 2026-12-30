@@ -184,17 +184,17 @@ async function openCard(
   });
 }
 
-/** The color of each half of a meter's ring. */
-const ringHalves = (meter: Element) =>
+/** The color of each arc of a meter's ring. */
+const ringArcs = (meter: Element) =>
   Object.fromEntries(
     [...meter.querySelectorAll('[data-usage-ring-part="track"]')].map((track) => [
-      track.getAttribute("data-usage-ring-half"),
+      track.getAttribute("data-usage-ring-arc"),
       track.getAttribute("data-usage-ring-tone"),
     ]),
   );
 
 describe("WorkbenchRailAccountControls", () => {
-  test("draws both Codex windows, each on its own half of the ring", async () => {
+  test("draws both Codex windows, each on its own arc of the ring", async () => {
     const view = renderRail(
       <NodexTooltipProvider>
         <WorkbenchRailAccountControls
@@ -211,7 +211,7 @@ describe("WorkbenchRailAccountControls", () => {
     const ring = view.getByRole("button", {
       name: "Codex usage: 82% left in 5-hour window, 61% left in weekly window",
     });
-    expect(ringHalves(ring)).toEqual({ short: "ink", long: "ink" });
+    expect(ringArcs(ring)).toEqual({ short: "ink", long: "ink" });
     expect(textContent(view.container).includes("61%")).toBe(false);
   });
 
@@ -308,7 +308,7 @@ describe("WorkbenchRailAccountControls", () => {
     expect(balance.compareDocumentPosition(resets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  test("a used-up 5-hour window colors only its own half, amber with credits and red without", async () => {
+  test("a used-up 5-hour window colors only its own arc, amber with credits and red without", async () => {
     const resetsAt = Date.now() + HOUR;
     const usedUp = (credits: NonNullable<CodexAccountSnapshot["rateLimits"]>["credits"]) =>
       ({
@@ -332,7 +332,7 @@ describe("WorkbenchRailAccountControls", () => {
       </NodexTooltipProvider>
     );
     const view = renderRail(rail(usedUp({ hasCredits: true, unlimited: false, balance: "320" })));
-    expect(ringHalves(codexMeter(view.container))).toEqual({ short: "low", long: "ink" });
+    expect(ringArcs(codexMeter(view.container))).toEqual({ short: "low", long: "ink" });
     expect(codexMeter(view.container).getAttribute("aria-label")).toBe(
       "Codex usage: 5-hour limit reached, resets in 1 h, 61% left in weekly window, using credits, 320 left",
     );
@@ -346,7 +346,7 @@ describe("WorkbenchRailAccountControls", () => {
 
     view.rerender(rail(usedUp({ hasCredits: true, unlimited: false, balance: "0" })));
     await waitFor(() =>
-      expect(ringHalves(codexMeter(view.container))).toEqual({ short: "critical", long: "ink" }),
+      expect(ringArcs(codexMeter(view.container))).toEqual({ short: "critical", long: "ink" }),
     );
     expect(view.queryByText("In use")).toBeNull();
     expect(codexMeter(view.container).getAttribute("aria-label")).toBe(
@@ -577,7 +577,7 @@ describe("WorkbenchRailAccountControls", () => {
     const claude = view.container.querySelector<HTMLElement>('[data-usage-meter="claude"]');
     if (!claude) throw new Error("Expected the Claude usage meter");
     expect(claude.hasAttribute("data-usage-stale")).toBe(true);
-    expect(ringHalves(claude)).toEqual({ short: "critical", long: "ink" });
+    expect(ringArcs(claude)).toEqual({ short: "critical", long: "ink" });
 
     const card = await openCard(view, claude);
     expect(textContent(card).includes("dev@example.com")).toBe(true);

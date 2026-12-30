@@ -1,10 +1,10 @@
 import {
   describeUsageRing,
   drawUsageRing,
-  drawUsageRingHalfMark,
+  drawUsageRingArcMark,
   USAGE_RING_VIEW_BOX,
   type UsageAccount,
-  type UsageRingHalf,
+  type UsageRingArc,
   type UsageRingStroke,
   type UsageView,
 } from "@nodex/mobile-protocol";
@@ -53,23 +53,23 @@ const Strokes = ({
 }) => (
   <Svg width={size} height={size} viewBox={USAGE_RING_VIEW_BOX} fill="none">
     {strokes.map((stroke) => (
-      <Stroke key={`${stroke.part}:${stroke.half}`} stroke={stroke} />
+      <Stroke key={`${stroke.part}:${stroke.arc}`} stroke={stroke} />
     ))}
   </Svg>
 );
 
-/** Says which half of the ring a limit is, beside its name. */
-export const UsageHalfMark = ({
-  half,
+/** Says which arc of the ring a limit is, beside its name. */
+export const UsageArcMark = ({
+  arc,
   tone,
 }: {
-  readonly half: UsageRingHalf | null;
+  readonly arc: UsageRingArc | null;
   readonly tone: UsageRingStroke["tone"];
-}) => <Strokes strokes={drawUsageRingHalfMark(half, tone)} size={13} />;
+}) => <Strokes strokes={drawUsageRingArcMark(arc, tone)} size={13} />;
 
 /**
  * What is left of an account, as the desktop's rail draws it: the account's mark inside its ring.
- * Only a low side takes color. It always stands beside words that say the same.
+ * Only a low arc takes color. It always stands beside words that say the same.
  */
 export const UsageRing = ({
   view,

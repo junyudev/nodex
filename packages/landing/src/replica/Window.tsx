@@ -278,8 +278,8 @@ const ringLevel = (left: number): UsageRingLevel => {
 };
 
 /**
- * The app's usage ring: a plan's five-hour window on the left and its week on the right, or one
- * whole ring for a balance. An Agent that reports no usage, `left` null, draws a dotted track.
+ * The app's usage ring: a plan's five-hour window over the top and its week around the bottom, or
+ * one whole ring for a balance. An Agent that reports no usage, `left` null, draws a dotted track.
  */
 export function UsageRing({
   left,
@@ -292,7 +292,7 @@ export function UsageRing({
 }) {
   const strokes = drawUsageRing(
     left !== null && typeof left === "object"
-      ? { kind: "halves", short: ringLevel(left.fiveHour), long: ringLevel(left.weekly) }
+      ? { kind: "arcs", short: ringLevel(left.fiveHour), long: ringLevel(left.weekly) }
       : { kind: "whole", level: left === null ? "unknown" : ringLevel(left) },
   );
   return (
@@ -305,7 +305,7 @@ export function UsageRing({
       >
         {strokes.map((stroke) => (
           <path
-            key={`${stroke.part}:${stroke.half}`}
+            key={`${stroke.part}:${stroke.arc}`}
             d={stroke.path}
             strokeWidth={stroke.width}
             strokeLinecap="round"

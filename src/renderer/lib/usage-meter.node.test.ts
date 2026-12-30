@@ -22,7 +22,7 @@ import {
   isUsageWindowAwaited,
   resolveUsageSeverity,
   runtimeUsageReading,
-  usageRingHalf,
+  usageRingArc,
   type UsageReading,
 } from "./usage-meter";
 
@@ -189,7 +189,7 @@ describe("usage meter", () => {
     );
   });
 
-  test("the ring's halves show the longest window and the shorter one with the least left", () => {
+  test("the ring's arcs show the longest window and the shorter one with the least left", () => {
     const daily = {
       ...weekly,
       id: "daily",
@@ -199,11 +199,11 @@ describe("usage meter", () => {
     };
     const view = describeUsageMeter(reading({ windows: [fiveHour, daily, weekly] }), NOW);
     expect(describeUsageRing(view).gauge).toEqual({
-      kind: "halves",
+      kind: "arcs",
       short: { percent: 22, tone: "low" },
       long: { percent: 64, tone: "normal" },
     });
-    expect(view.windows.map((window) => usageRingHalf(view, window))).toEqual([
+    expect(view.windows.map((window) => usageRingArc(view, window))).toEqual([
       "short",
       null,
       "long",
@@ -218,13 +218,13 @@ describe("usage meter", () => {
     );
   });
 
-  test("a half whose window reset since the reading is unknown while the other keeps its level", () => {
+  test("an arc whose window reset since the reading is unknown while the other keeps its level", () => {
     const view = describeUsageMeter(
       reading({ windows: [{ ...fiveHour, resetsAt: NOW - 1 }, weekly] }),
       NOW,
     );
     expect(describeUsageRing(view).gauge).toEqual({
-      kind: "halves",
+      kind: "arcs",
       short: "unknown",
       long: { percent: 64, tone: "normal" },
     });
@@ -245,7 +245,7 @@ describe("usage meter", () => {
       }),
       NOW,
     );
-    expect([view.halves?.short.id, view.halves?.long.id]).toEqual(["b-5h", "b-weekly"]);
+    expect([view.arcs?.short.id, view.arcs?.long.id]).toEqual(["b-5h", "b-weekly"]);
   });
 
   test.each<[condition: string, windows: UsageReading["windows"]]>([

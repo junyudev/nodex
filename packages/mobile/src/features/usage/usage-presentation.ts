@@ -1,10 +1,10 @@
 import {
   formatUsagePlan,
   isUsageWindowAwaited,
-  usageRingHalf,
+  usageRingArc,
   type UsageAccount,
   type UsageBalance,
-  type UsageRingHalf,
+  type UsageRingArc,
   type UsageSeverity,
   type UsageView,
   type UsageWindowView,
@@ -21,8 +21,8 @@ export type UsageTone = "ink" | "warning" | "danger" | "faint";
 export interface UsageLine {
   readonly key: string;
   readonly label: string;
-  /** The half of the ring that shows it, null for neither; absent when the ring has no halves. */
-  readonly half?: UsageRingHalf | null;
+  /** The arc of the ring that shows it, null for neither; absent when the ring has no arcs. */
+  readonly arc?: UsageRingArc | null;
   readonly note: string | null;
   readonly noteTone?: "warning";
   readonly value: string;
@@ -64,12 +64,12 @@ export const formatUsageAmount = ({
 
 const windowLine = (window: UsageWindowView, view: AccountView, now: number): UsageLine => {
   const { id: key, label, resetsAt } = window;
-  const half = view.halves ? { half: usageRingHalf(view, window) } : {};
+  const arc = view.arcs ? { arc: usageRingArc(view, window) } : {};
   if (window.state === "elapsed") {
     return {
       key,
       label,
-      ...half,
+      ...arc,
       note: resetsAt === null ? null : `Reset ${formatMoment(resetsAt, now)}`,
       value: "Not read since",
       tone: "faint",
@@ -82,7 +82,7 @@ const windowLine = (window: UsageWindowView, view: AccountView, now: number): Us
   return {
     key,
     label,
-    ...half,
+    ...arc,
     note:
       resetsAt === null
         ? null
@@ -168,13 +168,11 @@ const windowSummary = (window: UsageWindowView): string =>
 export const usageSummary = ({
   reading: { title },
   binding,
-  halves,
+  arcs,
   balance,
 }: AccountView): string => {
   if (binding)
-    return [title, ...(halves ? [halves.short, halves.long] : [binding]).map(windowSummary)].join(
-      ", ",
-    );
+    return [title, ...(arcs ? [arcs.short, arcs.long] : [binding]).map(windowSummary)].join(", ");
   if (balance)
     return balance.severity === "exhausted"
       ? `${title}, balance used up`

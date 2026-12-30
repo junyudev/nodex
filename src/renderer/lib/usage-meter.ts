@@ -27,9 +27,9 @@ export {
   describeUsageMeter,
   describeUsageRing,
   drawUsageRing,
-  drawUsageRingHalfMark,
+  drawUsageRingArcMark,
   isUsageWindowAwaited,
-  usageRingHalf,
+  usageRingArc,
   USAGE_RING_VIEW_BOX,
   formatUsagePlan,
   getRemainingRateLimitPercent,
@@ -291,7 +291,7 @@ function describeWindowLevel(window: UsageWindowView, now: number): string {
       );
 }
 
-/** What the rail announces for one meter: what its ring shows, left to right. */
+/** What the rail announces for one meter: what its ring shows, top to bottom. */
 export function describeUsageMeterLabel(view: UsageMeterView, now: number = Date.now()): string {
   const { reading, binding } = view;
   if (view.status === "unmetered") {
@@ -334,12 +334,12 @@ export function describeUsageMeterLabel(view: UsageMeterView, now: number = Date
           { title: reading.title },
         );
   }
-  const level = view.halves
+  const level = view.arcs
     ? getIntl().formatMessage(
         { id: "lib.usageMeter.bothWindows", defaultMessage: "{short}, {long}" },
         {
-          short: describeWindowLevel(view.halves.short, now),
-          long: describeWindowLevel(view.halves.long, now),
+          short: describeWindowLevel(view.arcs.short, now),
+          long: describeWindowLevel(view.arcs.long, now),
         },
       )
     : describeWindowLevel(binding, now);
