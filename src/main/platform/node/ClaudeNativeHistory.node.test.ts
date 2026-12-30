@@ -9,11 +9,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { testLayer as mainConfigLayer } from "../../app/MainConfig";
 import { HostShellEnvironment } from "../../host-runtime/HostShellEnvironment";
-import { ClaudeSdk, live, claudeHistoryImage, claudeHistoryToolOutput } from "./ClaudeSdk";
+import {
+  claudeHistoryImage,
+  claudeHistoryToolOutput,
+} from "../../claude-native-worker/claude-native-operations";
+import { ClaudeSdk } from "./ClaudeSdk";
+import { claudeSdkWithWorker } from "./ClaudeSdk.test-support";
 import { claudeProfile } from "../../../shared/agents/profile.test-fixtures";
 import type { SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 const ambientNativeConfiguration = () => process.env.CLAUDE_CONFIG_DIR;
-const sdkLayer = live.pipe(
+const sdkLayer = claudeSdkWithWorker.pipe(
   Layer.provide(mainConfigLayer({ projectRootPath: process.cwd() })),
   Layer.provide(
     Layer.succeed(HostShellEnvironment, {

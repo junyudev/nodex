@@ -3,7 +3,6 @@ import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assert, it } from "@effect/vitest";
-import { build } from "esbuild";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,6 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import { bundleWorkerEntry } from "../../../scripts/testing/bundle-worker-entry";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
 import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
 import { serveChatSearchWorker } from "../chat-search-worker/chat-search-worker-module";
@@ -219,26 +219,14 @@ it.live("starts the bundled entry in a worker thread", () =>
       Effect.promise(() => mkdtemp(path.join(tmpdir(), "nodex-chat-search-worker-"))),
       (created) => Effect.promise(() => rm(created, { recursive: true, force: true })),
     );
-    const workerPath = path.join(directory, "chat-search-worker.mjs");
-    yield* Effect.promise(async () => {
+    const workerPath = yield* Effect.promise(async () => {
       // The search kernel reads its binary beside the module that loads it.
       await mkdir(path.join(directory, "generated"));
       await copyFile(
         path.resolve("crates/nodex-search-kernel/generated/nodex_search_kernel_bg.wasm"),
         path.join(directory, "generated/nodex_search_kernel_bg.wasm"),
       );
-      await build({
-        entryPoints: [path.resolve("src/main/chat-search-worker/entry.ts")],
-        outfile: workerPath,
-        bundle: true,
-        platform: "node",
-        format: "esm",
-        target: "node24",
-        logLevel: "silent",
-        banner: {
-          js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
-        },
-      });
+      return bundleWorkerEntry("src/main/chat-search-worker/entry.ts", directory);
     });
     const context = yield* Layer.build(
       live({ workerPath }).pipe(

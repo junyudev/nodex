@@ -7,7 +7,6 @@ import { isAbsolute, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type {
   Options,
-  SessionMessage,
   SDKSessionInfo,
   ModelInfo,
   SlashCommand,
@@ -20,17 +19,20 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { AgentPromptImage } from "../../../shared/agent-conversation";
-import {
-  AGENT_TOOL_OUTPUT_MAX_BYTES,
-  boundAgentToolOutput,
-  type AgentToolOutput,
-} from "../../../shared/agent-tool-output";
+import type { AgentToolOutput } from "../../../shared/agent-tool-output";
 import type {
   ClaudeRuntimeDiagnostics,
   ClaudeResolvedIntelligence,
 } from "../../../shared/claude-models";
 import { agentRuntimeError, AgentRuntimeError } from "../../agent-backend/AgentRuntimeError";
-import { isClaudeHistoryPrompt } from "../../../shared/claude-history";
+import type {
+  ClaudeNativeAnswers,
+  ClaudeNativeHistoryPage,
+  ClaudeNativeOperation,
+  ClaudeNativeRequestFor,
+  ClaudeNativeWorkerAnswer,
+  ClaudeNativeWorkerData,
+} from "../../claude-native-worker/claude-native-worker-protocol";
 import { resolveClaudeLaunch } from "./ClaudeExecutable";
 import { hostEnvironmentHome } from "./HostExecutableSearch";
 import { resolveClaudeIntelligence } from "./ClaudeIntelligence";
@@ -38,11 +40,6 @@ import { HostShellEnvironment } from "../../host-runtime/HostShellEnvironment";
 import { MainConfig } from "../../app/MainConfig";
 import { claudeSdkModuleUrl } from "./ClaudeSdkModule";
 
-export interface ClaudeNativeHistoryPage {
-  readonly messages: readonly SessionMessage[];
-  readonly before: string | null;
-  readonly hasMore: boolean;
-}
 export interface ClaudeSdkDiscovery {
   readonly models: readonly ModelInfo[];
   readonly commands: readonly SlashCommand[];
@@ -241,223 +238,36 @@ const discover = Effect.fn("ClaudeSdk.discover")(function* (
   } satisfies ClaudeSdkDiscovery;
 });
 
-/** Lazy image reads stay at the native history boundary; snapshots only contain descriptors. */
-export const claudeHistoryImage = (
-  messages: readonly SessionMessage[],
-  nativeMessageId: string,
-  index: number,
-  isPrompt = isClaudeHistoryPrompt,
-): AgentPromptImage => {
-  if (!Number.isInteger(index) || index < 0) throw new Error("Invalid native image index.");
-  const message = messages.find(({ uuid }) => uuid === nativeMessageId);
-  if (!message || !isPrompt(message))
-    throw new Error("This image no longer belongs to native prompt history.");
-  const content = (message.message as { content?: unknown }).content;
-  const block = Array.isArray(content)
-    ? (content[index] as
-        | { type?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } }
-        | undefined)
-    : undefined;
-  const source = block?.source;
-  if (
-    block?.type !== "image" ||
-    source?.type !== "base64" ||
-    typeof source.media_type !== "string" ||
-    !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(source.media_type) ||
-    typeof source.data !== "string" ||
-    source.data.length === 0 ||
-    source.data.length > Math.ceil((5 * 1024 * 1024) / 3) * 4 ||
-    source.data.length % 4 !== 0 ||
-    !/^[A-Za-z0-9+/]+={0,2}$/u.test(source.data) ||
-    Buffer.byteLength(source.data, "base64") > 5 * 1024 * 1024
-  )
-    throw new Error("Native image data is invalid or exceeds the image limit.");
-  return { mediaType: source.media_type as AgentPromptImage["mediaType"], data: source.data };
-};
-
-/** The caller selects an exact native result, and binary payloads never enter the text response. */
-export const claudeHistoryToolOutput = (
-  messages: readonly SessionMessage[],
-  nativeMessageId: string,
-  toolUseId: string,
-  bound = boundAgentToolOutput,
-): AgentToolOutput => {
-  const message = messages.find(({ uuid }) => uuid === nativeMessageId);
-  if (message?.type !== "user")
-    throw new Error("This tool output no longer belongs to the selected native result.");
-  const content = (message?.message as { content?: unknown } | undefined)?.content;
-  const result = Array.isArray(content)
-    ? (content.find(
-        (block: unknown) =>
-          block !== null &&
-          typeof block === "object" &&
-          "type" in block &&
-          block.type === "tool_result" &&
-          "tool_use_id" in block &&
-          block.tool_use_id === toolUseId,
-      ) as { content?: unknown } | undefined)
-    : undefined;
-  if (!result) throw new Error("This tool output no longer belongs to the selected native result.");
-  const withoutBinary = (value: unknown): unknown => {
-    if (Array.isArray(value))
-      return value.map(withoutBinary).filter((entry) => entry !== undefined);
-    if (value === null || typeof value !== "object") return value;
-    const object = value as Record<string, unknown>;
-    if (object.type === "image" || object.type === "document" || object.type === "base64")
-      return undefined;
-    return Object.fromEntries(
-      Object.entries(object)
-        .filter(([key]) => key !== "data" && key !== "base64")
-        .flatMap(([key, entry]) => {
-          const safe = withoutBinary(entry);
-          return safe === undefined ? [] : [[key, safe]];
-        }),
-    );
-  };
-  const text = (value: unknown): string => {
-    if (typeof value === "string") return value;
-    if (Array.isArray(value)) return value.map(text).filter(Boolean).join("\n");
-    if (value === null || typeof value !== "object") return value == null ? "" : String(value);
-    const object = value as Record<string, unknown>;
-    if (object.type === "text" && typeof object.text === "string") return object.text;
-    const safe = withoutBinary(value);
-    return safe === undefined ? "" : JSON.stringify(safe);
-  };
-  return bound(text(result.content));
-};
-
-const nativeOperations = (moduleUrl: string) => {
-  // Native history/mutations read process.env; a bounded worker isolates each account without mutating Main.
-  const nativeOperation = <A>(
-    input: ClaudeNativeScopeInput & Partial<HistoryInput>,
-    operation:
-      | "home"
-      | "catalog"
-      | "session-info"
-      | "history"
-      | "configuration"
-      | "image"
-      | "tool-output",
-    options: {
-      readonly before?: string | null;
-      readonly limit?: number;
-      readonly nativeMessageId?: string;
-      readonly index?: number;
-      readonly toolUseId?: string;
-      readonly offset?: number;
-      readonly records?: readonly import("@anthropic-ai/claude-agent-sdk").SessionStoreEntry[];
-      readonly hasMore?: boolean;
-      readonly userSettingsOnly?: boolean;
-    } = {},
-  ) =>
-    Effect.callback<A, AgentRuntimeError>((resume) => {
-      const worker = new Worker(
-        `
-    const { parentPort, workerData } = require("node:worker_threads");
-    const isPrompt = ${isClaudeHistoryPrompt.toString()};
-    const readImage = ${claudeHistoryImage.toString()};
-    const AGENT_TOOL_OUTPUT_MAX_BYTES = ${AGENT_TOOL_OUTPUT_MAX_BYTES};
-    const boundOutput = ${boundAgentToolOutput.toString()};
-    const readToolOutput = ${claudeHistoryToolOutput.toString()};
-    const metadata = info => info ? {
-      sessionId:info.sessionId,
-      summary:String(info.summary??"").slice(0,2000),
-      lastModified:info.lastModified,
-      ...(info.customTitle?{customTitle:info.customTitle.slice(0,2000)}:{}),
-      ...(info.firstPrompt?{firstPrompt:info.firstPrompt.slice(0,1024)}:{}),
-      ...(info.cwd?{cwd:info.cwd}:{}),
-      ...(info.createdAt===undefined?{}:{createdAt:info.createdAt})
-    } : null;
-    const post = value => { if (Buffer.byteLength(JSON.stringify(value),"utf8") > 8 * 1024 * 1024) throw new Error("Native history exceeds the page size limit. Load a smaller history page.");parentPort.postMessage(value);};
-    const withoutInlineImages = value => {
-      if (Array.isArray(value)) return value.map(withoutInlineImages);
-      if (typeof value !== "object" || value === null) return value;
-      if (value.type === "image" && value.source?.type === "base64") { const {data,...source}=value.source; return {...value,source}; }
-      return Object.fromEntries(Object.entries(value).map(([key,entry])=>[key,withoutInlineImages(entry)]));
-    };
-    Promise.resolve().then(async()=>{
-      if(workerData.operation!=="home") return import(workerData.moduleUrl);
-      const {basename,dirname,isAbsolute,join,resolve}=require("node:path");
-      const {lstat,realpath,stat}=require("node:fs/promises");
-      const root=process.env.CLAUDE_CONFIG_DIR||join(require("node:os").homedir(),".claude");
-      if(!isAbsolute(root)) throw new Error("Claude Code configuration directories must be absolute paths.");
-      const present=path=>lstat(path).catch(error=>{if(error.code!=="ENOENT")throw error;return null;});
-      const suffix=[];
-      let ancestor=resolve(root);
-      // Bind the physical ancestor before Claude creates its missing configuration directory.
-      while(await present(ancestor)===null){
-        suffix.unshift(basename(ancestor));
-        const parent=dirname(ancestor);
-        if(parent===ancestor) throw new Error("Claude Code configuration directory has no existing ancestor.");
-        ancestor=parent;
-      }
-      if(!(await stat(ancestor)).isDirectory()) throw new Error("Claude Code configuration home must be a directory.");
-      post(join(await realpath(ancestor),...suffix));
-    }).then(async sdk => {
-      if (workerData.operation === "home") return;
-      if (workerData.operation === "catalog") {
-        post((await sdk.listSessions({limit:workerData.options.limit,offset:workerData.options.offset,includeProgrammatic:true})).map(metadata));return;
-      }
-      if (workerData.operation === "configuration") {
-        const resolved = await sdk.resolveSettings({cwd:workerData.cwd,settingSources:workerData.options.userSettingsOnly?["user"]:["user","project","local"]});
-        post({
-          skillOverrides:resolved.effective.skillOverrides??{},
-          skillOverrideSources:resolved.sources.map(({source,path,settings})=>({
-            source,path,skillOverrides:settings.skillOverrides,hasPolicyHelper:Boolean(settings.policyHelper),
-          })),
-        }); return;
-      }
-      // Exact native identity is account-scoped; moving execution must not move or lose history.
-      if (workerData.operation === "session-info") {post(metadata(await sdk.getSessionInfo(workerData.sessionId)));return;}
-      const store = { append: async()=>{throw new Error("History cannot write native records");}, load: async(key)=>key.sessionId===workerData.sessionId ? workerData.options.records : null };
-      const entries = await sdk.getSessionMessages(workerData.sessionId,{includeSystemMessages:true,limit:workerData.options.records.length,offset:0,sessionStore:store});
-      if (workerData.operation === "image") { post(readImage(entries,workerData.options.nativeMessageId,workerData.options.index,isPrompt));return; }
-      if (workerData.operation === "tool-output") { post(readToolOutput(entries,workerData.options.nativeMessageId,workerData.options.toolUseId,boundOutput));return; }
-      post(withoutInlineImages({messages:entries,before:workerData.options.before??null,hasMore:workerData.options.hasMore===true}));
-    }).catch(error=>{ parentPort.postMessage({nodexWorkerFailure:{message:String(error?.message??"Native operation failed").slice(0,2048),code:error?.code}}); });
-  `,
-        {
-          eval: true,
-          env: claudeEnvironment(input.environment, input.instance),
-          workerData: {
-            moduleUrl,
-            sessionId: input.sessionId,
-            cwd: input.cwd,
-            operation,
-            options,
-          },
-          resourceLimits: { maxOldGenerationSizeMb: 128 },
-        },
-      );
-      let delivered = false;
-      worker.once(
-        "message",
-        (value: A | { nodexWorkerFailure: { message: string; code?: string } }) => {
-          delivered = true;
-          if (value && typeof value === "object" && "nodexWorkerFailure" in value) {
-            const error = Object.assign(new Error(value.nodexWorkerFailure.message), {
-              code: value.nodexWorkerFailure.code,
-            });
-            resume(Effect.fail(failure(operation, error)));
-            return;
-          }
-          resume(Effect.succeed(value as A));
-        },
-      );
-      worker.once("error", (cause) => {
-        delivered = true;
-        resume(Effect.fail(failure(operation, cause)));
+const nativeOperations = ({
+  moduleUrl,
+  workerPath,
+}: {
+  readonly moduleUrl: string;
+  readonly workerPath: string;
+}) => {
+  // Native history reads process.env; a bounded worker isolates each account without mutating Main.
+  const ask = <O extends ClaudeNativeOperation>(
+    { environment, instance }: ClaudeNativeScopeInput,
+    request: ClaudeNativeRequestFor<O>,
+  ): Effect.Effect<ClaudeNativeAnswers[O], AgentRuntimeError> =>
+    Effect.callback<ClaudeNativeAnswers[O], AgentRuntimeError>((resume) => {
+      const worker = new Worker(workerPath, {
+        name: "claude-native",
+        env: claudeEnvironment(environment, instance),
+        workerData: { moduleUrl, request } satisfies ClaudeNativeWorkerData,
+        resourceLimits: { maxOldGenerationSizeMb: 128 },
       });
-      worker.once("exit", (code) => {
-        if (!delivered)
-          resume(
-            Effect.fail(failure(operation, new Error(`Native history worker exited (${code})`))),
-          );
+      const fail = (cause: unknown) => resume(Effect.fail(failure(request.operation, cause)));
+      worker.once("message", (answer: ClaudeNativeWorkerAnswer) => {
+        if (answer.ok) resume(Effect.succeed(answer.value as ClaudeNativeAnswers[O]));
+        else fail(Object.assign(new Error(answer.message), { code: answer.code }));
       });
+      worker.once("error", fail);
+      worker.once("exit", (code) => fail(new Error(`Native history worker exited (${code})`)));
       return Effect.promise(() => worker.terminate()).pipe(Effect.asVoid);
     }).pipe(
       Effect.timeout("30 seconds"),
-      Effect.mapError((cause) => failure(operation, cause)),
+      Effect.mapError((cause) => failure(request.operation, cause)),
     );
   const historyPage: ClaudeSdk["Service"]["historyPage"] = (input, page) =>
     Effect.gen(function* () {
@@ -466,7 +276,9 @@ const nativeOperations = (moduleUrl: string) => {
         try: () => readClaudeHistoryRecords({ home, sessionId: input.sessionId, ...page }),
         catch: (cause) => failure("history", cause),
       });
-      const history = yield* nativeOperation<ClaudeNativeHistoryPage>(input, "history", {
+      const history = yield* ask<"history">(input, {
+        operation: "history",
+        sessionId: input.sessionId,
         records: selected.entries,
         before: selected.before,
         hasMore: selected.hasMore,
@@ -495,7 +307,9 @@ const nativeOperations = (moduleUrl: string) => {
         try: () => readClaudeHistoryRecord({ home, sessionId: input.sessionId, nativeMessageId }),
         catch: (cause) => failure("image", cause),
       });
-      return yield* nativeOperation<AgentPromptImage>(input, "image", {
+      return yield* ask<"image">(input, {
+        operation: "image",
+        sessionId: input.sessionId,
         records,
         nativeMessageId,
         index,
@@ -512,21 +326,26 @@ const nativeOperations = (moduleUrl: string) => {
         try: () => readClaudeHistoryRecord({ home, sessionId: input.sessionId, nativeMessageId }),
         catch: (cause) => failure("tool-output", cause),
       });
-      return yield* nativeOperation<AgentToolOutput>(input, "tool-output", {
+      return yield* ask<"tool-output">(input, {
+        operation: "tool-output",
+        sessionId: input.sessionId,
         records,
         nativeMessageId,
         toolUseId,
       });
     });
   const configuration: ClaudeSdk["Service"]["configuration"] = (input) =>
-    nativeOperation({ ...input, sessionId: "" }, "configuration", {
+    ask<"configuration">(input, {
+      operation: "configuration",
+      cwd: input.cwd,
       userSettingsOnly: input.userSettingsOnly ?? false,
     });
-  const nativeHome: ClaudeSdk["Service"]["nativeHome"] = (input) => nativeOperation(input, "home");
-  const listSessions: ClaudeSdk["Service"]["listSessions"] = (input, page) =>
-    nativeOperation(input, "catalog", page);
+  const nativeHome: ClaudeSdk["Service"]["nativeHome"] = (input) =>
+    ask<"home">(input, { operation: "home" });
+  const listSessions: ClaudeSdk["Service"]["listSessions"] = (input, { limit, offset }) =>
+    ask<"catalog">(input, { operation: "catalog", limit, offset });
   const sessionInfo: ClaudeSdk["Service"]["sessionInfo"] = (input, sessionId) =>
-    nativeOperation({ ...input, sessionId }, "session-info");
+    ask<"session-info">(input, { operation: "session-info", sessionId });
 
   return {
     nativeHome,
@@ -538,38 +357,40 @@ const nativeOperations = (moduleUrl: string) => {
     historyToolOutput,
   };
 };
-export const live = Layer.effect(
-  ClaudeSdk,
-  Effect.gen(function* () {
-    const config = yield* MainConfig;
-    const shellEnvironment = yield* HostShellEnvironment;
-    const moduleUrl = claudeSdkModuleUrl(config);
-    const discoverMetadata = Effect.fn("ClaudeSdk.discoverMetadata")(function* (
-      input: ClaudeSdkDiscoveryInput,
-    ) {
-      const explicitPath = input.instance.environment?.some(({ name }) =>
-        config.platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH",
-      );
-      const launch = yield* resolveClaudeLaunch(
-        {
-          binary: input.instance.binaryPath,
-          environment: claudeEnvironment(input.environment, input.instance),
-          platform: config.platform,
-          cwd: input.cwd,
-          homeDirectory: config.homeDirectory,
-          allowPathDiscovery: !explicitPath && input.allowPathDiscovery !== false,
-        },
-        shellEnvironment,
-      ).pipe(Effect.mapError((cause) => failure("launch", cause)));
-      return yield* discover(
-        { ...input, environment: launch.environment },
-        launch.executable,
-        moduleUrl,
-      );
-    });
-    return ClaudeSdk.of({
-      ...nativeOperations(moduleUrl),
-      discover: discoverMetadata,
-    });
-  }),
-);
+/** `workerPath` is the bundled `claude-native-worker`. */
+export const live = ({ workerPath }: { readonly workerPath: string }) =>
+  Layer.effect(
+    ClaudeSdk,
+    Effect.gen(function* () {
+      const config = yield* MainConfig;
+      const shellEnvironment = yield* HostShellEnvironment;
+      const moduleUrl = claudeSdkModuleUrl(config);
+      const discoverMetadata = Effect.fn("ClaudeSdk.discoverMetadata")(function* (
+        input: ClaudeSdkDiscoveryInput,
+      ) {
+        const explicitPath = input.instance.environment?.some(({ name }) =>
+          config.platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH",
+        );
+        const launch = yield* resolveClaudeLaunch(
+          {
+            binary: input.instance.binaryPath,
+            environment: claudeEnvironment(input.environment, input.instance),
+            platform: config.platform,
+            cwd: input.cwd,
+            homeDirectory: config.homeDirectory,
+            allowPathDiscovery: !explicitPath && input.allowPathDiscovery !== false,
+          },
+          shellEnvironment,
+        ).pipe(Effect.mapError((cause) => failure("launch", cause)));
+        return yield* discover(
+          { ...input, environment: launch.environment },
+          launch.executable,
+          moduleUrl,
+        );
+      });
+      return ClaudeSdk.of({
+        ...nativeOperations({ moduleUrl, workerPath }),
+        discover: discoverMetadata,
+      });
+    }),
+  );

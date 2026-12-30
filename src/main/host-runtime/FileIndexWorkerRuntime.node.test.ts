@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { assert, it } from "@effect/vitest";
 import { rgPath } from "@vscode/ripgrep";
-import { build } from "esbuild";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -15,6 +14,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
+import { bundleWorkerEntry } from "../../../scripts/testing/bundle-worker-entry";
 import type { FileSearchEvent, FileSearchResult } from "../../shared/file-search";
 import { testLayer as mainConfigLayer } from "../app/MainConfig";
 import { FILE_INDEX_TIMINGS } from "../file-index-worker/file-index-timings";
@@ -379,10 +379,9 @@ it.live.skipIf(process.platform === "win32")(
         (created) => Effect.promise(() => rm(created, { recursive: true, force: true })),
       );
       const root = path.join(directory, "repo");
-      const workerPath = path.join(directory, "file-index-worker.mjs");
       const ripgrep = path.join(directory, "rg");
       const invocations = path.join(directory, "invocations.log");
-      yield* Effect.promise(async () => {
+      const workerPath = yield* Effect.promise(async () => {
         await mkdir(path.join(root, "src/app"), { recursive: true });
         await writeFile(path.join(root, "src/app/main.ts"), "");
         await writeFile(path.join(root, "src/app/maintenance.md"), "");
@@ -396,18 +395,7 @@ it.live.skipIf(process.platform === "win32")(
           path.resolve("crates/nodex-search-kernel/generated/nodex_search_kernel_bg.wasm"),
           path.join(directory, "generated/nodex_search_kernel_bg.wasm"),
         );
-        await build({
-          entryPoints: [path.resolve("src/main/file-index-worker/entry.ts")],
-          outfile: workerPath,
-          bundle: true,
-          platform: "node",
-          format: "esm",
-          target: "node24",
-          logLevel: "silent",
-          banner: {
-            js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
-          },
-        });
+        return bundleWorkerEntry("src/main/file-index-worker/entry.ts", directory);
       });
       const scope = yield* Scope.make();
       const context = yield* Layer.buildWithScope(

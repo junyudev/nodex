@@ -45,7 +45,9 @@ const projectArchiveBlockers = projectArchiveBlockersLive.pipe(
   Layer.provideMerge(backgroundProcesses),
 );
 const nativeMetadata = Layer.mergeAll(
-  claudeNativeCatalogLive.pipe(Layer.provideMerge(claudeSdkLive)),
+  claudeNativeCatalogLive.pipe(
+    Layer.provideMerge(claudeSdkLive({ workerPath: `${__dirname}/claude-native-worker.js` })),
+  ),
   openCodeModelCatalogLive.pipe(Layer.provideMerge(openCodeSdkLive)),
 );
 const projectLifecycle = projectLifecycleCommandsLive.pipe(

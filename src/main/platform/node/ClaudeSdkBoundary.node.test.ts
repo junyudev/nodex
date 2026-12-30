@@ -17,7 +17,7 @@ import { makeAgentDiscoveryRequests } from "../../ipc/handlers/AgentDiscoveryReq
 import { testLayer as mainConfigLayer } from "../../app/MainConfig";
 import { live as shellEnvironmentLive } from "../../host-runtime/HostShellEnvironment";
 
-const sdkLayer = live.pipe(
+const sdkLayer = live({ workerPath: "/test/claude-native-worker.js" }).pipe(
   Layer.provide(mainConfigLayer({ platform: process.platform, projectRootPath: process.cwd() })),
   Layer.provide(
     shellEnvironmentLive({

@@ -26,7 +26,8 @@ import {
 import { claudeProfile } from "../../../shared/agents/profile.test-fixtures";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { resolveClaudeIntelligence } from "./ClaudeIntelligence";
-import { claudeEnvironment, claudeDiscoveryOptions, ClaudeSdk, live } from "./ClaudeSdk";
+import { claudeEnvironment, claudeDiscoveryOptions, ClaudeSdk } from "./ClaudeSdk";
+import { claudeSdkWithWorker } from "./ClaudeSdk.test-support";
 import { fileURLToPath } from "node:url";
 import * as Layer from "effect/Layer";
 import { testLayer as mainConfigLayer } from "../../app/MainConfig";
@@ -487,7 +488,7 @@ describe("ClaudeSdkModule", () => {
         );
         const module = yield* Effect.promise(() => import(url));
         expect(module.owner).toBe("agent-runtime");
-        const sdkLayer = live.pipe(
+        const sdkLayer = claudeSdkWithWorker.pipe(
           Layer.provide(mainConfigLayer({ isPackaged: true, resourcesPath })),
           Layer.provide(
             Layer.succeed(HostShellEnvironment, {
