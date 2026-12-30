@@ -8,7 +8,10 @@ import type {
 } from "../platform/electron/BrowserElectronPlatform";
 import { askFrame } from "./browser-page-frames";
 
-/** How long a page may take to go to another match, on top of the time that counting them takes. */
+/**
+ * How long a page may take to go to a match, on top of the time that counting them takes, and how
+ * long to have it there.
+ */
 const ANSWER_WITHIN = Duration.seconds(1);
 /** A frame that is loading may not answer at all, and is not waited for. */
 const FRAME_ANSWERS_WITHIN = "200 millis";
@@ -20,10 +23,8 @@ interface PagePlace {
 }
 
 interface BrowserPageSearch {
-  /** The request the search began with. The page can still answer the ones before it. */
-  readonly began: number;
-  /** One step after the other, as each starts where the one before has arrived. */
-  readonly steps: Semaphore.Semaphore;
+  /** The request the search began with, once it has. The page can still answer the ones before it. */
+  began: number;
   /** The last request the page answered. */
   answered: number;
   /** How long the page may take over a step. */
@@ -43,6 +44,7 @@ interface BrowserPageSearch {
  */
 export class BrowserPageSearches {
   private readonly searches = new WeakMap<BrowserWebContentsLike, BrowserPageSearch>();
+  private readonly turns = new WeakMap<BrowserWebContentsLike, Semaphore.Semaphore>();
 
   constructor(
     private readonly fork: (effect: Effect.Effect<void>) => void,
@@ -54,24 +56,21 @@ export class BrowserPageSearches {
     // Chromium begins at the match the search before was at. With none after it, the page would say
     // it is at the first match without having gone there, and count wrong from then on.
     this.end(contents);
-    const began = contents.findInPage?.(query, { findNext: true, forward });
-    if (began === undefined) return;
     const search: BrowserPageSearch = {
       answered: 0,
-      began,
+      began: Number.POSITIVE_INFINITY,
       match: 0,
       patience: ANSWER_WITHIN,
-      steps: Semaphore.makeUnsafe(1),
     };
     this.searches.set(contents, search);
-    this.fork(this.start(contents, search).pipe(search.steps.withPermit));
+    this.inTurn(contents, this.start(contents, search, query, forward));
   }
 
   /** Goes to the next match, or to the one before. Answers false for a page that is not searched. */
   step(contents: BrowserWebContentsLike, query: string, forward: boolean): boolean {
     const search = this.searches.get(contents);
     if (!search) return false;
-    this.fork(this.goOn(contents, search, query, forward).pipe(search.steps.withPermit));
+    this.inTurn(contents, this.goOn(contents, search, query, forward));
     return true;
   }
 
@@ -87,12 +86,17 @@ export class BrowserPageSearches {
 
   /** Takes the highlights out of a page. */
   end(contents: BrowserWebContentsLike): void {
-    this.forget(contents);
+    this.giveUp(contents);
     contents.stopFindInPage?.("clearSelection");
   }
 
-  /** The page that was searched has gone. */
+  /** The page that was searched has gone, and with it what it was still on its way to. */
   forget(contents: BrowserWebContentsLike): void {
+    this.giveUp(contents);
+    this.turns.delete(contents);
+  }
+
+  private giveUp(contents: BrowserWebContentsLike): void {
     const search = this.searches.get(contents);
     this.searches.delete(contents);
     search?.heard?.();
@@ -102,10 +106,29 @@ export class BrowserPageSearches {
     return this.searches.get(contents) === search && !contents.isDestroyed();
   }
 
-  private start(contents: BrowserWebContentsLike, search: BrowserPageSearch): Effect.Effect<void> {
+  /**
+   * A page does one thing after the other, as each starts where the one before has arrived. While
+   * it is still on its way to a match, that would carry it away from the next one.
+   */
+  private inTurn(contents: BrowserWebContentsLike, work: Effect.Effect<void>): void {
+    const turn = this.turns.get(contents) ?? Semaphore.makeUnsafe(1);
+    this.turns.set(contents, turn);
+    this.fork(work.pipe(turn.withPermit));
+  }
+
+  private start(
+    contents: BrowserWebContentsLike,
+    search: BrowserPageSearch,
+    query: string,
+    forward: boolean,
+  ): Effect.Effect<void> {
     return Effect.gen({ self: this }, function* () {
+      if (!this.isUnderWay(contents, search)) return;
+      const began = contents.findInPage?.(query, { findNext: true, forward });
+      if (began === undefined) return;
+      search.began = began;
       const [place, [counting]] = yield* Effect.all(
-        [readPlace(contents), Effect.timed(this.answerTo(contents, search, search.began))],
+        [readPlace(contents), Effect.timed(this.answerTo(contents, search, began))],
         { concurrency: "unbounded" },
       );
       search.place = place;
@@ -199,10 +222,16 @@ const isAnotherPage = (before: PagePlace | undefined, now: PagePlace | undefined
 /**
  * Answers with the frame of a page that has the match it is at: Chromium moves the focus within the
  * page there. It paints no frame of another site that is out of view, though, and only scrolls to a
- * match once it paints the frame, so such a frame is brought into view.
+ * match once it paints the frame, so such a frame is brought into view and waited for.
  */
 const showMatchFrame = (contents: BrowserWebContentsLike) =>
-  withoutFramesThatAreGone(showFocusedFrame(contents.mainFrame));
+  withoutFramesThatAreGone(
+    showFocusedFrame(contents.mainFrame).pipe(
+      Effect.tap((frame) => askFrame(frame, ONCE_PAINTED, ANSWER_WITHIN)),
+    ),
+  );
+
+const ONCE_PAINTED = "new Promise((painted) => requestAnimationFrame(() => painted()))";
 
 const showFocusedFrame = (frame: BrowserPageFrame): Effect.Effect<BrowserPageFrame> =>
   Effect.gen(function* () {
