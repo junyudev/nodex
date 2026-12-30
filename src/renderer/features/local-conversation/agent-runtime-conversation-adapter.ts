@@ -366,6 +366,7 @@ export function createAgentRuntimeConversationRuntime(
               defaultMessage: "Could not open conversation",
             }),
         };
+      if (state.connection === "restored") return { status: "attached", isCatchingUp: true };
       return state.connection === "ready" ? { status: "attached" } : { status: "attaching" };
     },
     connection: () => projectAgentRuntimeConnection(agentRuntimeActivityStore.readConnection()),

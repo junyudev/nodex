@@ -393,6 +393,9 @@ describe("Agent Runtime stored conversations", () => {
     const first = snapshotFor("a", 5);
     const second = snapshotFor("b", 1);
     const third = snapshotFor("c", 1);
+    // Opened again, a chat that has nothing to show yet would look like one nobody has written in.
+    store.write(storedAt([], 1));
+    expect(store.peek(target)).toBeNull();
     store.write(first);
     store.write(second);
     await vi.waitFor(async () => expect(await windowStore().read(first)).toEqual(first));
@@ -589,7 +592,10 @@ describe("Agent Runtime stored conversations", () => {
       expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
         text: "Held reply",
       });
+      // It may lack the newest messages until the Runtime goes on from it.
+      expect(owner.getSnapshot().connection).toBe("restored");
       await owner.resume();
+      expect(owner.getSnapshot().connection).toBe("ready");
       expect(store.read).not.toHaveBeenCalled();
       expect(wire.port.read).not.toHaveBeenCalled();
       expect(wire.port.subscribe).toHaveBeenCalledWith(
@@ -599,6 +605,38 @@ describe("Agent Runtime stored conversations", () => {
       );
     } finally {
       release();
+      owner.dispose();
+    }
+  });
+
+  test("shows its stored copy while the chat's controls are still being read", async () => {
+    const { store } = memoryStore(storedAt([assistant("Stored reply")], 7));
+    const wire = transport(conversation([assistant("Fresh reply")]));
+    let answer!: (controls: AgentRuntimeConversation) => void;
+    vi.mocked(wire.port.control).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+    // A view leases the chat before it has any rows.
+    const lease = owner.retain();
+    const opened = owner.resume();
+    const release = owner.readOwner.subscribeStructure(() => {});
+    try {
+      await vi.waitFor(() => expect(owner.getSnapshot().connection).toBe("ready"));
+      const shown = () =>
+        owner.readOwner.readItem(owner.readOwner.readStructure()!.turnEntityKeys[0]!, "assistant");
+      expect(shown()).toMatchObject({ text: "Stored reply" });
+      // They come too late to matter.
+      answer(conversation([]));
+      await opened;
+      expect(shown()).toMatchObject({ text: "Stored reply" });
+      expect(wire.port.subscribe).toHaveBeenCalledOnce();
+      expect(wire.port.read).not.toHaveBeenCalled();
+    } finally {
+      release();
+      lease();
       owner.dispose();
     }
   });
@@ -619,7 +657,7 @@ describe("Agent Runtime stored conversations", () => {
       wire.reset();
       await vi.waitFor(() => expect(wire.port.read).toHaveBeenCalledOnce());
       const entityKey = owner.readOwner.readStructure()!.turnEntityKeys[0]!;
-      expect(owner.getSnapshot().connection).toBe("ready");
+      expect(owner.getSnapshot().connection).toBe("restored");
       expect(owner.readOwner.readItem(entityKey, "assistant")).toMatchObject({
         text: "Stored reply",
       });
@@ -632,6 +670,7 @@ describe("Agent Runtime stored conversations", () => {
           ),
         ).toMatchObject({ text: "Fresh reply" }),
       );
+      expect(owner.getSnapshot().connection).toBe("ready");
       // An older sequence in a replacement database must be able to supersede the copy.
       expect(store.forget).toHaveBeenCalledWith(target);
       expect(store.write).toHaveBeenCalledWith(

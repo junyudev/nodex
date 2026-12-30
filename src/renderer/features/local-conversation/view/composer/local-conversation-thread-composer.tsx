@@ -4061,7 +4061,7 @@ function HydratedThreadComposer({
                 },
           ],
         }
-      : null);
+      : (model.notice ?? null));
   // Work this chat's Page has ready for the reader is decided above the composer, unless
   // something keeps the composer from sending first.
   const chatReview = useChatReview(

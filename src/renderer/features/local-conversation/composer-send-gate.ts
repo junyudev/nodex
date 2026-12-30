@@ -4,9 +4,9 @@ import {
   type LocalConversationAttachmentState,
 } from "./conversation-attachment-state";
 import type { CodexConversationResumeState } from "@/lib/types";
-import type { ComposerSendGate } from "./thread-stage-types";
+import type { ComposerNotice, ComposerSendGate } from "./thread-stage-types";
 
-/** How long a chat may reconnect quietly before its composer says so. */
+/** How long a chat may reconnect or catch up quietly before its composer says so. */
 export const CHAT_RECONNECTING_NOTICE_DELAY_MS = 3_000;
 
 /**
@@ -116,6 +116,30 @@ export function chatConnectionSendGate(
     };
   }
   return null;
+}
+
+/**
+ * Says that a chat shows what this window has stored of it, once that has lasted for long. It
+ * holds nothing: a message sent meanwhile is kept on this computer and delivered like any other.
+ */
+export function chatCatchingUpNotice(
+  input: { readonly executionBusy: boolean },
+  intl: IntlShape = getIntl(),
+): ComposerNotice {
+  return {
+    key: "chat:catching-up",
+    tone: "progress",
+    title: intl.formatMessage({
+      id: "conversation.composerSendGate.catchingUp",
+      defaultMessage: "Checking for new messages…",
+    }),
+    detail: input.executionBusy
+      ? intl.formatMessage({
+          id: "conversation.composerSendGate.catchingUpBusy",
+          defaultMessage: "Your computer is busy. They appear when Nodex catches up.",
+        })
+      : null,
+  };
 }
 
 /**

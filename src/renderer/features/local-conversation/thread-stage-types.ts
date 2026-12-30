@@ -1518,6 +1518,8 @@ export interface ThreadFooterModel {
   settledAt?: number | null;
   /** What holds sending in this chat, or null when it can take a message. */
   readonly sendGate?: ComposerSendGate | null;
+  /** What to know about the chat besides, which holds nothing and gives way to other notices. */
+  readonly notice?: ComposerNotice | null;
   composerShell: ThreadComposerShellModel;
   body: ThreadBodyModel;
   collaborationModes: CodexCollaborationModePreset[];

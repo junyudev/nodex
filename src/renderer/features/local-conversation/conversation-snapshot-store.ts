@@ -5,7 +5,8 @@ import { isRemoteSpace, spaceStorageKey } from "../../lib/renderer-space";
  * The window's stored copy of each chat it has shown: the Runtime's own snapshot window at one
  * sequence. Opening a chat again paints this copy at once and observes from its sequence, which
  * yields exactly the current transcript, so the copy never decides what a chat says. A newer
- * copy replaces an older one; the least recently shown chats leave first.
+ * copy replaces an older one; the least recently shown chats leave first. A chat that has nothing
+ * to show yet has no copy: opened again, it would look like one that nobody has written in.
  *
  * Reading a copy must not wait behind storing others, so copies the window holds stay in memory
  * as well, and storing happens in one batch while the renderer is idle.
@@ -18,7 +19,7 @@ export interface ConversationSnapshotStore {
   read(target: ConversationKey): Promise<AgentRuntimeConversation | null>;
   /** Starts reading a copy someone is about to open, so opening finds it in memory. */
   prefetch(target: ConversationKey): void;
-  /** Keeps this copy unless one at a later sequence is already stored. */
+  /** Keeps this copy unless one at a later sequence is already stored, or it shows nothing. */
   write(conversation: AgentRuntimeConversation): void;
   forget(target: ConversationKey): void;
 }
@@ -87,7 +88,8 @@ const isCopyOf = (conversation: AgentRuntimeConversation | undefined, target: Co
   Number.isSafeInteger(conversation.snapshot.snapshotSequence) &&
   conversation.snapshot.snapshotSequence >= 0 &&
   conversation.snapshot.projection?.thread?.id === target.threadId &&
-  conversation.snapshot.projection.thread.deletedAt === null;
+  conversation.snapshot.projection.thread.deletedAt === null &&
+  conversation.snapshot.projection.visibleTurnItems.length > 0;
 
 export function createConversationSnapshotStore(
   factory: IDBFactory,

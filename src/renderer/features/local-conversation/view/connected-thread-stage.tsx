@@ -28,6 +28,7 @@ import { supportsConversationProviderControl } from "../conversation-provider-co
 import { isLocalConversationWriterConflict } from "../conversation-attachment-state";
 import {
   CHAT_RECONNECTING_NOTICE_DELAY_MS,
+  chatCatchingUpNotice,
   chatConnectionSendGate,
   startedChatSendGate,
 } from "../composer-send-gate";
@@ -1042,11 +1043,18 @@ export function ConnectedThreadStageFooter({
       input.threadStartProgress,
     ],
   );
+  const startedChat = activeThreadId !== null && !input.isNewThreadTab;
+  const catchingUp =
+    startedChat && attachmentState.status === "attached" && attachmentState.isCatchingUp === true;
   const reconnecting =
-    activeThreadId !== null &&
-    !input.isNewThreadTab &&
+    startedChat &&
     (attachmentState.status === "attaching" || (resumeState !== null && resumeState !== "resumed"));
-  const reconnectingLong = useElapsed(reconnecting, CHAT_RECONNECTING_NOTICE_DELAY_MS);
+  const waitingLong = useElapsed(reconnecting || catchingUp, CHAT_RECONNECTING_NOTICE_DELAY_MS);
+  const executionBusy = connection.busy === true;
+  const notice = useMemo(
+    () => (catchingUp && waitingLong ? chatCatchingUpNotice({ executionBusy }) : null),
+    [catchingUp, executionBusy, waitingLong],
+  );
   const failureShownInTranscript = body.emptyState.type === "threadAttachmentFailed";
   const sendGate = useMemo<ComposerSendGate | null>(() => {
     const agent = input.provider?.sendGate ?? null;
@@ -1056,9 +1064,9 @@ export function ConnectedThreadStageFooter({
       connection: chatConnectionSendGate({
         resumeState,
         attachmentState,
-        reconnectingLong,
+        reconnectingLong: waitingLong,
         failureShownInTranscript,
-        executionBusy: connection.busy === true,
+        executionBusy,
         retry: () => runtime.resume(activeThreadId),
       }),
       agent,
@@ -1066,13 +1074,13 @@ export function ConnectedThreadStageFooter({
   }, [
     activeThreadId,
     attachmentState,
-    connection.busy,
+    executionBusy,
     failureShownInTranscript,
     input.isNewThreadTab,
     input.provider?.sendGate,
-    reconnectingLong,
     resumeState,
     runtime,
+    waitingLong,
     worktreeSendGate,
   ]);
   const model = useMemo<ThreadFooterModel>(
@@ -1142,6 +1150,7 @@ export function ConnectedThreadStageFooter({
       snooze: input.threadSnooze ?? null,
       settledAt: input.threadSettledAt ?? null,
       sendGate,
+      notice,
       composerShell,
       body,
       collaborationModes: input.collaborationModes,
@@ -1255,6 +1264,7 @@ export function ConnectedThreadStageFooter({
       resumeState,
       attachmentState,
       sendGate,
+      notice,
       statusActiveFlags,
       statusType,
       turns,

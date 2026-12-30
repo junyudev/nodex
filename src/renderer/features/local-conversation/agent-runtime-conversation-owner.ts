@@ -162,7 +162,8 @@ export type ResolvedAgentRuntimeTarget = AgentRuntimeSessionTarget & { readonly 
 export interface AgentRuntimeConversationOwnerSnapshot {
   readonly conversation: AgentRuntimeConversation | null;
   readonly view: CodexConversationSnapshot | null;
-  readonly connection: "connecting" | "ready" | "failed";
+  /** A `restored` chat shows its stored copy, which the Runtime has yet to bring up to date. */
+  readonly connection: "connecting" | "restored" | "ready" | "failed";
   readonly error: string | null;
   readonly historyLoading: boolean;
 }
@@ -471,6 +472,8 @@ export class AgentRuntimeConversationOwner {
       connect: () => {
         this.#transcriptActive = true;
         const release = this.retain();
+        // The controls alone may take long to read, while the window has a copy of the transcript.
+        if (this.#readMode === "control") this.#opening = null;
         this.#restart();
         return Object.assign(
           () => {
@@ -801,7 +804,9 @@ export class AgentRuntimeConversationOwner {
         this.#readMode !== (this.#transcriptActive ? "transcript" : "control"))
     )
       this.#restart();
-    await this.#opening;
+    // A transcript that connects meanwhile takes over from an opening for the controls alone.
+    do await this.#opening;
+    while (this.#opening);
   };
   /** A viewport intent reads only its current source boundary; failures stay with that gap. */
   readonly loadHistoryBoundary = (
@@ -1061,7 +1066,15 @@ export class AgentRuntimeConversationOwner {
     this.#attachmentRetry = timer;
     this.#attachmentRetryDelay = Math.min(this.#attachmentRetryDelay * 2, ATTACHMENT_RETRY_MAX_MS);
   }
-  #installConversation(conversation: AgentRuntimeConversation, transcript: boolean): void {
+  /** Whether it shows a conversation, as the Runtime has it now or as this window stored it. */
+  #isShown(): boolean {
+    return this.#state.connection === "ready" || this.#state.connection === "restored";
+  }
+  #installConversation(
+    conversation: AgentRuntimeConversation,
+    transcript: boolean,
+    connection: "restored" | "ready" = "ready",
+  ): void {
     this.#sequence = conversation.snapshot.snapshotSequence;
 
     if (transcript) {
@@ -1083,7 +1096,7 @@ export class AgentRuntimeConversationOwner {
     this.#state = {
       ...this.#state,
       conversation: controlConversation(conversation),
-      connection: "ready",
+      connection,
       historyLoading: false,
       error: null,
     };
@@ -1192,10 +1205,10 @@ export class AgentRuntimeConversationOwner {
           !this.#disposed &&
           this.#leases > 0 &&
           this.#transcriptActive &&
-          this.#state.connection === "ready" &&
+          this.#isShown() &&
           this.readOwner.readStructure() !== null,
       };
-      this.#installConversation(conversation, transcript);
+      this.#installConversation(conversation, transcript, restored ? "restored" : "ready");
       const release = await this.#transport.subscribe(
         {
           ...this.#request("observe"),
@@ -1235,6 +1248,7 @@ export class AgentRuntimeConversationOwner {
         return;
       }
       this.#releaseEvents = release;
+      this.#patch({ connection: "ready" });
       this.#resetAttachmentRetry();
     };
     // A copy the window holds in memory installs now, before the route renders, so the chat's
@@ -1601,12 +1615,7 @@ export class AgentRuntimeConversationOwner {
     };
   }
   #isCurrentHistoryBoundary(boundary: CodexHistoryBoundaryRef): boolean {
-    if (
-      this.#disposed ||
-      !this.#transcriptActive ||
-      !this.#transcriptHydrated ||
-      this.#state.connection !== "ready"
-    )
+    if (this.#disposed || !this.#transcriptActive || !this.#transcriptHydrated || !this.#isShown())
       return false;
     const current = this.#historyBoundary();
     return (
@@ -1684,7 +1693,7 @@ export class AgentRuntimeConversationOwner {
       this.#disposed ||
       !this.#transcriptActive ||
       !this.#transcriptHydrated ||
-      this.#state.connection !== "ready" ||
+      !this.#isShown() ||
       this.#historyRequest !== null ||
       this.#historyHolds > 0 ||
       this.#viewports.includes(null)
@@ -2423,6 +2432,7 @@ export class AgentRuntimeConversationOwner {
     const restored = this.#transcriptHydrated && this.#installedFromStore;
     if (restored && invalidCopy) this.#store?.forget(this.#target);
     this.#restart(restored);
+    if (restored) this.#patch({ connection: "restored" });
   }
 
   #acceptPatch(sequence: number, patch: ItemPatch): void {

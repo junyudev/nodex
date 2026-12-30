@@ -1,0 +1,1 @@
+A chat you open again while your computer is busy no longer looks empty. Nodex could say “No messages yet” in a chat whose first reply was still running, and after a restart it showed none of a chat's messages until it had caught up. A chat now shows what Nodex has of it right away, and says when it is still checking for new messages.

@@ -15,8 +15,10 @@ import { readProcessTable } from "./support/process-table";
 
 const repositoryRoot = process.cwd();
 const NOTICE = "Agent execution isn't responding";
-const BUSY = "Your computer is busy. This chat opens when Nodex catches up.";
+const OPENS_LATER = "Your computer is busy. This chat opens when Nodex catches up.";
+const UPDATES_LATER = "Your computer is busy. They appear when Nodex catches up.";
 const PROMPT = "Keep this conversation readable while the computer is busy";
+const REPLY = "The task completed successfully.";
 
 const invoke = <Channel extends keyof IpcApi>(
   page: Page,
@@ -38,7 +40,40 @@ const connection = (page: Page): Promise<AgentRuntimeConnectionState> =>
 const messageOf = (page: Page) =>
   page.locator('[data-user-message-bubble="true"]', { hasText: PROMPT });
 const noticeOf = (page: Page) => page.getByRole("status").filter({ hasText: NOTICE });
-const busyOf = (page: Page) => page.getByText(BUSY);
+const replyOf = (page: Page) => page.getByText(REPLY, { exact: true }).first();
+
+/** What the window has stored of its chats, to show at once when they are opened again. */
+const CHAT_COPIES = "nodex-conversation-cache";
+const storedChats = (page: Page) =>
+  page.evaluate(async (copiesOf) => {
+    const answer = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.addEventListener("success", () => resolve(request.result));
+        request.addEventListener("error", () => reject(request.error));
+      });
+    const names = (await indexedDB.databases())
+      .map(({ name }) => name!)
+      .filter((name) => name.includes(copiesOf));
+    const stored = await Promise.all(
+      names.map(async (name) => {
+        const database = await answer(indexedDB.open(name));
+        const copies = await answer(
+          database.transaction("snapshots").objectStore("snapshots").getAll(),
+        );
+        database.close();
+        return copies;
+      }),
+    );
+    return JSON.stringify(stored);
+  }, CHAT_COPIES);
+const forgetStoredChats = (page: Page) =>
+  page.evaluate(async (copiesOf) => {
+    for (const { name } of await indexedDB.databases())
+      if (name?.includes(copiesOf))
+        await new Promise((resolve) =>
+          indexedDB.deleteDatabase(name).addEventListener("success", resolve),
+        );
+  }, CHAT_COPIES);
 
 /** The exact execution child of this harness's own Electron process, never a name match. */
 const executionPid = (electronPid: number): number => {
@@ -125,9 +160,9 @@ const withFinishedChat = async (
     await composer.fill(PROMPT);
     await composer.press("Enter");
     await expect(messageOf(page)).toHaveCount(1, { timeout: 30_000 });
-    await expect(
-      page.getByText("The task completed successfully.", { exact: true }).first(),
-    ).toBeVisible({ timeout: 30_000 });
+    await expect(replyOf(page)).toBeVisible({ timeout: 30_000 });
+    // The window stores a chat a moment after its reply has ended.
+    await expect.poll(() => storedChats(page)).toContain(REPLY);
     await body({ fixture, harness, page, sessionId: draft.id });
   } finally {
     await harness.close();
@@ -154,9 +189,11 @@ test("a starved execution process delays a chat without failing it, and Restart 
         const electronPid = harness.application.process().pid!;
         const pid = executionPid(electronPid);
 
-        // Reopening the chat is the read that used to give up at thirty seconds.
+        // Reopening a chat the window has nothing of is the read that used to give up at thirty
+        // seconds.
         process.kill(pid, "SIGSTOP");
         stopped = pid;
+        await forgetStoredChats(page);
         await page.reload();
         const read = invoke(page, "agent-runtime:session:read", { sessionId }).then(
           (value) => ({ settled: "resolved" as const, value }),
@@ -164,7 +201,7 @@ test("a starved execution process delays a chat without failing it, and Restart 
         );
         // Busy explains itself where something waits, and never across the window.
         // oxlint-disable-next-line nodex/no-explicit-test-timeout -- Busy follows two five-second liveness checks after the reconnect notice.
-        await expect(busyOf(page)).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText(OPENS_LATER)).toBeVisible({ timeout: 30_000 });
         expect(await connection(page)).toEqual({
           status: "ready",
           generation: first.generation,
@@ -351,10 +388,12 @@ test("a read stuck while the process still answers shows the notice instead of a
       if (first.status !== "ready") throw new Error(`Execution is ${first.status}`);
       fs.writeFileSync(flagOf(fixture), "");
       await page.reload();
+      // What the window has of the chat shows at once, and says that it may not be all.
+      await expect(replyOf(page)).toBeVisible();
 
       // Under two minutes a slow read is only busy; the process is plainly alive.
-      // oxlint-disable-next-line nodex/no-explicit-test-timeout -- Busy follows two five-second liveness checks after the reconnect notice.
-      await expect(busyOf(page)).toBeVisible({ timeout: 30_000 });
+      // oxlint-disable-next-line nodex/no-explicit-test-timeout -- Busy follows two five-second liveness checks after the notice of waiting.
+      await expect(page.getByText(UPDATES_LATER)).toBeVisible({ timeout: 30_000 });
       await page.waitForTimeout(90_000);
       await expect(notice).toHaveCount(0);
       expect(await connection(page)).toEqual({ ...first, busy: true });
@@ -364,6 +403,7 @@ test("a read stuck while the process still answers shows the notice instead of a
 
       fs.rmSync(flagOf(fixture));
       await expect(notice).toBeHidden({ timeout: 30_000 });
+      await expect(page.getByText(UPDATES_LATER)).toBeHidden();
       await expect(messageOf(page)).toHaveCount(1, { timeout: 30_000 });
       await expect(page.getByText("Thread could not be restored")).toHaveCount(0);
       expect(await connection(page)).toEqual(first);

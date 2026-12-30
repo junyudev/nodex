@@ -3,7 +3,11 @@ import { readableIpcError } from "../../lib/ipc-error-message";
 export type LocalConversationAttachmentState =
   | { readonly status: "idle" }
   | { readonly status: "attaching" }
-  | { readonly status: "attached" }
+  | {
+      readonly status: "attached";
+      /** It shows what this window has stored of it, which may lack its newest messages. */
+      readonly isCatchingUp?: true;
+    }
   | {
       readonly status: "failed";
       readonly message: string;
@@ -50,9 +54,10 @@ export function areLocalConversationAttachmentStatesEqual(
   left: LocalConversationAttachmentState,
   right: LocalConversationAttachmentState,
 ): boolean {
-  if (left.status !== right.status) return false;
-  if (left.status !== "failed" || right.status !== "failed") return true;
-  return left.message === right.message;
+  if (left.status === "attached" && right.status === "attached")
+    return left.isCatchingUp === right.isCatchingUp;
+  if (left.status === "failed" && right.status === "failed") return left.message === right.message;
+  return left.status === right.status;
 }
 
 export function isLocalConversationWriterConflict(

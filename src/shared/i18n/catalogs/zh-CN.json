@@ -2611,6 +2611,8 @@
   "conversation.composerRestLine.wake": "立即唤醒",
   "conversation.composerReviewRail.accept": "接受",
   "conversation.composerReviewRail.label": "审阅",
+  "conversation.composerSendGate.catchingUp": "正在检查新消息…",
+  "conversation.composerSendGate.catchingUpBusy": "电脑正忙。Nodex 跟上后，新消息会自动显示。",
   "conversation.composerSendGate.chatOpenElsewhere": "此聊天已在另一个应用中打开",
   "conversation.composerSendGate.closeElsewhere": "在另一个应用中关闭此聊天后即可继续",
   "conversation.composerSendGate.couldNotConnect": "无法连接此聊天",

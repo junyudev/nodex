@@ -792,6 +792,10 @@ never waits on a busy Runtime when the window already holds it:
   a change of state such as a Run ending or a question arriving, or an invalid cursor brings one
   current snapshot instead. Only events after that update stream live. Copies belong to the
   window's personal Space. Team Space chats are not stored.
+- It stores nothing of a chat that has nothing to show yet, which would look like one nobody has
+  written in. While the Runtime has yet to go on from a copy, the newest messages may be missing;
+  after three seconds the composer says that Nodex is checking for new ones. Messages can be sent
+  meanwhile.
 
 Reads for a chat nobody is looking at wait behind those someone is. A transcript that must still be
 read shows its loading indicator only after 400 ms.
@@ -2051,7 +2055,8 @@ answers, so the window reports each one that has waited for a second until it is
 - Busy: the loop has gone two seconds or more without running, no report has arrived for about
   ten seconds, or an interactive read on that lane has taken about ten seconds. Busy is still
   ready. No window says anything about it; a chat that is still connecting says that the computer
-  is busy and that it opens when Nodex catches up.
+  is busy and that it opens when Nodex catches up, and one that shows its stored copy that its new
+  messages appear then.
 - Unresponsive: the loop has made no progress for a minute, no report has arrived for about a
   minute, or such a read has gone unanswered for about two minutes while the process keeps
   making progress. Work that is slow by nature, such as generating text or importing history,
