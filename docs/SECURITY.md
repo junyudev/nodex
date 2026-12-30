@@ -1079,8 +1079,8 @@ provides attribution, and removing it drops Agent authorship.
   no browser registration points at them and no running process uses them.
   Main determines real-home registration authority at launch. It belongs to
   the installed app using the personal Profile or an explicitly opted-in
-  development launch. macOS scenarios register within their own Profile.
-  Windows scenarios leave HKCU untouched. On macOS the installed app preserves
+  development launch. Any other instance, such as a test scenario, neither
+  registers nor looks for the user's browsers. On macOS the installed app preserves
   a different existing host and repairs dangling registrations. Nodex counts a
   preserved host as usable only when its code signature names the attested
   signing team and identifier. That classification only selects the settings

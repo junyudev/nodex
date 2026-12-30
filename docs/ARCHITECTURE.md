@@ -576,8 +576,8 @@ the host's ready skills for both provider controls and execution. See [ADR
 0036](adr/0036-desktop-tool-runtime-native-trust-boundary.md).
 
 Main selects the instance's Chrome native host registration authority at startup.
-The host runtime uses that authority to keep disposable Profiles out of the
-user's browser registration directories and Windows registry.
+The host runtime uses that authority to keep disposable Profiles away from the
+user's browsers, their registration directories and the Windows registry.
 
 User-visible availability, placement, focus, visibility, lifecycle, and privacy behavior is specified in [Desktop control surfaces](product-specs/desktop-control-surfaces.md).
 

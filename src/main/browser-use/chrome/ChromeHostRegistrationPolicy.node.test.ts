@@ -35,7 +35,6 @@ test.each([
   ["packaged isolated run", { isPackaged: true, isolatedRunId: "test" }, "disabled"],
   ["unpackaged direct launch with inherited opt-in", { launchMode: "development" }, "disabled"],
   ["packaged scenario", { isPackaged: true, hasScenarioHome: true }, "disabled"],
-  ["Electron scenario", { isPackaged: true, launchMode: "disposable" }, "disposable"],
   ["Windows packaged personal Profile", { platform: "win32", isPackaged: true }, "production"],
   [
     "Windows packaged alternate Profile",
@@ -48,7 +47,6 @@ test.each([
     { platform: "win32", isolatedRunId: "dev", launchMode: "development" },
     "development",
   ],
-  ["Windows scenario", { platform: "win32", launchMode: "disposable" }, "disabled"],
   [
     "Windows scenario with a development mode",
     { platform: "win32", isolatedRunId: "dev", hasScenarioHome: true, launchMode: "development" },
@@ -56,14 +54,6 @@ test.each([
   ],
 ] as const)("%s registration ownership", (_label, input, kind) => {
   expect(resolveChromeHostRegistration({ ...base, ...input })).toEqual(
-    kind === "disabled"
-      ? { kind }
-      : {
-          kind,
-          homeDirectory:
-            kind === "disposable"
-              ? path.join(base.nodexHome, "browser-host-home")
-              : base.homeDirectory,
-        },
+    kind === "disabled" ? { kind } : { kind, homeDirectory: base.homeDirectory },
   );
 });
