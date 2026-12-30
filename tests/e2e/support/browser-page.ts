@@ -31,9 +31,18 @@ export async function startBrowserSite(pages: Readonly<Record<string, string>>) 
 /** Opens a New tab in the Browser and loads the address in it. */
 export async function openBrowserPage(page: Page, url: string) {
   await page.getByRole("button", { name: "New tab", exact: true }).click();
-  const address = page.getByRole("combobox", { name: "Search pages or enter a URL" });
-  await address.fill(url);
-  await address.press("Enter");
+  await enterAddress(page.getByRole("combobox", { name: "Search pages or enter a URL" }), url);
+}
+
+/**
+ * Loads an address from a field for it. The page has the keyboard from then on, so Enter is let go
+ * of in there. Chromium never says so if that page has made way for the one that loads.
+ */
+export async function enterAddress(field: Locator, url: string) {
+  await field.fill(url);
+  const { keyboard } = field.page();
+  await keyboard.down("Enter");
+  void keyboard.up("Enter").catch(() => undefined);
 }
 
 export const visibleBrowserGuest = (page: Page) =>

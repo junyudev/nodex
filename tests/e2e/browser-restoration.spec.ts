@@ -5,6 +5,7 @@ import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e
 import {
   browserPageHtml,
   browserTab,
+  enterAddress,
   openBrowserPage,
   visibleBrowserGuest,
 } from "./support/browser-page";
@@ -18,11 +19,8 @@ test("Browser restores both history directions and can retry a missing local pag
   await withElectronScenario(
     { label: "browser-restoration", scenarioId: null, prepareAgentRuntime: false },
     async ({ harness, page }) => {
-      const visit = async (name: string) => {
-        const address = page.getByRole("textbox", { name: "Search or enter a URL" });
-        await address.fill(url(name));
-        await address.press("Enter");
-      };
+      const visit = async (name: string) =>
+        enterAddress(page.getByRole("textbox", { name: "Search or enter a URL" }), url(name));
       const move = async (direction: "Back" | "Forward", title: string) => {
         await page
           .getByRole("group", { name: "Navigation", exact: true })
