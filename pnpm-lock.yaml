@@ -244,7 +244,7 @@ overrides:
 packageExtensionsChecksum: sha256-BZQgOgjm3VdFQqT52zeAG0bpn9Jqo3AX2d1a7jD/jUk=
 
 patchedDependencies:
-  '@base-ui/react@1.9.0': ab0840a8c49bf51bb92b6f1deb0532d02082ec15039cdfbc1415aa5e112fa4dc
+  '@base-ui/react@1.9.0': 0ecb3f59ea5f0f3d4a1188eb5ce4769f2a36467a839c2a7410b261f1722cbdb1
   '@effect/platform-node-shared@4.0.6': eb41d8d27477b20ed777b5d8d72af274b49e5f79c39aeebcfc9370c3194dfdfd
   '@effect/vitest@4.0.6': 7cacfee0141a1807d7fad09485328fc0beedec62114e5602fe007d55c9073047
   '@electron/asar@3.4.1': 66237c8809f62aa78f1522622a6f31b17560ecfb7a21fc67593c9fc74e261fdd
@@ -298,7 +298,7 @@ importers:
         version: 7.29.13(supports-color@10.2.2)
       '@base-ui/react':
         specifier: 1.9.0
-        version: 1.9.0(patch_hash=ab0840a8c49bf51bb92b6f1deb0532d02082ec15039cdfbc1415aa5e112fa4dc)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 1.9.0(patch_hash=0ecb3f59ea5f0f3d4a1188eb5ce4769f2a36467a839c2a7410b261f1722cbdb1)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@blocknote/code-block':
         specifier: workspace:*
         version: link:third_party/blocknote/packages/code-block
@@ -1716,7 +1716,7 @@ importers:
     dependencies:
       '@base-ui/react':
         specifier: 1.9.0
-        version: 1.9.0(patch_hash=ab0840a8c49bf51bb92b6f1deb0532d02082ec15039cdfbc1415aa5e112fa4dc)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 1.9.0(patch_hash=0ecb3f59ea5f0f3d4a1188eb5ce4769f2a36467a839c2a7410b261f1722cbdb1)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@blocknote/core':
         specifier: workspace:*
         version: link:../core
@@ -13199,7 +13199,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@base-ui/react@1.9.0(patch_hash=ab0840a8c49bf51bb92b6f1deb0532d02082ec15039cdfbc1415aa5e112fa4dc)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@base-ui/react@1.9.0(patch_hash=0ecb3f59ea5f0f3d4a1188eb5ce4769f2a36467a839c2a7410b261f1722cbdb1)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@base-ui/utils': 0.5.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

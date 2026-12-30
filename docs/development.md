@@ -35,8 +35,11 @@ Do not add release-age exclusions to resolve peer conflicts. Run `vp install`,
 - Vendored BlockNote packages share one version; keep the code-block peer
   declaration aligned with its workspace Core dependency.
 - Base UI `1.9.0` queued popup focus must respect an already focused open descendant
-  in the same floating tree. Its runtime patch covers both module formats; retain
-  the controlled-frame menu regression when updating the package.
+  in the same floating tree. A closing popup must also leave the keyboard in a field
+  the person pressed, although its `finalFocus` is a function: `true` from one stands
+  for the default, not for a target of its own. The runtime patch covers both module
+  formats; retain the controlled-frame menu regression and "closing menus" in
+  `renderer-focus-and-shortcuts.browser.test.tsx` when updating the package.
 - Sonner keeps a hovered notification's countdown paused when another notification
   leaves. Its patch resets the stack when it empties. Verify hover and expiry in
   `toast.test.tsx` when updating Sonner.

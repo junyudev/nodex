@@ -1,8 +1,16 @@
 diff --git a/floating-ui-react/components/FloatingFocusManager.js b/floating-ui-react/components/FloatingFocusManager.js
-index 2f60849..e9650d2 100644
+index 2f60849..07a5e21 100644
 --- a/floating-ui-react/components/FloatingFocusManager.js
 +++ b/floating-ui-react/components/FloatingFocusManager.js
-@@ -414,16 +414,21 @@ function FloatingFocusManager(props) {
+@@ -163,6 +163,7 @@ function FloatingFocusManager(props) {
+   const pointerDownOutsideRef = React.useRef(false);
+   const lastFocusedTabbableRef = React.useRef(null);
+   const closeTypeRef = React.useRef('');
++  const closedByOutsidePressRef = React.useRef(false);
+   const lastInteractionTypeRef = React.useRef('');
+   const beforeGuardRef = React.useRef(null);
+   const afterGuardRef = React.useRef(null);
+@@ -414,16 +415,21 @@ function FloatingFocusManager(props) {
            if (!openRef.current) {
              return false;
            }
@@ -26,11 +34,58 @@ index 2f60849..e9650d2 100644
  
    // A return-focus queued by the effect cleanup. If the effect re-arms in the same commit, a
    // dependency changed while the popup stayed open, so the cleanup was not a close.
+@@ -449,6 +455,7 @@ function FloatingFocusManager(props) {
+     function onOpenChangeLocal(details) {
+       if (!details.open) {
+         closeTypeRef.current = getEventType(details.nativeEvent, lastInteractionTypeRef.current);
++        closedByOutsidePressRef.current = details.reason === _reasons.REASONS.outsidePress;
+       }
+ 
+       // Focus guards transfer focus themselves; other close handlers may still need return focus.
+@@ -483,6 +490,7 @@ function FloatingFocusManager(props) {
+       }
+     }
+     events.on('openchange', onOpenChangeLocal);
++    let namedReturnElement = null;
+     function getReturnElement(closeType) {
+       const returnFocusValueOrFn = returnFocusRef.current;
+       let resolvedReturnFocusValue = typeof returnFocusValueOrFn === 'function' ? returnFocusValueOrFn(closeType) : returnFocusValueOrFn;
+@@ -503,7 +511,8 @@ function FloatingFocusManager(props) {
+       if (typeof resolvedReturnFocusValue === 'boolean') {
+         return defaultReturnElement;
+       }
+-      return (0, _resolveRef.resolveRef)(resolvedReturnFocusValue) || defaultReturnElement || null;
++      namedReturnElement = (0, _resolveRef.resolveRef)(resolvedReturnFocusValue);
++      return namedReturnElement || defaultReturnElement || null;
+     }
+     return () => {
+       events.off('openchange', onOpenChangeLocal);
+@@ -527,9 +536,11 @@ function FloatingFocusManager(props) {
+         // otherwise `returnElement` itself (which may not be tabbable at all).
+         const tabbableReturnElement = getFirstTabbableElement(returnElement);
+         // Read in the cleanup on purpose: the latest `explicitReturnFocus` decides.
++        // Only an element is an explicit target: `true` stands for the default from a function too.
++        // And whoever pressed elsewhere has said where focus belongs.
+         const hasExplicitReturnFocus =
+         // eslint-disable-next-line react-hooks/exhaustive-deps
+-        explicitReturnFocusRef.current ?? typeof returnFocusValueOrFn !== 'boolean';
++        explicitReturnFocusRef.current ?? (namedReturnElement != null && !closedByOutsidePressRef.current);
+         if (!job.cancelled && returnFocusValueOrFn && !preventReturnFocusRef.current && (0, _dom.isHTMLElement)(tabbableReturnElement) && (
+         // If the focus moved somewhere else after mount, avoid returning focus
+         // since it likely entered a different element which should be
 diff --git a/floating-ui-react/components/FloatingFocusManager.mjs b/floating-ui-react/components/FloatingFocusManager.mjs
-index 5d2a271..aa8905b 100644
+index 5d2a271..06cd604 100644
 --- a/floating-ui-react/components/FloatingFocusManager.mjs
 +++ b/floating-ui-react/components/FloatingFocusManager.mjs
-@@ -408,16 +408,21 @@ export function FloatingFocusManager(props) {
+@@ -157,6 +157,7 @@ export function FloatingFocusManager(props) {
+   const pointerDownOutsideRef = React.useRef(false);
+   const lastFocusedTabbableRef = React.useRef(null);
+   const closeTypeRef = React.useRef('');
++  const closedByOutsidePressRef = React.useRef(false);
+   const lastInteractionTypeRef = React.useRef('');
+   const beforeGuardRef = React.useRef(null);
+   const afterGuardRef = React.useRef(null);
+@@ -408,16 +409,21 @@ export function FloatingFocusManager(props) {
            if (!openRef.current) {
              return false;
            }
@@ -54,3 +109,42 @@ index 5d2a271..aa8905b 100644
  
    // A return-focus queued by the effect cleanup. If the effect re-arms in the same commit, a
    // dependency changed while the popup stayed open, so the cleanup was not a close.
+@@ -443,6 +449,7 @@ export function FloatingFocusManager(props) {
+     function onOpenChangeLocal(details) {
+       if (!details.open) {
+         closeTypeRef.current = getEventType(details.nativeEvent, lastInteractionTypeRef.current);
++        closedByOutsidePressRef.current = details.reason === REASONS.outsidePress;
+       }
+ 
+       // Focus guards transfer focus themselves; other close handlers may still need return focus.
+@@ -477,6 +484,7 @@ export function FloatingFocusManager(props) {
+       }
+     }
+     events.on('openchange', onOpenChangeLocal);
++    let namedReturnElement = null;
+     function getReturnElement(closeType) {
+       const returnFocusValueOrFn = returnFocusRef.current;
+       let resolvedReturnFocusValue = typeof returnFocusValueOrFn === 'function' ? returnFocusValueOrFn(closeType) : returnFocusValueOrFn;
+@@ -497,7 +505,8 @@ export function FloatingFocusManager(props) {
+       if (typeof resolvedReturnFocusValue === 'boolean') {
+         return defaultReturnElement;
+       }
+-      return resolveRef(resolvedReturnFocusValue) || defaultReturnElement || null;
++      namedReturnElement = resolveRef(resolvedReturnFocusValue);
++      return namedReturnElement || defaultReturnElement || null;
+     }
+     return () => {
+       events.off('openchange', onOpenChangeLocal);
+@@ -521,9 +530,11 @@ export function FloatingFocusManager(props) {
+         // otherwise `returnElement` itself (which may not be tabbable at all).
+         const tabbableReturnElement = getFirstTabbableElement(returnElement);
+         // Read in the cleanup on purpose: the latest `explicitReturnFocus` decides.
++        // Only an element is an explicit target: `true` stands for the default from a function too.
++        // And whoever pressed elsewhere has said where focus belongs.
+         const hasExplicitReturnFocus =
+         // eslint-disable-next-line react-hooks/exhaustive-deps
+-        explicitReturnFocusRef.current ?? typeof returnFocusValueOrFn !== 'boolean';
++        explicitReturnFocusRef.current ?? (namedReturnElement != null && !closedByOutsidePressRef.current);
+         if (!job.cancelled && returnFocusValueOrFn && !preventReturnFocusRef.current && isHTMLElement(tabbableReturnElement) && (
+         // If the focus moved somewhere else after mount, avoid returning focus
+         // since it likely entered a different element which should be
