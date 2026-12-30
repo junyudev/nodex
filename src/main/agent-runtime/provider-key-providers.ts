@@ -98,6 +98,7 @@ export function providerKeyProviders(
           providerId: "key_connection",
           providerName: displayName,
           baseUrl,
+          plainTools: true,
           overrides: catalog
             ? [
                 `model_catalog_json=${JSON.stringify(catalog.path)}`,

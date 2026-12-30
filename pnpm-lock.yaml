@@ -883,6 +883,9 @@ importers:
       stream-json:
         specifier: 3.9.0
         version: 3.9.0
+      undici:
+        specifier: 8.12.3
+        version: 8.12.3
       vite-plus:
         specifier: 'catalog:'
         version: 1.12.0(@astrojs/compiler-rs@0.5.2)(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.65.0)(sass@1.101.0)(terser@5.51.3)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1)

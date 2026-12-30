@@ -659,6 +659,14 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    /**
+     * The service behind the `model_providers` entry `providerId`, when it may know only plain
+     * function tools. The Runtime then points the entry at a bridge to `baseUrl`.
+     */
+    plainToolEndpoint: Schema.optionalKey(Schema.Struct({
+      providerId: TrimmedNonEmptyString,
+      baseUrl: TrimmedNonEmptyString,
+    })).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
   },
   {
     order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],

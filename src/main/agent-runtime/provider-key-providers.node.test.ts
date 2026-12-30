@@ -124,7 +124,13 @@ it("starts saved DeepSeek connections with Flash and keeps Pro first", () => {
     componentUnavailable,
     modelAllowlist: ["deepseek-v4-pro", "deepseek-flash"],
     defaultModel: "deepseek-flash",
-    config: { setupMode: "existing", isolated: true, homePath: home, binaryPath: "/bundled/codex" },
+    config: {
+      setupMode: "existing",
+      isolated: true,
+      homePath: home,
+      binaryPath: "/bundled/codex",
+      plainToolEndpoint: { providerId: "key_connection", baseUrl: "https://api.deepseek.com" },
+    },
   });
   if (provider?.driver !== "codex") throw new Error("Expected a Codex declaration");
 

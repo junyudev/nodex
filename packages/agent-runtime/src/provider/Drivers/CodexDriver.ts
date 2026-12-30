@@ -21,7 +21,12 @@
  *
  * @module provider/Drivers/CodexDriver
  */
-import { audioInputModels, CodexSettings, ProviderDriverKind } from "@nodex/runtime-contracts";
+import {
+  audioInputModels,
+  CodexSettings,
+  ProviderDriverKind,
+  type ProviderInstanceEnvironment,
+} from "@nodex/runtime-contracts";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -49,6 +54,7 @@ import {
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import { openResponsesToolBridge } from "../ResponsesToolBridge.ts";
 import { makeManagedServerProvider } from "@nodex/provider-core/server/managedProvider";
 import * as ModelCatalog from "@nodex/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
@@ -105,6 +111,33 @@ function makeCodexMaintenanceResolver(sharedHomePath: string) {
   });
 }
 
+/** Points Codex at a bridge to its model provider where the provider may know only plain tools. */
+const connectPlainToolEndpoint = Effect.fn("connectPlainToolEndpoint")(function* (instance: {
+  readonly config: CodexSettings;
+  readonly environment: ProviderInstanceEnvironment;
+}) {
+  const endpoint = instance.config.plainToolEndpoint;
+  if (endpoint === undefined) return instance;
+  const environment = yield* mergeProviderInstanceEnvironment(instance.environment, {
+    isolated: instance.config.isolated,
+  });
+  const address = yield* openResponsesToolBridge({ baseUrl: endpoint.baseUrl, environment });
+  // Codex reaches the bridge directly; the bridge goes through the environment's proxy.
+  const bypass = [environment.NO_PROXY ?? environment.no_proxy, "127.0.0.1"]
+    .filter(Boolean)
+    .join(",");
+  return {
+    config: {
+      ...instance.config,
+      launchArgs: `${instance.config.launchArgs} -c 'model_providers.${endpoint.providerId}.base_url="${address}"'`,
+    },
+    environment: [
+      ...instance.environment,
+      ...["NO_PROXY", "no_proxy"].map((name) => ({ name, value: bypass, sensitive: false })),
+    ],
+  };
+});
+
 /**
  * Services the driver needs to materialize an instance. Surfaced as the
  * driver's `R` so the registry layer aggregates these across every
@@ -136,17 +169,23 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv, Path.Pat
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => decodeCodexSettings({}),
   usage: codexUsageReader,
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: (declared) =>
     Effect.gen(function* () {
-      if (config.setupMode === "managed")
-        return yield* makeManagedCodexProvider({
-          instanceId,
-          displayName,
-          accentColor,
-          environment,
-          enabled,
-          config,
-        });
+      if (declared.config.setupMode === "managed") return yield* makeManagedCodexProvider(declared);
+      const { instanceId, displayName, accentColor, enabled } = declared;
+      const { config, environment } = yield* (
+        enabled ? connectPlainToolEndpoint(declared) : Effect.succeed(declared)
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: cause.message,
+              cause,
+            }),
+        ),
+      );
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
       const fileSystem = yield* FileSystem.FileSystem;

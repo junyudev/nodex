@@ -268,7 +268,12 @@ A Codex connection runs the Codex that Nodex manages, isolated in the connection
 pointed at the provider. Nodex describes each of the connection's models to Codex: its context
 window, its reasoning effort names, the provider's default effort and whether it reads images, as
 the provider lists them or as Nodex knows them, so Codex never runs a provider model on another
-model's settings. Codex's own quick work runs on the connection's lightest model, and features that
+model's settings. The connection's models get every tool Codex offers, Nodex's included, even from a
+service that knows only plain function tools: Codex groups many of its tools, such services drop the
+groups without an error, and Nodex declares each tool to the provider as a function of its own.
+Services refuse a request with more than 128 functions, so Nodex's and Codex's own tools come first,
+and the MCP servers and plugins that no longer fit keep Codex's grouped form, which only some
+services read. Codex's own quick work runs on the connection's lightest model, and features that
 need OpenAI's service, such as web search, are off. On Apple silicon, enabling a Codex connection
 requests the Codex Component; a Claude Code connection, or access to Claude models with Nodex
 credits, requests the Claude Code Component in the background. A connection becomes ready when its

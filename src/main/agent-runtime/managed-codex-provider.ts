@@ -47,13 +47,15 @@ export function managedCodexProvider<
     readonly providerId: string;
     readonly providerName: string;
     readonly baseUrl: string;
+    /** The service may know only plain function tools, so the Runtime translates Codex's others. */
+    readonly plainTools?: boolean;
     readonly overrides?: readonly string[];
   },
 ) {
-  const { homePath, key, keyVariable, providerId } = input;
+  const { baseUrl, homePath, key, keyVariable, providerId } = input;
   const overrides = [
     `model_provider=${JSON.stringify(providerId)}`,
-    `model_providers.${providerId}={name=${JSON.stringify(input.providerName)},base_url=${JSON.stringify(input.baseUrl)},wire_api="responses",env_key=${JSON.stringify(keyVariable)},requires_openai_auth=false,supports_websockets=false}`,
+    `model_providers.${providerId}={name=${JSON.stringify(input.providerName)},base_url=${JSON.stringify(baseUrl)},wire_api="responses",env_key=${JSON.stringify(keyVariable)},requires_openai_auth=false,supports_websockets=false}`,
     'cli_auth_credentials_store="ephemeral"',
     `sqlite_home=${JSON.stringify(homePath)}`,
     ...(input.overrides ?? []),
@@ -86,6 +88,7 @@ export function managedCodexProvider<
         .flatMap((value) => ["-c", shellQuote(value.replaceAll("'", "\\u0027"))])
         .join(" "),
       customModels: input.models,
+      ...(input.plainTools ? { plainToolEndpoint: { providerId, baseUrl } } : {}),
     },
   };
 }

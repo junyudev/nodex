@@ -108,7 +108,7 @@ ${stepList === null ? "" : `- ${STEP_LIST_INSTRUCTIONS[stepList]}\n`}- When some
 - idempotencyKey is optional: choose any string from 1 to 128 characters. Nodex remembers a key for 7 days. Use a descriptive prefix and a unique random or timestamp suffix for each new intent. Reuse the key and identical arguments only after an uncertain result.
 - \`task_read\` without taskId reads your own conversation, for example after a context handoff. \`stop_workflow\` stops a Claude workflow your conversation started.
 
-Harnesses may prefix these names, as in \`mcp__nodex_app__delegate_task\`. If tools load lazily, call \`list_agent_models\` once before concluding that delegation is unavailable.
+Harnesses may prefix these names, as in \`mcp__nodex_app__delegate_task\`, or load a tool only when you search for it. A harness's own tool can share a bare name, as Codex's \`list_agent_models\` does; only the \`nodex_app\` one is Nodex's. If neither your tool list nor a tool search has the \`nodex_app\` tool you need, this conversation does not have it: say so, naming the tool, and go on with what you do have, such as the \`nodex\` CLI for content. MCP resources never list tools, and nothing in source code, app files or settings makes a missing tool callable.
 
 ${AUTOMATION_INSTRUCTIONS}
 

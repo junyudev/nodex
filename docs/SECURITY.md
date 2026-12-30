@@ -1330,7 +1330,11 @@ provides attribution, and removing it drops Agent authorship.
   isolated Codex or Claude Code instance receives the key for execution against that provider's
   endpoint. Nodex declares only the instance's own home, endpoint and credential; Agent execution
   runs it in the host environment without the host's own provider variables, so it never uses
-  another account's credential, and every other host variable reaches its tools unchanged.
+  another account's credential, and every other host variable reaches its tools unchanged, except
+  that Codex's `NO_PROXY` also names `127.0.0.1`. A Codex connection reaches its provider through a
+  loopback bridge that the Runtime opens for that instance alone and closes with it. The bridge
+  holds no credential, forwards each request with the one Codex sent and only to the configured
+  endpoint, refuses requests from web pages, and keeps no request or answer.
 - The optional Nodex account has a separate Profile-scoped Main owner. Public
   browser OAuth uses S256 PKCE, a random state and a temporary loopback callback.
   Token requests are bounded, reject redirects and remain at the configured
