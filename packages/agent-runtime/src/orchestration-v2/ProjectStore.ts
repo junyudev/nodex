@@ -84,10 +84,6 @@ export class ProjectStoreV2 extends Context.Service<
       readonly projectIds?: ReadonlyArray<ProjectId>;
       readonly includeDeleted?: boolean;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
-    /** Workspace roots match by exact string; callers normalize before asking. */
-    readonly findActiveByWorkspaceRoot: (
-      workspaceRoot: string,
-    ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
     /** An active project's shell without enrichment such as repository identity. */
     readonly getShell: (
       projectId: ProjectId,
@@ -108,7 +104,6 @@ export const make = Effect.gen(function* () {
     Request: Schema.Struct({
       projectId: Schema.optional(ProjectId),
       projectIds: Schema.optional(Schema.Array(ProjectId)),
-      workspaceRoot: Schema.optional(Schema.String),
       includeDeleted: Schema.Boolean,
     }),
     Result: ProjectDbRow,
@@ -131,9 +126,6 @@ export const make = Effect.gen(function* () {
         ...(request.includeDeleted ? [] : [sql`deleted_at IS NULL`]),
         ...(request.projectId === undefined ? [] : [sql`project_id = ${request.projectId}`]),
         ...(request.projectIds === undefined ? [] : [sql.in("project_id", request.projectIds)]),
-        ...(request.workspaceRoot === undefined
-          ? []
-          : [sql`workspace_root = ${request.workspaceRoot}`]),
       ])}
       ORDER BY created_at ASC, project_id ASC
     `,
@@ -205,14 +197,6 @@ export const make = Effect.gen(function* () {
       includeDeleted: options?.includeDeleted === true,
     }).pipe(mapError("list"));
 
-  const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (
-    workspaceRoot,
-  ) =>
-    selectRows({ workspaceRoot, includeDeleted: false }).pipe(
-      Effect.map((rows) => Option.fromUndefinedOr(rows[0])),
-      mapError("findActiveByWorkspaceRoot"),
-    );
-
   const apply: ProjectStoreV2["Service"]["apply"] = Effect.fn("ProjectStoreV2.apply")(
     function* (event) {
       if (event.type === "project.created") {
@@ -266,7 +250,6 @@ export const make = Effect.gen(function* () {
     apply,
     get,
     list,
-    findActiveByWorkspaceRoot,
     getShell: (projectId) => get(projectId).pipe(Effect.map(Option.map(toShell))),
     listShells: (options) =>
       list(options?.projectIds === undefined ? undefined : { projectIds: options.projectIds }).pipe(

@@ -155,10 +155,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(updated.defaultThreadEnvMode, "worktree");
 
       const byId = yield* service.getById(projectId);
-      const byWorkspace = yield* service.getByWorkspaceRoot("/work/project/");
       assert.isTrue(Option.isSome(byId));
-      assert.isTrue(Option.isSome(byWorkspace));
-      assert.equal(Option.getOrThrow(byWorkspace).id, projectId);
       assert.isTrue(Option.getOrThrow(byId).autoPull);
       assert.deepEqual(Option.getOrThrow(byId).projectIcon, updated.projectIcon);
       assert.equal(Option.getOrThrow(byId).faviconPath, updated.faviconPath);
@@ -203,47 +200,32 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
-  it.effect("rejects active workspace collisions", () =>
+  it.effect("lets several projects use one folder", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
-      yield* TestClock.setTime(Date.parse("2026-06-20T10:00:00.000Z"));
-      yield* service.create({
-        commandId: CommandId.make("command:collision:first"),
-        projectId: ProjectId.make("project:collision:first"),
-        title: "First",
-        workspaceRoot: "/work/shared",
+      const workspaceRoot = "/work/shared";
+      const create = (name: string, root: string) =>
+        service.create({
+          commandId: CommandId.make(`command:shared:${name}`),
+          projectId: ProjectId.make(`project:shared:${name}`),
+          title: name,
+          workspaceRoot: root,
+        });
+      yield* create("first", workspaceRoot);
+      yield* create("second", workspaceRoot);
+      const moved = yield* create("third", "/work/elsewhere");
+      yield* service.update({
+        commandId: CommandId.make("command:shared:move"),
+        projectId: moved.id,
+        workspaceRoot,
       });
-      const error = yield* service
-        .create({
-          commandId: CommandId.make("command:collision:second"),
-          projectId: ProjectId.make("project:collision:second"),
-          title: "Second",
-          workspaceRoot: "/work/shared",
-        })
-        .pipe(Effect.flip);
-      assert.equal(error._tag, "ProjectConflictError");
-    }),
-  );
-
-  it.effect("auto-bootstraps a workspace exactly once", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      yield* TestClock.setTime(Date.parse("2026-06-20T10:00:00.000Z"));
-      const input = {
-        commandId: CommandId.make("command:bootstrap:first"),
-        projectId: ProjectId.make("project:bootstrap"),
-        title: "Bootstrap",
-        workspaceRoot: "/work/bootstrap/",
-      };
-      const first = yield* service.bootstrap(input);
-      const second = yield* service.bootstrap({
-        ...input,
-        commandId: CommandId.make("command:bootstrap:second"),
-        projectId: ProjectId.make("project:bootstrap:unused"),
-      });
-      assert.isTrue(first.created);
-      assert.isFalse(second.created);
-      assert.equal(second.project.id, first.project.id);
+      assert.deepEqual(
+        (yield* service.snapshot).projects
+          .filter((project) => project.workspaceRoot === workspaceRoot)
+          .map(({ title }) => title)
+          .sort(),
+        ["first", "second", "third"],
+      );
     }),
   );
 
@@ -341,68 +323,6 @@ it.layer(layerTest)("ProjectService", (it) => {
       `;
       assert.deepEqual(events, []);
       assert.deepEqual(Option.getOrThrow(yield* service.getById(projectId)).scripts, []);
-    }),
-  );
-
-  it.effect("rejects a workspace another active project holds", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const other = ProjectId.make("project:conflict:mover");
-      yield* service.create({
-        commandId: CommandId.make("command:conflict:holder"),
-        projectId: ProjectId.make("project:conflict:holder"),
-        title: "Holder",
-        workspaceRoot: "/work/conflict",
-      });
-      yield* service.create({
-        commandId: CommandId.make("command:conflict:mover"),
-        projectId: other,
-        title: "Mover",
-        workspaceRoot: "/work/conflict-mover",
-      });
-      const move = yield* service
-        .update({
-          commandId: CommandId.make("command:conflict:move"),
-          projectId: other,
-          workspaceRoot: "/work/conflict",
-        })
-        .pipe(Effect.flip);
-      assert.equal(move._tag, "ProjectConflictError");
-      assert.equal(
-        Option.getOrThrow(yield* service.getById(other)).workspaceRoot,
-        "/work/conflict-mover",
-      );
-    }),
-  );
-
-  it.effect("replays a workspace conflict after the workspace frees up", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const holderId = ProjectId.make("project:freed:holder");
-      yield* service.create({
-        commandId: CommandId.make("command:freed:holder"),
-        projectId: holderId,
-        title: "Holder",
-        workspaceRoot: "/work/freed",
-      });
-      const claim = {
-        commandId: CommandId.make("command:freed:claim"),
-        projectId: ProjectId.make("project:freed:claim"),
-        title: "Claim",
-        workspaceRoot: "/work/freed",
-      };
-      const first = yield* service.create(claim).pipe(Effect.flip);
-      yield* service.delete({
-        commandId: CommandId.make("command:freed:delete"),
-        projectId: holderId,
-      });
-      // A fresh plan would now succeed; the recorded conflict still answers.
-      const replayed = yield* service.create(claim).pipe(Effect.flip);
-      assert.deepEqual(replayed, first);
-      assert.instanceOf(replayed, ProjectService.ProjectConflictError);
-      assert.isTrue(
-        Option.isNone(yield* service.getById(claim.projectId, { includeDeleted: true })),
-      );
     }),
   );
 
@@ -681,46 +601,6 @@ it.effect("invalidates workspace-derived metadata when a project moves", () =>
       );
     }).pipe(Effect.provide(layerTestFor(layerVersionedMetadata)));
   }),
-);
-
-it.effect("serializes two projects claiming the same workspace root", () =>
-  Effect.gen(function* () {
-    const eventSink = yield* EventSink.EventSinkV2;
-    const firstReachedCommit = yield* Deferred.make<void>();
-    const releaseFirst = yield* Deferred.make<void>();
-    // Hold the first claim between its plan and its commit.
-    const gatedSink = EventSink.EventSinkV2.of({
-      ...eventSink,
-      commitProjectCommand: (input) =>
-        input.projectId === "project:race:first"
-          ? Deferred.succeed(firstReachedCommit, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseFirst)),
-              Effect.andThen(eventSink.commitProjectCommand(input)),
-            )
-          : eventSink.commitProjectCommand(input),
-    });
-    const service = yield* ProjectService.make.pipe(
-      Effect.provideService(EventSink.EventSinkV2, gatedSink),
-    );
-    const claim = (name: string) =>
-      service.create({
-        commandId: CommandId.make(`command:race:${name}`),
-        projectId: ProjectId.make(`project:race:${name}`),
-        title: name,
-        workspaceRoot: "/work/race",
-      });
-    const first = yield* claim("first").pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.await(firstReachedCommit);
-    const second = yield* claim("second").pipe(
-      Effect.flip,
-      Effect.forkChild({ startImmediately: true }),
-    );
-    yield* Effect.yieldNow;
-    assert.isUndefined(second.pollUnsafe());
-    yield* Deferred.succeed(releaseFirst, undefined);
-    assert.equal((yield* Fiber.join(first)).id, "project:race:first");
-    assert.equal((yield* Fiber.join(second))._tag, "ProjectConflictError");
-  }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
 it.effect("rejects an update that waited on the lock while its project was deleted", () =>
