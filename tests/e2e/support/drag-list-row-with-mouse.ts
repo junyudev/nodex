@@ -28,7 +28,7 @@ export async function dragListRowWithMouse({
   page: Page;
   sourceRow: Locator;
   targetRow: Locator;
-  position: "before" | "after" | "center" | "nest";
+  position: "before" | "after" | "nest";
   expectedOverlayCount?: number;
 }): Promise<void> {
   await sourceRow.scrollIntoViewIfNeeded();
@@ -63,10 +63,7 @@ export async function dragListRowWithMouse({
     await page.mouse.move(targetPoint.x + 1, targetPoint.y);
     await page.mouse.move(targetPoint.x + 2, targetPoint.y);
     if (position !== "nest") {
-      await expect(targetRow).toHaveAttribute(
-        "data-drop-position",
-        position === "before" ? "before" : "after",
-      );
+      await expect(targetRow).toHaveAttribute("data-drop-position", position);
     }
     await page.mouse.up();
     mouseReleased = true;

@@ -14,6 +14,7 @@ import {
   scriptedRuntimeSource,
 } from "../../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../../src/shared/ipc-api";
+import { waitForCodexRuntimeCatalog } from "./agent-runtime-catalog";
 import { waitForDraftScene } from "./new-chat-draft";
 
 export const invoke = <Channel extends keyof IpcApi>(
@@ -103,7 +104,7 @@ export async function withAgentPeers(
         },
       ],
     });
-    const providers = await invoke(page, "agent-runtime:providers:read", { refresh: true });
+    const providers = await waitForCodexRuntimeCatalog(page);
     const claudeModel = providers.find((provider) => provider.instanceId === CLAUDE_ID)?.models[0];
     const codexModel = providers.find((provider) => provider.instanceId === "codex")?.models[0];
     if (!claudeModel || !codexModel) throw new Error("Both native provider catalogs must load");
