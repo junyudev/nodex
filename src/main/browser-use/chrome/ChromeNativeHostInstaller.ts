@@ -1,8 +1,9 @@
 import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { createHash, randomUUID } from "node:crypto";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
+import { readRuntimeInspectionCommand } from "../../platform/node/RuntimeArtifactVerification";
 import type { ChromeBrowserAuthority } from "./ChromeBrowserFamilyRegistry";
 import { resolveChromeNativeMessagingManifestPaths } from "./ChromeBrowserFamilyRegistry";
 
@@ -70,7 +71,7 @@ export interface ChromeNativeHostInstallerOptions {
   readonly verifyNativeHost: (nativeHostPath: string) => Promise<ChromeNativeHostIdentity>;
 }
 
-type CommandReader = (command: string, args: readonly string[]) => string;
+type CommandReader = (command: string, args: string[]) => Promise<string>;
 
 interface ChromeNativeHostManifest {
   readonly allowed_origins: readonly string[];
@@ -715,22 +716,12 @@ export function createChromeNativeHostRegistryEntry(options: {
   };
 }
 
-function defaultCommandReader(command: string, args: readonly string[]): string {
-  const result = spawnSync(command, [...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${command} exited with ${String(result.status)}`);
-  return `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-}
-
 /** Returns the identity the peer-authorizer addon will observe for the selected native host. */
-export function readChromeNativeHostIdentity(
+export async function readChromeNativeHostIdentity(
   nativeHostPath: string,
-  runCommand: CommandReader = defaultCommandReader,
-): ChromeNativeHostIdentity {
-  const output = runCommand("/usr/bin/codesign", ["-dv", "--verbose=4", nativeHostPath]);
+  runCommand: CommandReader = readRuntimeInspectionCommand,
+): Promise<ChromeNativeHostIdentity> {
+  const output = await runCommand("/usr/bin/codesign", ["-dv", "--verbose=4", nativeHostPath]);
   const signingIdentifier = /^Identifier=(.+)$/mu.exec(output)?.[1]?.trim();
   const teamId = /^TeamIdentifier=(.+)$/mu.exec(output)?.[1]?.trim();
   if (!signingIdentifier || !teamId) {
@@ -945,7 +936,7 @@ export async function installChromeNativeHost(
   const ownedClosure = path.join(canonicalRuntimeStateHome, NATIVE_HOST_CLOSURE_DIRECTORY);
   const foreignIdentities = new Map<string, Promise<ChromeNativeHostIdentity | null>>();
   const readNativeHostIdentity =
-    options.readNativeHostIdentity ?? (async (target) => readChromeNativeHostIdentity(target));
+    options.readNativeHostIdentity ?? ((target) => readChromeNativeHostIdentity(target));
   const readForeignIdentity = async (target: string): Promise<ChromeNativeHostIdentity | null> => {
     const cached = foreignIdentities.get(target);
     if (cached) return cached;

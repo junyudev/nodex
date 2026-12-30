@@ -911,8 +911,8 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
       runtimeVersion: chromeCapability.plugin.version,
       verifyNativeHost: async (nativeHostPath) => readChromeNativeHostIdentity(nativeHostPath),
     });
-    const runnerIdentity = readChromeNativeHostIdentity(selection.paths.node);
-    const peerAddonIdentity = readChromeNativeHostIdentity(selection.paths.peerAuthorization);
+    const runnerIdentity = await readChromeNativeHostIdentity(selection.paths.node);
+    const peerAddonIdentity = await readChromeNativeHostIdentity(selection.paths.peerAuthorization);
     if (
       runnerIdentity.teamId !== selection.manifest.trust.chromeSigningTeamId ||
       peerAddonIdentity.teamId !== selection.manifest.trust.signingTeamId
@@ -1014,8 +1014,8 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
           requestTimeoutMs: REQUEST_TIMEOUT_MS,
           transport,
         });
-        const snapshot = await registry.start();
-        return { name, registry, snapshot };
+        registry.start();
+        return { name, registry, snapshot: await registry.refresh() };
       }),
     );
     const readinessDeadline = Date.now() + 12_000;

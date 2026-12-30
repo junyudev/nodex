@@ -111,7 +111,7 @@ describe("ChromeControlRuntime", () => {
       focused,
       refresh: async () => snapshot(),
       snapshot,
-      start: async () => snapshot(),
+      start: () => {},
       stop() {
         this.stopped = true;
       },
