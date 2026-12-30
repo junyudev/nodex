@@ -970,8 +970,9 @@ A mounted surface first resolves a current content descriptor and completes its 
 
 The renderer Content Interaction History Module owns the chronological interval,
 command admission, preparation order and outcome state shared by Page bodies,
-Page titles and Database Views in one window's Library/access-context/Store-epoch
-scope. Retained content participants own their native resources and presentation;
+Page titles and Database Views in one window's Library and Store epoch, whatever
+route each of them is shown through. It lasts until its Store is replaced. Retained
+content participants own their native resources and presentation;
 DOM focus chooses an input boundary, not replay order. Page body, title and
 Database content Adapters prepare typed requests and interpret authoritative
 inverses; they do not maintain parallel command queues or mutable history lists.

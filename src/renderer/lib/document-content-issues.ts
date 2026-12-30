@@ -112,7 +112,12 @@ export function observeDocumentContentIssues(runtime: BlockDocumentSurfaceRuntim
                   )
                 : `${contentRoutingIdentityKey(descriptor)}\0${descriptor.storeEpoch}\0document:${descriptor.documentId}:${descriptor.generation}`,
               scope: descriptor,
-              location: { target: { kind: "page", pageId: descriptor.ownerBlockId }, label: title },
+              location: {
+                libraryId: descriptor.libraryId,
+                routingContext: descriptor.routingContext,
+                target: { kind: "page", pageId: descriptor.ownerBlockId },
+                label: title,
+              },
               title: model.label,
               detail:
                 model.detail ??

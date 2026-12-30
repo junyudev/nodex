@@ -2,7 +2,8 @@ import type { ContentRoutingIdentity } from "../../shared/content-routing-contex
 import type { LibraryRouteTarget } from "../../shared/library-module";
 import type { DocumentRecoveryScope } from "../../shared/block-documents/document-recovery";
 
-export interface ContentEditLocation {
+/** Where an edit was made, as the person would open it again. */
+export interface ContentEditLocation extends ContentRoutingIdentity {
   readonly target: LibraryRouteTarget;
   readonly label: string;
 }

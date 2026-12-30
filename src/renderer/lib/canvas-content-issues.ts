@@ -67,6 +67,8 @@ export function observeCanvasContentIssues(
                 : `${contentRoutingIdentityKey(scope)}\0${scope.storeEpoch}\0canvas:${scope.documentId}:${scope.generation}`,
               scope,
               location: {
+                libraryId: scope.libraryId,
+                routingContext: scope.routingContext,
                 target: { kind: "canvas", canvasId: scope.ownerBlockId },
                 label: getIntl().formatMessage({
                   id: "lib.canvasContentIssues.canvas",

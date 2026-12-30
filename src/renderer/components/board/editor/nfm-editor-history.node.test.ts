@@ -102,7 +102,7 @@ describe("nfm editor history", () => {
           if (!(error instanceof TestReplayFailure)) throw error;
           return error.outcome === "uncertain"
             ? { kind: "unknown", reason: error.message }
-            : { kind: "rejected", reason: error.message, retryable: true };
+            : { kind: "rejected", reason: error.message };
         }
       },
     });
@@ -121,7 +121,7 @@ describe("nfm editor history", () => {
 
   describe("NFM chronological history lane", () => {
     test("different editors replay one chronology without merging across a semantic action", async () => {
-      const history = createInteractionHistory({ scopeKey: "content" });
+      const history = createInteractionHistory();
       const document = new Y.Doc();
       const first = document.getText("first");
       const second = document.getText("second");
@@ -286,7 +286,7 @@ describe("nfm editor history", () => {
       }
     });
 
-    test("an oversized newest edit retires older Undo instead of exposing an earlier structure action", async () => {
+    test("Undo says that an edit is too large for it, and the next one goes on before it", async () => {
       const document = new Y.Doc();
       const text = document.getText("body");
       const manager = new Y.UndoManager(text);
@@ -304,16 +304,22 @@ describe("nfm editor history", () => {
       try {
         await seed(lane, structuralResult(token("A")));
         text.insert(0, "b".repeat(2048));
+        expect(errors).toEqual([]);
         lane.requestUndo();
         await lane.whenIdle();
         expect(text.length).toBe(2048);
         expect(reversed).toBe(false);
         expect(manager.undoStack).toHaveLength(0);
-        expect(errors).toHaveLength(1);
+        expect(errors).toEqual([new Error("“Edit Text” is too large to undo.")]);
         text.insert(text.length, "C");
         lane.requestUndo();
         await lane.whenIdle();
         expect(text.length).toBe(2048);
+        lane.requestUndo();
+        await lane.whenIdle();
+        expect(reversed).toBe(true);
+        expect(text.length).toBe(2048);
+        expect(errors).toHaveLength(1);
       } finally {
         await lane.close();
         manager.destroy();
@@ -366,7 +372,7 @@ describe("nfm editor history", () => {
     });
 
     test.each(["superseded", "consumed", "unavailable"] as const)(
-      "Core %s state only skips a Cut when supersession is authoritative",
+      "a Cut that Core reports as %s is passed without asking for its Undo",
       async (state) => {
         const document = new Y.Doc();
         const text = document.getText("body");
@@ -390,10 +396,15 @@ describe("nfm editor history", () => {
           await seed(lane, structuralResult(token("Cut in another window")));
           lane.requestUndo();
           await lane.whenIdle();
-          expect(reversed).toBe(0);
+          // Only a Cut that no longer counts is passed without a word.
           expect(text.toString()).toBe(state === "superseded" ? "" : "C");
           expect(errors).toHaveLength(state === "superseded" ? 0 : 1);
-          expect(lane.snapshot().undo.status).toBe(state === "superseded" ? "empty" : "blocked");
+          lane.requestUndo();
+          await lane.whenIdle();
+          expect(reversed).toBe(0);
+          expect(text.toString()).toBe("");
+          expect(errors).toHaveLength(state === "superseded" ? 0 : 1);
+          expect(lane.snapshot().undo.status).toBe("empty");
         } finally {
           await lane.close();
           undoManager.destroy();
@@ -428,11 +439,12 @@ describe("nfm editor history", () => {
         await lane.reconcile();
         stale.resolve({ commitSeq: 11, items: [{ token: history, state: "available" }] });
         await pending;
+        expect(lane.snapshot().undo.status).toBe("blocked");
         lane.requestUndo();
         await lane.whenIdle();
         expect(reverses).toBe(0);
         expect(errors).toHaveLength(1);
-        expect(lane.snapshot().undo.status).toBe("blocked");
+        expect(lane.snapshot().undo.status).toBe("empty");
       } finally {
         await lane.close();
       }
@@ -743,56 +755,92 @@ describe("nfm editor history", () => {
       }
     });
 
-    test.each(["uncertain", "not_committed"] as const)(
-      "explicit recovery of a %s inverse respects the branch where its attempt began",
-      async (outcome) => {
-        const document = new Y.Doc();
-        const text = document.getText("body");
-        const manager = new Y.UndoManager(text);
-        const released: string[] = [];
-        let attempts = 0;
-        const lane = createLane({
-          undoManager: manager,
-          reverseStructural: async () => {
-            if (++attempts === 1) throw new TestReplayFailure(outcome, "Response unavailable");
-            return { structuralEdit: structuralResult(token("inverse:A")) };
-          },
-          releaseStructural: async (tokens) => {
-            released.push(...tokens.map((item) => item.recipeOperationId));
-          },
-        });
-        try {
-          await seed(lane, structuralResult(token("A")));
-          lane.requestUndo();
-          await lane.whenIdle();
-          text.insert(0, "B");
-          lane.requestUndo();
-          await lane.whenIdle();
-          expect(attempts).toBe(1);
-          expect(text.toString()).toBe(outcome === "uncertain" ? "B" : "");
-          lane.recover();
-          await lane.whenIdle();
-          expect(attempts).toBe(2);
-          expect(released).toEqual(outcome === "uncertain" ? ["inverse:A"] : []);
-          if (outcome === "uncertain") {
-            lane.requestUndo();
-            await lane.whenIdle();
-          }
-          if (outcome === "not_committed") {
-            lane.requestRedo();
-            await lane.whenIdle();
-          }
-          lane.requestRedo();
-          await lane.whenIdle();
-          expect(text.toString()).toBe("B");
-          expect(lane.canRedo()).toBe(false);
-        } finally {
-          await lane.close();
-          manager.destroy();
-          document.destroy();
-        }
-      },
-    );
+    test("an inverse confirmed later belongs to the branch where its attempt began", async () => {
+      const document = new Y.Doc();
+      const text = document.getText("body");
+      const manager = new Y.UndoManager(text);
+      const released: string[] = [];
+      let attempts = 0;
+      const lane = createLane({
+        undoManager: manager,
+        reverseStructural: async () => {
+          if (++attempts === 1) throw new TestReplayFailure("uncertain", "Response unavailable");
+          return { structuralEdit: structuralResult(token("inverse:A")) };
+        },
+        releaseStructural: async (tokens) => {
+          released.push(...tokens.map((item) => item.recipeOperationId));
+        },
+      });
+      try {
+        await seed(lane, structuralResult(token("A")));
+        lane.requestUndo();
+        await lane.whenIdle();
+        text.insert(0, "B");
+        lane.requestUndo();
+        await lane.whenIdle();
+        expect(attempts).toBe(1);
+        expect(text.toString()).toBe("B");
+        lane.recover();
+        await lane.whenIdle();
+        expect(attempts).toBe(2);
+        expect(released).toEqual(["inverse:A"]);
+        lane.requestUndo();
+        await lane.whenIdle();
+        expect(text.toString()).toBe("");
+        lane.requestRedo();
+        await lane.whenIdle();
+        expect(text.toString()).toBe("B");
+        expect(lane.canRedo()).toBe(false);
+      } finally {
+        await lane.close();
+        manager.destroy();
+        document.destroy();
+      }
+    });
+
+    test("a refused inverse is told once and leaves the typing around it to Undo", async () => {
+      const document = new Y.Doc();
+      const text = document.getText("body");
+      const manager = new Y.UndoManager(text, { captureTimeout: 0 });
+      const errors: unknown[] = [];
+      const released: string[] = [];
+      let attempts = 0;
+      const lane = createLane({
+        undoManager: manager,
+        reverseStructural: async () => {
+          attempts++;
+          throw new TestReplayFailure("not_committed", "The Block has moved since.");
+        },
+        releaseStructural: async (tokens) => {
+          released.push(...tokens.map((item) => item.recipeOperationId));
+        },
+        onError: (error) => errors.push(error),
+      });
+      try {
+        text.insert(0, "A");
+        await seed(lane, structuralResult(token("move")));
+        text.insert(1, "B");
+        lane.requestUndo();
+        lane.requestUndo();
+        await lane.whenIdle();
+        expect(text.toString()).toBe("A");
+        expect(errors).toEqual([new Error("The Block has moved since.")]);
+        expect(released).toEqual(["move"]);
+        expect((await lane.recover().result).status).toBe("noop");
+        lane.requestUndo();
+        await lane.whenIdle();
+        expect(text.toString()).toBe("");
+        expect(attempts).toBe(1);
+        lane.requestRedo();
+        lane.requestRedo();
+        await lane.whenIdle();
+        expect(text.toString()).toBe("AB");
+      } finally {
+        await lane.close();
+        manager.destroy();
+        document.destroy();
+      }
+    });
 
     test("retains structural undo when a surface has no local Yjs history", async () => {
       const reversed: string[] = [];

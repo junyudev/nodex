@@ -203,10 +203,9 @@ function ActivePageOutlinerContent({
       title={
         <div {...nestedEditorEvents} data-embedded-surface-input="page-title">
           <CollaborativePageTitle
-            pageId={surface.descriptor.ownerBlockId}
             ref={titleRef}
             title={surface.title}
-            historyScope={surface.descriptor}
+            page={surface.descriptor}
             // Matches the row's projected title, which reads as a link when the Page can open.
             className={cn(
               "px-0 py-0 text-[1em] leading-6",

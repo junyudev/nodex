@@ -1,12 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { openProjectBoard } from "../../scripts/scenarios/harness/project-board-ui";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { dragBlockFromEditorWithMouse } from "./support/drag-block-with-mouse";
 import {
   createConvergenceBoardPage,
   createConvergenceProject,
   createConvergenceSubpage,
   invokeIpc,
   requireIpcValue,
+  requireString,
   seedConvergenceDocument,
 } from "./support/editor-scenario";
 import { openBoardPageFromCard } from "./support/open-board-page";
@@ -108,6 +110,109 @@ test("undoes later typing before a native Subpage cut and restores the same owne
       command.click(command, BrowserWindow.getFocusedWindow() ?? undefined, {});
     });
     await expect(survivor).toHaveText("survivor B-later");
+    expect(errors).toEqual([]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("undoes a Block dropped on a Board at once and in the order of the edits around it @automatic", async () => {
+  const harness = await ElectronScenarioHarness.create({ label: "drop-in-editor-history" });
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  try {
+    const page = await harness.launch();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const project = await createConvergenceProject(
+      page,
+      "Interaction history",
+      harness.profile.projectsDirectory,
+    );
+    const target = await createConvergenceBoardPage(page, project, "Drop anchor", "Anchor Page");
+    const source = await createConvergenceBoardPage(page, project, "History source", "Source Page");
+    const seeded = await seedConvergenceDocument(
+      page,
+      project,
+      source,
+      "Promoted block\n\nIndependent text",
+    );
+    await page.getByRole("button", { name: "Open Interaction history", exact: true }).click();
+    await openProjectBoard(page);
+    const triage = page.locator('[data-board-column-root][data-board-column-id="triage"]');
+    await openBoardPageFromCard({
+      page,
+      card: triage.locator(`[data-board-uuid-v7="${source.pageId}"]`),
+      tabName: "History source",
+    });
+    const editor = page.getByRole("tabpanel", { name: /History source$/ }).locator(".nfm-editor");
+    const surface = editor.locator('.ProseMirror[contenteditable="true"]');
+    const dropped = surface.locator(`.bn-block[data-id="${seeded.blockIds[0]}"]`);
+    const independentText = surface
+      .locator(`.bn-block[data-id="${seeded.blockIds[1]}"]`)
+      .locator(":scope > .bn-block-content .bn-inline-content");
+    const created = triage.getByRole("article", { name: "Drag Promoted block", exact: true });
+    const drop = async () => {
+      await dragBlockFromEditorWithMouse({
+        page,
+        sourceBlock: dropped,
+        sourceEditor: editor,
+        target: triage.locator(`[data-board-uuid-v7="${target.pageId}"]`),
+        expectedFeedback: page.locator('[data-board-drop-indicator="true"]'),
+      });
+      await expect(created).toHaveCount(1);
+      await expect(dropped).toHaveCount(0);
+    };
+    const append = async (text: string) => {
+      await independentText.click();
+      await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+      await page.keyboard.type(text);
+    };
+    const undo = () => page.keyboard.press(`${mod}+Z`);
+    const redo = () => page.keyboard.press(`${mod}+Shift+Z`);
+
+    // The drop takes the Block, and the keyboard with it. The committed projection is the only
+    // wait: no pointer, focus or selection repair may choose who gets the next Undo.
+    await drop();
+    await undo();
+    await expect(dropped).toBeVisible();
+    await expect(created).toHaveCount(0);
+
+    await append(" older");
+    await expect(independentText).toHaveText("Independent text older");
+    await drop();
+    const promotedPageId = requireString(
+      await created.getAttribute("data-board-uuid-v7"),
+      "Promoted Page id",
+    );
+    const promoted = triage.locator(`[data-board-uuid-v7="${promotedPageId}"]`);
+    await undo();
+    await expect(dropped).toBeVisible();
+    await expect(promoted).toHaveCount(0);
+    await expect(independentText).toHaveText("Independent text older");
+    await redo();
+    await expect(promoted).toBeVisible();
+    await expect(dropped).toHaveCount(0);
+
+    await append(" newer");
+    await expect(independentText).toHaveText("Independent text older newer");
+    await undo();
+    await expect(independentText).toHaveText("Independent text older");
+    await expect(promoted).toBeVisible();
+    await undo();
+    await expect(dropped).toBeVisible();
+    await expect(promoted).toHaveCount(0);
+    await expect(independentText).toHaveText("Independent text older");
+    await undo();
+    await expect(independentText).toHaveText("Independent text");
+
+    await redo();
+    await expect(independentText).toHaveText("Independent text older");
+    await redo();
+    await expect(promoted).toBeVisible();
+    await expect(dropped).toHaveCount(0);
+    await redo();
+    await expect(independentText).toHaveText("Independent text older newer");
+    await expect(promoted).toHaveCount(1);
     expect(errors).toEqual([]);
   } finally {
     await harness.close();

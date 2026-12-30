@@ -2,8 +2,10 @@ import { getIntl } from "@/lib/i18n";
 import type { DatabasePromotionPresentationStore } from "@/lib/database-promotion-presentation";
 import { planBlockTransferPresentation } from "@/lib/api";
 import { createUuidV7 } from "../../../shared/uuid-v7";
-import type { DatabaseViewBlockDropCommand } from "./database-view-history-adapter";
+import type { DatabaseViewHistoryModel } from "./database-view-history-adapter";
 import { toast } from "@/components/ui/toast";
+import { tellRefusedReplay } from "@/lib/surface-history/history-input";
+import { projectIdFromContentRoutingContext } from "../../../shared/content-routing-context";
 import type { BlockTransferDataSourcePlacement } from "../../../shared/block-transfer";
 import {
   buildBlockToDataSourceTransferIntent,
@@ -23,20 +25,15 @@ export interface DatabaseViewBlockDropCommitCursor {
 
 export interface CommitDatabaseViewBlockDropInput {
   readonly presentation?: Pick<DatabasePromotionPresentationStore, "accept">;
-  readonly onAdmitted?: (
-    operationId: string,
-    handle: Parameters<NonNullable<DatabaseViewBlockDropCommand["onAdmitted"]>>[0],
-  ) => void;
-  readonly viewName?: string;
-  readonly historyScopeKey: string;
+  readonly model: DatabaseViewHistoryModel;
   readonly session: LocalBlockDragSession;
-  readonly projectId: string | null;
-  readonly storeEpoch: string;
   readonly dataSourceId: string;
   readonly placement: BlockTransferDataSourcePlacement;
   readonly altKey: boolean;
   readonly shiftKey: boolean;
   readonly mutationHistory: DatabaseViewMutationHistory;
+  /** A drop leaves the keyboard nowhere. The View it was made in goes on taking Undo and Redo. */
+  readonly retainHistoryInput?: () => void;
   readonly onCommitted?: (cursor?: DatabaseViewBlockDropCommitCursor) => Promise<void> | void;
 }
 
@@ -45,9 +42,10 @@ export const commitDatabaseViewBlockDrop = async (
   input: CommitDatabaseViewBlockDropInput,
 ): Promise<boolean> => {
   const { payload } = input.session;
+  const { storeEpoch } = input.model;
   endLocalBlockDragSession({ sessionId: input.session.sessionId });
-  const projectId = input.projectId;
-  if (payload.storeEpoch !== input.storeEpoch) {
+  const projectId = projectIdFromContentRoutingContext(input.model.routingContext);
+  if (payload.storeEpoch !== storeEpoch) {
     toast.danger(
       getIntl().formatMessage({
         id: "database.databaseViewBlockDropCommand.storeGenerationMismatch",
@@ -81,7 +79,7 @@ export const commitDatabaseViewBlockDrop = async (
         buildBlockToDataSourceTransferIntent({
           operationId,
           projectId,
-          storeEpoch: input.storeEpoch,
+          storeEpoch,
           payload,
           dataSourceId: input.dataSourceId,
           placement: input.placement,
@@ -95,11 +93,11 @@ export const commitDatabaseViewBlockDrop = async (
     committed = await input.mutationHistory.executeBlockDrop({
       operationId,
       onAdmitted: (handle) => {
-        input.onAdmitted?.(operationId, handle);
+        input.retainHistoryInput?.();
         input.presentation?.accept({
           operationId,
           gestureIdentity: input.session.sessionId,
-          storeEpoch: input.storeEpoch,
+          storeEpoch,
           rootBlockIds: payload.rootBlockIds,
           previews:
             input.session.promotionPreviews ??
@@ -116,11 +114,8 @@ export const commitDatabaseViewBlockDrop = async (
             }),
         });
       },
-      viewName: input.viewName,
-      historyScopeKey: input.historyScopeKey,
+      model: input.model,
       session: input.session,
-      projectId,
-      storeEpoch: input.storeEpoch,
       dataSourceId: input.dataSourceId,
       placement: input.placement,
       altKey: input.altKey,
@@ -138,7 +133,7 @@ export const commitDatabaseViewBlockDrop = async (
     return false;
   }
   if (!committed) return false;
-  const { result, target: historyTarget } = committed;
+  const { result, undo } = committed;
   const shorthandFeedback = summarizeBlockPagePromotionReceipt(result.value);
   toast.success(
     summarizeBlockPageTransferSuccess(input.altKey ? "copy" : "move", payload.rootBlockIds.length),
@@ -153,16 +148,17 @@ export const commitDatabaseViewBlockDrop = async (
                 defaultMessage: "Undo",
               }),
               onClick: () => {
-                void input.mutationHistory.undoTarget(historyTarget).then(async (undone) => {
-                  if (!undone)
-                    toast.info(
-                      getIntl().formatMessage({
-                        id: "database.databaseViewBlockDropCommand.transferNoLongerUndoable",
-                        defaultMessage: "This transfer is no longer the latest undoable action.",
-                      }),
-                    );
+                // The button took the keyboard, and goes with the toast.
+                input.retainHistoryInput?.();
+                void undo().then((undone) => {
+                  if (undone.status !== "noop") return tellRefusedReplay(undone);
+                  toast.info(
+                    getIntl().formatMessage({
+                      id: "database.databaseViewBlockDropCommand.transferNoLongerUndoable",
+                      defaultMessage: "This transfer is no longer the latest undoable action.",
+                    }),
+                  );
                 });
-                return false;
               },
             },
           }

@@ -7,7 +7,6 @@ import type {
 } from "../../../../shared/clipboard-paste";
 import type {
   LibraryApplyOperation,
-  LibraryModuleError,
   LibraryModuleApplyRequest,
   LibraryStructuralEditResult,
   LibraryStructuralHistoryToken,
@@ -19,10 +18,6 @@ import type { StructuralReplayDocument } from "../../../lib/block-document-mutat
 import type { NfmBlockMoveRequest } from "../../../lib/nfm-block-move-runtime";
 import type { PublicBlockTransferIntent } from "../../../../shared/block-transfer-transport";
 import type { BlockTransferReceipt } from "../../../../shared/block-transfer";
-
-/** A rejected content comparison may succeed after another surface restores its Blocks. */
-export const canRetryNfmHistory = (error: LibraryModuleError): boolean =>
-  error.retryable || error.code === "revision_conflict";
 
 export interface NfmStructuralDocumentTarget {
   readonly documentId: string;
@@ -191,7 +186,7 @@ export type NfmHistoryReceipt =
       readonly replay?: boolean;
     }
   | { readonly kind: "no_content_change" }
-  | { readonly kind: "barrier"; readonly reason: string };
+  | { readonly kind: "irreversible" };
 
 const COMMAND_MESSAGES = defineMessages({
   delete: { id: "editor.nfmHistoryCommand.delete", defaultMessage: "Delete Blocks" },

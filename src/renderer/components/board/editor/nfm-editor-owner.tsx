@@ -172,8 +172,10 @@ export class NfmEditorOwner {
         : undefined);
     const pageId = input.editorSession?.descriptor.ownerBlockId ?? input.pageId;
     const locate = (): ContentEditLocation | null =>
-      pageId
+      historyScope && pageId
         ? {
+            libraryId: historyScope.libraryId,
+            routingContext: historyScope.routingContext,
             target: { kind: "page", pageId },
             label:
               input.source.fragment.doc?.share.get(PAGE_DOCUMENT_TITLE_KEY)?.toString().trim() ||

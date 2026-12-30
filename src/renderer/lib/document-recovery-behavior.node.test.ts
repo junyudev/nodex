@@ -102,6 +102,8 @@ describe("document content issues", () => {
       const issue = contentEditIssues.getSnapshot()[0]!;
       expect(issue.scope.routingContext).toEqual(scope.routingContext);
       expect(issue.location).toEqual({
+        libraryId: scope.libraryId,
+        routingContext: scope.routingContext,
         target: { kind: "page", pageId: "page" },
         label: "Research notes",
       });

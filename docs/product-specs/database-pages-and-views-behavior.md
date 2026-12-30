@@ -598,7 +598,7 @@ window confirms the same parent, group, and order semantics. A typed revision
 conflict rolls back without clearing the readable List; a new gesture uses fresh
 occurrence authority. Successful moves are silent.
 Their opaque Core recipe enters the window's bounded content history for the
-same Library, presentation route, and Store epoch. Page body, Page title, Board and
+same Library and Store epoch. Page body, Page title, Board and
 List shortcuts replay this same interaction order. Native input drafts,
 comboboxes, menus, popovers such as Linked chats, and independent editors
 retain their input boundaries.
@@ -608,14 +608,15 @@ serializes its forward commands and inverses. Later replies fill their original
 slots; a queued Undo cannot wait for a gesture admitted behind it. A Property or
 placement edit does not wait for that chronology: it takes its turn among the
 window's Database edits at the gesture, and history observes its commit. Each View
-participant validates Library, presentation route, Store epoch and View identity for
-admission; View identity is a command target, not a separate chronology. A ready
-View preserves its participant during ordinary projection refresh or presentation
-rerender. Authority changes cannot attach old actions to the new scope.
+validates Library, presentation route, Store epoch and View identity for
+admission; they name the command's target, not a separate chronology. What was done
+in a View stays in the timeline after the View has left the screen, and undoing it
+brings every open copy of that View up to date.
 Transfer-toast Undo addresses the exact transfer and only runs while that entry
 is the latest eligible action in the shared content timeline. A newer Page title,
 body or other View action makes that exact target ineligible; the toast never
-undoes a newer action.
+undoes a newer action. It closes when pressed and works after its View has left the
+screen too.
 Board and List forward edits and replay use the same receipt-fenced presentation
 lifecycle. Each returns the complete authoritative receipt to the content owner;
 neither rebuilds the admitted request nor maintains a separate history.
@@ -643,12 +644,13 @@ tag, keeps the rest of the earlier edit on screen. Whatever the person did last 
 a value wins, on whichever surface they did it. Leaving a View or closing a Page
 never cancels an edit made there; if Core refuses it afterwards, a toast says so.
 An uncertain response keeps its place and blocks dependent commands
-and older Undo. Recovery resends the frozen request and operation identity.
+and older Undo. Recovery resends the frozen request and operation identity; the
+window does so by itself, less and less often, until it is answered.
 Only a known non-commit or supported no-op removes a pending action. If its
-receipt can no longer be recovered, a permanent barrier remains; expiry does
+receipt can no longer be recovered, the action can't be undone; expiry does
 not authorize executing the action with a new identity.
-Closing or resetting a View hands uncertain Promotion and structural replay
-attempts to Main for exact confirmation and subsequent capability release,
+Clearing the history or replacing the Store hands uncertain Promotion and structural
+replay attempts to Main for exact confirmation and subsequent capability release,
 without revoking the input while the writer might still consume it.
 
 Scalar Property values (including Status), multi-select patches and manual View
@@ -659,27 +661,28 @@ the complete target set's current Library identity and lifecycle before reading
 or comparing Property or position post-images. This also applies to List inverses
 and mixed inverse batches: unavailable or mismatched targets reject the whole
 operation before any inverse is written. Project ownership does not limit replay.
-Changed Property types, deleted options, changed View direction or ambiguous positions block the
+Changed Property types, deleted options, changed View direction or ambiguous positions refuse the
 whole inverse. Unrelated values remain untouched. Successful inverse replies are
 idempotent under their original operation ID, including after a lost reply.
 Position commands always use visual order; Core alone converts descending order
-to physical ranks. An unchanged supported gesture creates no history barrier.
+to physical ranks. An unchanged supported gesture leaves nothing to undo.
 History captures complete selected runs and canonical root neighbors, not hidden
 child ranks or a loaded window. Forward, Undo and Redo share bounded positioning.
 Large initial orders or exhausted local rank space return explicit preparation
 without committing the gesture; resumable maintenance prepares that View without
 blocking unrelated Property edits. Physical rank maintenance preserves semantic
-history; a View reset or changed logical anchors may block it. Page relocation
+history; after a View reset or changed logical anchors it may be refused. Page relocation
 restores logical neighbors; Database copies get fresh ranks for captured order.
 
 Relation, hierarchy, schema and other edits without a whole-gesture Core inverse
-form an explicit history barrier. Undo explains that the latest edit cannot be
-reversed and leaves earlier moves intact; it must not skip the edit and undo an
-older Move. A batch can only enter history when its inverse covers the whole
-gesture; a List-move suboperation receipt cannot make a mixed batch undoable.
+can't be undone. The Undo that reaches one says so and leaves earlier moves
+intact; it must not skip the edit and undo an older Move in the same step. The next
+Undo goes on with what was done before, as after an inverse that Core refuses. A batch
+can only be undone when its inverse covers the whole gesture; a List-move suboperation
+receipt cannot make a mixed batch undoable.
 Each data inverse is bounded to 4,096 affected identities and 8 MiB. Shared content
 history retains at most 500 completed entries and 64 MiB of evidence, evicting a
-contiguous oldest prefix; an oversized gesture never uncovers an older action.
+contiguous oldest prefix; an oversized gesture can't be undone.
 Independent controls remain interactive while another command is pending;
 accepted commands wait in gesture order. A value control also stays interactive
 while its own edit is pending. Each edit is built from the presented value; when
@@ -698,11 +701,11 @@ replay captures its next inverse from the committed content, so subsequent
 Undo/Redo never reconstructs placement in the renderer. A new effective edit
 retires Redo; a known rejection or no-op preserves it. Ordinary Block promotions
 with a complete Core capability enter this same Undo/Redo timeline. Schema-changing
-or Relation-carrying promotions without that capability form a whole-action barrier,
-not a partial Undo followed by a Redo barrier. Their unused one-way token is
+or Relation-carrying promotions without that capability can't be undone, rather than
+being undone once in a way Redo could not restore. Their unused one-way token is
 released; the success notification offers Undo only for a complete inverse.
-Consumed inverses are not released twice. Retiring the surface or a Redo branch
-releases the remaining reachable capabilities through Main's cleanup owner.
+Consumed inverses are not released twice. Clearing the history or retiring a Redo
+branch releases the remaining capabilities through Main's cleanup owner.
 Routine edits do not insert status sections into Board or List. A local status
 shows delayed saving, and `Changes saved. Updating view…` only while an
 acknowledged edit is one the View could not present itself, without moving
@@ -710,8 +713,8 @@ content.
 Unconfirmed saves remain visibly distinct from committed projection catch-up.
 The Workbench `Content issues` control appears only for actionable problems,
 identifies the original View and Library/Project, and delegates recovery to the
-shared content owner. Successful irreversible edits remain native Undo barriers
-without raising an alert. Ordinary pending work offers no clear-history action.
+shared content owner. A successful edit that can't be undone raises no alert.
+Ordinary pending work offers no clear-history action.
 `Clear undo history` confirms and rechecks the exact shared timeline revision,
 then clears its Undo/Redo capabilities without changing content or abandoning
 submitted requests. Native menu labels and availability
@@ -722,9 +725,10 @@ chronology with Page content; the parent editor never interprets a View receipt.
 Closing a Board or List Page menu returns focus to the surviving View when the
 menu item’s Page has regrouped or disappeared from the current result, unless
 the user has moved focus elsewhere. Undo/Redo follows shared content interaction
-order without requiring that View to remain focused. Immediately undoing a Block
-drop removes promoted Pages and restores the source Blocks; Redo restores the
-same generated identities.
+order without requiring that View to remain focused. A Block dropped on a View leaves
+Undo/Redo input with that View until the person goes on somewhere else. Immediately
+undoing the drop removes promoted Pages and restores the source Blocks; Redo restores
+the same generated identities.
 
 An accepted Block promotion immediately projects final-looking Page cards or
 rows at its Board or List destination. Move simultaneously hides the source

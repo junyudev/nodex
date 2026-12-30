@@ -22,7 +22,11 @@ interface Request extends Change {
 const participant = (
   realm: InteractionHistory,
   label: string,
-  abandon?: (request: Request) => Promise<void>,
+  options: {
+    readonly abandon?: (request: Request) => Promise<void>;
+    readonly documents?: readonly string[];
+    readonly presented?: () => boolean;
+  } = {},
 ) => {
   let value = 0;
   const committed = vi.fn();
@@ -33,7 +37,6 @@ const participant = (
     return { kind: "committed", receipt: { before: request.before, after: request.after } };
   });
   const binding = realm.bind<number, Request, Change, Change>({
-    scopeKey: label,
     breakCapture,
     onCommitted: committed,
     adapter: {
@@ -49,7 +52,9 @@ const participant = (
       submit,
       interpret: (receipt) => ({ kind: "reversible", inverse: receipt }),
       release,
-      abandon,
+      abandon: options.abandon,
+      documents: () => options.documents ?? [],
+      presented: options.presented,
     },
   });
   return { binding, committed, release, breakCapture, submit, value: () => value };
@@ -57,7 +62,7 @@ const participant = (
 
 describe("interaction history bindings", () => {
   test("an admitted handle observes exact recovery and isolates listener failures", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const live = participant(realm, "Live");
     live.submit.mockResolvedValueOnce({ kind: "unknown", reason: "Reply lost" });
     const handle = live.binding.execute(4);
@@ -82,7 +87,7 @@ describe("interaction history bindings", () => {
   });
 
   test("reset revokes an unknown action's presentation without inventing a rejection", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const live = participant(realm, "Live");
     live.submit.mockResolvedValueOnce({ kind: "unknown", reason: "Reply lost" });
     const handle = live.binding.execute(4);
@@ -95,7 +100,7 @@ describe("interaction history bindings", () => {
   });
 
   test("closed participants release late native captures without changing peer history", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const detached = participant(realm, "Detached");
     const live = participant(realm, "Live");
     detached.binding.close();
@@ -116,7 +121,7 @@ describe("interaction history bindings", () => {
   });
 
   test("closed participants cannot recover an uncertain peer action", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const detached = participant(realm, "Detached");
     const live = participant(realm, "Live");
     detached.binding.close();
@@ -134,7 +139,7 @@ describe("interaction history bindings", () => {
   test("originating participants report presentation and resource failures even when another participant requests replay", async () => {
     const realmError = vi.fn();
     const originError = vi.fn();
-    const realm = createInteractionHistory({ scopeKey: "scene", onError: realmError });
+    const realm = createInteractionHistory({ onError: realmError });
     const foreign = participant(realm, "Foreign");
     const presentationFailure = new Error("Presentation failed");
     const releaseFailure = new Error("Release failed");
@@ -165,7 +170,7 @@ describe("interaction history bindings", () => {
     await realm.whenIdle();
   });
   test("heterogeneous bindings share chronology and present through the originating adapter", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const database = participant(realm, "Move Pages");
     const presentText = vi.fn();
     const text = realm.bind<string, string, string, string>({
@@ -188,15 +193,15 @@ describe("interaction history bindings", () => {
     const result = await text.request("undo").result;
     expect(result).toEqual({ status: "committed", entryId: 2 });
     expect(database.value()).toBe(0);
-    expect(database.committed).toHaveBeenCalledExactlyOnceWith({ before: 5, after: 0 });
+    expect(database.committed).toHaveBeenCalledExactlyOnceWith({ before: 5, after: 0 }, "undo");
     expect(presentText).not.toHaveBeenCalled();
     await database.binding.request("undo").result;
-    expect(presentText).toHaveBeenCalledExactlyOnceWith("HELLO");
+    expect(presentText).toHaveBeenCalledExactlyOnceWith("HELLO", "undo");
     realm.close();
   });
 
   test("late native captures stay behind the already observed Undo and Redo frontier", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const live = participant(realm, "Live");
     await live.binding.execute(1).result;
     let historicalValue = 7;
@@ -238,7 +243,7 @@ describe("interaction history bindings", () => {
   });
 
   test("capture ownership switches before native grouping and durable admission cuts the active group", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const a = participant(realm, "A");
     const b = participant(realm, "B");
     a.binding.beginLocalCapture();
@@ -254,7 +259,7 @@ describe("interaction history bindings", () => {
   });
 
   test("reconciliation is binding-scoped and preserves exact inverse identity", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const a = participant(realm, "A");
     const b = participant(realm, "B");
     await a.binding.execute(1).result;
@@ -284,27 +289,128 @@ describe("interaction history bindings", () => {
     realm.close();
   });
 
-  test("closing a participant retires the dependent prefix and redo but preserves newer foreign actions", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
-    const a = participant(realm, "A");
-    const b = participant(realm, "B");
-    await b.binding.execute(1).result;
-    await a.binding.execute(1).result;
-    await b.binding.execute(2).result;
-    await b.binding.execute(3).result;
+  test("closing a participant ends what was done in its Documents and nothing else", async () => {
+    const realm = createInteractionHistory();
+    const board = participant(realm, "Board");
+    const drop = participant(realm, "Drop", { documents: ["page", "new-page"] });
+    const newPage = participant(realm, "New Page", { documents: ["new-page"] });
+    const page = participant(realm, "Page", { documents: ["page"] });
+    await board.binding.execute(1).result;
+    await newPage.binding.execute(2).result;
+    await drop.binding.execute(3).result;
+    await newPage.binding.execute(4).result;
+    await page.binding.execute(5).result;
+    await board.binding.execute(6).result;
+    await board.binding.execute(7).result;
     await realm.request("undo").result;
-    a.binding.close();
-    expect(b.binding.retained().map((entry) => entry.entryId)).toEqual([3]);
-    expect(realm.snapshot().redo.status).toBe("empty");
-    await realm.request("undo").result;
-    expect(b.value()).toBe(1);
+    page.binding.close();
+    // The drop lies beneath the Page's typing, and the new Page's first edit beneath the drop.
+    // Its second edit and everything on the Board can be reached without them.
+    expect(drop.binding.retained()).toEqual([]);
+    expect(drop.release).toHaveBeenCalledExactlyOnceWith({ before: 0, after: 3 }, "discarded");
+    expect(newPage.binding.retained().map(({ entryId }) => entryId)).toEqual([4]);
+    expect(realm.snapshot().redo).toMatchObject({ status: "ready", label: "Board" });
+    for (let undo = 0; undo < 3; undo++) await realm.request("undo").result;
+    expect([board.value(), newPage.value(), drop.value(), page.value()]).toEqual([0, 2, 3, 5]);
     expect(realm.snapshot().undo.status).toBe("empty");
-    expect(a.release).toHaveBeenCalledTimes(1);
+    realm.close();
+  });
+
+  test("a waiting Undo ends with the Page it was meant for, and an action under way with its own", async () => {
+    const realm = createInteractionHistory();
+    const page = participant(realm, "Page", { documents: ["page"] });
+    const drop = participant(realm, "Drop", { documents: ["page", "new-page"] });
+    const response = deferred<void>();
+    const submit = drop.submit.getMockImplementation()!;
+    drop.submit.mockImplementationOnce(async (request) => {
+      const outcome = await submit(request);
+      await response.promise;
+      return outcome;
+    });
+    const dropping = drop.binding.execute(1);
+    const states: string[] = [];
+    dropping.observe((state) => states.push(state.status));
+    const typed = page.binding.execute(2);
+    const undo = realm.request("undo");
+    await vi.waitFor(() => expect(drop.submit).toHaveBeenCalledOnce());
+    page.binding.close();
+    expect((await undo.result).status).toBe("rejected");
+    response.resolve();
+    expect((await dropping.result).status).toBe("committed");
+    expect((await typed.result).status).toBe("rejected");
+    // Whoever watched the drop saw it succeed; only reversing it is no longer possible.
+    expect(states).toEqual(["preparing", "submitted", "committed"]);
+    expect(drop.value()).toBe(1);
+    expect(page.submit).not.toHaveBeenCalled();
+    expect(realm.snapshot().undo.status).toBe("empty");
+    realm.close();
+  });
+
+  test("tells of an Undo or Redo whose content is not on screen", async () => {
+    const onNotice = vi.fn();
+    const realm = createInteractionHistory({ onNotice });
+    let shown = true;
+    const page = participant(realm, "Edit text", { presented: () => shown });
+    await page.binding.execute(1).result;
+    await realm.request("undo").result;
+    expect(onNotice).not.toHaveBeenCalled();
+    shown = false;
+    await realm.request("redo").result;
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith({
+      kind: "replayed",
+      direction: "redo",
+      label: "Edit text",
+      location: null,
+    });
+    await page.binding.execute(2).result;
+    expect(onNotice).toHaveBeenCalledOnce();
+    realm.close();
+  });
+
+  test("tells how an action ended that nobody could confirm when it was made", async () => {
+    const onNotice = vi.fn();
+    const realm = createInteractionHistory({ onNotice });
+    const card = participant(realm, "Move card");
+    const open = { kind: "unknown", reason: "Reply lost" } as const;
+    const refusal = { kind: "rejected", reason: "That card is gone." } as const;
+    // Whoever hears a refusal at once needs no notice.
+    card.submit.mockResolvedValueOnce(refusal);
+    expect((await card.binding.execute(1).result).status).toBe("rejected");
+    expect(onNotice).not.toHaveBeenCalled();
+
+    card.submit.mockResolvedValueOnce(open).mockResolvedValueOnce(open);
+    expect((await card.binding.execute(1).result).status).toBe("recovering");
+    expect((await realm.recover().result).status).toBe("recovering");
+    expect(onNotice).not.toHaveBeenCalled();
+    card.submit.mockResolvedValueOnce(refusal);
+    expect((await realm.recover().result).status).toBe("rejected");
+    expect(onNotice).toHaveBeenLastCalledWith({
+      kind: "refused",
+      direction: "forward",
+      label: "Move card",
+      reason: "That card is gone.",
+    });
+    expect(realm.attention()).toEqual([]);
+
+    await card.binding.execute(2).result;
+    card.submit
+      .mockResolvedValueOnce(open)
+      .mockResolvedValueOnce({ kind: "unrecoverable", reason: "Too long ago." });
+    expect((await realm.request("undo").result).status).toBe("recovering");
+    expect((await realm.recover().result).status).toBe("blocked");
+    expect(onNotice).toHaveBeenLastCalledWith({
+      kind: "unconfirmed",
+      direction: "undo",
+      label: "Move card",
+      reason: "Too long ago.",
+    });
+    expect(onNotice).toHaveBeenCalledTimes(2);
+    expect(realm.snapshot().undo.status).toBe("empty");
     realm.close();
   });
 
   test("detached uncertain attempts retain a global barrier and recover the exact frozen request", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const a = participant(realm, "A");
     const b = participant(realm, "B");
     a.submit.mockResolvedValueOnce({ kind: "unknown", reason: "Reply lost" });
@@ -321,26 +427,12 @@ describe("interaction history bindings", () => {
     realm.close();
   });
 
-  test("changing one binding scope never resets newer foreign history", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
-    const a = participant(realm, "A");
-    const b = participant(realm, "B");
-    await a.binding.execute(1).result;
-    await b.binding.execute(1).result;
-    a.binding.setScope("A2");
-    expect(b.binding.retained()).toHaveLength(1);
-    expect(a.binding.retained()).toHaveLength(0);
-    await a.binding.execute(2).result;
-    expect(a.binding.retained()).toHaveLength(1);
-    realm.close();
-  });
-
   test.each(["unknown", "submitting"] as const)(
     "closing a %s attempt hands its frozen request to Main and keeps a nonretryable barrier",
     async (phase) => {
-      const realm = createInteractionHistory({ scopeKey: "scene" });
+      const realm = createInteractionHistory();
       const abandon = vi.fn(async () => {});
-      const a = participant(realm, "A", abandon);
+      const a = participant(realm, "A", { abandon });
       const response = deferred<HistoryCommandOutcome<Change>>();
       a.submit.mockImplementationOnce(() => response.promise);
       const command = a.binding.execute(4);
@@ -359,7 +451,7 @@ describe("interaction history bindings", () => {
         status: "blocked",
         recoveryActions: ["reset"],
       });
-      expect((await realm.recover().result).status).toBe("blocked");
+      expect((await realm.recover().result).status).toBe("noop");
       expect(a.submit).toHaveBeenCalledOnce();
       realm.close();
       await realm.whenIdle();
@@ -368,7 +460,7 @@ describe("interaction history bindings", () => {
   );
 
   test("closing during preparation never submits or hands off an unsent request", async () => {
-    const realm = createInteractionHistory({ scopeKey: "scene" });
+    const realm = createInteractionHistory();
     const prepared = deferred<{ kind: "submit"; request: string }>();
     const submit = vi.fn(async (request: string) => ({
       kind: "committed" as const,
@@ -421,8 +513,7 @@ const fixture = (limits?: {
   const submit = vi.fn(async (request: Request): Promise<HistoryCommandOutcome<Change>> => {
     const duplicate = receipts.get(request.operationId);
     if (duplicate) return { kind: "committed", receipt: duplicate };
-    if (request.before !== value)
-      return { kind: "rejected", reason: "Content changed", retryable: true };
+    if (request.before !== value) return { kind: "rejected", reason: "Content changed" };
     value = request.after;
     const receipt = { before: request.before, after: request.after };
     receipts.set(request.operationId, receipt);
@@ -433,19 +524,19 @@ const fixture = (limits?: {
     return { kind: "committed", receipt };
   });
   const release = vi.fn(async (_inverse: Change) => {});
+  const prepareInverse = vi.fn(async (inverse: Change): Promise<Request> => ({
+    operationId: createUuidV7(),
+    before: inverse.after,
+    after: inverse.before,
+  }));
   const history = createSurfaceHistory<Edit, Request, Change, Change>({
-    scopeKey: "scope:a",
     limits,
     adapter: {
       describe: (edit) => edit.label,
       prepare: async (edit) => ({ kind: "submit", request: await prepare(edit) }),
       prepareInverse: async (inverse) => ({
         kind: "submit",
-        request: {
-          operationId: createUuidV7(),
-          before: inverse.after,
-          after: inverse.before,
-        },
+        request: await prepareInverse(inverse),
       }),
       submit,
       interpret: (receipt) =>
@@ -458,6 +549,7 @@ const fixture = (limits?: {
   return {
     history,
     prepare,
+    prepareInverse,
     submit,
     release,
     value: () => value,
@@ -544,31 +636,132 @@ describe("surface history command owner", () => {
     }
   });
 
-  test("an irreversible committed receipt releases its resources without removing the barrier", async () => {
+  test("Undo says once that an action can't be undone, then goes on with what was done before", async () => {
     const released: string[] = [];
+    const undone: string[] = [];
     const cleanup = deferred<void>();
     const history = createSurfaceHistory<string, string, string, string>({
-      scopeKey: "receipt-resources",
       adapter: {
         describe: (intent) => intent,
+        documents: () => ["page"],
         prepare: async (request) => ({ kind: "submit", request }),
-        prepareInverse: async (request) => ({ kind: "submit", request }),
-        submit: async (receipt) => ({ kind: "committed", receipt }),
-        interpret: () => ({ kind: "barrier", reason: "No complete inverse" }),
+        prepareInverse: async (request) => ({ kind: "submit", request: `not ${request}` }),
+        submit: async (receipt) => {
+          if (receipt.startsWith("not ")) undone.push(receipt.slice(4));
+          return { kind: "committed", receipt };
+        },
+        interpret: (receipt) =>
+          receipt === "Link Pages"
+            ? { kind: "irreversible" }
+            : { kind: "reversible", inverse: receipt },
         discardReceipt: async (receipt) => {
           await cleanup.promise;
           released.push(receipt);
         },
       },
     });
-    expect((await history.execute("partial-capability").result).status).toBe("committed");
-    expect(history.snapshot().undo.status).toBe("blocked");
-    expect((await history.request("undo").result).status).toBe("blocked");
+    await history.execute("Move Page").result;
+    expect((await history.execute("Link Pages").result).status).toBe("committed");
+    // The person can ask for it, which is how they hear of it.
+    expect(history.snapshot().undo).toMatchObject({
+      status: "blocked",
+      label: "Link Pages",
+      acceptsIntent: true,
+      recoveryActions: [],
+    });
+    expect(history.attention()).toEqual([]);
+    expect(await history.request("undo").result).toEqual({
+      status: "blocked",
+      reason: "“Link Pages” can’t be undone.",
+    });
+    expect(undone).toEqual([]);
+    expect(history.snapshot().undo).toMatchObject({ status: "ready", label: "Move Page" });
+    expect((await history.request("undo").result).status).toBe("committed");
+    expect(undone).toEqual(["Move Page"]);
     cleanup.resolve();
     await history.whenIdle();
-    expect(released).toEqual(["partial-capability"]);
-    expect(history.snapshot().undo.status).toBe("blocked");
+    expect(released).toEqual(["Link Pages"]);
   });
+
+  test.each(["rejected", "unrecoverable"] as const)(
+    "an Undo that ends %s says why once, and the next one goes on with what was done before",
+    async (kind) => {
+      const { history, edit, submit, release } = fixture();
+      await edit(1).result;
+      await edit(2).result;
+      const reason = "Someone else changed it.";
+      submit.mockResolvedValueOnce({ kind, reason });
+      expect(await history.request("undo").result).toMatchObject({ reason });
+      expect(release).toHaveBeenCalledExactlyOnceWith({ before: 1, after: 2 }, "discarded");
+      expect(history.attention()).toEqual([]);
+      submit.mockImplementationOnce(async ({ before, after }) => ({
+        kind: "committed",
+        receipt: { before, after },
+      }));
+      expect((await history.request("undo").result).status).toBe("committed");
+      expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ before: 1, after: 0 }));
+    },
+  );
+
+  test("an Undo that could not be prepared is tried again once, or as often as it is asked for by name", async () => {
+    const { history, edit, prepareInverse, submit, release, value } = fixture();
+    const failure = new Error("The Page is still being saved.");
+    const undo = async () => await history.request("undo").result;
+    await edit(1).result;
+    await edit(2).result;
+    prepareInverse.mockRejectedValueOnce(failure);
+    expect(await undo()).toEqual({ status: "rejected", reason: failure.message });
+    expect(history.snapshot().undo).toMatchObject({
+      status: "blocked",
+      acceptsIntent: true,
+      recoveryActions: ["retry", "reset"],
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      prepareInverse.mockRejectedValueOnce(failure);
+      expect((await history.recover().result).status).toBe("rejected");
+    }
+    expect((await undo()).status).toBe("committed");
+    expect(value()).toBe(1);
+
+    await edit(3).result;
+    prepareInverse.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+    await undo();
+    await undo();
+    expect(release).toHaveBeenCalledWith({ before: 1, after: 3 }, "discarded");
+    expect(history.snapshot().undo).toMatchObject({ status: "ready", label: "Set 1" });
+    expect(submit).toHaveBeenCalledTimes(4);
+  });
+
+  test("a local replay that fails is told and given up", async () => {
+    const reported = vi.fn();
+    const replayed: number[] = [];
+    const lost = new Error("This text is no longer there.");
+    const history = createSurfaceHistory<string, number, number, number>({
+      onError: reported,
+      adapter: {
+        describe: (label) => label,
+        prepare: async () => ({ kind: "complete", receipt: 0 }),
+        prepareInverse: async (inverse) => ({ kind: "submit", request: inverse }),
+        submit: async (receipt) => ({ kind: "committed", receipt }),
+        interpret: (inverse) => ({ kind: "reversible", inverse }),
+        replayLocal: (inverse) => {
+          if (inverse === 2) throw lost;
+          replayed.push(inverse);
+          return { kind: "committed", receipt: -inverse };
+        },
+      },
+    });
+    history.capture("Type", 1);
+    history.capture("Type", 2);
+    expect(await history.request("undo").result).toEqual({
+      status: "blocked",
+      reason: lost.message,
+    });
+    expect(reported).toHaveBeenCalledExactlyOnceWith(lost);
+    expect((await history.request("undo").result).status).toBe("committed");
+    expect(replayed).toEqual([1]);
+  });
+
   test("a retired inverse releases its original resource after authoritative non-commit", async () => {
     const { history, edit, capture, submit, release } = fixture();
     await edit(1).result;
@@ -579,20 +772,19 @@ describe("surface history command owner", () => {
     await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
     capture(3);
     expect(release).not.toHaveBeenCalledWith({ before: 1, after: 0 }, "discarded");
-    response.resolve({ kind: "rejected", reason: "Content changed", retryable: true });
+    response.resolve({ kind: "rejected", reason: "Content changed" });
     await redo.result;
     expect(release).toHaveBeenCalledWith({ before: 1, after: 0 }, "discarded");
     expect(history.snapshot().redo.status).toBe("empty");
   });
 
-  test("shared identity pressure is remeasured after synchronous disposal and oversized replay retires its prefix", () => {
+  test("shared identity pressure is remeasured after synchronous disposal and an oversized action cannot be undone", async () => {
     interface Capture {
       keys: number[];
       oversized?: boolean;
     }
     const live = new Set<Capture>();
     const history = createSurfaceHistory<string, Capture, Capture, Capture>({
-      scopeKey: "native-retention",
       limits: { maxRetainedIdentities: 2 },
       retainedIdentityCount: () => new Set([...live].flatMap((capture) => capture.keys)).size,
       adapter: {
@@ -617,16 +809,20 @@ describe("surface history command owner", () => {
     for (const [index, capture] of [a, b, c, d].entries()) history.capture(String(index), capture);
     expect([...live]).toEqual([b, c, d]);
     expect(history.retained().map((entry) => entry.inverse)).toEqual([b, c, d]);
-    history.capture("Too large to replay", { keys: [3], oversized: true });
-    expect(live.size).toBe(0);
-    expect(history.retained()).toEqual([]);
+    const oversized = { keys: [3], oversized: true };
+    history.capture("Paste", oversized);
+    expect([...live]).toEqual([b, c, d]);
+    expect(await history.request("undo").result).toEqual({
+      status: "blocked",
+      reason: "“Paste” is too large to undo.",
+    });
+    expect(history.retained().map((entry) => entry.inverse)).toEqual([b, c, d]);
   });
 
   test("request-time reconciliation reselects beneath the original gesture ceiling", async () => {
     const gate = deferred<{ state: "superseded" }>();
     const submitted: number[] = [];
     const history = createSurfaceHistory<string, number, number, number>({
-      scopeKey: "reconciled",
       adapter: {
         describe: (label) => label,
         prepare: async () => ({ kind: "complete", receipt: 0 }),
@@ -660,7 +856,6 @@ describe("surface history command owner", () => {
       return { kind: "committed", receipt: request };
     });
     const history = createSurfaceHistory<string, Change, Change, Change>({
-      scopeKey: "local-paste",
       adapter: {
         describe: (intent) => intent,
         prepare: async () => {
@@ -687,7 +882,7 @@ describe("surface history command owner", () => {
     expect(history.snapshot().redo.status).toBe("ready");
   });
 
-  test("reconciliation cannot retire a pending or replaced inverse, and unavailable history stays a barrier", async () => {
+  test("reconciliation cannot retire a pending or replaced inverse", async () => {
     const { history, edit, submit, release } = fixture();
     await edit(1).result;
     const original = history.retained()[0]!;
@@ -721,8 +916,6 @@ describe("surface history command owner", () => {
       }),
     ).toBe(true);
     expect(history.snapshot().redo.status).toBe("blocked");
-    expect((await history.request("redo").result).status).toBe("blocked");
-    expect(submit).toHaveBeenCalledTimes(2);
     expect(
       history.reconcile({
         entryId: current.entryId,
@@ -732,6 +925,7 @@ describe("surface history command owner", () => {
     ).toBe(true);
     expect(history.retained()).toEqual([]);
     expect(release).toHaveBeenLastCalledWith(current.inverse, "consumed");
+    expect(submit).toHaveBeenCalledTimes(2);
   });
 
   test("unknown is quiescent even with dependent commands waiting, and recovery drains them", async () => {
@@ -793,7 +987,6 @@ describe("surface history command owner", () => {
     }
     const released: Capture[] = [];
     const history = createSurfaceHistory<string, Capture, Capture, Capture>({
-      scopeKey: "native",
       limits: { maxBytes: 10 },
       adapter: {
         describe: (label) => label,
@@ -837,7 +1030,6 @@ describe("surface history command owner", () => {
     const content = { remote: 0, text: 0 };
     const response = deferred<HistoryCommandOutcome<Patch>>();
     const history = createSurfaceHistory<Field, Patch, Patch, Patch>({
-      scopeKey: "editor",
       adapter: {
         describe: (field) => field,
         prepare: async (field) => ({ kind: "submit", request: { field, before: 0, after: 1 } }),
@@ -916,16 +1108,24 @@ describe("surface history command owner", () => {
     expect(history.snapshot().undo.status).toBe("empty");
   });
 
-  test("an unrecoverable forward cannot retain Redo from a possibly superseded branch", async () => {
-    const { history, edit, submit } = fixture();
+  test("an unrecoverable forward cannot retain Redo from a possibly superseded branch, and Undo passes it once told", async () => {
+    const { history, edit, submit, value } = fixture();
     await edit(1).result;
+    await edit(2).result;
     await history.request("undo").result;
     submit.mockResolvedValueOnce({ kind: "unrecoverable", reason: "Receipt expired" });
-    expect((await edit(2).result).status).toBe("blocked");
+    expect((await edit(3).result).status).toBe("blocked");
     expect(history.snapshot().redo.status).toBe("empty");
-    expect(history.snapshot().undo.status).toBe("blocked");
+    expect(history.attention()).toMatchObject([{ label: "Set 3", canRetry: false }]);
     expect((await history.request("redo").result).status).toBe("noop");
-    expect(submit).toHaveBeenCalledTimes(3);
+    expect(submit).toHaveBeenCalledTimes(4);
+    expect(await history.request("undo").result).toEqual({
+      status: "blocked",
+      reason: "“Set 3” was never confirmed, so it can’t be undone.",
+    });
+    expect(history.attention()).toEqual([]);
+    expect((await history.request("undo").result).status).toBe("committed");
+    expect(value()).toBe(0);
   });
 
   test("entry pressure removes only the unreachable old prefix", async () => {
@@ -988,7 +1188,7 @@ describe("surface history command owner", () => {
     await history.request("undo").result;
     expect((await edit(0).result).status).toBe("noop");
     expect(history.snapshot().redo.status).toBe("ready");
-    submit.mockResolvedValueOnce({ kind: "rejected", reason: "Permission lost", retryable: false });
+    submit.mockResolvedValueOnce({ kind: "rejected", reason: "Permission lost" });
     expect((await edit(2).result).status).toBe("rejected");
     await history.request("redo").result;
     expect(value()).toBe(1);
@@ -1026,13 +1226,13 @@ describe("surface history command owner", () => {
     );
   });
 
-  test("an unrepresentable committed receipt creates a barrier, not a rejection or a retry", async () => {
+  test("an unrepresentable committed receipt can't be undone, but is neither rejected nor retried", async () => {
     const { history, edit, submit } = fixture();
     await edit(1).result;
     submit.mockResolvedValueOnce({ kind: "committed", receipt: null as unknown as Change });
     expect((await edit(2).result).status).toBe("committed");
     expect(history.snapshot().undo.status).toBe("blocked");
-    await history.request("undo").result;
+    expect((await history.request("undo").result).status).toBe("blocked");
     expect(submit).toHaveBeenCalledTimes(2);
   });
 });

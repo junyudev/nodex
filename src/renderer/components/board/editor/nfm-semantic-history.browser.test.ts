@@ -22,6 +22,7 @@ import {
   prepareNfmEditorStructuralMutation,
 } from "./nfm-editor-relocation";
 import { NfmStructuralEditingSession } from "./nfm-structural-editing-extension";
+import { committedBlockTransfer } from "./testing/committed-block-transfer";
 import { availableHistoryReconciliation } from "./testing/nfm-history-reconciliation";
 import { userEvent } from "vite-plus/test/browser";
 import {
@@ -342,7 +343,7 @@ describe("nfm content interaction history", () => {
   }
 
   test("actual YUndo delegates keep rapid interleaved Page edits in shared interaction order", async () => {
-    const history = createInteractionHistory({ scopeKey: "realm" });
+    const history = createInteractionHistory();
     const a = surface(history, "a");
     const b = surface(history, "b");
     try {
@@ -392,7 +393,7 @@ describe("nfm content interaction history", () => {
   });
 
   test("shared Undo replays a hidden retained Page through its semantic Document fence", async () => {
-    const history = createInteractionHistory({ scopeKey: "hidden-realm" });
+    const history = createInteractionHistory();
     let semanticReplays = 0;
     const a = surface(history, "hidden", async (_scope, request) => {
       const operation = request.operation;
@@ -479,7 +480,7 @@ describe("nfm content interaction history", () => {
   });
 
   test("foreign history fences preserve the invoking editor focus without overriding a later choice", async () => {
-    const history = createInteractionHistory({ scopeKey: "foreign-focus" });
+    const history = createInteractionHistory();
     const source = surface(history, "foreign-focus-source");
     const other = document.createElement("button");
     other.textContent = "Another action";
@@ -572,7 +573,7 @@ describe("nfm content interaction history", () => {
   test.each(["keyboard", "menu", "native"] as const)(
     "%s history routed by focus restores the editor that a foreign replay blurred",
     async (input) => {
-      const history = createInteractionHistory({ scopeKey: `routed-focus-${input}` });
+      const history = createInteractionHistory();
       // As in a Workbench, another surface starts focus routing before this editor listens.
       const board = document.createElement("section");
       document.body.append(board);
@@ -663,7 +664,7 @@ describe("nfm content interaction history", () => {
   test.each(["keyboard", "menu"] as const)(
     "%s history input remains owned while a foreign inverse awaits its receipt",
     async (input) => {
-      const history = createInteractionHistory({ scopeKey: "pending-focus" });
+      const history = createInteractionHistory();
       const source = surface(history, "pending-focus-source");
       let value = true;
       let releaseReceipt: () => void = () => undefined;
@@ -1107,6 +1108,96 @@ describe("nfm surface history", () => {
         await settle();
       });
       host.remove();
+      doc.destroy();
+    }
+  });
+
+  test("a Page that receives a card has Undo once the card and its keyboard focus are gone", async () => {
+    const { document: doc } = createPageDocumentGenesis({
+      documentId: "receiving-history",
+      markdown: "",
+      allocateBlockId: () => "paragraph",
+    });
+    const editor = BlockNoteEditor.create(
+      createNfmEditorModeOptions({
+        kind: "collaborative-document",
+        documentId: doc.guid,
+        storeEpoch: "epoch:history",
+        generation: 1,
+        clientSessionId: "surface:receiving",
+        fragment: doc.getXmlFragment("body"),
+        user: { name: "History", color: "#2563eb" },
+      }),
+    );
+    const host = document.createElement("div");
+    const card = document.createElement("button");
+    document.body.append(host, card);
+    const errors: string[] = [];
+    const session = new NfmStructuralEditingSession({
+      editor,
+      historyReconciliation: availableHistoryReconciliation,
+      runtime: {
+        routingContext: { kind: "project", projectId: "project:history" },
+        libraryId: "library:history",
+        source: { documentId: doc.guid, storeEpoch: "epoch:history", generation: 1 },
+        participant: {
+          prepareAndFence: async () => ({
+            documentId: doc.guid,
+            storeEpoch: "epoch:history",
+            generation: 1,
+            expectedHeadSeq: 1,
+          }),
+        },
+        getContainer: () => host,
+        onError: (error) => errors.push(error),
+      },
+      apply: async (_scope, request) => libraryReceipt(request, null),
+      transfer: async (_projectId, request) =>
+        committedBlockTransfer(request, { reversible: false }),
+    });
+    const modifier = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    const undo = async () =>
+      await act(async () => {
+        await userEvent.keyboard(`{${modifier}>}z{/${modifier}}`);
+        await session.whenIdle();
+        await settle();
+      });
+    try {
+      await act(async () => {
+        editor.mount(host);
+        editor.updateBlock("paragraph", { content: "Earlier" });
+        card.focus();
+        await session.receivePages({
+          operationId: "operation:receive",
+          projectId: "project:history",
+          storeEpoch: "epoch:history",
+          mode: "move",
+          rootBlockIds: ["card"],
+          dataSourceId: "source:history",
+          pages: [{ pageId: "card", title: "Card" }],
+          target: { kind: "page", pageId: "page:receiving" },
+        });
+        card.remove();
+        await settle();
+      });
+      expect(document.activeElement).toBe(document.body);
+      await undo();
+      expect(errors).toEqual(["“Move Pages here” can’t be undone."]);
+      expect(editor.getBlock("paragraph")?.content).toEqual([
+        { type: "text", text: "Earlier", styles: {} },
+      ]);
+      await undo();
+      expect(editor.getBlock("paragraph")?.content).toEqual([]);
+      expect(errors).toHaveLength(1);
+    } finally {
+      await act(async () => {
+        await session.close();
+        editor.unmount();
+        editor._tiptapEditor.destroy();
+        await settle();
+      });
+      host.remove();
+      card.remove();
       doc.destroy();
     }
   });

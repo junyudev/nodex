@@ -20,11 +20,11 @@ import {
   promotionRetentionResources,
   releaseStructuralHistory,
 } from "../../../lib/surface-history/structural-resources";
+import { failedCommand } from "../../../lib/surface-history/failed-command";
 import {
   contentRoutingContextKey,
   type ContentRoutingContext,
 } from "../../../../shared/content-routing-context";
-import { canRetryNfmHistory } from "./nfm-history-command";
 import type {
   NodexClipboardEnvelopeV1,
   NodexStructuralClipboardDescriptorV1,
@@ -642,6 +642,8 @@ export class NfmStructuralEditingSession {
   }
 
   async receivePages(transfer: NfmReceivingPageTransferIntent): Promise<void> {
+    // The dropped row leaves its View and takes the keyboard with it.
+    this.retainHistoryInput();
     const prediction: NfmIncomingPageTransfer = {
       operationId: transfer.operationId,
       pages: transfer.pages.map((page) => ({ ...page })),
@@ -751,6 +753,15 @@ export class NfmStructuralEditingSession {
     this.history.stopCapturing();
   }
 
+  /** Undo and Redo stay with this editor while nothing else has the keyboard. */
+  private retainHistoryInput(): ReturnType<typeof retainPendingHistoryInput> | undefined {
+    const container = this.runtime?.getContainer();
+    if (!container?.isConnected) return;
+    const input = retainPendingHistoryInput(container, this.inputHistoryControls);
+    this.releasePendingHistoryInput = input.release;
+    return input;
+  }
+
   /** A foreign participant's fence may blur this input; preserve the invoking view. */
   private requestHistory(direction: SurfaceHistoryDirection): boolean {
     if (this.disposed) return false;
@@ -764,10 +775,7 @@ export class NfmStructuralEditingSession {
         active === document?.documentElement ||
         container.contains(active));
     const focusRevision = this.focusRevision;
-    const input = ownsInput
-      ? retainPendingHistoryInput(container, this.history, (next) => this.requestHistory(next))
-      : undefined;
-    this.releasePendingHistoryInput = input?.release;
+    const input = ownsInput ? this.retainHistoryInput() : undefined;
     const handle = this.history.requestHistory(direction);
     if (ownsInput)
       void handle.result
@@ -1375,37 +1383,21 @@ export class NfmStructuralEditingSession {
     attempt: NfmHistoryRequest,
   ): Promise<HistoryCommandOutcome<NfmHistoryReceipt>> {
     if (attempt.kind !== "library") {
-      const outcome = await this.transfer(attempt.request.projectId, attempt.request);
-      if (!outcome.ok) {
-        const { error } = outcome;
-        if (error.code === "unknown") return { kind: "unknown", reason: error.message };
-        if (error.code === "recovery_required")
-          return { kind: "unrecoverable", reason: error.message };
-        return {
-          kind: "rejected",
-          reason: error.message,
-          retryable: error.retryable || error.code === "undo_conflict",
-        };
-      }
-      const result = outcome.value;
-      return {
-        kind: "committed",
-        receipt: { kind: "block_transfer", result },
-      };
+      const result = await this.transfer(attempt.request.projectId, attempt.request);
+      return result.ok
+        ? { kind: "committed", receipt: { kind: "block_transfer", result: result.value } }
+        : failedCommand(result.error);
     }
     const result = await this.apply(attempt.routingContext, attempt.request);
     if (!result.ok) {
-      const { error } = result;
-      if (error.code === "unknown") return { kind: "unknown", reason: error.message };
-      // Expiry cannot prove whether Cut committed; retain its claim and the barrier.
-      if (error.code === "recovery_required")
-        return { kind: "unrecoverable", reason: error.message };
-      if (attempt.presentation.cutClaim)
+      const failure = failedCommand(result.error);
+      // Until a Cut is refused it may have committed, so its clipboard keeps the claim.
+      if (failure.kind === "rejected" && attempt.presentation.cutClaim)
         await this.settleClipboardSafely({
           writeClaim: attempt.presentation.cutClaim,
           outcome: "source_preserved",
         });
-      return { kind: "rejected", reason: error.message, retryable: canRetryNfmHistory(error) };
+      return failure;
     }
     const structural = result.value.structuralEdit;
     const operation = attempt.request.operation;
@@ -1418,13 +1410,7 @@ export class NfmStructuralEditingSession {
         void this.releaseStructuralHistory([structural.history]).catch((error: unknown) =>
           this.reportError(error),
         );
-      return {
-        kind: "committed",
-        receipt: {
-          kind: "barrier",
-          reason: "The action committed without a complete structural receipt.",
-        },
-      };
+      return { kind: "committed", receipt: { kind: "irreversible" } };
     }
     return {
       kind: "committed",

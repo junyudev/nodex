@@ -1,25 +1,30 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import * as Y from "yjs";
 import * as historyOwner from "./surface-history/owner";
-import { getPageTitleInteractionHistory } from "./page-title-interaction-history";
 import {
-  acquireContentInteractionHistory,
-  type ContentInteractionHistoryScope,
-} from "./content-interaction-history";
+  getPageTitleInteractionHistory,
+  type PageTitleInteractionHistory,
+  type TitledPage,
+} from "./page-title-interaction-history";
 
-const scope: ContentInteractionHistoryScope = {
-  libraryId: "title-test-library",
+/** Each Library has a timeline of its own, which outlives the titles edited in it. */
+const pageIn = (libraryId: string, ownerBlockId = "page"): TitledPage => ({
+  libraryId,
   routingContext: { kind: "library" },
   storeEpoch: "title-test-epoch",
-};
+  ownerBlockId,
+});
+
+const inverses = ({ controls }: PageTitleInteractionHistory) =>
+  controls.retained().filter((entry) => entry.inverse);
 
 describe("Page title interaction history", () => {
-  test("bounds constant-length grouped replacements by cumulative native updates and keeps fresh edits replayable after trimming", async () => {
+  test("bounds constant-length grouped replacements by cumulative native updates and keeps fresh edits replayable afterwards", async () => {
     const createHistory = historyOwner.createInteractionHistory;
     const factory = vi
       .spyOn(historyOwner, "createInteractionHistory")
       .mockImplementationOnce((options) =>
-        createHistory({ ...options, limits: { ...options.limits, maxBytes: 1024 } }),
+        createHistory({ ...options, limits: { ...options?.limits, maxBytes: 1024 } }),
       );
     const document = new Y.Doc();
     const title = document.getText("title");
@@ -29,19 +34,19 @@ describe("Page title interaction history", () => {
     const origin = {};
     const release = history.retainOrigin(origin);
     try {
-      let trimmed = false;
+      let outgrown = false;
       for (let index = 0; index < 40; index++) {
         document.transact(() => {
           title.delete(0, title.length);
           title.insert(0, (index % 2 === 0 ? "b" : "c").repeat(64));
         }, origin);
         expect(title.length).toBe(64);
-        if (history.controls.snapshot().undo.status !== "empty") continue;
-        trimmed = true;
+        if (inverses(history).length > 0) continue;
+        outgrown = true;
         break;
       }
-      expect(trimmed).toBe(true);
-      expect(history.controls.retained()).toHaveLength(0);
+      expect(outgrown).toBe(true);
+      expect((await history.controls.request("undo").result).status).toBe("blocked");
       expect((await history.controls.request("undo").result).status).toBe("noop");
       const before = title.toString();
       document.transact(() => title.insert(title.length, "!"), origin);
@@ -56,12 +61,12 @@ describe("Page title interaction history", () => {
     }
   });
 
-  test("immediately oversized captures leave no reachable index and do not block a later small edit", async () => {
+  test("an oversized title edit keeps no inverse and does not block a later small one", async () => {
     const createHistory = historyOwner.createInteractionHistory;
     const factory = vi
       .spyOn(historyOwner, "createInteractionHistory")
       .mockImplementationOnce((options) =>
-        createHistory({ ...options, limits: { ...options.limits, maxBytes: 512 } }),
+        createHistory({ ...options, limits: { ...options?.limits, maxBytes: 512 } }),
       );
     const document = new Y.Doc();
     const title = document.getText("title");
@@ -71,11 +76,11 @@ describe("Page title interaction history", () => {
     const release = history.retainOrigin(origin);
     try {
       document.transact(() => title.insert(0, "a".repeat(300)), origin);
-      expect(history.controls.retained()).toHaveLength(0);
+      expect(inverses(history)).toHaveLength(0);
       document.transact(() => title.delete(0, title.length), origin);
-      expect(history.controls.retained()).toHaveLength(0);
+      expect(inverses(history)).toHaveLength(0);
       document.transact(() => title.insert(0, "small"), origin);
-      expect(history.controls.retained()).toHaveLength(1);
+      expect(inverses(history)).toHaveLength(1);
       await history.controls.request("undo").result;
       expect(title.toString()).toBe("");
       await history.controls.request("redo").result;
@@ -91,8 +96,8 @@ describe("Page title interaction history", () => {
     const second = new Y.Doc();
     const a = first.getText("title");
     const b = second.getText("title");
-    const aHistory = getPageTitleInteractionHistory(a, scope);
-    const bHistory = getPageTitleInteractionHistory(b, scope);
+    const aHistory = getPageTitleInteractionHistory(a, pageIn("ordered-library", "a"));
+    const bHistory = getPageTitleInteractionHistory(b, pageIn("ordered-library", "b"));
     const aOrigin = {};
     const bOrigin = {};
     const releaseA = aHistory.retainOrigin(aOrigin);
@@ -126,12 +131,13 @@ describe("Page title interaction history", () => {
     const document = new Y.Doc();
     const title = document.getText("title");
     const origin = {};
-    const history = getPageTitleInteractionHistory(title, scope);
+    const page = pageIn("remounted-library");
+    const history = getPageTitleInteractionHistory(title, page);
     const release = history.retainOrigin(origin);
     try {
       document.transact(() => title.insert(0, "Local"), origin);
       release();
-      const remounted = getPageTitleInteractionHistory(title, scope);
+      const remounted = getPageTitleInteractionHistory(title, page);
       expect(remounted).toBe(history);
       document.transact(() => title.insert(title.length, " remote"), {});
       await remounted.controls.request("undo").result;
@@ -142,23 +148,5 @@ describe("Page title interaction history", () => {
       release();
       document.destroy();
     }
-  });
-
-  test("isolates access realms and releases the last runtime lease", () => {
-    const first = acquireContentInteractionHistory(scope);
-    const shared = acquireContentInteractionHistory({ ...scope });
-    const project = acquireContentInteractionHistory({
-      ...scope,
-      routingContext: { kind: "project", projectId: "p" },
-    });
-    expect(shared.history).toBe(first.history);
-    expect(project.history).not.toBe(first.history);
-    first.release();
-    shared.release();
-    first.release();
-    const fresh = acquireContentInteractionHistory(scope);
-    expect(fresh.history).not.toBe(first.history);
-    project.release();
-    fresh.release();
   });
 });

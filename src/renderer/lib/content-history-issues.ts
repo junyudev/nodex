@@ -1,6 +1,5 @@
 import { getIntl } from "@/lib/i18n";
-import { contentRoutingContextKey } from "../../shared/content-routing-context";
-import type { ContentInteractionHistoryScope } from "./content-interaction-history";
+import { libraryContentRoute } from "../../shared/content-routing-context";
 import type { HistoryAttention, InteractionHistory } from "./surface-history/owner";
 import type {
   ContentEditIssue,
@@ -13,9 +12,9 @@ type HistoryIssueOwner = Pick<
   "attention" | "snapshot" | "subscribe" | "recover" | "reset"
 >;
 
-/** Project one exact history failure; native Undo barriers alone never become alerts. */
+/** Project one exact history failure; an action that can't be undone is not a failure by itself. */
 export function createContentHistoryIssueSource(
-  scope: ContentInteractionHistoryScope,
+  libraryId: string,
   history: HistoryIssueOwner,
 ): ContentEditIssueSource {
   let locale = "";
@@ -95,16 +94,8 @@ export function createContentHistoryIssueSource(
         }
         return {
           kind: "history",
-          id: [
-            scope.libraryId,
-            contentRoutingContextKey(scope.routingContext),
-            scope.storeEpoch,
-            issue.ownerId,
-            issue.generation,
-            issue.entryId,
-            issue.direction,
-          ].join("\0"),
-          scope,
+          id: [issue.ownerId, issue.generation, issue.entryId, issue.direction].join("\0"),
+          scope: issue.location ?? { libraryId, routingContext: libraryContentRoute },
           location: issue.location,
           title:
             issue.kind === "unconfirmed"

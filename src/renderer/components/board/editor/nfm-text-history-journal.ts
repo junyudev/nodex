@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { subscribeDocumentHistoryFences } from "../../../lib/document-history-fence";
+import { MAX_RETAINED_HISTORY_IDENTITIES } from "../../../lib/surface-history/owner";
 
 import {
   materializeBlockFields,
@@ -308,9 +309,10 @@ export class NfmTextHistoryJournal {
     const capture = this.entries.get(item);
     if (!capture) return false;
     // Match Core's 10,000-identity / 8 MiB compiler contract conservatively.
+    // Counting every Block the group refers to also fits what a window's history keeps.
     // Reserve wire field-name/array overhead without reserializing the group.
     return (
-      capture.changes.size > 10_000 ||
+      capture.addresses.size > MAX_RETAINED_HISTORY_IDENTITIES ||
       capture.bytes + capture.changes.size * 128 + 64 > 8 * 1024 * 1024
     );
   }

@@ -1,6 +1,6 @@
 import { getIntl } from "@/lib/i18n";
 import { resolveBlockDocumentStructuralMutationParticipant } from "@/lib/block-document-mutation-registry";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, type RefObject } from "react";
+import { useEffectEvent, useLayoutEffect, useMemo } from "react";
 import type { DatabaseViewRenderModel } from "@/lib/database-view-render-model";
 import {
   commitDatabaseViewOperations,
@@ -13,11 +13,12 @@ import {
   type LocalDatabaseEditSubmission,
 } from "@/lib/local-database-edits";
 import { createUuidV7 } from "../../../shared/uuid-v7";
-import {
-  createInteractionHistory,
-  type InteractionHistory,
-  type HistoryReplayHandle,
-  type HistoryCommandResolution,
+import type {
+  InteractionHistory,
+  InteractionHistoryBinding,
+  HistoryReplayHandle,
+  HistoryReplayResolution,
+  HistoryCommandResolution,
 } from "@/lib/surface-history/owner";
 import { acquireContentInteractionHistory } from "@/lib/content-interaction-history";
 import { contentRoutingContextKey } from "../../../shared/content-routing-context";
@@ -28,26 +29,24 @@ import type {
 import {
   databaseViewHistoryAdapter,
   type DatabaseViewBlockDropCommand,
+  type DatabaseViewHistoryIntent,
   type DatabaseViewHistoryReceipt,
   type DatabaseViewOperationsCommand,
 } from "./database-view-history-adapter";
 
-export const databaseViewHistoryScopeKey = (
-  model: Pick<
-    DatabaseViewRenderModel,
-    "libraryId" | "routingContext" | "storeEpoch" | "databaseViewId"
-  >,
-): string =>
+type ViewHistoryModel = Pick<
+  DatabaseViewRenderModel,
+  "libraryId" | "routingContext" | "storeEpoch" | "databaseViewId"
+>;
+
+/** Names a View together with the route it is shown through. */
+export const databaseViewHistoryScopeKey = (model: ViewHistoryModel): string =>
   [
     model.libraryId,
     contentRoutingContextKey(model.routingContext),
     model.storeEpoch,
     model.databaseViewId,
   ].join("\0");
-
-export interface DatabaseViewHistoryTarget {
-  readonly sequence: number;
-}
 
 export interface DatabaseViewEditCommand extends Omit<
   DatabaseViewOperationsCommand,
@@ -58,87 +57,143 @@ export interface DatabaseViewEditCommand extends Omit<
   readonly prepareOperations?: LocalDatabaseEditSubmission<unknown>["prepare"];
 }
 
+export interface DatabaseViewBlockDrop {
+  readonly result: Extract<DatabaseViewHistoryReceipt, { readonly kind: "transfer" }>["result"];
+  /** Takes back this drop, whether or not its View is still open, but nothing done after it. */
+  undo(): Promise<HistoryReplayResolution>;
+}
+
+/** The View submits semantic actions; it never receives a cancellable history slot. */
 export interface DatabaseViewMutationHistory {
-  setScope(scopeKey: string): void;
   executeOperations(command: DatabaseViewEditCommand): Promise<DatabaseViewMutationReceipt | null>;
-  executeBlockDrop(command: DatabaseViewBlockDropCommand): Promise<{
-    readonly target: DatabaseViewHistoryTarget;
-    readonly result: Extract<DatabaseViewHistoryReceipt, { readonly kind: "transfer" }>["result"];
-  } | null>;
-  request(
-    direction: SurfaceHistoryDirection,
-    target?: DatabaseViewHistoryTarget,
-  ): HistoryReplayHandle;
-  undoLast(): Promise<boolean>;
-  undoTarget(target: DatabaseViewHistoryTarget): Promise<boolean>;
+  executeBlockDrop(command: DatabaseViewBlockDropCommand): Promise<DatabaseViewBlockDrop | null>;
+  request(direction: SurfaceHistoryDirection): HistoryReplayHandle;
   snapshot(): SurfaceHistorySnapshot;
   subscribe(listener: () => void): () => void;
   recover(): HistoryReplayHandle;
+  /** Hears when an Undo or Redo has changed this View. */
   subscribeReplayCommitted(listener: () => void | Promise<void>): () => void;
   reset(): void;
-  close(): void;
 }
 
+/** History held an edit back, or nobody knows yet how it ended. The message is for the person. */
 export class DatabaseViewHistoryCommandError extends Error {
   constructor(
     readonly status: "rejected" | "recovering" | "blocked",
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "DatabaseViewHistoryCommandError";
   }
 }
 
+const unconfirmed = (cause: unknown) =>
+  new DatabaseViewHistoryCommandError(
+    "recovering",
+    getIntl().formatMessage({
+      id: "database.databaseViewMutationHistory.confirmingLastEdit",
+      defaultMessage: "Confirming your last edit. Earlier history is paused.",
+    }),
+    { cause },
+  );
+
 const receiptOf = (resolution: HistoryCommandResolution<DatabaseViewHistoryReceipt>) => {
   if (resolution.status === "committed") return resolution.receipt;
   if (resolution.status === "noop") return null;
+  if (resolution.status === "recovering") throw unconfirmed(resolution.reason);
   throw new DatabaseViewHistoryCommandError(resolution.status, resolution.reason);
 };
 
-/** The View submits semantic actions; it never receives a cancellable history slot. */
-export const createDatabaseViewMutationHistory = (
-  initialScopeKey: string,
-  interactionHistory?: InteractionHistory,
-): DatabaseViewMutationHistory => {
-  let scopeKey = initialScopeKey;
-  const realm = interactionHistory ?? createInteractionHistory({ scopeKey });
+interface MountedView {
+  readonly scopeKey: string;
+  refresh(): Promise<unknown>;
+}
+interface DatabaseHistoryParticipant {
+  readonly binding: InteractionHistoryBinding<
+    DatabaseViewHistoryIntent,
+    DatabaseViewHistoryReceipt,
+    unknown
+  >;
+  readonly mountedViews: Set<MountedView>;
+}
+const participants = new WeakMap<InteractionHistory, DatabaseHistoryParticipant>();
+
+/**
+ * All Database Views of a timeline take part in it as one, for as long as it lasts. What was done
+ * in a View can be undone after the View has left the screen, because Core needs no View for it.
+ */
+const databaseParticipant = (timeline: InteractionHistory): DatabaseHistoryParticipant => {
+  const existing = participants.get(timeline);
+  if (existing) return existing;
+  const mountedViews = new Set<MountedView>();
+  const participant = {
+    mountedViews,
+    binding: timeline.bind({
+      adapter: (intent: DatabaseViewHistoryIntent) => ({
+        ...databaseViewHistoryAdapter(intent),
+        onCommitted: async (
+          _receipt: DatabaseViewHistoryReceipt,
+          direction: "forward" | SurfaceHistoryDirection,
+        ) => {
+          if (direction === "forward") return;
+          const scopeKey = databaseViewHistoryScopeKey(intent.command.model);
+          await Promise.all(
+            [...mountedViews]
+              .filter((view) => view.scopeKey === scopeKey)
+              .map((view) => view.refresh()),
+          );
+        },
+      }),
+    }),
+  };
+  participants.set(timeline, participant);
+  return participant;
+};
+
+const NOTHING_TO_REPLAY: HistoryReplayHandle = {
+  accepted: false,
+  entryId: null,
+  result: Promise.resolve({ status: "noop" }),
+};
+
+/** Rendering creates a View's history; attaching it to a timeline belongs to the mounted View. */
+export const createDatabaseViewMutationHistory = (scopeKey: string) => {
+  let attached: DatabaseHistoryParticipant["binding"] | null = null;
+  const listeners = new Set<() => void>();
   const replayListeners = new Set<() => void | Promise<void>>();
-  const owner = realm.bind({
-    scopeKey,
-    adapter: (intent: Parameters<typeof databaseViewHistoryAdapter>[0]) => {
-      const adapter = databaseViewHistoryAdapter(intent);
-      let replay = false;
-      return {
-        ...adapter,
-        prepareInverse: (inverse: Parameters<typeof adapter.prepareInverse>[0]) => {
-          replay = true;
-          return adapter.prepareInverse(inverse);
-        },
-        onCommitted: async () => {
-          if (!replay) return;
-          await Promise.all([...replayListeners].map((listener) => listener()));
-        },
-      };
-    },
-  });
-  const assertScope = (key: string) => {
-    if (scopeKey !== key)
+  const publish = () => {
+    for (const listener of listeners) listener();
+  };
+  const empty: SurfaceHistorySnapshot = {
+    ownerId: scopeKey,
+    generation: 0,
+    revision: 0,
+    undo: { status: "empty", label: null, acceptsIntent: false, reason: null, recoveryActions: [] },
+    redo: { status: "empty", label: null, acceptsIntent: false, reason: null, recoveryActions: [] },
+  };
+  const bindingFor = (model: ViewHistoryModel) => {
+    if (!attached)
       throw new DatabaseViewHistoryCommandError(
         "rejected",
         getIntl().formatMessage({
-          id: "database.databaseViewMutationHistory.viewChanged",
-          defaultMessage: "This Database View changed before the action started.",
+          id: "database.databaseViewMutationHistory.viewDetached",
+          defaultMessage: "This Database View is not attached.",
         }),
       );
+    if (databaseViewHistoryScopeKey(model) === scopeKey) return attached;
+    throw new DatabaseViewHistoryCommandError(
+      "rejected",
+      getIntl().formatMessage({
+        id: "database.databaseViewMutationHistory.viewChanged",
+        defaultMessage: "This Database View changed before the action started.",
+      }),
+    );
   };
-  return {
-    setScope: (key) => {
-      scopeKey = key;
-      owner.setScope(key);
-    },
+  const history: DatabaseViewMutationHistory = {
     executeOperations: async ({ present, prepareOperations, ...command }) => {
-      assertScope(databaseViewHistoryScopeKey(command.model));
       const { model, operations } = command;
+      const binding = bindingFor(model);
       if (operations.length === 0) return null;
       const operationId = createUuidV7();
       const send = () =>
@@ -157,7 +212,7 @@ export const createDatabaseViewMutationHistory = (
         storeEpoch: model.storeEpoch,
         change: { kind: "write", operations, fields: [] },
       });
-      const entry = owner.execute({
+      const entry = binding.execute({
         kind: "data",
         command: {
           ...command,
@@ -176,7 +231,7 @@ export const createDatabaseViewMutationHistory = (
         return null;
       }
       void entry.result.then(({ status }) => {
-        // The View may be gone, and history with it. Nobody will ask Core again then.
+        // Only an edit that history is still confirming will be asked about again.
         if (status !== "recovering") localDatabaseEdits.forsake(operationId);
       });
       // The edit takes its turn now, however long history is busy with earlier
@@ -186,15 +241,13 @@ export const createDatabaseViewMutationHistory = (
         return await commit();
       } catch (error) {
         if (!isUnconfirmedDatabaseViewMutation(error)) throw error;
-        throw new DatabaseViewHistoryCommandError(
-          "recovering",
-          error instanceof Error ? error.message : String(error),
-        );
+        throw unconfirmed(error);
       }
     },
     executeBlockDrop: async (command) => {
-      assertScope(command.historyScopeKey);
-      const handle = owner.execute({ kind: "block_drop", command });
+      const binding = bindingFor(command.model);
+      const handle = binding.execute({ kind: "block_drop", command });
+      const { entryId } = handle;
       if (handle.accepted) {
         command.onAdmitted?.(handle);
         if (!command.altKey)
@@ -214,65 +267,15 @@ export const createDatabaseViewMutationHistory = (
           });
       }
       const receipt = receiptOf(await handle.result);
-      if (receipt?.kind !== "transfer" || handle.entryId === null) return null;
-      return { result: receipt.result, target: { sequence: handle.entryId } };
-    },
-    request: (direction, target) => owner.request(direction, target?.sequence),
-    undoLast: async () => (await owner.request("undo").result).status === "committed",
-    undoTarget: async (target) =>
-      (await owner.request("undo", target.sequence).result).status === "committed",
-    snapshot: owner.snapshot,
-    subscribe: owner.subscribe,
-    recover: owner.recover,
-    subscribeReplayCommitted: (listener) => {
-      replayListeners.add(listener);
-      return () => {
-        replayListeners.delete(listener);
+      if (receipt?.kind !== "transfer" || entryId === null) return null;
+      return {
+        result: receipt.result,
+        undo: () => binding.request("undo", entryId).result,
       };
     },
-    reset: realm.reset,
-    close: () => {
-      owner.close();
-      if (!interactionHistory) realm.close();
-    },
-  };
-};
-
-type ViewHistoryModel = Pick<
-  DatabaseViewRenderModel,
-  "libraryId" | "routingContext" | "storeEpoch" | "databaseViewId"
->;
-
-/** Render creates only a facade; committed React lifetime owns realm admission. */
-const createMountedViewHistory = (scopeKey: string) => {
-  let owner: DatabaseViewMutationHistory | null = null;
-  const listeners = new Set<() => void>();
-  const replayListeners = new Set<() => void | Promise<void>>();
-  const unavailable = () => {
-    if (owner) return owner;
-    throw new DatabaseViewHistoryCommandError(
-      "rejected",
-      getIntl().formatMessage({
-        id: "database.databaseViewMutationHistory.viewDetached",
-        defaultMessage: "This Database View is not attached.",
-      }),
-    );
-  };
-  const empty: SurfaceHistorySnapshot = {
-    ownerId: scopeKey,
-    generation: 0,
-    revision: 0,
-    undo: { status: "empty", label: null, acceptsIntent: false, reason: null, recoveryActions: [] },
-    redo: { status: "empty", label: null, acceptsIntent: false, reason: null, recoveryActions: [] },
-  };
-  const history: DatabaseViewMutationHistory = {
-    setScope: (key) => unavailable().setScope(key),
-    executeOperations: (command) => unavailable().executeOperations(command),
-    executeBlockDrop: (command) => unavailable().executeBlockDrop(command),
-    request: (direction, target) => unavailable().request(direction, target),
-    undoLast: () => unavailable().undoLast(),
-    undoTarget: (target) => unavailable().undoTarget(target),
-    snapshot: () => owner?.snapshot() ?? empty,
+    request: (direction) => attached?.request(direction) ?? NOTHING_TO_REPLAY,
+    recover: () => attached?.recover() ?? NOTHING_TO_REPLAY,
+    snapshot: () => attached?.snapshot() ?? empty,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -285,27 +288,25 @@ const createMountedViewHistory = (scopeKey: string) => {
         replayListeners.delete(listener);
       };
     },
-    recover: () => unavailable().recover(),
-    reset: () => owner?.reset(),
-    close: () => owner?.close(),
+    reset: () => attached?.reset(),
   };
   return {
     history,
-    attach: (realm: InteractionHistory) => {
-      const attached = createDatabaseViewMutationHistory(scopeKey, realm);
-      owner = attached;
-      const unsubscribe = attached.subscribe(() => {
-        for (const listener of listeners) listener();
-      });
-      const unsubscribeReplay = attached.subscribeReplayCommitted(async () => {
-        await Promise.all([...replayListeners].map((listener) => listener()));
-      });
-      for (const listener of listeners) listener();
+    /** Ends with the mounted View; what was done in it stays in the timeline. */
+    attach: (timeline: InteractionHistory): (() => void) => {
+      const { binding, mountedViews } = databaseParticipant(timeline);
+      const view: MountedView = {
+        scopeKey,
+        refresh: () => Promise.all([...replayListeners].map((listener) => listener())),
+      };
+      const unsubscribe = timeline.subscribe(publish);
+      mountedViews.add(view);
+      attached = binding;
+      publish();
       return () => {
         unsubscribe();
-        unsubscribeReplay();
-        attached.close();
-        if (owner === attached) owner = null;
+        mountedViews.delete(view);
+        attached = null;
       };
     },
   };
@@ -317,7 +318,7 @@ export const useDatabaseViewMutationHistory = (
 ): DatabaseViewMutationHistory => {
   const scopeKey = model ? databaseViewHistoryScopeKey(model) : "pending";
   const mounted = useMemo(
-    () => (provided ? null : createMountedViewHistory(scopeKey)),
+    () => (provided ? null : createDatabaseViewMutationHistory(scopeKey)),
     [provided, scopeKey],
   );
   const readModel = useEffectEvent(() => model);
@@ -332,105 +333,4 @@ export const useDatabaseViewMutationHistory = (
     };
   }, [mounted]);
   return provided ?? mounted!.history;
-};
-
-interface UndoKeyboardEvent {
-  readonly key: string;
-  readonly metaKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly shiftKey: boolean;
-  readonly altKey?: boolean;
-  readonly isComposing?: boolean;
-  readonly defaultPrevented?: boolean;
-  readonly target: EventTarget | null;
-  preventDefault(): void;
-  stopPropagation(): void;
-}
-
-const ownsLocalUndo = (target: EventTarget | null): boolean => {
-  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
-  const owner = target.closest(
-    [
-      "input",
-      "textarea",
-      "[contenteditable]",
-      "[role=textbox]",
-      "[role=combobox]",
-      "[role=menu]",
-    ].join(","),
-  );
-  return owner !== null && owner.getAttribute("contenteditable") !== "false";
-};
-
-interface ViewHistoryInput {
-  readonly history: Pick<DatabaseViewMutationHistory, "request">;
-  readonly onCommitted?: () => void | Promise<void>;
-  readonly onBlocked?: (reason: string) => void;
-}
-
-const dispatchViewHistory = (input: ViewHistoryInput, direction: SurfaceHistoryDirection) => {
-  void input.history
-    .request(direction)
-    .result.then((result) => {
-      if (result.status !== "committed" && result.status !== "noop")
-        input.onBlocked?.(result.reason);
-    })
-    .catch((error: unknown) =>
-      input.onBlocked?.(
-        error instanceof Error
-          ? error.message
-          : getIntl().formatMessage({
-              id: "database.databaseViewMutationHistory.databaseEditUndoFailed",
-              defaultMessage: "This Database edit could not be reversed.",
-            }),
-      ),
-    );
-};
-
-export const handleDatabaseViewMutationHistoryKeyDown = (
-  input: ViewHistoryInput & { readonly event: UndoKeyboardEvent },
-): boolean => {
-  const { event } = input;
-  if (
-    !["z", "y"].includes(event.key.toLowerCase()) ||
-    (!event.metaKey && !event.ctrlKey) ||
-    event.altKey ||
-    event.isComposing ||
-    event.defaultPrevented ||
-    ownsLocalUndo(event.target)
-  )
-    return false;
-  event.preventDefault();
-  event.stopPropagation();
-  dispatchViewHistory(input, event.shiftKey || event.key.toLowerCase() === "y" ? "redo" : "undo");
-  return true;
-};
-
-export const handleDatabaseViewHistoryBeforeInput = (
-  input: ViewHistoryInput & { readonly event: InputEvent },
-): boolean => {
-  const { event } = input;
-  if (event.defaultPrevented || event.isComposing || ownsLocalUndo(event.target)) return false;
-  if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
-  event.preventDefault();
-  event.stopPropagation();
-  dispatchViewHistory(input, event.inputType === "historyUndo" ? "undo" : "redo");
-  return true;
-};
-
-export const useDatabaseViewHistoryInput = (
-  elementRef: RefObject<HTMLElement | null>,
-  input: ViewHistoryInput & { readonly history: DatabaseViewMutationHistory },
-): void => {
-  const onCommitted = useEffectEvent(() => input.onCommitted?.());
-  useEffect(() => input.history.subscribeReplayCommitted(onCommitted), [input.history]);
-  const dispatch = useEffectEvent((event: InputEvent) => {
-    handleDatabaseViewHistoryBeforeInput({ ...input, event });
-  });
-  useEffect(() => {
-    const element = elementRef.current;
-    if (!element) return;
-    element.addEventListener("beforeinput", dispatch);
-    return () => element.removeEventListener("beforeinput", dispatch);
-  }, [elementRef]);
 };

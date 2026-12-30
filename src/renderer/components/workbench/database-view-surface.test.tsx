@@ -13,10 +13,8 @@ import {
 } from "@/lib/database-view-row-mutations";
 import type { DatabaseListWindowSnapshot } from "../../../shared/database-views";
 import type { DatabaseDataEditUndoRecipeV2 } from "../../../shared/database-module-v2";
-import {
-  createDatabaseViewMutationHistory,
-  databaseViewHistoryScopeKey,
-} from "./database-view-mutation-history";
+import { databaseViewHistoryScopeKey } from "./database-view-mutation-history";
+import { mountedDatabaseViewHistory } from "./database-view-mutation-history.test-support";
 import { plainTextToPortableRichText } from "../../../shared/block-documents/portable-rich-text";
 import {
   parseDatabaseId,
@@ -911,7 +909,7 @@ describe("DatabaseViewSurface", () => {
     "%s keeps Undo scoped to the view when a Property input or Linked chats has focus",
     async (layout) => {
       const current = layout === "board" ? boardModel() : listModel();
-      const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(current));
+      const { history } = mountedDatabaseViewHistory(databaseViewHistoryScopeKey(current));
       const recipe: DatabaseDataEditUndoRecipeV2 = {
         propertyStates: [
           {
@@ -1132,7 +1130,9 @@ describe("DatabaseViewSurface", () => {
   test("keeps an uncertain Board drop visible and blocks older history", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const current = prioritySortedBoardModel();
-    const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(current));
+    const { history, timeline, undo } = mountedDatabaseViewHistory(
+      databaseViewHistoryScopeKey(current),
+    );
     const commitOperations = vi.fn<SendDatabaseViewOperations>(async () => {
       throw new Error("injected Board failure");
     });
@@ -1160,11 +1160,11 @@ describe("DatabaseViewSurface", () => {
 
     await waitFor(() => expect(history.snapshot().undo.status).toBe("waiting"));
     expect(screen.container.querySelector('[data-board-uuid-v7="page-focused"]')).not.toBeNull();
-    expect(await history.undoLast()).toBe(false);
+    expect(await undo()).toBe("blocked");
     expect(commitOperations).toHaveBeenCalledOnce();
     expect(consoleError).toHaveBeenCalledOnce();
     await act(async () => {
-      history.close();
+      timeline.close();
       await Promise.resolve();
     });
     consoleError.mockRestore();
@@ -1421,7 +1421,7 @@ describe("DatabaseViewSurface", () => {
   });
 
   test("an uncertain Property edit blocks older Undo through repeated lost responses", async () => {
-    const history = createDatabaseViewMutationHistory(databaseViewHistoryScopeKey(model));
+    const { history, undo } = mountedDatabaseViewHistory(databaseViewHistoryScopeKey(model));
     const recipe: DatabaseDataEditUndoRecipeV2 = {
       propertyStates: [
         {
@@ -1479,13 +1479,13 @@ describe("DatabaseViewSurface", () => {
     });
     await waitFor(() => expect(history.snapshot().undo.status).toBe("waiting"));
     await act(async () => {
-      expect(await history.undoLast()).toBe(false);
+      expect(await undo()).toBe("blocked");
     });
     expect(commit).toHaveBeenCalledOnce();
     await act(async () => {
       expect((await history.recover().result).status).toBe("recovering");
     });
-    expect(await history.undoLast()).toBe(false);
+    expect(await undo()).toBe("blocked");
     expect(commit).toHaveBeenCalledTimes(2);
     await act(async () => {
       await history.recover().result;
@@ -1493,7 +1493,7 @@ describe("DatabaseViewSurface", () => {
     expect(commit.mock.calls[1]?.[0]).toEqual(commit.mock.calls[0]?.[0]);
     expect(commit.mock.calls[2]?.[0]).toEqual(commit.mock.calls[0]?.[0]);
     await act(async () => {
-      expect(await history.undoLast()).toBe(true);
+      expect(await undo()).toBe("committed");
     });
     expect(commit.mock.calls[3]?.[0].operations).toEqual([{ kind: "reverse_data_edit", recipe }]);
   });
