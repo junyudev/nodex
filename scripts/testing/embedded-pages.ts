@@ -51,8 +51,10 @@ export async function withEmbeddedPages<Name extends string>(
       ${served.get(name) ?? ""}`);
   });
   let application: ElectronApplication | undefined;
+  const printed: string[] = [];
   try {
-    server.listen(0);
+    // On all addresses, macOS may pick a port that another server already has here, and gets asked.
+    server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const { port } = server.address() as AddressInfo;
     const own = `http://127.0.0.1:${port}`;
@@ -80,6 +82,8 @@ export async function withEmbeddedPages<Name extends string>(
       windows,
     });
     const running = application;
+    for (const output of [running.process().stdout, running.process().stderr])
+      output?.on("data", (data) => printed.push(String(data)));
     // Electron cannot be asked for the frames of a window that it is still creating.
     const window = await running.firstWindow();
     const evaluate = <T>(name: string, script: string): Promise<T> =>
@@ -94,7 +98,9 @@ export async function withEmbeddedPages<Name extends string>(
         { name, script },
       );
     for (const name of served.keys())
-      await expect.poll(() => evaluate(name, "document.readyState")).toBe("complete");
+      await expect
+        .poll(() => evaluate(name, "document.readyState"), { message: `${name} has loaded` })
+        .toBe("complete");
     await run({
       application,
       window,
@@ -110,6 +116,11 @@ export async function withEmbeddedPages<Name extends string>(
         await expect.poll(arrive).toBe(true);
       },
     });
+  } catch (error) {
+    // An app that ends by itself says why there.
+    if (error instanceof Error && printed.length > 0)
+      error.message += `\n\nThe app printed:\n${printed.join("")}`;
+    throw error;
   } finally {
     await application?.close();
     server.close();

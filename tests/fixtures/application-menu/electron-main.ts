@@ -76,4 +76,4 @@ const program = Effect.gen(function* () {
     }),
   ),
 );
-NodeRuntime.runMain(program, { disableErrorReporting: true });
+NodeRuntime.runMain(program);
