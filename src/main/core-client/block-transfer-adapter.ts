@@ -5,6 +5,7 @@ import {
   parseBlockTransferUndoIntent,
   type BlockTransferCommandError,
   type BlockTransferCommandResult,
+  type BlockTransferErrorCode,
   type BlockTransferIntent,
   type BlockTransferPresentationPlanResult,
   type BlockTransferReceipt,
@@ -16,6 +17,7 @@ import {
 import { blockTransferFailure } from "../../shared/block-transfer-transport";
 import type { BlockLocation } from "../../shared/block-documents/contracts";
 import { CoreModuleResponseError } from "./core-client";
+import { coreCommandFailureCode, type CoreRefusalCodes } from "./core-command-failure";
 import { applyResultCursor, rendererLocalCommitApply } from "./types";
 import { toCoreDatabaseViewPreferencesOverride } from "./database-presentation-adapter";
 import type { CoreClientPort, LibraryIntent, LibraryApplyResult } from "./types";
@@ -324,6 +326,47 @@ const fromCoreUndoResult = (
   committedAt,
 });
 
+const transferRefusalCodes: CoreRefusalCodes<BlockTransferErrorCode> = {
+  invalid_input: "unsupported_transfer",
+  unauthorized: "invalid_transfer_request",
+  agent_turn_ended: "invalid_transfer_request",
+  agent_session_unavailable: "invalid_transfer_request",
+  agent_generation_changed: "invalid_transfer_request",
+  agent_binding_malformed: "invalid_transfer_request",
+  not_found: "block_not_found",
+  ambiguous: "source_head_mismatch",
+  conflict: "source_head_mismatch",
+  stale_store_epoch: "store_epoch_mismatch",
+  revision_conflict: "source_head_mismatch",
+  generation_conflict: "source_head_mismatch",
+  head_conflict: "source_head_mismatch",
+  patch_not_found: "source_head_mismatch",
+  patch_ambiguous: "source_head_mismatch",
+  patch_overlap: "source_head_mismatch",
+  idempotency_key_reused: "operation_id_collision",
+  idempotency_window_expired: "recovery_required",
+  legacy_idempotency_unavailable: "recovery_required",
+  protected_owner_deletion: "unsupported_transfer",
+  document_update_missing_dependencies: "source_head_mismatch",
+  invalid_document_schema: "recovery_required",
+  materialization_stale: "source_head_mismatch",
+  schema_unsupported: "unsupported_transfer",
+  store_corrupt: "recovery_required",
+  protocol_incompatible: "invalid_transfer_request",
+  event_replay_unavailable: "invalid_transfer_request",
+  resource_exhausted: "unsupported_transfer",
+};
+/** What the same refusals mean for taking a transfer back. */
+const undoRefusalCodes: Partial<Record<BlockTransferErrorCode, BlockTransferErrorCode>> = {
+  block_not_found: "undo_unavailable",
+  source_head_mismatch: "undo_conflict",
+};
+const reloadingRefusals: ReadonlySet<BlockTransferErrorCode> = new Set([
+  "store_epoch_mismatch",
+  "source_head_mismatch",
+  "recovery_required",
+]);
+
 const coreFailure = (
   intent: Pick<BlockTransferIntent, "operationId"> & { readonly token?: unknown },
   error: unknown,
@@ -334,57 +377,23 @@ const coreFailure = (
       retryable: documentSessionError(error).retryable,
     });
   }
-  const options = {
-    operationId: intent.operationId,
-    retryable: error.coreError.retryable,
-  };
-  if (error.coreError.recovery.kind === "database_view_order_preparation") {
+  const { coreError } = error;
+  const options = { operationId: intent.operationId, retryable: coreError.retryable };
+  if (coreError.recovery.kind === "database_view_order_preparation")
     return blockTransferFailure("view_order_preparing", error.message, options);
-  }
-  switch (error.coreError.code) {
-    case "invalid_input":
-      return blockTransferFailure(
-        "unsupported_transfer",
-        intent.token === undefined
-          ? "These blocks can’t be transferred to that destination."
-          : "This block move can’t be undone.",
-        options,
-      );
-    case "unauthorized":
-      return blockTransferFailure("invalid_transfer_request", error.message, options);
-    case "not_found":
-      return blockTransferFailure(
-        intent.token === undefined ? "block_not_found" : "undo_unavailable",
-        error.message,
-        options,
-      );
-    case "stale_store_epoch":
-      return blockTransferFailure("store_epoch_mismatch", error.message, {
-        ...options,
-        reloadRequired: true,
-      });
-    case "idempotency_key_reused":
-      return blockTransferFailure("operation_id_collision", error.message, options);
-    case "revision_conflict":
-    case "head_conflict":
-    case "generation_conflict":
-      return blockTransferFailure(
-        intent.token === undefined ? "source_head_mismatch" : "undo_conflict",
-        error.message,
-        {
-          ...options,
-          reloadRequired: intent.token === undefined,
-        },
-      );
-    case "idempotency_window_expired":
-    case "store_corrupt":
-      return blockTransferFailure("recovery_required", error.message, {
-        ...options,
-        reloadRequired: true,
-      });
-    default:
-      return blockTransferFailure("unknown", error.message, options);
-  }
+  const undoing = intent.token !== undefined;
+  const refusal = coreCommandFailureCode(coreError, transferRefusalCodes);
+  const code = (undoing && undoRefusalCodes[refusal]) || refusal;
+  const message =
+    coreError.code !== "invalid_input"
+      ? error.message
+      : undoing
+        ? "This block move can’t be undone."
+        : "These blocks can’t be transferred to that destination.";
+  return blockTransferFailure(code, message, {
+    ...options,
+    reloadRequired: reloadingRefusals.has(code),
+  });
 };
 
 export const createCoreBlockTransferAdapter = (

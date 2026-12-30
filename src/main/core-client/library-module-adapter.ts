@@ -85,6 +85,7 @@ import {
 import { isWorkflowStatus } from "../../shared/workflow-status";
 import { isPriority } from "../../shared/priority";
 import { CoreModuleResponseError } from "./core-client";
+import { coreCommandFailureCode, type CoreRefusalCodes } from "./core-command-failure";
 import { applyResultCursor, applyResultStoreEpoch, rendererLocalCommitApply } from "./types";
 import { mapCorePropertyDescriptor, toCoreDatabaseIntent } from "./database-module-adapter";
 import {
@@ -1729,36 +1730,42 @@ const pageLifecycleMutationFailure = (
   });
 };
 
-const mapCoreError = (error: CoreModuleError): LibraryModuleError => {
-  const code = (() => {
-    switch (error.code) {
-      case "invalid_input":
-        return "invalid_request";
-      case "stale_store_epoch":
-        return "store_epoch_mismatch";
-      case "idempotency_key_reused":
-        return "identity_conflict";
-      case "idempotency_window_expired":
-        return "recovery_required";
-      case "not_found":
-        return "resource_not_found";
-      case "revision_conflict":
-        return "revision_conflict";
-      case "generation_conflict":
-      case "head_conflict":
-        return "document_conflict";
-      case "store_corrupt":
-        return "state_corrupt";
-      case "resource_exhausted":
-        return "resource_exhausted";
-      case "protected_owner_deletion":
-        return "file_in_use";
-      default:
-        return "unknown";
-    }
-  })() satisfies LibraryModuleError["code"];
-  return { code, message: error.message, retryable: error.retryable };
+const libraryRefusalCodes: CoreRefusalCodes<LibraryModuleError["code"]> = {
+  invalid_input: "invalid_request",
+  unauthorized: "invalid_request",
+  agent_turn_ended: "invalid_request",
+  agent_session_unavailable: "invalid_request",
+  agent_generation_changed: "invalid_request",
+  agent_binding_malformed: "invalid_request",
+  not_found: "resource_not_found",
+  ambiguous: "identity_conflict",
+  conflict: "identity_conflict",
+  stale_store_epoch: "store_epoch_mismatch",
+  revision_conflict: "revision_conflict",
+  generation_conflict: "document_conflict",
+  head_conflict: "document_conflict",
+  patch_not_found: "document_conflict",
+  patch_ambiguous: "document_conflict",
+  patch_overlap: "document_conflict",
+  idempotency_key_reused: "identity_conflict",
+  idempotency_window_expired: "recovery_required",
+  legacy_idempotency_unavailable: "recovery_required",
+  protected_owner_deletion: "file_in_use",
+  document_update_missing_dependencies: "document_conflict",
+  invalid_document_schema: "state_corrupt",
+  materialization_stale: "document_conflict",
+  schema_unsupported: "invalid_request",
+  store_corrupt: "state_corrupt",
+  protocol_incompatible: "invalid_request",
+  event_replay_unavailable: "invalid_request",
+  resource_exhausted: "resource_exhausted",
 };
+
+const mapCoreError = (error: CoreModuleError): LibraryModuleError => ({
+  code: coreCommandFailureCode(error, libraryRefusalCodes),
+  message: error.message,
+  retryable: error.retryable,
+});
 
 const failure = (error: unknown): { readonly ok: false; readonly error: LibraryModuleError } => {
   if (error instanceof CoreModuleResponseError) {

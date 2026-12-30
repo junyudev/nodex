@@ -2062,19 +2062,20 @@ export const bindLibraryDatabaseModuleReadV2 = (
   };
 };
 
-const DATABASE_MODULE_ERROR_CODES = new Set<DatabaseModuleErrorCodeV2>([
-  "invalid_request",
-  "store_not_initialized",
-  "project_not_found",
-  "resource_not_found",
-  "revision_conflict",
-  "operation_id_collision",
-  "resource_exhausted",
-  "identity_conflict",
-  "state_corrupt",
-  "unsupported_operation",
-  "unknown",
-]);
+const DATABASE_MODULE_ERROR_CODES = {
+  invalid_request: true,
+  store_not_initialized: true,
+  project_not_found: true,
+  resource_not_found: true,
+  revision_conflict: true,
+  operation_id_collision: true,
+  resource_exhausted: true,
+  recovery_required: true,
+  state_corrupt: true,
+  unsupported_operation: true,
+  unknown: true,
+  identity_conflict: true,
+} as const satisfies Record<DatabaseModuleErrorCodeV2, true>;
 
 const parseDatabaseModuleErrorV2 = (value: unknown): DatabaseModuleErrorV2 => {
   const error = readRecord(value, "databaseModuleErrorV2");
@@ -2084,10 +2085,7 @@ const parseDatabaseModuleErrorV2 = (value: unknown): DatabaseModuleErrorV2 => {
     ["code", "message", "retryable"],
     ["operationId", "expectedRevision", "actualRevision"],
   );
-  if (
-    typeof error.code !== "string" ||
-    !DATABASE_MODULE_ERROR_CODES.has(error.code as DatabaseModuleErrorCodeV2)
-  ) {
+  if (typeof error.code !== "string" || !Object.hasOwn(DATABASE_MODULE_ERROR_CODES, error.code)) {
     throw new TypeError("Database Module v2 error code is unsupported");
   }
   const operationId = readOptionalString(error.operationId, "databaseModuleErrorV2.operationId");

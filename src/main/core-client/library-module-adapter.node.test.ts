@@ -2059,32 +2059,41 @@ describe("Core Library Module Adapter", () => {
     expect(client.applies).toHaveLength(1);
   });
 
-  test("receipt expiry requires recovery instead of another unknown retry", async () => {
-    const client = new FakeCoreClient();
-    vi.spyOn(client, "libraryApply").mockRejectedValueOnce(
-      new CoreModuleResponseError({
-        code: "idempotency_window_expired",
-        message: "The original outcome can no longer be confirmed",
-        retryable: false,
-        recovery: { kind: "none" },
-      }),
-    );
-    const adapter = createCoreLibraryModuleAdapter({ client, ...identity });
-    await expect(
-      adapter.apply({
-        operationId: "operation:expired",
-        storeEpoch: identity.storeEpoch,
-        operation: {
-          kind: "apply_structural_edit",
-          command: { kind: "release_history", tokens: [] },
-        },
-      }),
-    ).resolves.toMatchObject({
-      ok: false,
-      error: { code: "recovery_required", retryable: false },
-    });
-    expect(client.libraryApply).toHaveBeenCalledTimes(1);
-  });
+  // Whoever sent a command repeats it for as long as its outcome is "unknown".
+  test.each([
+    { code: "core_unavailable", retryable: true, answer: "unknown" },
+    { code: "core_unavailable", retryable: false, answer: "recovery_required" },
+    { code: "idempotency_window_expired", retryable: false, answer: "recovery_required" },
+    { code: "conflict", retryable: false, answer: "identity_conflict" },
+  ] as const)(
+    "a command that Core ends with $code, retryable: $retryable, is $answer",
+    async ({ code, retryable, answer }) => {
+      const client = new FakeCoreClient();
+      vi.spyOn(client, "libraryApply").mockRejectedValueOnce(
+        new CoreModuleResponseError({
+          code,
+          message: "Why Core did not do it",
+          retryable,
+          recovery: { kind: "none" },
+        }),
+      );
+      const adapter = createCoreLibraryModuleAdapter({ client, ...identity });
+      await expect(
+        adapter.apply({
+          operationId: "operation:refused",
+          storeEpoch: identity.storeEpoch,
+          operation: {
+            kind: "apply_structural_edit",
+            command: { kind: "release_history", tokens: [] },
+          },
+        }),
+      ).resolves.toEqual({
+        ok: false,
+        error: { code: answer, message: "Why Core did not do it", retryable },
+      });
+      expect(client.libraryApply).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test("maps atomic Page mention creation and its destination fence", async () => {
     const client = new FakeCoreClient();

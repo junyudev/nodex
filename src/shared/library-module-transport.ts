@@ -2530,26 +2530,28 @@ const parseReadValue = (value: unknown): LibraryReadValue => {
   throw new TypeError("libraryModuleReadResult value kind is unsupported");
 };
 
+const LIBRARY_MODULE_ERROR_CODES = {
+  invalid_request: true,
+  store_epoch_mismatch: true,
+  identity_conflict: true,
+  resource_not_found: true,
+  revision_conflict: true,
+  invalid_parent: true,
+  hierarchy_cycle: true,
+  project_inactive: true,
+  primary_database_bound: true,
+  document_conflict: true,
+  stale_cursor: true,
+  resource_exhausted: true,
+  file_in_use: true,
+  state_corrupt: true,
+  recovery_required: true,
+  unknown: true,
+} as const satisfies Record<LibraryModuleErrorCode, true>;
+
 const parseErrorCode = (value: unknown): LibraryModuleErrorCode => {
-  if (
-    value === "invalid_request" ||
-    value === "store_epoch_mismatch" ||
-    value === "identity_conflict" ||
-    value === "resource_not_found" ||
-    value === "revision_conflict" ||
-    value === "invalid_parent" ||
-    value === "hierarchy_cycle" ||
-    value === "project_inactive" ||
-    value === "primary_database_bound" ||
-    value === "document_conflict" ||
-    value === "stale_cursor" ||
-    value === "resource_exhausted" ||
-    value === "file_in_use" ||
-    value === "state_corrupt" ||
-    value === "unknown"
-  ) {
-    return value;
-  }
+  if (typeof value === "string" && Object.hasOwn(LIBRARY_MODULE_ERROR_CODES, value))
+    return value as LibraryModuleErrorCode;
   throw new TypeError("libraryModuleReadResult.error.code is unsupported");
 };
 

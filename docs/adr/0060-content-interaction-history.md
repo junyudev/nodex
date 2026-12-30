@@ -22,6 +22,10 @@ or prevent native typing from merging across a Database action.
   disposal retires the affected chronological prefix, not holes through which
   older actions could become the next Undo. Unknown sent outcomes retain a
   barrier and their exact Main recovery responsibility.
+- "Unknown" promises that the same request may be sent again. Main and the window
+  both repeat it for as long as they hear that answer, so only an outcome that Core
+  leaves open may carry the name: Core was busy, or stopped before it could answer.
+  Every refusal has a name of its own and reaches whoever asked at once.
 - Native input drafts, Composer drafts, Canvas scene editing, and embedded
   file editing keep independent input boundaries. Other windows and different
   presentation routes never inherit this timeline.
