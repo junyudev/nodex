@@ -111,6 +111,7 @@ const proofOf = <Identity extends AgentHostTurnIdentity | AgentHostNativeSession
 
 const desktopTools = {
   server: {
+    key: "desktop",
     command: "/desktop/node",
     args: ["signed-launcher"],
     env: { CODEX_HOME: "/desktop/codex" },

@@ -248,7 +248,8 @@ export function makeDesktopTools(
       })
       .catch(() => {});
 
-  const makeThread = (threadId: ThreadId, launch: Launch) => {
+  const makeThread = (threadId: ThreadId, initial: Launch) => {
+    let launch = initial;
     const session = javaScriptSessions.get(threadId) ?? {};
     javaScriptSessions.set(threadId, session);
     const invocations = new Map<string, Invocation>();
@@ -277,7 +278,7 @@ export function makeDesktopTools(
       }, replIdleReleaseMs);
       idle.unref?.();
     };
-    const repl = makeRepl(pool, launch.tools.server);
+    const repl = makeRepl(pool, () => launch.tools.server);
 
     let javaScriptLease: ReplLease | undefined;
     const noteReset = (reason: ResetReason, lease = javaScriptLease) => {
@@ -436,7 +437,11 @@ export function makeDesktopTools(
       await Promise.all(retirements);
     };
     return {
-      launch,
+      launch: () => launch,
+      /** Takes over what the host resolved for the next Turn. The kernel goes on. */
+      relaunch: (next: Launch) => {
+        launch = next;
+      },
       lease,
       sandboxMetadata,
       noteReset,
@@ -526,11 +531,11 @@ export function makeDesktopTools(
       return undefined;
     }
     const old = threads.get(caller.threadId);
-    const cwdChanged = old !== undefined && old.launch.cwd !== launch.cwd;
-    const replace =
-      !old || cwdChanged || !isDeepStrictEqual(old.launch.tools.server, launch.tools.server);
+    const cwdChanged = old !== undefined && old.launch().cwd !== launch.cwd;
+    const replace = !old || cwdChanged || old.launch().tools.server.key !== launch.tools.server.key;
     const thread = replace ? makeThread(caller.threadId, launch) : old;
-    if (replace && old) void remove(caller.threadId, cwdChanged ? "cwd" : "restarted");
+    if (!replace) thread.relaunch(launch);
+    else if (old) void remove(caller.threadId, cwdChanged ? "cwd" : "restarted");
     thread.setProvider(caller.providerInstanceId);
     threads.set(caller.threadId, thread);
     const skills = await readDesktopToolSkills(launch.tools.pluginRoots);
@@ -559,7 +564,7 @@ export function makeDesktopTools(
   const catalogue = async (caller: DesktopCaller, signal: AbortSignal) => {
     const thread = lookup(caller);
     if (!thread) throw new Error("Desktop tools are unavailable");
-    return await whileWaiting(catalogues.read(thread.launch.tools.server), signal);
+    return await whileWaiting(catalogues.read(thread.launch().tools.server), signal);
   };
 
   const list = async (
@@ -809,7 +814,7 @@ export function makeDesktopTools(
     list,
     call,
     attachment: (caller: DesktopCaller) =>
-      desktopToolAttachmentFromRepl(lookup(caller)?.launch.tools.server),
+      desktopToolAttachmentFromRepl(lookup(caller)?.launch().tools.server),
     has: (caller: DesktopCaller) => lookup(caller) !== undefined,
     enrich: captures.enrich,
     hasCaptures: captures.has,

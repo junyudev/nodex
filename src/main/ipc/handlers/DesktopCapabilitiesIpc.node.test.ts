@@ -568,10 +568,12 @@ describe("ChromeControlSettingsIpc", () => {
         status: "ready" as const,
       };
       const chrome = ChromeControlRuntime.of({
-        available: () => true,
+        browserInventory: () => Effect.die("unused"),
         changes: Stream.empty,
         focusPresentation: () => Effect.void,
         isConnectedInstance: () => true,
+        isSetUp: () => true,
+        ready: Effect.void,
         refresh: Effect.sync(() => {
           refreshCount += 1;
           return snapshot;

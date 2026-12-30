@@ -151,7 +151,7 @@ After selecting a browser, read its complete documentation in one call before us
 
 - If the user named it, explain why from the connection facts (not supported, not running, extension not connected, or host setup blocked) and how to fix it. Wait for it to connect or for the user to choose another browser; don't fall back on your own.
 - Otherwise say once which browser you used instead, why, and what the user can do. For example: “${example} is your default browser, but its ChatGPT extension isn't connected to Nodex, so I used the in-app Browser, which is asking you to sign in to GitHub. Turn on the ChatGPT extension in ${example} to use your ${example} session, or sign in here.”
-- If a browser is connected but missing from \`inventory\`, it connected after this chat started; ask the user to retry in a new chat. When the app identity is unknown, say so.
+- If a browser is connected but missing from \`inventory\`, list the browsers once more. If it is still missing, control of the user's browsers was set up after this chat started; ask the user to retry in a new chat. When the app identity is unknown, say so.
 - If sign-in stops a task in a browser the user chose, ask them to sign in there or choose another browser. Never read cookies, storage, history or profile data to choose a browser or to get past a sign-in, and don't swap the requested site for a search or another source to avoid signing in.
 
 ## After setup
@@ -283,8 +283,9 @@ export type NodeReplToolOverrides = {
 };
 
 /**
- * Leads the `js` tool and its server with what they control and where the setup code is.
- * Only capabilities this chat actually received are named.
+ * Leads the `js` tool and its server with what they control and where the setup code is. Only
+ * capabilities this chat actually received are named. The text says nothing about which browsers
+ * are open right now: a chat keeps it while they come and go.
  */
 export function nodeReplToolOverrides(options: {
   readonly platform: NodeJS.Platform;
@@ -300,7 +301,7 @@ export function nodeReplToolOverrides(options: {
   const browsers = [
     options.inAppBrowser ? "the in-app Browser" : null,
     options.existingBrowsers
-      ? `the user's own browsers (${existingBrowserNames(options.platform)}) connected through the ChatGPT extension`
+      ? `the user's own browsers (${existingBrowserNames(options.platform)}) that are connected through the ChatGPT extension`
       : null,
   ].filter((part) => part !== null);
   const controls = [

@@ -2203,7 +2203,7 @@ it.effect.each(["available", "failed", "absent"] as const)(
               ? {}
               : {
                   desktopTools: {
-                    server: { command: "unused", args: [], env: {} },
+                    server: { key: "unused", command: "unused", args: [], env: {} },
                     pluginRoots: [],
                   },
                 },
@@ -2249,7 +2249,10 @@ it.effect.each(["available", "failed", "absent"] as const)(
         assert.equal(tools.has(captured), availability === "available");
         if (availability !== "available") return;
         const launch = {
-          tools: { server: { command: "unused", args: [], env: {} }, pluginRoots: [] },
+          tools: {
+            server: { key: "unused", command: "unused", args: [], env: {} },
+            pluginRoots: [],
+          },
           cwd: "..",
         };
         // The Runtime owner observes committed lifecycle events independently of a provider.

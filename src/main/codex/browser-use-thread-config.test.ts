@@ -4,7 +4,10 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { makeCodexDesktopToolAttachments } from "../../shared/desktop-tool-attachment";
 import { DISABLED_DESKTOP_TOOL_REPL_CONFIG } from "./codex-thread-config";
-import { BROWSER_RUNTIME_BUNDLE_DIRECTORY } from "../../shared/browser-runtime-metadata";
+import {
+  BROWSER_RUNTIME_BUNDLE_DIRECTORY,
+  type BrowserRuntimeBackend,
+} from "../../shared/browser-runtime-metadata";
 import { resolveBrowserRuntimeBundle } from "./browser-runtime-bundle";
 import {
   makeTestedBrowserAppServerPair,
@@ -68,7 +71,7 @@ describe("BrowserUseThreadConfigBuilder", () => {
     await expect(builder.build()).resolves.toBeNull();
   });
 
-  test("sets the preferred instance only for a REPL with a connected extension backend", async () => {
+  test("sets the preferred instance only for a REPL that can control the user's browsers", async () => {
     const { browserRuntime } = await makeVerifiedRuntime();
     const options = {
       codexHome: "/tmp/native-codex-home",
@@ -76,18 +79,18 @@ describe("BrowserUseThreadConfigBuilder", () => {
       runtimeStateHome: "/tmp/nodex-agent",
       preferredExtensionInstanceId: "dia-profile",
     };
-    const connected = await new BrowserUseThreadConfigBuilder({
+    const existing = await new BrowserUseThreadConfigBuilder({
       ...options,
       availableBackends: () => ["iab", "chrome"],
     }).build();
-    expect(connected?.["mcp_servers.node_repl"]).toMatchObject({
+    expect(existing?.["mcp_servers.node_repl"]).toMatchObject({
       env: { BROWSER_USE_PREFERRED_EXTENSION_INSTANCE_ID: "dia-profile" },
     });
-    const disconnected = await new BrowserUseThreadConfigBuilder(options).build();
-    expect(disconnected?.["mcp_servers.node_repl"]).toMatchObject({
+    const inApp = await new BrowserUseThreadConfigBuilder(options).build();
+    expect(inApp?.["mcp_servers.node_repl"]).toMatchObject({
       env: { BROWSER_USE_AVAILABLE_BACKENDS: "iab" },
     });
-    expect(disconnected?.["mcp_servers.node_repl"]).not.toMatchObject({
+    expect(inApp?.["mcp_servers.node_repl"]).not.toMatchObject({
       env: { BROWSER_USE_PREFERRED_EXTENSION_INSTANCE_ID: expect.any(String) },
     });
   });
@@ -369,6 +372,30 @@ describe("host Desktop Tools", () => {
       path.join("/reconciled/marketplace", "plugins", "browser"),
       "/reconciled/computer-use",
     ]);
+  });
+
+  test("a chat's tools stay the same server while the user's browsers come and go", async () => {
+    const { browserRuntime } = await makeVerifiedRuntime();
+    const launch = (
+      backends: readonly BrowserRuntimeBackend[],
+      preferredExtensionInstanceId?: string,
+    ) => {
+      const tools = new BrowserUseThreadConfigBuilder({
+        browserRuntime,
+        availableBackends: () => backends,
+        preferredExtensionInstanceId,
+        codexHome: "/codex",
+        runtimeStateHome: "/state",
+      }).buildDesktopTools(reconciledPlugins());
+      if (!tools) throw new Error("Host desktop tools are unavailable");
+      const { key, ...started } = tools.server;
+      return { key, started };
+    };
+    const none = launch(["iab", "chrome"]);
+    const dia = launch(["iab", "chrome"], "dia-profile");
+    expect(dia.started).not.toEqual(none.started);
+    expect(dia.key).toBe(none.key);
+    expect(launch(["iab"]).key).not.toBe(none.key);
   });
 
   test.each([

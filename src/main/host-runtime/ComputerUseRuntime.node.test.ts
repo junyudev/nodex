@@ -450,6 +450,9 @@ describe("DesktopToolRuntime", () => {
               codexDesktopToolsCompatible: () => false,
               runtimeStateHome,
               availableBackends: () => (chromeReady ? ["iab", "chrome"] : ["iab"]),
+              browsersReady: Effect.sync(() => {
+                readiness.push("browsers");
+              }),
               computerUse: ComputerUseRuntime.of({
                 current: () => computerUse,
                 ensureReady: Effect.sync(() => {
@@ -506,13 +509,13 @@ describe("DesktopToolRuntime", () => {
         // Host provisioning starts with no reconciled plugin result.
         assert.isNull(pluginResult);
         const tools = yield* runtime.desktopTools;
-        assert.deepEqual(readiness, ["helper", "plugins"]);
+        assert.deepEqual(readiness, ["helper", "browsers", "plugins"]);
         assert.deepEqual(tools?.pluginRoots, [
           path.join("/reconciled/marketplace", "plugins", "browser"),
           "/reconciled/computer-use",
         ]);
         assert.equal(tools?.server.env.BROWSER_USE_AVAILABLE_BACKENDS, "iab");
-        // The tool doesn't promise the user's own browsers before one is connected.
+        // The tool doesn't promise the user's own browsers where Nodex can't control them.
         assert.notInclude(tools?.server.env.NODE_REPL_TOOL_OVERRIDES ?? "", "ChatGPT extension");
         chromeReady = true;
         const all = yield* runtime.desktopTools;

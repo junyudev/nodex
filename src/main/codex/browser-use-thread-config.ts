@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import type { HostDesktopTools } from "@nodex/agent-runtime/contracts";
 import type { BrowserPluginReconcileResult } from "./browser-plugin-reconciler";
@@ -88,7 +89,7 @@ function buildNodeReplServer(
   preferredExtensionInstanceId: string | undefined,
   audioModels: readonly string[],
   windows?: WindowsReplOptions,
-) {
+): DesktopToolServer {
   const mac = bundle.manifest.targetPlatform === "darwin";
   const marketplacePlatform = windows ? "win32" : undefined;
   const targetPath = windows ? path.win32 : path;
@@ -159,9 +160,6 @@ function buildNodeReplServer(
       audio,
     }),
   );
-  if (availableBackends.includes("chrome") && preferredExtensionInstanceId) {
-    env.BROWSER_USE_PREFERRED_EXTENSION_INSTANCE_ID = preferredExtensionInstanceId;
-  }
   if (computerUseRuntime && !windows) {
     env.NODE_REPL_HOST_SERVICES_PIPE_PATH = computerUseRuntime.hostServicesPipePath;
     env.SKY_CUA_SERVICE_NATIVE_PIPE_PATH = computerUseNativePipePath(runtimeStateHome);
@@ -173,19 +171,42 @@ function buildNodeReplServer(
     env.TMPDIR = "";
   }
 
-  return nodeReplServerDefinition({
-    windowsJobLauncher: windows?.jobLauncher,
-    codexCliPath: bundle.paths.codexCli,
-    env,
-    scratchParent: mac && !hostManaged ? codexReplScratchParent(runtimeStateHome) : undefined,
-    nodePath: bundle.paths.node,
-    nodeReplPath: bundle.paths.nodeRepl,
-  });
+  const define = (preference: Readonly<Record<string, string>>) =>
+    nodeReplServerDefinition({
+      windowsJobLauncher: windows?.jobLauncher,
+      codexCliPath: bundle.paths.codexCli,
+      env: { ...env, ...preference },
+      scratchParent: mac && !hostManaged ? codexReplScratchParent(runtimeStateHome) : undefined,
+      nodePath: bundle.paths.node,
+      nodeReplPath: bundle.paths.nodeRepl,
+    });
+  const preferred = availableBackends.includes("chrome") && preferredExtensionInstanceId;
+  return {
+    definition: define(preferred ? { BROWSER_USE_PREFERRED_EXTENSION_INSTANCE_ID: preferred } : {}),
+    get key() {
+      const { command, args, env } = define({});
+      return createHash("sha256")
+        .update(JSON.stringify([command, args, Object.entries(env).sort(byName)]))
+        .digest("hex");
+    },
+  };
+}
+
+const byName = ([left]: readonly [string, string], [right]: readonly [string, string]) =>
+  left < right ? -1 : 1;
+
+interface DesktopToolServer {
+  readonly definition: ReturnType<typeof nodeReplServerDefinition>;
+  /**
+   * Names what the server can control. Which of the person's browsers it prefers is no part of
+   * it, so opening or quitting a browser never starts a running server over.
+   */
+  readonly key: string;
 }
 
 type AvailableDesktopRuntime = {
   status: "available";
-  server: ReturnType<typeof nodeReplServerDefinition>;
+  server: DesktopToolServer;
   availableBackends: readonly BrowserRuntimeBackend[];
   computerUseAvailable: boolean;
 };
@@ -309,16 +330,16 @@ export class BrowserUseThreadConfigBuilder {
         ]),
       ),
       "features.js_repl": false,
-      "mcp_servers.node_repl": runtime.server,
+      "mcp_servers.node_repl": runtime.server.definition,
     };
     if (
       this.browserRuntime.status === "available" &&
       this.browserRuntime.bundle.manifest.targetPlatform === "darwin"
     ) {
       config["shell_environment_policy.set.BROWSER_USE_AVAILABLE_BACKENDS"] =
-        runtime.server.env.BROWSER_USE_AVAILABLE_BACKENDS;
+        runtime.server.definition.env.BROWSER_USE_AVAILABLE_BACKENDS;
       config["shell_environment_policy.set.NODE_REPL_TRUSTED_CODE_PATHS"] =
-        runtime.server.env.NODE_REPL_TRUSTED_CODE_PATHS;
+        runtime.server.definition.env.NODE_REPL_TRUSTED_CODE_PATHS;
     }
     return { status: "available", config };
   }
@@ -328,9 +349,10 @@ export class BrowserUseThreadConfigBuilder {
     if (plugins?.status !== "ready") return null;
     const runtime = this.resolveRuntime(plugins);
     if (runtime.status === "unavailable") return null;
-    const { command, args, env } = runtime.server;
+    const { definition, key } = runtime.server;
+    const { command, args, env } = definition;
     return {
-      server: { command, args, env },
+      server: { key, command, args, env },
       pluginRoots: [
         ...(runtime.availableBackends.length > 0
           ? [(this.windows ? path.win32 : path).join(plugins.marketplaceRoot, "plugins", "browser")]

@@ -1,0 +1,1 @@
+Agents no longer lose what they have set up when one of your browsers opens, quits or answers slowly. Their next message used to start with an empty JavaScript session, without the tabs and variables they were working with. An Agent can now also use a browser you open while its chat is running.

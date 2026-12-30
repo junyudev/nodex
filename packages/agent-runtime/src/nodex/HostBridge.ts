@@ -115,6 +115,7 @@ const decodeThreadConfig = Schema.decodeUnknownEffect(
       Schema.NullOr(
         Schema.Struct({
           server: Schema.Struct({
+            key: Schema.String,
             command: Schema.String,
             args: Schema.Array(Schema.String),
             env: Schema.Record(Schema.String, Schema.String),

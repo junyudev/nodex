@@ -1,4 +1,5 @@
 import { it } from "@effect/vitest";
+import type { HostDesktopTools } from "@nodex/agent-runtime/contracts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -342,6 +343,9 @@ test.each(["arm64", "x64"] as const)(
   },
 );
 
+/** What a provider starts; the key beside it only tells servers apart. */
+const launchOf = ({ command, args, env }: HostDesktopTools["server"]) => ({ command, args, env });
+
 test.each(["arm64", "x64"] as const)(
   "shares the %s closed launch definition across local providers",
   async (arch) => {
@@ -386,7 +390,7 @@ test.each(["arm64", "x64"] as const)(
       },
     } as const;
     const plugin = builder.buildDesktopTools(plugins);
-    expect(definition).toMatchObject(plugin!.server);
+    expect(definition).toMatchObject(launchOf(plugin!.server));
     expect(desktopToolAttachmentFromRepl(definition)).toEqual({
       browserBackends: ["iab"],
       computerUse: false,
@@ -425,7 +429,9 @@ test.each(["arm64", "x64"] as const)(
       if (withComputerUse.status !== "available") throw new Error(withComputerUse.message);
       const desktopTools = builder.buildDesktopTools(plugins)!;
       expect(desktopToolAttachmentFromRepl(desktopTools.server)?.computerUse).toBe(true);
-      expect(withComputerUse.config["mcp_servers.node_repl"]).toMatchObject(desktopTools.server);
+      expect(withComputerUse.config["mcp_servers.node_repl"]).toMatchObject(
+        launchOf(desktopTools.server),
+      );
       expect(desktopTools.pluginRoots).toContain(plugins.computerUse.pluginRoot);
       const replEnv = JSON.parse(desktopTools.server.args[4]!);
       expect(replEnv).toMatchObject({

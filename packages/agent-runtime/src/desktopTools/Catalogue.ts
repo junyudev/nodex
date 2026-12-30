@@ -1,6 +1,6 @@
 import { ListToolsResultSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { HostDesktopTools } from "@nodex/provider-core/server/ExecutionHost";
-import { serverKey, type ReplPool } from "./ReplPool.ts";
+import type { ReplPool } from "./ReplPool.ts";
 
 type Server = HostDesktopTools["server"];
 
@@ -50,7 +50,7 @@ export function makeReplCatalogues(pool: ReplPool) {
   return {
     /** Concurrent readers share one launch. A failure is not kept, so the next reader retries. */
     read(server: Server): Promise<ReplCatalogue> {
-      const key = serverKey(server);
+      const { key } = server;
       const known = catalogues.get(key);
       if (known) return known;
       const reading = launch(server).catch((error: unknown) => {

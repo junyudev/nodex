@@ -43,14 +43,6 @@ interface QueuedCall {
  */
 export class ReplHeldError extends Error {}
 
-/** Identifies a launcher, so chats whose host resolved the same one can share what it starts. */
-export const serverKey = (server: Server) =>
-  JSON.stringify([
-    server.command,
-    server.args,
-    Object.entries(server.env).sort(([a], [b]) => (a < b ? -1 : 1)),
-  ]);
-
 /**
  * The REPL processes of a Runtime. A chat holds a lease, which has a kernel, working directory
  * and permission profile of its own; the last lease to leave ends the process. Calls run one at
@@ -87,12 +79,11 @@ export function makeReplPool(
     return repl;
   };
   const join = (server: Server) => {
-    const key = serverKey(server);
-    const known = joinable.get(key);
+    const known = joinable.get(server.key);
     if (known?.connection.live()) return known;
     // Each call names its chat's directory, so the process starts in one no chat can write.
     const repl = launch(server, options.home);
-    joinable.set(key, repl);
+    joinable.set(server.key, repl);
     return repl;
   };
 
@@ -253,8 +244,11 @@ export function makeReplPool(
 export type ReplPool = ReturnType<typeof makeReplPool>;
 export type ReplLease = ReturnType<ReplPool["lease"]>;
 
-/** One chat's place in the pool. Concurrent callers share its lease, and a crash clears it. */
-export function makeRepl(pool: ReplPool, server: Server) {
+/**
+ * One chat's place in the pool. Concurrent callers share its lease, and a crash clears it. Each
+ * new lease uses the launch the host resolved last.
+ */
+export function makeRepl(pool: ReplPool, server: () => Server) {
   let current: ReplLease | undefined;
   let draining: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -273,7 +267,7 @@ export function makeRepl(pool: ReplPool, server: Server) {
       if (current && !current.live()) void release();
       await draining;
       if (closed) throw new Error("Desktop Tool runtime closed");
-      const lease = (current ??= pool.lease(server, cwd));
+      const lease = (current ??= pool.lease(server(), cwd));
       await lease.ready;
       return lease;
     },
