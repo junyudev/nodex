@@ -232,6 +232,11 @@ export interface WorkbenchSceneNavigatorPort {
     input: PresentWorkbenchPanelSurfaceInput,
     surface: WorkbenchSurfaceDescriptor,
   ) => Promise<PresentWorkbenchPanelSurfaceResult>;
+  /** Carries out what opens a surface, so that the keyboard stays with what the reader sees. */
+  readonly keepKeyboardInSight?: <Result>(
+    owner: WorkbenchSceneOwner,
+    change: () => Promise<Result>,
+  ) => Promise<Result>;
   /** Runtime-bound and native Sessions both have a conversation; unstarted drafts do not. */
   readonly hasConversation: (sessionId: string) => boolean;
   readonly setScene: (
@@ -747,7 +752,14 @@ export function createWorkbenchSceneNavigator(
   port: WorkbenchSceneNavigatorPort,
   identities: WorkbenchSceneNavigatorIdentityFactory = createDefaultIdentityFactory(),
 ): WorkbenchSceneNavigator {
-  const presentPanelSurface = async (
+  const presentPanelSurface = (
+    input: PresentWorkbenchPanelSurfaceInput,
+  ): Promise<PresentWorkbenchPanelSurfaceResult> => {
+    const change = () => presentSurface(input);
+    return port.keepKeyboardInSight?.(input.owner, change) ?? change();
+  };
+
+  const presentSurface = async (
     input: PresentWorkbenchPanelSurfaceInput,
   ): Promise<PresentWorkbenchPanelSurfaceResult> => {
     if (input.isCurrent?.() === false)

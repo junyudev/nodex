@@ -16,6 +16,8 @@ import { TerminalRenderer } from "./terminal-renderer";
 import { terminalSessionStore, TERMINAL_RENDERER_BUFFER_LIMIT } from "./terminal-session-store";
 import { useTerminal } from "./use-terminal";
 import "@xterm/xterm/css/xterm.css";
+import { embedPage, enterEmbeddedPage, leaveEmbeddedPage } from "@/test/embedded-page";
+import { readPreviousWorkbenchFocus } from "./workbench-focus-landing";
 import {
   applyRendererThemeForTest,
   installRendererThemeFixture,
@@ -190,6 +192,23 @@ describe("terminal focus", () => {
       await nextFrame();
 
       expect(document.activeElement).toBe(editor);
+    });
+
+    test("hiding the Terminal returns to the embedded page the cursor came from", async () => {
+      const composer = appendComposer();
+      const page = embedPage(document.body, 1);
+      const input = appendTerminalTab("terminal-a");
+      const remember = () => rememberFocusBeforeTerminal(readPreviousWorkbenchFocus());
+      remember();
+      input.addEventListener("focusin", remember);
+      enterEmbeddedPage(page);
+      leaveEmbeddedPage(page);
+      input.focus();
+
+      returnFocusFromBottomPanel(composer);
+      await nextFrame();
+
+      expect(document.activeElement).toBe(page);
     });
 
     test("falls back to the composer when the previous editor is gone", async () => {

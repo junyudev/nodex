@@ -282,6 +282,36 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     expect(document.activeElement).toBe(wanted);
   });
 
+  test("takes the keyboard from a page that is out of sight until it shows again", async () => {
+    installBrowserCommandHandler(() => ({ ok: true }));
+    const manager = createManager();
+    const composer = document.body.appendChild(document.createElement("textarea"));
+    const claim = { ...retainedClaim, hostKind: "panel" as const };
+    const lease = manager.claimHost({ ...claim, presentation: shown });
+    await settleHostReconciliation();
+    const page = getManagerRoot(retainedClaim.browserTabId)?.querySelector<HTMLElement>("webview");
+    if (!page) throw new Error("Expected a page");
+    page.tabIndex = -1;
+    page.dispatchEvent(new Event("dom-ready"));
+    page.focus();
+
+    const present = async (presentation: BrowserSidebarHostPresentation) => {
+      lease.update({ ...claim, presentation });
+      await settleHostReconciliation();
+    };
+
+    // On its way to another group, and then behind another tab while the person writes a message.
+    await present(behind);
+    expect(document.activeElement).toBe(document.body);
+    await present(shown);
+    expect(document.activeElement).toBe(page);
+
+    await present(behind);
+    composer.focus();
+    await present(shown);
+    expect(document.activeElement).toBe(composer);
+  });
+
   test("partitions equal browser tab ids by window view scope", () => {
     const manager = createManager();
     const browserTabId = "browser:shared";

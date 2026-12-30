@@ -70,16 +70,20 @@ export function createWorkbenchSceneCommandRuntime() {
   };
   const execute: ExecuteWorkbenchUiCommand = async (sceneOwner, command, options) => {
     const generation = active;
-    const receipt = await executor.execute(
-      {
-        operationId: createSecureRuntimeId("ui-operation"),
-        sceneOwner,
-        expectedPresentationRevision: generation?.owner.read().presentationRevision ?? 0,
-        command,
-      },
-      undefined,
-      options,
-    );
+    const run = () =>
+      executor.execute(
+        {
+          operationId: createSecureRuntimeId("ui-operation"),
+          sceneOwner,
+          expectedPresentationRevision: generation?.owner.read().presentationRevision ?? 0,
+          command,
+        },
+        undefined,
+        options,
+      );
+    const receipt = await (generation
+      ? generation.owner.keepKeyboardInSight(sceneOwner, run)
+      : run());
     if (!generation?.lease.active) return receipt;
     if (receipt.error === "save_failed")
       toast.danger(

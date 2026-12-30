@@ -113,6 +113,7 @@ import { useTheme } from "@/lib/use-theme";
 import { openLink } from "@/lib/link-opening";
 import { replaceEqualDeep } from "@/lib/structural-sharing";
 import { useLinkOpening } from "@/lib/web-link-navigation";
+import { mayTakeWorkbenchFocus, readWorkbenchFocusedElement } from "@/lib/workbench-focus-landing";
 import { BrowserPageDialogOverlay, type BrowserPageDialogAnswer } from "./browser-page-dialog";
 import { BrowserPageOverlay } from "./browser-page-overlay";
 import { BrowserPageStage } from "./browser-page-stage";
@@ -740,15 +741,7 @@ export function BrowserSidebarPanel({
   useEffect(() => {
     if (!isVisible || !showsNewTabPage || !browserRuntimeAvailable) return;
     const panel = panelRef.current;
-    if (!panel) return;
-    const activeElement = panel.ownerDocument.activeElement;
-    if (
-      activeElement?.closest(
-        'input, textarea, select, [contenteditable="true"], [data-terminal]',
-      ) &&
-      !panel.contains(activeElement)
-    )
-      return;
+    if (!panel || !mayTakeWorkbenchFocus(panel)) return;
     panel
       .querySelector<HTMLInputElement>("[data-browser-sidebar-address-input='true']")
       ?.focus({ preventScroll: true });

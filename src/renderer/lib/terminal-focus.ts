@@ -88,9 +88,12 @@ export function terminalHoldsFocus(
 }
 
 /** Records what the cursor left to enter a Terminal, so hiding the Terminal can return to it. */
-export function rememberFocusBeforeTerminal(previous: EventTarget | null): void {
-  if (!(previous instanceof HTMLElement) || previous.closest(TERMINAL_SURFACE_SELECTOR)) return;
-  if (classifyKeyboardActionPath([previous]) === "editable") focusBeforeTerminal = previous;
+export function rememberFocusBeforeTerminal(previous: HTMLElement | null): void {
+  if (!previous || previous.closest(TERMINAL_SURFACE_SELECTOR)) return;
+  // What has the cursor inside an embedded page is known only to that page.
+  const embeddedPage = previous.localName === "webview";
+  if (embeddedPage || classifyKeyboardActionPath([previous]) === "editable")
+    focusBeforeTerminal = previous;
 }
 
 /**

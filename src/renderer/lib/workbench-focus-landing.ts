@@ -2,6 +2,7 @@ import { inboxScopeKey, type InboxScope } from "../../shared/inbox";
 import type { PanelId } from "../../shared/types";
 import { sameWorkbenchLocation, type WorkbenchLocation } from "../../shared/workbench-layout";
 import { makeWorkbenchSceneKey, type WorkbenchSceneOwner } from "../../shared/workbench-scene";
+import { hasPlaceInLayout, placeInLayout } from "./browser-page-place";
 import { composerDraftIntents, type ComposerChatKey } from "./composer-draft-intents";
 
 export type WorkbenchFocusPolicy = "composer" | "restore" | "none";
@@ -9,12 +10,7 @@ export type WorkbenchFocusTarget =
   | { readonly kind: "session"; readonly sessionId: string }
   | { readonly kind: "inbox"; readonly scopeKey: string }
   | { readonly kind: "inbox-entry"; readonly scopeKey: string; readonly pageId: string }
-  | {
-      readonly kind: "panel";
-      readonly ownerKey: string;
-      readonly row: string;
-      readonly tabId: string;
-    }
+  | WorkbenchTabFocus
   | {
       readonly kind: "side-chat";
       readonly sessionId: string;
@@ -28,6 +24,7 @@ const INBOX = "[data-workbench-inbox-focus]";
 const SCENE = "[data-workbench-scene-owner]";
 const OVERLAY =
   "[role='dialog'], [role='alertdialog'], [role='menu'], [data-workbench-focus-overlay]";
+const EDITABLE = "input, textarea, select, [contenteditable='true']";
 const PRIMARY = "[data-workbench-primary-hidden]";
 const DOCKED_COMPOSER = "[data-thread-find-composer]";
 const panelTabSelector = "[data-panel-tab-id][data-panel-tab-owner]";
@@ -102,8 +99,9 @@ export function canReceiveWorkbenchFocus(element: HTMLElement | null): element i
     element?.isConnected &&
     element.getClientRects().length > 0 &&
     getComputedStyle(element).visibility === "visible" &&
+    hasPlaceInLayout(element) &&
     !element.closest(
-      '[inert], [data-base-ui-inert], [hidden], [aria-hidden="true"], [data-floating-composer-minimized="true"]',
+      '[inert], [data-base-ui-inert], [hidden], [aria-hidden="true"], [data-floating-composer-minimized="true"], [data-browser-sidebar-webview-visible="false"]',
     ),
   );
 }
@@ -115,28 +113,132 @@ export function readWorkbenchFocusedElement(doc: Document = document): HTMLEleme
     : null;
 }
 
+/**
+ * What has the keyboard, followed by what each open menu or dialog around it took it from. An
+ * overlay only borrows the keyboard, so a command chosen in one is about what it opened over.
+ */
+export function readWorkbenchFocusTrail(doc: Document = document): readonly HTMLElement[] {
+  const { overlayOrigins } = observeFocus(doc);
+  const trail: HTMLElement[] = [];
+  let element = readWorkbenchFocusedElement(doc);
+  while (element && !trail.includes(element)) {
+    trail.push(element);
+    const overlay = element.closest(OVERLAY);
+    element = (overlay && overlayOrigins.get(overlay)) ?? null;
+  }
+  return trail;
+}
+
+/** What had the keyboard before what has it now, an embedded page included. */
+export function readPreviousWorkbenchFocus(doc: Document = document): HTMLElement | null {
+  return observeFocus(doc).previous;
+}
+
+/** What had the keyboard last. A press beside every field, or a drag, leaves it nowhere. */
+export function readLastWorkbenchFocus(doc: Document = document): HTMLElement | null {
+  return observeFocus(doc).last;
+}
+
+/**
+ * Whether something that has just appeared may take the keyboard on its own, as a New tab's search
+ * does. It may not while someone types elsewhere, in a page that shows as well, or takes the tab
+ * they are in to another place: what was behind that tab is not what they asked for. What appears
+ * over a page, as a note about it does, may take it from that page.
+ */
+export function mayTakeWorkbenchFocus(appeared: HTMLElement): boolean {
+  const doc = appeared.ownerDocument;
+  const { takenAlong, interaction } = observeFocus(doc);
+  if (takenAlong?.interaction === interaction && takenAlong.isElsewhere()) return false;
+  const active = readWorkbenchFocusedElement(doc);
+  if (!active || placeInLayout(appeared).contains(placeInLayout(active))) return true;
+  if (active.localName === "webview") return !canReceiveWorkbenchFocus(active);
+  return !active.closest(EDITABLE);
+}
+
+/**
+ * Someone changes their tabs. `isElsewhere` says whether the one they are in shows in another
+ * place by now, and so has taken the keyboard with it. It is asked until they do something else.
+ */
+export function takeWorkbenchFocusAlong(isElsewhere: () => boolean): void {
+  const observed = observeFocus(document);
+  observed.takenAlong = { isElsewhere, interaction: observed.interaction };
+}
+
 interface FocusObservation {
   revision: number;
+  last: HTMLElement | null;
+  previous: HTMLElement | null;
+  /**
+   * The embedded page that has the keyboard, or had it last. Its document is another one: the
+   * window is told that the keyboard went there, but no focus event says that it came from there.
+   */
+  page: HTMLElement | null;
+  /** The embedded page the app gave the keyboard to last. */
+  handover: {
+    readonly page: HTMLElement;
+    readonly at: number;
+    /** What has asked for the keyboard since, or null when the page has only been let go. */
+    successor?: HTMLElement | null;
+  } | null;
+  takenAlong: { readonly isElsewhere: () => boolean; readonly interaction: number } | null;
   pointerOrigin: HTMLElement | null;
   pointerTarget: EventTarget | null;
   interaction: number;
   overlayOrigins: WeakMap<Element, HTMLElement>;
 }
 const focusObservations = new WeakMap<Document, FocusObservation>();
+
+/** How long the process of an embedded page may take to answer that it has the keyboard. */
+const PAGE_ANSWER_MS = 1_000;
+
 function observeFocus(doc: Document) {
   const observed = focusObservations.get(doc);
   if (observed) return observed;
   const state: FocusObservation = {
     revision: 0,
+    last: null,
+    previous: null,
+    page: null,
+    handover: null,
+    takenAlong: null,
     pointerOrigin: null,
     pointerTarget: null,
     interaction: 0,
     overlayOrigins: new WeakMap(),
   };
+  const notePage = () => {
+    const active = readWorkbenchFocusedElement(doc);
+    if (active?.localName === "webview") state.last = state.page = active;
+  };
+  /**
+   * A page that is given the keyboard answers from its own process, and the answer takes the
+   * keyboard from whatever has it by then. So a menu that closes over a page and gives it the
+   * keyboard back would leave none for the dialog its command opens, and leave it in the page when
+   * the command covers that. The one who asked last keeps it, and a page that was let go stays
+   * without, unless a press in the page has said otherwise.
+   */
+  const settleHandover = () => {
+    const { handover, interaction } = state;
+    if (handover?.successor === undefined || performance.now() - handover.at > PAGE_ANSWER_MS)
+      return;
+    requestAnimationFrame(() => {
+      if (state.handover !== handover || state.interaction !== interaction) return;
+      state.handover = null;
+      const { page, successor } = handover;
+      if (readWorkbenchFocusedElement(doc) !== page) return;
+      if (!successor) page.blur();
+      else if (canReceiveWorkbenchFocus(successor)) successor.focus({ preventScroll: true });
+    });
+  };
+  doc.defaultView?.addEventListener("blur", () => {
+    notePage();
+    settleHandover();
+  });
   doc.addEventListener(
     "pointerdown",
     (event) => {
       state.interaction += 1;
+      notePage();
       state.pointerOrigin = readWorkbenchFocusedElement(doc);
       state.pointerTarget = event.target;
     },
@@ -152,6 +254,13 @@ function observeFocus(doc: Document) {
     true,
   );
   doc.addEventListener(
+    "focusout",
+    ({ target }) => {
+      if (state.handover?.page === target) state.handover.successor = null;
+    },
+    true,
+  );
+  doc.addEventListener(
     "focusin",
     (event) => {
       const target = event.target;
@@ -162,14 +271,15 @@ function observeFocus(doc: Document) {
       )
         return;
       state.revision += 1;
+      state.last = target;
+      if (target.localName === "webview") state.handover = { page: target, at: performance.now() };
+      else if (state.handover) state.handover.successor = target;
       const overlay = target.closest(OVERLAY);
-      const previous = event.relatedTarget;
-      if (
-        overlay &&
-        previous instanceof HTMLElement &&
-        previous !== doc.body &&
-        !overlay.contains(previous)
-      )
+      const previous =
+        event.relatedTarget instanceof HTMLElement ? event.relatedTarget : state.page;
+      state.previous = previous;
+      state.page = null;
+      if (overlay && previous && previous !== doc.body && !overlay.contains(previous))
         state.overlayOrigins.set(overlay, previous);
     },
     true,
@@ -242,26 +352,39 @@ const sceneSelector = (owner: WorkbenchSceneOwner) =>
 const findVisible = (root: ParentNode, selector: string) =>
   Array.from(root.querySelectorAll<HTMLElement>(selector)).find(canReceiveWorkbenchFocus) ?? null;
 
-function findWorkbenchFocusAnchor(active: HTMLElement): HTMLElement {
-  if (!active.matches("webview[data-browser-sidebar-webview-host-root]")) return active;
-  const context = ["data-browser-sidebar-conversation-id", "data-browser-sidebar-browser-tab-id"]
-    .map((name) => attr(name, active.getAttribute(name) ?? ""))
-    .join("");
-  return (
-    findVisible(
-      active.ownerDocument,
-      `[data-app-shell-focus-area] [data-browser-sidebar-webview-host-root]${context}`,
-    ) ?? active
-  );
-}
-
 export function workbenchPanelContainsFocus(panelId: PanelId, active: HTMLElement | null): boolean {
   return Boolean(
     active &&
-    findWorkbenchFocusAnchor(active).closest(
+    placeInLayout(active).closest(
       `[data-app-shell-focus-area="${panelId}-panel"], [data-panel-tab-row^="${panelId}:"]`,
     ),
   );
+}
+
+export interface WorkbenchTabFocus {
+  readonly kind: "panel";
+  readonly ownerKey: string;
+  readonly row: string;
+  readonly tabId: string;
+}
+
+/** The tab someone is in: the one that has the keyboard itself, or that shows what has it. */
+export function describeWorkbenchTabFocus(active: HTMLElement): WorkbenchTabFocus | null {
+  const place = placeInLayout(active);
+  const tabPanel = place.closest(tabPanelSelector);
+  const leaf = place.closest("[data-panel-group-leaf-id]");
+  const tab =
+    place.closest(panelTabSelector) ??
+    (tabPanel?.id
+      ? active.ownerDocument
+          .querySelector(`[role='tab']${attr("aria-controls", tabPanel.id)}`)
+          ?.closest(panelTabSelector)
+      : null) ??
+    leaf?.querySelector("[role='tab'][aria-selected='true']")?.closest(panelTabSelector);
+  const row = tab?.closest("[data-panel-tab-row]")?.getAttribute("data-panel-tab-row");
+  const tabId = tab?.getAttribute("data-panel-tab-id");
+  const ownerKey = tab?.getAttribute("data-panel-tab-owner");
+  return row && tabId && ownerKey ? { kind: "panel", ownerKey, row, tabId } : null;
 }
 
 function describeWorkbenchFocus(
@@ -269,25 +392,13 @@ function describeWorkbenchFocus(
   location: WorkbenchLocation,
 ): WorkbenchFocusTarget | null {
   if (!active) return null;
-  const focusAnchor = findWorkbenchFocusAnchor(active);
+  const focusAnchor = placeInLayout(active);
   const inbox = focusAnchor.closest<HTMLElement>(INBOX);
   const scopeKey = inbox?.getAttribute("data-workbench-inbox-focus");
   if (scopeKey && active.closest("[data-inbox-composer]")) return { kind: "inbox", scopeKey };
 
-  const tabPanel = focusAnchor.closest(tabPanelSelector);
-  const leaf = focusAnchor.closest("[data-panel-group-leaf-id]");
-  const currentTab =
-    focusAnchor.closest(panelTabSelector) ??
-    (tabPanel?.id
-      ? active.ownerDocument
-          .querySelector(`[role='tab']${attr("aria-controls", tabPanel.id)}`)
-          ?.closest(panelTabSelector)
-      : null) ??
-    leaf?.querySelector("[role='tab'][aria-selected='true']")?.closest(panelTabSelector);
-  const row = currentTab?.closest("[data-panel-tab-row]")?.getAttribute("data-panel-tab-row");
-  const tabId = currentTab?.getAttribute("data-panel-tab-id");
-  const tabOwner = currentTab?.getAttribute("data-panel-tab-owner");
-  if (row && tabId && tabOwner) return { kind: "panel", ownerKey: tabOwner, row, tabId };
+  const tab = describeWorkbenchTabFocus(active);
+  if (tab) return tab;
 
   const scene = focusAnchor.closest(`${SCENE}, [data-workbench-focus-scene]`);
   const ownerKey =
@@ -372,7 +483,14 @@ export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocatio
   const request = (
     target: WorkbenchFocusTarget | null,
     attempt?: WorkbenchFocusAttempt,
-    options: { readonly waitForWindow?: boolean } = {},
+    options: {
+      readonly waitForWindow?: boolean;
+      /**
+       * Lands only where the keyboard would be nowhere, and does not count as the reader moving
+       * on: what the same action opened may still take the keyboard when it is ready.
+       */
+      readonly standIn?: boolean;
+    } = {},
   ) => {
     cancelPending?.();
     if (!target || typeof document === "undefined") return;
@@ -409,7 +527,10 @@ export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocatio
         // moved since navigating is still the origin, not a choice made inside the destination.
         insideDestination: Boolean(active && active !== ticket.origin && surface?.contains(active)),
         overlayOpen: Boolean(active?.closest(OVERLAY)),
-        ready: focus !== null && (!options.waitForWindow || doc.hasFocus()),
+        ready:
+          focus !== null &&
+          (!options.waitForWindow || doc.hasFocus()) &&
+          !(options.standIn && active),
       });
       if (decision === "cancel") {
         cancel();
@@ -421,7 +542,10 @@ export function createWorkbenchFocusLanding(readLocation: () => WorkbenchLocatio
         return;
       }
       if (target.kind === "inbox-entry") focus.tabIndex = -1;
+      const observed = observeFocus(doc);
+      const { revision } = observed;
       focus.focus({ preventScroll: true });
+      if (options.standIn) observed.revision = revision;
       if (doc.activeElement === focus) cancel();
     };
     cancelPending = cancel;

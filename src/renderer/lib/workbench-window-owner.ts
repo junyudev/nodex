@@ -60,18 +60,25 @@ import {
   findWorkbenchPanelLeaf,
   getWorkbenchPanelActiveLeaf,
 } from "../../shared/workbench-panel-layout";
+import { readWorkbenchAgentContext } from "./workbench-agent-context";
 import { followBrowserPages } from "./workbench-browser-tabs";
 import { projectWorkbenchScenePreviews } from "./workbench-scene-preview";
 import { inheritForkedWorkbenchScene } from "./workbench-scene-fork";
 import {
   beginWorkbenchFocus,
   createWorkbenchFocusLanding,
+  describeWorkbenchTabFocus,
+  panelTabFocusTarget,
+  readLastWorkbenchFocus,
+  readWorkbenchFocusTrail,
   readWorkbenchHistoryFocus,
   resolveWorkbenchLanding,
+  takeWorkbenchFocusAlong,
   type WorkbenchFocusAttempt,
   type WorkbenchFocusPolicy,
   type WorkbenchFocusTarget,
 } from "./workbench-focus-landing";
+import { placeInLayout } from "./browser-page-place";
 
 export interface WorkbenchFocusedPanelGroup {
   readonly ownerKey: string;
@@ -196,6 +203,47 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       (!activeLeaf ||
         (inbox?.primary?.kind === "inbox" && activeLeaf.activeTabId === inbox.primary.id));
     focusLanding.request(resolveWorkbenchLanding(policy, location, inboxHomeActive), attempt);
+  };
+  /**
+   * Carries out what the reader does to the tabs of a Scene. The tab they are in may be in another
+   * group afterwards, and what they were typing in behind another tab, or gone. The keyboard then
+   * goes along with their tab, or to the one that shows instead, unless what `change` opened takes
+   * it. `onCovered` is told which tab now shows where they were typing.
+   */
+  const keepKeyboardInSight = async <Result>(
+    sceneOwner: WorkbenchSceneOwner,
+    change: () => Promise<Result>,
+    onCovered?: (tabId: string) => void,
+  ): Promise<Result> => {
+    if (typeof document === "undefined") return change();
+    // A palette or menu only borrows the keyboard, so this is about the surface behind it.
+    const origin = readWorkbenchFocusTrail().at(-1) ?? readLastWorkbenchFocus();
+    const from = origin && describeWorkbenchTabFocus(origin);
+    if (!origin || from?.ownerKey !== makeWorkbenchSceneKey(sceneOwner)) return change();
+    const readGroups = () =>
+      (readWorkbenchAgentContext(read(), sceneOwner)?.groups ?? [])
+        .filter((group) => group.visible)
+        .map((group) => ({ ...group, isHere: `${group.panelId}:${group.groupId}` === from.row }));
+    const findElsewhere = () =>
+      readGroups().find((group) => group.selectedTabId === from.tabId && !group.isHere);
+    const isContent = placeInLayout(origin).closest("[role='tabpanel']") !== null;
+    const focus = beginWorkbenchFocus();
+    const { location } = read().windowState;
+    takeWorkbenchFocusAlong(() => findElsewhere() !== undefined);
+    const result = await change();
+    if (read().windowState.location !== location) return result;
+    const shown = findElsewhere() ?? readGroups().find((group) => group.isHere);
+    const tabId = shown?.selectedTabId;
+    if (!shown || !tabId) return result;
+    if (shown.isHere && (isContent ? tabId === from.tabId : shown.tabIds.includes(from.tabId)))
+      return result;
+    focusLanding.request(
+      panelTabFocusTarget(from.ownerKey, shown.panelId, shown.groupId, tabId),
+      focus,
+      { standIn: true },
+    );
+    if (isContent && shown.isHere) onCovered?.(tabId);
+    return result;
   };
   /** The place the window has just left remembers what had focus there. */
   const rememberFocus = (
@@ -355,6 +403,7 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
     initialize,
     focusLanding,
     landOnScene,
+    keepKeyboardInSight,
     /**
      * Holds the reader's place for something they asked for that arrives later, such as a chat
      * that is still starting. The hold lapses once the window shows another place, even if the
