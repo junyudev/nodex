@@ -165,6 +165,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const lease = params._meta?.["codex/connectionLease"] ?? "";
   if (!leases.has(lease) || (isModern(params) && !lease))
     return send({ id, error: { code: -32602, message: "unknown node_repl lease" } });
+  if (isModern(params) && !params._meta["x-codex-turn-metadata"]?.thread_id)
+    return send({ id, error: { code: -32602, message: "a shared node_repl call requires a thread ID" } });
   const asking = params.requestState && queue.find(({ requestState }) => requestState === params.requestState);
   if (asking) {
     asking.id = id;

@@ -46,7 +46,11 @@ await Effect.runPromise(
           if (mode === "idle") process.send!({ nodeReplPid, kernelPid, scratchRoot });
           else {
             const call = lease.callTool(
-              { name: "js", arguments: { code: "long" } },
+              {
+                name: "js",
+                arguments: { code: "long" },
+                _meta: { "x-codex-turn-metadata": { thread_id: sessionId } },
+              },
               {
                 onprogress: async () => {
                   await mkdir(activeExecs, { recursive: true });
