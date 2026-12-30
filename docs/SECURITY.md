@@ -944,6 +944,12 @@ provides attribution, and removing it drops Agent authorship.
   external-app permission, and opens every other destination in a Browser tab,
   preserving background selection and opener placement. Such a tab starts from its
   URL alone: it has no opener, referrer or request body.
+- Each press in a page, by its person or an Agent, lets the page open one tab within
+  five seconds. A document that wants to open one without a press needs its site's
+  `Automatic new tabs` permission and asks for it once; what else it tries to open
+  meanwhile, or after a dismissal, is refused. A document without an origin, such as a
+  local file, opens nothing by itself. A tab that an Agent's press opens is the Agent's
+  only once the Browser policy has admitted its address, and otherwise does not open.
 - `open_in_nodex` lets an Agent show the user HTTP(S) URLs and existing files on this
   device in a Session's Browser, without a user gesture. A page it opens runs in the
   same sandboxed guest as any other Browser page, so a local file carries no more
@@ -977,15 +983,17 @@ provides attribution, and removing it drops Agent authorship.
 - Browser permissions are Main-owned origin decisions shared by ordinary and Agent
   tabs. Browser-default capabilities do not prompt; sensitive capabilities publish
   an origin-attributed prompt on the requesting tab. Responses require its current
-  owner, renderer and host generations, presented mount, live page and unchanged
-  navigation. Allow and block decisions persist privately in the Browser Profile;
+  owner, renderer and host generations, presented mount and live page, and the document
+  that asked. Allow and block decisions persist privately in the Browser Profile;
   one-time grants expire when the tab leaves its origin or closes. Dismissal does
-  not retain a decision. Navigation, guest/renderer loss and teardown dismiss pending
-  requests. Site information reports effective permissions and can reset one or all
-  decisions for its current origin. Native input activation permits sanitized
-  clipboard writes without a prompt; there is no blanket main-frame grant. Device
-  and display capture remain blocked without a chooser. A camera, a microphone and the
-  location also need
+  not retain a decision. Another document, guest/renderer loss and teardown dismiss
+  pending requests; a page that only changes its own address keeps them. Site information
+  reports effective permissions and can reset one or all decisions for its current origin.
+  A person's own press in a page permits it sanitized clipboard writes for a moment
+  without a prompt: a mouse button, a key other than Escape, a finger's tap, or a press by
+  assistive technology. An Agent's press never counts as the person's and permits no such
+  write, and there is no blanket main-frame grant. Device and display capture remain
+  blocked without a chooser. A camera, a microphone and the location also need
   [the operating system's permission](#camera-microphone-and-location); stock Electron
   exposes no geolocation accuracy selection.
 - Main hands a page an allowed camera or microphone only once it can follow what the

@@ -87,6 +87,7 @@ import type { BrowserWebContentsListenerRuntime } from "../browser/BrowserWebCon
 import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
 import { BrowserPageDevices } from "../browser/browser-page-devices";
 import { BrowserPagePictures } from "../browser/browser-page-pictures";
+import { BrowserPagePresses } from "../browser/browser-page-presses";
 import { BrowserPageSearches } from "../browser/browser-page-searches";
 import { BrowserPageSounds } from "../browser/browser-page-sounds";
 import type { BrowserSiteZooms } from "../browser/browser-site-zoom-store";
@@ -321,8 +322,9 @@ export class BrowserState {
   readonly permissions: BrowserSessionPermissions;
   private readonly annotations = new Map<string, BrowserAnnotations>();
   private readonly pageDialogs = new Map<number, BrowserPageDialogs>();
-  private readonly permissionNavigationVersions = new Map<number, number>();
-  private readonly permissionInputTimes = new Map<number, number>();
+  /** How many documents each page has begun, to tell what one of them asked for. */
+  private readonly documentVersions = new Map<number, number>();
+  private readonly presses = new BrowserPagePresses();
   private readonly tabs = new Map<string, BrowserSidebarTabSnapshot>();
   private readonly webContentsTabIds = new Map<number, string>();
   // Identity fences asynchronous completions, even when the next request has the same URL.
@@ -536,20 +538,20 @@ export class BrowserState {
       ...route,
       webContentsId,
       url: contents.getURL() || tab.url,
-      navigationVersion: this.permissionNavigationVersions.get(webContentsId) ?? 0,
+      navigationVersion: this.documentVersions.get(webContentsId) ?? 0,
       presented: tab.presented === true,
-      hasUserGesture:
-        performance.now() - (this.permissionInputTimes.get(webContentsId) ?? -Infinity) <= 5_000,
+      hasUserGesture: this.presses.isPersonActive(webContentsId),
     };
   }
 
-  private invalidatePermissionNavigation(webContentsId: number, url: string): void {
-    this.permissionNavigationVersions.set(
-      webContentsId,
-      (this.permissionNavigationVersions.get(webContentsId) ?? 0) + 1,
-    );
-    this.permissionInputTimes.delete(webContentsId);
-    this.permissions.navigation(webContentsId, url);
+  /**
+   * A page's document gives way to another, and what it asked for and was pressed goes with it. A
+   * page that only changes its own address keeps both.
+   */
+  private leaveDocument(webContentsId: number, nextUrl: string): void {
+    this.documentVersions.set(webContentsId, (this.documentVersions.get(webContentsId) ?? 0) + 1);
+    this.presses.forget(webContentsId);
+    this.permissions.navigation(webContentsId, nextUrl);
   }
 
   authorizeWebviewAttachment(
@@ -945,6 +947,16 @@ export class BrowserState {
     return () => this.navigationBlockedListeners.delete(listener);
   }
 
+  /** Has the window of a page show a tab beside it. */
+  openNewTab(request: BrowserSidebarOpenNewTabRequest): void {
+    this.events.publish({ kind: "openNewTab", value: request });
+  }
+
+  /** The person has pressed or typed something in a page. */
+  notePersonPress(guestWebContentsId: number): void {
+    this.presses.note(guestWebContentsId, "person");
+  }
+
   assertBrowserUseNavigationAllowed(identity: BrowserSidebarTabIdentity, url: string): void {
     if (isBrowserUseNavigationUrl(url)) return;
     this.reportNavigationBlocked(identity, url, "mainFrame");
@@ -1013,7 +1025,8 @@ export class BrowserState {
    * A page asked for another window. Browser pages live in tabs, so the caller always denies
    * the native window and this routes the destination instead: a tab beside the opener for a
    * page, the system for a link that belongs to another app, nothing for an empty window the
-   * page meant to script.
+   * page meant to script. A page opens one tab for each press in it, and asks its person before
+   * it opens any other.
    */
   private routeWindowOpen(
     webContentsId: number,
@@ -1041,13 +1054,18 @@ export class BrowserState {
       );
       return;
     }
-    this.events.publish({
-      kind: "openNewTab",
-      value: {
-        ...browserIdentity(ownership),
-        url: targetUrl,
-        background: disposition === "background-tab",
-      },
+    const request = {
+      ...browserIdentity(ownership),
+      url: targetUrl,
+      background: disposition === "background-tab",
+    };
+    const presser = this.presses.openTab(webContentsId);
+    const open = () => {
+      this.openNewTab(request);
+    };
+    if (presser) return open();
+    this.permissions.requestNewTab(webContentsId, contents.getURL(), (allowed) => {
+      if (allowed) open();
     });
   }
 
@@ -2365,16 +2383,12 @@ export class BrowserState {
       current.webContentsId !== null &&
       ((patch.webContentsId !== undefined && patch.webContentsId !== current.webContentsId) ||
         (patch.mountGeneration !== undefined && patch.mountGeneration !== current.mountGeneration));
-    const navigated =
-      current.webContentsId !== null && patch.url !== undefined && patch.url !== current.url;
     if (pageChanged && current.webContentsId !== null)
       this.permissions.release(current.webContentsId);
-    if (navigated && current.webContentsId !== null)
-      this.invalidatePermissionNavigation(current.webContentsId, patch.url!);
     const next = {
       ...current,
       ...patch,
-      ...(pageChanged || navigated ? { permissionPrompts: [] } : {}),
+      ...(pageChanged ? { permissionPrompts: [] } : {}),
       updatedAt: Date.now(),
     } satisfies BrowserSidebarTabSnapshot;
     const derived = deriveBrowserSnapshot(next);
@@ -2449,8 +2463,8 @@ export class BrowserState {
     this.clearBrowserImageDragForGuest(webContentsId);
     this.permissions.release(webContentsId);
     this.devices.forget(webContentsId);
-    this.permissionNavigationVersions.delete(webContentsId);
-    this.permissionInputTimes.delete(webContentsId);
+    this.documentVersions.delete(webContentsId);
+    this.presses.forget(webContentsId);
     const contents = this.electron.webContentsFromId(webContentsId);
     if (contents) this.forgetPage(contents);
     this.webContentsTabIds.delete(webContentsId);
@@ -2559,21 +2573,18 @@ export class BrowserState {
         if (input && event)
           this.routeGuestInput(contents, event as Electron.Event, input as Electron.Input);
       });
-      // Electron omits Chromium's user_gesture flag from permission callbacks.
-      // Only native input ingress can establish this short-lived activation.
-      for (const name of ["before-input-event", "before-mouse-event"]) {
-        add(name, (...args) => {
-          const input = args[1] as { type?: string } | undefined;
-          if (input?.type === "keyDown" || input?.type === "mouseDown")
-            this.permissionInputTimes.set(webContentsId, performance.now());
-        });
-      }
+      disposers.push(onGuestPress(contents, () => this.notePersonPress(webContentsId)));
+      add("before-input-event", (_event, input) => {
+        const { type, key } = (input as Electron.Input | undefined) ?? {};
+        // Escape puts an end to things, and permits a page nothing.
+        if (type === "keyDown" && key !== "Escape") this.notePersonPress(webContentsId);
+      });
       add("did-start-navigation", (...args) => {
         const event = args[0] as { isMainFrame?: boolean; isSameDocument?: boolean } | undefined;
         if ((event?.isMainFrame ?? args[3]) === false) return;
-        const url = readUrlFromEventArgs(args, contents.getURL());
-        this.invalidatePermissionNavigation(webContentsId, url);
         if (event?.isSameDocument ?? args[2]) return;
+        const url = readUrlFromEventArgs(args, contents.getURL());
+        this.leaveDocument(webContentsId, url);
 
         this.fileTabs.delete(this.webContentsTabIds.get(webContentsId) ?? tabId);
         const current = this.navigations.get(contents);
@@ -2647,6 +2658,8 @@ export class BrowserState {
         )
           return;
         this.clearBrowserImageDragForGuest(webContentsId);
+        // The document before could still ask for something after the navigation had begun.
+        this.leaveDocument(webContentsId, url);
         dialogs.committed();
         this.navigations.set(contents, { url, phase: "committed" });
         this.initialLoads.delete(webContentsId);
@@ -2705,7 +2718,7 @@ export class BrowserState {
         this.clearBrowserImageDragForGuest(webContentsId);
         dialogs.settle();
         this.permissions.release(webContentsId);
-        this.permissionInputTimes.delete(webContentsId);
+        this.presses.forget(webContentsId);
         const tabKey = this.webContentsTabIds.get(webContentsId);
         const tab = tabKey ? this.tabs.get(tabKey) : null;
         if (!tabKey || !tab) return;

@@ -45,7 +45,8 @@ type Policy = "allow" | "prompt" | "deny";
  * Consent: camera/microphone, location, notifications, clipboard read/write, MIDI
  * (including SysEx), window management, idle detection, storage access, external
  * protocols, fonts, local network, automatic fullscreen,
- * captured-surface control and immersive XR/hand tracking.
+ * captured-surface control and immersive XR/hand tracking. Chromium raises no request for a
+ * tab that a page opens without a press; `requestNewTab` asks for its consent.
  *
  * No device/file/install/print/display chooser exists here: deny HID, serial, USB,
  * smart cards, speaker selection, fileSystem, web-app-installation, web-printing
@@ -146,6 +147,8 @@ export class BrowserSessionPermissions {
     number,
     { pageOrigin: string | null; origins: Map<string, Set<BrowserSitePermissionName>> }
   >();
+  /** The pages whose document has asked to open tabs by itself. */
+  private readonly askedForTabs = new Set<number>();
 
   constructor(
     private readonly host: BrowserPermissionHost,
@@ -173,6 +176,24 @@ export class BrowserSessionPermissions {
     });
   }
 
+  /**
+   * A page opens a tab that nobody pressed for. One that does so by itself may go on without
+   * end, so a document asks once, and without an answer that allows it opens none.
+   */
+  requestNewTab(
+    webContentsId: number,
+    requestingUrl: string,
+    callback: (allowed: boolean) => void,
+  ): void {
+    const page = this.host.findPage(webContentsId);
+    const origin = permissionOrigin(requestingUrl);
+    if (!page || !origin) return callback(false);
+    const asks = this.state(webContentsId, origin, "automatic-tabs") === "ask";
+    if (asks && this.askedForTabs.has(webContentsId)) return callback(false);
+    if (asks) this.askedForTabs.add(webContentsId);
+    this.ask(page, origin, [{ name: "automatic-tabs" }], callback);
+  }
+
   private decide(
     webContentsId: number,
     permission: ElectronPermission,
@@ -183,18 +204,29 @@ export class BrowserSessionPermissions {
     const policy = policyFor(permission);
     if (!page || policy === "deny") return answer(false);
     if (policy === "allow") return answer(true);
-    const origin = requestOrigin(details);
-    const permissions = descriptors(permission, details);
+    const pressed = permission === "clipboard-sanitized-write" && page.hasUserGesture;
+    this.ask(page, requestOrigin(details), descriptors(permission, details), answer, pressed);
+  }
+
+  /** Answers for what a site was allowed or refused before, and asks the page's person otherwise. */
+  private ask(
+    page: BrowserPermissionPage,
+    origin: string | null,
+    permissions: BrowserPermissionDescriptor[],
+    answer: (allowed: boolean) => void,
+    /** The person has just asked for it themselves, in the page. */
+    pressed = false,
+  ): void {
+    const { webContentsId } = page;
     if (!origin || permissions.length === 0) return answer(false);
     const callback = (allowed: boolean) => {
       if (allowed) this.admit(webContentsId, origin, permissions, answer);
       else answer(false);
     };
-    const states = permissions.map(({ name }) => this.state(page.webContentsId, origin, name));
+    const states = permissions.map(({ name }) => this.state(webContentsId, origin, name));
     if (states.includes("block")) return callback(false);
     const osBlocked = this.blockedBySystem(permissions) !== undefined;
-    if (!osBlocked && states.every((state) => state === "allow")) return callback(true);
-    if (!osBlocked && permission === "clipboard-sanitized-write" && page.hasUserGesture)
+    if (!osBlocked && (pressed || states.every((state) => state === "allow")))
       return callback(true);
     const prompt: BrowserPermissionPrompt = {
       id: randomUUID(),
@@ -327,6 +359,7 @@ export class BrowserSessionPermissions {
     return Effect.gen(
       function* (this: BrowserSessionPermissions) {
         if (this.store) yield* this.store.reset(origin, permission);
+        this.askedForTabs.clear();
         for (const temporary of this.temporary.values()) {
           if (permission) temporary.origins.get(origin)?.delete(permission);
           else temporary.origins.delete(origin);
@@ -342,9 +375,10 @@ export class BrowserSessionPermissions {
     );
   }
 
-  /** Every navigation invalidates prompts; temporary grants end on origin change. */
+  /** Another document invalidates prompts; temporary grants end on origin change. */
   navigation(webContentsId: number, url: string): void {
     this.dismiss(webContentsId);
+    this.askedForTabs.delete(webContentsId);
     const temporary = this.temporary.get(webContentsId);
     if (temporary && temporary.pageOrigin !== permissionOrigin(url))
       this.temporary.delete(webContentsId);
@@ -352,6 +386,7 @@ export class BrowserSessionPermissions {
 
   release(webContentsId: number): void {
     this.dismiss(webContentsId);
+    this.askedForTabs.delete(webContentsId);
     this.temporary.delete(webContentsId);
   }
 

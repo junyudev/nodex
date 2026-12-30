@@ -160,6 +160,13 @@ const PERMISSION_PRESENTATION: Readonly<
     }),
     icon: Maximize2,
   },
+  "automatic-tabs": {
+    label: defineMessage({
+      id: "browser.browserPermissionPrompt.openTabs",
+      defaultMessage: "Open new tabs without a user action",
+    }),
+    icon: AppWindow,
+  },
   "captured-surface-control": {
     label: defineMessage({
       id: "browser.browserPermissionPrompt.controlSharedTab",
@@ -262,6 +269,10 @@ const PERMISSION_SHORT_LABEL: Readonly<Record<BrowserSitePermissionName, Message
   "automatic-fullscreen": defineMessage({
     id: "browser.browserPermissionPrompt.automaticFullscreen",
     defaultMessage: "Automatic fullscreen",
+  }),
+  "automatic-tabs": defineMessage({
+    id: "browser.browserPermissionPrompt.automaticTabs",
+    defaultMessage: "Automatic new tabs",
   }),
   "captured-surface-control": defineMessage({
     id: "browser.browserPermissionPrompt.sharedTabControl",

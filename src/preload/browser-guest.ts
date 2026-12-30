@@ -426,6 +426,16 @@ ipcRenderer.on(
   },
 );
 
+// A press by assistive technology, such as a screen reader's, reaches the page as a pointer's and
+// passes the app as no input at all.
+window.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (event.isTrusted && event.pointerType === "mouse") ipcRenderer.send("browser-page-pressed");
+  },
+  true,
+);
+
 window.addEventListener(
   "mouseup",
   (event) => {

@@ -321,6 +321,10 @@ function readTab(state: BrowserState, tabIdentity: BrowserSidebarTabIdentity = i
   return tab;
 }
 
+/** Its person clicks somewhere in the page. */
+const click = (contents: FakeWebContents) =>
+  contents.emit("before-mouse-event", {}, { type: "mouseDown" });
+
 /** An Agent starts to work in the tab. */
 const takeTab = (state: BrowserState) =>
   state.upsertBrowserUseTab({
@@ -1594,6 +1598,7 @@ describe("Browser entry-point navigation policies", () => {
         "default",
       ]) {
         events.length = 0;
+        click(contents);
         expect(
           contents.windowOpenHandler?.({ url: "file:///tmp/popup.html", disposition }),
         ).toEqual({ action: "deny" });
@@ -1624,6 +1629,7 @@ describe("Browser entry-point navigation policies", () => {
       contents.url = "https://example.com/";
       takeTab(state);
       events.length = 0;
+      click(contents);
       contents.windowOpenHandler?.({
         url: "file:///tmp/popup.html",
         disposition: "foreground-tab",
@@ -2180,6 +2186,190 @@ describe("Browser permission presentation lifetime", () => {
   }
 });
 
+describe("Tabs that a page opens", () => {
+  const popup = "https://popup.example/";
+
+  const openingFixture = Effect.gen(function* () {
+    const fixture = yield* permissionFixture;
+    const { contents, events, state } = fixture;
+    events.length = 0;
+    const present = { ownerWebContentsId: 7 };
+    const opened = () =>
+      events.splice(0).flatMap((event) => (event.kind === "openNewTab" ? [event.value.url] : []));
+    return {
+      ...fixture,
+      opened,
+      /** The page opens a tab by script or link. Tells which addresses its window was asked for. */
+      open: (url: string) => {
+        contents.windowOpenHandler?.({ url, disposition: "foreground-tab" });
+        return opened();
+      },
+      asked: () =>
+        (readTab(state).permissionPrompts ?? []).flatMap(({ permissions }) =>
+          permissions.map(({ name }) => name),
+        ),
+      answer: (action: "allow" | "allow-this-time" | "deny" | "dismiss") =>
+        Effect.gen(function* () {
+          const prompt = readTab(state).permissionPrompts?.[0];
+          if (!prompt) throw new Error("The page has asked for nothing");
+          const { id: promptId, mountGeneration } = prompt;
+          const command = { ...identity, type: "respond-permission" as const, action };
+          yield* state.handleCommand({ ...command, promptId, mountGeneration }, present);
+        }),
+    };
+  });
+
+  for (const [press, happens, opens] of [
+    ["nobody presses", () => undefined, false],
+    [
+      "the pointer passes",
+      ({ contents }) => contents.emit("before-mouse-event", {}, { type: "mouseMove" }),
+      false,
+    ],
+    ["a mouse presses", ({ contents }) => click(contents), true],
+    [
+      "a finger taps",
+      ({ contents }) => contents.emit("input-event", {}, { type: "gestureTap" }),
+      true,
+    ],
+    [
+      "a key goes down",
+      ({ contents }) => contents.emit("before-input-event", {}, { type: "keyDown", key: "Enter" }),
+      true,
+    ],
+    [
+      "Escape goes down",
+      ({ contents }) => contents.emit("before-input-event", {}, { type: "keyDown", key: "Escape" }),
+      false,
+    ],
+    [
+      "assistive technology presses",
+      ({ contents, state }) => state.notePersonPress(contents.id),
+      true,
+    ],
+    ["an Agent presses", ({ state }) => state.noteAgentPress(identity), true],
+    [
+      "a mouse pressed long ago",
+      ({ contents }) => {
+        click(contents);
+        vi.advanceTimersByTime(5_001);
+      },
+      false,
+    ],
+    [
+      "a mouse pressed in the document before",
+      ({ contents }) => {
+        click(contents);
+        contents.emit("did-start-navigation", {}, contents.url, false, true);
+      },
+      false,
+    ],
+    [
+      "a mouse presses and the page changes its own address",
+      ({ contents }) => {
+        click(contents);
+        contents.url += "#results";
+        contents.emit("did-start-navigation", {}, contents.url, true, true);
+        contents.emit("did-navigate-in-page", {}, contents.url, true);
+      },
+      true,
+    ],
+  ] as const satisfies readonly (readonly [
+    string,
+    (page: { contents: FakeWebContents; state: BrowserState }) => unknown,
+    boolean,
+  ])[]) {
+    it.effect(`${opens ? "open once" : "need its person's consent"} when ${press}`, () =>
+      Effect.gen(function* () {
+        vi.useFakeTimers({ toFake: ["performance"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        const page = yield* openingFixture;
+        happens(page);
+        expect(page.open(popup)).toEqual(opens ? [popup] : []);
+        expect(page.asked()).toEqual(opens ? [] : ["automatic-tabs"]);
+        if (opens) expect(page.open(popup)).toEqual([]);
+      }),
+    );
+  }
+
+  it.effect("are asked for once in each document, and open when its person allows them", () =>
+    Effect.gen(function* () {
+      const { answer, asked, contents, open, opened } = yield* openingFixture;
+      const load = (url: string) => {
+        contents.url = url;
+        contents.emit("did-start-navigation", {}, url, false, true);
+        contents.emit("did-navigate", {}, url);
+      };
+      expect(["https://one.example/", "https://two.example/"].flatMap(open)).toEqual([]);
+      expect(asked()).toEqual(["automatic-tabs"]);
+      yield* answer("dismiss");
+      expect(open(popup)).toEqual([]);
+      expect(asked()).toEqual([]);
+
+      load("https://example.com/next");
+      expect(open("https://one.example/")).toEqual([]);
+      yield* answer("allow-this-time");
+      expect(opened()).toEqual(["https://one.example/"]);
+      expect(["https://two.example/", "https://three.example/"].flatMap(open)).toEqual([
+        "https://two.example/",
+        "https://three.example/",
+      ]);
+
+      load("https://other.example/");
+      expect(open(popup)).toEqual([]);
+      expect(asked()).toEqual(["automatic-tabs"]);
+    }),
+  );
+
+  it.effect("go to the Agent that pressed for them, never those its person pressed for", () =>
+    Effect.gen(function* () {
+      const { contents, open, state } = yield* openingFixture;
+      const offered: BrowserSidebarOpenNewTabRequest[] = [];
+      const stop = state.offerNewTabs((request) => {
+        offered.push(request);
+        return true;
+      });
+      takeTab(state);
+      state.noteAgentPress(identity);
+      expect(open(popup)).toEqual([]);
+      expect(offered).toEqual([{ ...identity, url: popup, background: false }]);
+
+      click(contents);
+      expect(open(popup)).toEqual([popup]);
+      expect(offered).toHaveLength(1);
+
+      stop();
+      state.noteAgentPress(identity);
+      expect(open(popup)).toEqual([popup]);
+      expect(offered).toHaveLength(1);
+    }),
+  );
+});
+
+it.effect("keeps what a page asked for while the page only changes its own address", () =>
+  Effect.gen(function* () {
+    const { contents, request, results, state } = yield* permissionFixture;
+    request();
+    const [prompt] = readTab(state).permissionPrompts ?? [];
+    if (!prompt) throw new Error("Missing Browser prompt snapshot");
+    contents.url = "https://example.com/page?step=2";
+    contents.emit("did-start-navigation", {}, contents.url, true, true);
+    contents.emit("did-navigate-in-page", {}, contents.url, true);
+    expect(readTab(state)).toMatchObject({ url: contents.url, permissionPrompts: [prompt] });
+    yield* state.handleCommand(
+      {
+        ...identity,
+        type: "respond-permission",
+        promptId: prompt.id,
+        mountGeneration: prompt.mountGeneration,
+        action: "allow-this-time",
+      },
+      { ownerWebContentsId: 7 },
+    );
+    expect(results).toEqual([true]);
+  }),
+);
+
 it.effect("resets only the current presented origin under its renderer owner", () =>
   Effect.gen(function* () {
     const fixture = yield* permissionFixture;
@@ -2247,16 +2437,27 @@ it.effect("uses native input activation for clipboard writes and clears it on na
         (allowed) => results.push(allowed),
         { isMainFrame: true, requestingUrl: contents.url },
       );
+    // Neither a passing pointer nor a finger that scrolls has pressed anything.
     contents.emit("before-mouse-event", {}, { type: "mouseMove" });
+    contents.emit("input-event", {}, { type: "gestureScrollBegin" });
     request();
     assert.isEmpty(results);
     state.permissions.release(contents.id);
-    contents.emit("before-mouse-event", {}, { type: "mouseDown" });
-    request();
-    assert.deepEqual(results, [false, true]);
-    contents.emit("did-start-navigation", {}, contents.url, false, true);
-    request();
-    assert.lengthOf(results, 2);
+    results.length = 0;
+    for (const [eventName, type] of [
+      ["before-mouse-event", "mouseDown"],
+      ["before-input-event", "keyDown"],
+      ["input-event", "gestureTap"],
+    ] as const) {
+      contents.emit(eventName, {}, { type });
+      request();
+      assert.deepEqual(results.splice(0), [true], type);
+      contents.emit("did-start-navigation", {}, contents.url, false, true);
+      request();
+      assert.isEmpty(results, type);
+      state.permissions.release(contents.id);
+      results.length = 0;
+    }
     state.permissions.dispose();
   }),
 );

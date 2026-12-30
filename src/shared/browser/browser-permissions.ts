@@ -16,6 +16,7 @@ export const BROWSER_SITE_PERMISSION_NAMES = [
   "local-network",
   "speaker-selection",
   "automatic-fullscreen",
+  "automatic-tabs",
   "captured-surface-control",
   "ar",
   "vr",

@@ -450,7 +450,12 @@ place of windows. Nodex never opens a separate window for a page.
   the current selection.
 - The tab opens in the Scene that owns the asking page even when that page is not
   showing: a background tab, a hidden panel, another Project or chat in the same
-  window, or a page an Agent is driving.
+  window, or a page an Agent is driving. It then stays behind what shows, and a
+  hidden panel stays hidden.
+- A page opens one tab for each press in it, within five seconds. One that wants to
+  open tabs by itself asks first, once each time it is loaded, and until it is allowed
+  to, none of them opens. Site information keeps the answer as `Automatic new tabs`. A
+  local file opens no tab by itself.
 - The new tab loads the address alone. The asking page gets no handle to it, so a
   page that waits to script its popup, or a sign-in window that reports back to its
   opener, does not complete; a request for an empty window opens nothing.
