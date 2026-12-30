@@ -34,6 +34,7 @@ import * as Schema from "effect/Schema";
 import {
   BROWSER_SIDEBAR_PARTITION,
   DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
+  type BrowserSidebarFindState,
   isBrowserPageOnAir,
   makeBrowserSidebarConversationScopeKey,
   makeBrowserSidebarTabKey,
@@ -86,6 +87,7 @@ import type { BrowserWebContentsListenerRuntime } from "../browser/BrowserWebCon
 import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
 import { BrowserPageDevices } from "../browser/browser-page-devices";
 import { BrowserPagePictures } from "../browser/browser-page-pictures";
+import { BrowserPageSearches } from "../browser/browser-page-searches";
 import { BrowserPageSounds } from "../browser/browser-page-sounds";
 import type { BrowserSiteZooms } from "../browser/browser-site-zoom-store";
 import { type BrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
@@ -203,6 +205,10 @@ const arrivalOf = (contents: BrowserWebContentsLike): Effect.Effect<void> =>
     contents.once("did-navigate", arrived);
     return Effect.sync(() => contents.removeListener("did-navigate", arrived));
   });
+
+/** A search whose page has not answered yet, or none without words to search for. */
+const awaitedFindState = (query: string): BrowserSidebarFindState =>
+  query ? { ...DEFAULT_BROWSER_SIDEBAR_FIND_STATE, query } : DEFAULT_BROWSER_SIDEBAR_FIND_STATE;
 const browserUseNavigationError = (url: string): string =>
   `Blocked browser navigation by Browser Use URL policy: ${url}`;
 
@@ -321,6 +327,7 @@ export class BrowserState {
   private readonly webContentsTabIds = new Map<number, string>();
   // Identity fences asynchronous completions, even when the next request has the same URL.
   private readonly navigations = new WeakMap<BrowserWebContentsLike, BrowserNavigation>();
+  private readonly searches: BrowserPageSearches;
   /** Guests that were given an address and have not shown a page yet. */
   private readonly initialLoads = new Set<number>();
   /** Tabs whose address turned out to be a file, with the download that fetches it. */
@@ -380,6 +387,11 @@ export class BrowserState {
     this.saveBrowserImage = deps.saveBrowserImage;
     this.siteStatus = deps.siteStatus;
     this.sounds = new BrowserPageSounds(deps.fork, (key) => void this.syncSound(key));
+    this.searches = new BrowserPageSearches(deps.fork, (contents, forward) => {
+      const key = this.webContentsTabIds.get(contents.id);
+      const query = key && this.tabs.get(key)?.findState.query;
+      if (key && query) this.searchPage(key, query, forward);
+    });
     this.devices = new BrowserPageDevices(deps.fork, (webContentsId, devicesInUse) => {
       const key = this.webContentsTabIds.get(webContentsId);
       if (key && this.tabs.has(key)) this.updateTab(key, { devicesInUse });
@@ -636,6 +648,10 @@ export class BrowserState {
     for (const { guestWebContentsId } of this.runtimeRegistry.guestsOwnedBy(ownerWebContentsId)) {
       this.permissions.release(guestWebContentsId);
     }
+    // The window's Find bar goes with its renderer, and nobody looks for its words any more.
+    const viewScopeId = this.runtimeRegistry.viewScopeOf(ownerWebContentsId);
+    for (const [key, tab] of this.tabs)
+      if (tab.browserViewScopeId === viewScopeId && tab.findState.query) this.endSearch(key, tab);
     this.runtimeRegistry.releaseOwner(ownerWebContentsId);
     this.webContentsListeners.release(ownerWebContentsId);
     this.events.publish({ kind: "browserUseOwnerReleased", value: { ownerWebContentsId } });
@@ -1911,55 +1927,16 @@ export class BrowserState {
           return { ok: true, snapshot };
         }
 
-        if (command.type === "open-find") {
-          const snapshot = this.updateTab(key, { findState: { ...tab.findState, open: true } });
-          return { ok: true, snapshot };
-        }
-
         if (command.type === "close-find") {
-          const contents = this.getAttachedWebContents(tab);
-          contents?.stopFindInPage?.("clearSelection");
-          const snapshot = this.updateTab(key, {
-            findState: { ...DEFAULT_BROWSER_SIDEBAR_FIND_STATE },
-          });
-          return { ok: true, snapshot };
+          return { ok: true, snapshot: this.endSearch(key, tab) };
         }
 
         if (command.type === "set-find-query") {
-          const contents = this.getAttachedWebContents(tab);
-          const query = command.query;
-          if (query.trim().length > 0) {
-            contents?.findInPage?.(query, {
-              forward: true,
-              findNext: false,
-              matchCase: command.caseSensitive === true,
-            });
-          } else {
-            contents?.stopFindInPage?.("clearSelection");
-          }
-          const snapshot = this.updateTab(key, {
-            findState: {
-              open: true,
-              query,
-              activeMatchOrdinal: null,
-              matchCount: null,
-              caseSensitive: command.caseSensitive === true,
-            },
-          });
-          return { ok: true, snapshot };
+          return { ok: true, snapshot: this.searchPage(key, command.query) };
         }
 
         if (command.type === "find-next" || command.type === "find-previous") {
-          const query = tab.findState.query.trim();
-          if (query.length > 0) {
-            const forward = command.type === "find-next";
-            this.getAttachedWebContents(tab)?.findInPage?.(query, {
-              forward,
-              findNext: true,
-              matchCase: tab.findState.caseSensitive,
-            });
-          }
-          return { ok: true, snapshot: tab };
+          return { ok: true, snapshot: this.stepSearch(key, tab, command.type === "find-next") };
         }
 
         if (command.type === "navigate") {
@@ -2340,6 +2317,34 @@ export class BrowserState {
     });
   }
 
+  /** Searches the page a tab has now. The page answers with `found-in-page`. */
+  private searchPage(key: string, query: string, forward?: boolean): BrowserSidebarTabSnapshot {
+    const tab = this.updateTab(key, { findState: awaitedFindState(query) });
+    const contents = this.getAttachedWebContents(tab);
+    if (contents) this.searches.begin(contents, query, forward);
+    return tab;
+  }
+
+  /** Goes to another match, or searches a page again that had none. */
+  private stepSearch(
+    key: string,
+    tab: BrowserSidebarTabSnapshot,
+    forward: boolean,
+  ): BrowserSidebarTabSnapshot {
+    const contents = this.getAttachedWebContents(tab);
+    const { matchCount, query } = tab.findState;
+    // The search itself goes to the first match.
+    if (!contents || !query || matchCount === null) return tab;
+    if (matchCount > 0 && this.searches.step(contents, query, forward)) return tab;
+    return this.searchPage(key, query, forward);
+  }
+
+  private endSearch(key: string, tab: BrowserSidebarTabSnapshot): BrowserSidebarTabSnapshot {
+    const contents = this.getAttachedWebContents(tab);
+    if (contents) this.searches.end(contents);
+    return this.updateTab(key, { findState: DEFAULT_BROWSER_SIDEBAR_FIND_STATE });
+  }
+
   private updateTab(
     key: string,
     patch: Partial<
@@ -2447,12 +2452,16 @@ export class BrowserState {
     this.permissionNavigationVersions.delete(webContentsId);
     this.permissionInputTimes.delete(webContentsId);
     const contents = this.electron.webContentsFromId(webContentsId);
-    if (contents) {
-      this.navigations.delete(contents);
-      this.fork(this.pageEmulation.release(contents));
-    }
+    if (contents) this.forgetPage(contents);
     this.webContentsTabIds.delete(webContentsId);
     this.webContentsListeners.release(webContentsId);
+  }
+
+  /** What is kept for the page itself, to which its id no longer leads once it is destroyed. */
+  private forgetPage(contents: BrowserWebContentsLike): void {
+    this.navigations.delete(contents);
+    this.searches.forget(contents);
+    this.fork(this.pageEmulation.release(contents));
   }
 
   private detachWebview(tabId: string, webContentsId: number): void {
@@ -2537,7 +2546,7 @@ export class BrowserState {
         dialogs.settle();
         const activeTabId = this.webContentsTabIds.get(webContentsId) ?? tabId;
         this.logger.info("Browser webContents destroyed", { tabId: activeTabId, webContentsId });
-        this.fork(this.pageEmulation.release(contents));
+        this.forgetPage(contents);
         this.detachWebview(activeTabId, webContentsId);
         this.runtimeRegistry.releaseGuest(webContentsId);
       });
@@ -2623,6 +2632,7 @@ export class BrowserState {
         contents.send("browser-annotation-saved", this.tabs.get(tabId)?.annotations ?? []);
         const tab = this.tabs.get(tabId);
         if (tab) this.syncAnnotationPresentation(tab);
+        if (tab?.findState.query) this.searchPage(tabId, tab.findState.query);
       });
       add("did-navigate", (...args) => {
         const url = readUrlFromEventArgs(args, contents.getURL());
@@ -2640,8 +2650,10 @@ export class BrowserState {
         dialogs.committed();
         this.navigations.set(contents, { url, phase: "committed" });
         this.initialLoads.delete(webContentsId);
+        // What Find asks for is searched again once the new page has its words.
+        this.searches.forget(contents);
         // A tab that was emptied has a page to keep again.
-        const { browserStorageId } = this.tabs.get(tabId) ?? {};
+        const { browserStorageId, findState } = this.tabs.get(tabId) ?? {};
         if (browserStorageId) this.invalidatedPageStorageIds.delete(browserStorageId);
         this.updateTabForWebContents(webContentsId, contents, {
           url,
@@ -2649,6 +2661,7 @@ export class BrowserState {
           errorMessage: undefined,
           isWaitingForResponse: false,
           pendingUrl: undefined,
+          findState: awaitedFindState(findState?.query ?? ""),
         });
         // Chromium picks a zoom from records of its own, which the app's zoom gets into as well.
         this.syncPageZoom(tabId);
@@ -2676,16 +2689,12 @@ export class BrowserState {
         this.updateTabForWebContents(webContentsId, contents, { faviconUrl });
         this.fork(this.persistPageSnapshotForWebContents(webContentsId, contents));
       });
-      add("found-in-page", (...args) => {
-        const result = readFoundInPageResult(args);
-        if (!result) return;
+      add("found-in-page", (_event, result) => {
+        const found = this.searches.read(contents, result as Electron.FoundInPageResult);
+        const tab = this.tabs.get(this.webContentsTabIds.get(webContentsId) ?? tabId);
+        if (!tab || !found) return;
         this.updateTabForWebContents(webContentsId, contents, {
-          findState: {
-            ...(this.tabs.get(this.webContentsTabIds.get(webContentsId) ?? "")?.findState ??
-              DEFAULT_BROWSER_SIDEBAR_FIND_STATE),
-            activeMatchOrdinal: result.activeMatchOrdinal,
-            matchCount: result.matches,
-          },
+          findState: { query: tab.findState.query, ...found },
         });
       });
       add("did-fail-load", (...args) => this.handleLoadFailure(webContentsId, contents, args));
@@ -3543,21 +3552,6 @@ function readBoundedErrorMessage(error: unknown): string {
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, "$1")
     .slice(0, 512);
-}
-
-function readFoundInPageResult(
-  args: unknown[],
-): { activeMatchOrdinal: number | null; matches: number | null } | null {
-  for (const arg of args) {
-    if (!arg || typeof arg !== "object") continue;
-    const record = arg as { activeMatchOrdinal?: unknown; matches?: unknown };
-    return {
-      activeMatchOrdinal:
-        typeof record.activeMatchOrdinal === "number" ? record.activeMatchOrdinal : null,
-      matches: typeof record.matches === "number" ? record.matches : null,
-    };
-  }
-  return null;
 }
 
 function readRenderProcessGoneReason(args: unknown[]): string {

@@ -357,7 +357,7 @@ function FindControls({ query = "needle" }: { query?: string } = {}) {
       >
         Find thread text
       </button>
-      <button onClick={controller.goNext}>Next match</button>
+      <button onClick={() => controller.step("next")}>Next match</button>
       <output aria-label="Find result">{controller.resultLabel}</output>
     </>
   );

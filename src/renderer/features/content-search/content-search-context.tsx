@@ -1,4 +1,10 @@
-import { beginWorkbenchFocus, returnWorkbenchFocus } from "@/lib/workbench-focus-landing";
+import { findBrowserPage, findBrowserPagePlace } from "@/lib/browser-page-place";
+import {
+  canReceiveWorkbenchFocus,
+  readWorkbenchFocusTrail,
+  returnWorkbenchFocus,
+} from "@/lib/workbench-focus-landing";
+import { dialogAround, findSurfaceInFocus, type FocusableSurface } from "@/lib/surface-in-focus";
 import { registerContentSearchNavigation } from "./content-search-keyboard";
 import { useIntl } from "@/lib/i18n";
 import type { WorkbenchChatSearchRequest } from "@/lib/workbench-surface-reveal";
@@ -17,11 +23,12 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import type {
-  BrowserSidebarCommand,
-  BrowserSidebarCommandResult,
-  BrowserSidebarFindState,
-  BrowserSidebarTabIdentity,
+import {
+  makeBrowserSidebarTabKey,
+  type BrowserSidebarCommand,
+  type BrowserSidebarCommandResult,
+  type BrowserSidebarFindState,
+  type BrowserSidebarTabIdentity,
 } from "../../../shared/browser-sidebar";
 import {
   CONTENT_SEARCH_DEBOUNCE_MS,
@@ -31,6 +38,7 @@ import {
   canNavigateContentSearchMatches,
   cycleContentSearchDomain,
   normalizeContentSearchQuery,
+  offerContentSearchDomains,
   readSingleLineSelectionText,
   resolveContentSearchDomain,
   type ContentSearchDomain,
@@ -38,7 +46,6 @@ import {
   type ContentSearchLocalDomain,
   type ContentSearchLocalMatch,
   type ContentSearchLocalResult,
-  type ContentSearchOpenRequest,
   type ContentSearchOpenOptions,
 } from "./content-search-model";
 
@@ -47,16 +54,12 @@ export type {
   ContentSearchLocalDomain,
   ContentSearchLocalMatch,
   ContentSearchLocalResult,
-  ContentSearchOpenRequest,
-  ContentSearchOpenSource,
 } from "./content-search-model";
 
-export interface ContentSearchLocalSource {
+export interface ContentSearchLocalSource extends FocusableSurface {
   domain: ContentSearchLocalDomain;
   contextId: string;
   readyForChatReveal?: boolean;
-  isFocused?: () => boolean;
-  findHost?: () => HTMLElement | null;
   /** Content changes invalidate results without making editor transactions own Find state. */
   subscribe?: (listener: () => void) => () => void;
   replace?: { current: (text: string) => void; all: (text: string) => void };
@@ -86,9 +89,9 @@ export interface ContentSearchLocalSource {
 }
 
 export interface ContentSearchBrowserTarget extends BrowserSidebarTabIdentity {
-  available: boolean;
-  findState: BrowserSidebarFindState;
-  command: (command: BrowserSidebarCommand) => Promise<BrowserSidebarCommandResult>;
+  /** Whether the page can be asked yet. Outside the window, its tab may still be unknown. */
+  readonly ready: boolean;
+  readonly command: (command: BrowserSidebarCommand) => Promise<BrowserSidebarCommandResult>;
 }
 
 function browserTargetIdentity(target: ContentSearchBrowserTarget): BrowserSidebarTabIdentity {
@@ -99,6 +102,27 @@ function browserTargetIdentity(target: ContentSearchBrowserTarget): BrowserSideb
   };
 }
 
+const isInFindBar = (element: Element | null | undefined): boolean =>
+  element?.closest("[data-content-search-surface]") != null;
+
+interface SearchableSurface extends FocusableSurface {
+  readonly domain: ContentSearchDomain;
+  readonly contextId: string;
+}
+
+/** A Browser page that can be searched, and what it last said it found. */
+interface SearchablePage extends SearchableSurface {
+  readonly target: ContentSearchBrowserTarget;
+  readonly found: BrowserSidebarFindState | null;
+}
+
+/** The surface that was asked for, or another one that stands in for it. */
+const chooseSurface = <Surface extends SearchableSurface>(
+  surfaces: readonly Surface[],
+  contextId: string | undefined,
+): Surface | undefined =>
+  surfaces.findLast((surface) => surface.contextId === contextId) ?? surfaces.at(-1);
+
 interface ContentSearchState {
   open: boolean;
   domain: ContentSearchDomain;
@@ -106,32 +130,38 @@ interface ContentSearchState {
   activeIndexByDomain: Record<ContentSearchLocalDomain, number>;
   resultByDomain: Record<ContentSearchLocalDomain, ContentSearchLocalResult | null>;
   loadingDomain: ContentSearchLocalDomain | null;
-  pageContextId: string | null;
+  /** Which of a domain's surfaces is searched, such as one of two chats beside each other. */
+  contextIdByDomain: Partial<Record<ContentSearchDomain, string>>;
   pageReveal: PageSearchReveal | null;
   chatTarget: { readonly sessionId: string; readonly target: ChatSearchReveal } | null;
   /** Counts Find intents; only these move the view to the active match. */
   revealIntent: number;
+  /** Counts what asked for the Find field; the field takes the keyboard once for each. */
+  fieldIntent: number;
 }
 
 export interface ContentSearchController {
   state: ContentSearchState;
-  hasBrowserTarget: boolean;
-  hasPageTarget: boolean;
-  findHost?: () => HTMLElement | null;
+  offeredDomains: readonly ContentSearchDomain[];
+  /** The dialog that shows what is searched, where the Find bar has to be as well. */
+  findHost: () => HTMLElement | null;
   canReplace: boolean;
   replaceCurrent: (text: string) => void;
   replaceAll: (text: string) => void;
-  browserFindState: BrowserSidebarFindState | null;
   resultLabel: string;
   navigationDisabled: boolean;
   requestOpen: (request?: ContentSearchOpenOptions) => void;
   close: (options?: { returnFocus?: boolean }) => void;
   setDomain: (domain: ContentSearchDomain) => void;
   setQuery: (query: string) => void;
-  goNext: () => void;
-  goPrevious: () => void;
+  /** Goes to another match. A Browser page that had none looks for one again. */
+  step: (direction: "next" | "previous") => void;
   registerLocalSource: (source: ContentSearchLocalSource) => () => void;
   registerBrowserTarget: (target: ContentSearchBrowserTarget) => () => void;
+  reportBrowserFindState: (
+    target: ContentSearchBrowserTarget,
+    found: BrowserSidebarFindState,
+  ) => void;
 }
 
 const EMPTY_LOCAL_RESULTS: Record<ContentSearchLocalDomain, ContentSearchLocalResult | null> = {
@@ -154,6 +184,9 @@ const EMPTY_QUERY_BY_DOMAIN: Record<ContentSearchDomain, string> = {
 };
 
 const ContentSearchContext = createContext<ContentSearchController | null>(null);
+
+/** How a chat's Find source is known; a request to reveal a message names its chat by it. */
+export const chatFindContextId = (threadId: string): string => `conversation:${threadId}`;
 
 /** Resolves true once the match is active; a reveal also brings it into view first. */
 async function activateLocalMatch(
@@ -179,14 +212,6 @@ function isLocalDomain(domain: ContentSearchDomain): domain is ContentSearchLoca
   return domain !== "browser";
 }
 
-function focusContentSearchInput(): void {
-  requestAnimationFrame(() => {
-    const input = document.getElementById(CONTENT_SEARCH_INPUT_ID) as HTMLInputElement | null;
-    input?.focus();
-    input?.select();
-  });
-}
-
 /** A Find render or pending operation can outlive the surface that registered it. */
 function createLocalSourceLease(initial: ContentSearchLocalSource) {
   let current: ContentSearchLocalSource | null = initial;
@@ -194,8 +219,7 @@ function createLocalSourceLease(initial: ContentSearchLocalSource) {
     domain: initial.domain,
     contextId: initial.contextId,
     readyForChatReveal: initial.readyForChatReveal,
-    isFocused: initial.isFocused ? () => current?.isFocused?.() ?? false : undefined,
-    findHost: initial.findHost ? () => current?.findHost?.() ?? null : undefined,
+    root: () => current?.root() ?? null,
     subscribe: initial.subscribe
       ? (listener) => current?.subscribe?.(listener) ?? (() => {})
       : undefined,
@@ -229,7 +253,6 @@ function createLocalSourceLease(initial: ContentSearchLocalSource) {
 }
 
 interface ContentSearchRequests {
-  openRequest?: ContentSearchOpenRequest | null;
   chatReveal?: WorkbenchChatSearchRequest;
   chatSessionId?: string | null;
 }
@@ -240,44 +263,52 @@ const ContentSearchRequestsContext = createContext<Dispatch<
 
 /** Workbench navigation sends its intents to the window's Find owner. */
 export function ContentSearchWorkbenchRequests({
-  openRequest,
   chatReveal,
   chatSessionId,
 }: ContentSearchRequests) {
   const setRequests = useContext(ContentSearchRequestsContext);
   useEffect(() => {
-    setRequests?.({ openRequest, chatReveal, chatSessionId });
-  }, [setRequests, openRequest, chatReveal, chatSessionId]);
+    setRequests?.({ chatReveal, chatSessionId });
+  }, [setRequests, chatReveal, chatSessionId]);
   useEffect(() => () => setRequests?.({}), [setRequests]);
   return null;
 }
 
+type OpenContentSearch = ContentSearchController["requestOpen"];
+
+const OpenContentSearchContext = createContext<OpenContentSearch>(() => undefined);
+
+/** Opens the window's Find without following its state. */
+export function useOpenContentSearch(): OpenContentSearch {
+  return useContext(OpenContentSearchContext);
+}
+
 export function ContentSearchProvider({
   children,
-  openRequest: suppliedOpenRequest,
   chatReveal: suppliedChatReveal,
   chatSessionId: suppliedChatSessionId,
 }: {
   children: ReactNode;
 } & ContentSearchRequests) {
   const [requests, setRequests] = useState<ContentSearchRequests>({});
-  const openRequest = suppliedOpenRequest ?? requests.openRequest ?? null;
   const chatReveal = suppliedChatReveal ?? requests.chatReveal;
   const chatSessionId = suppliedChatSessionId ?? requests.chatSessionId ?? null;
   const intl = useIntl();
   const sourcesRef = useRef(new Set<ContentSearchLocalSource>());
-  const browserTargetRef = useRef<ContentSearchBrowserTarget | null>(null);
+  const pagesRef = useRef<readonly SearchablePage[]>([]);
   const searchSequenceRef = useRef(0);
   const activeEnsureAbortRef = useRef<AbortController | null>(null);
-  const lastOpenRequestTickRef = useRef(openRequest?.tick ?? 0);
+  /** What had the keyboard when Find opened, and behind it what an open overlay had taken it from. */
+  const openedFromRef = useRef<readonly HTMLElement[]>([]);
+  const searchedPageRef = useRef<ContentSearchBrowserTarget | null>(null);
   const lastChatRevealIdRef = useRef<string | null>(null);
   const lastDomainRef = useRef<ContentSearchDomain>("conversation");
-  const activeSourceRef = useRef<ContentSearchLocalSource | undefined>(undefined);
+  const searchedSourceRef = useRef<ContentSearchLocalSource | undefined>(undefined);
   const revealedIntentRef = useRef(0);
   /** Tracks closing synchronously so effects from an earlier commit cannot revive a match. */
   const openRef = useRef(false);
   const [sources, setSources] = useState<readonly ContentSearchLocalSource[]>([]);
-  const [browserTarget, setBrowserTarget] = useState<ContentSearchBrowserTarget | null>(null);
+  const [pages, setPages] = useState<readonly SearchablePage[]>([]);
   const [state, setState] = useState<ContentSearchState>({
     open: false,
     domain: "conversation",
@@ -285,15 +316,22 @@ export function ContentSearchProvider({
     activeIndexByDomain: EMPTY_ACTIVE_INDEX,
     resultByDomain: EMPTY_LOCAL_RESULTS,
     loadingDomain: null,
-    pageContextId: null,
+    contextIdByDomain: {},
     pageReveal: null,
     chatTarget: null,
     revealIntent: 0,
+    fieldIntent: 0,
   });
 
   const [sourceRevision, setSourceRevision] = useState(0);
-  const hasPageTarget = sources.some((source) => source.domain === "page");
-  const hasBrowserTarget = Boolean(browserTarget?.available);
+  const searchableDomains = useMemo(
+    () => new Set<ContentSearchDomain>([...sources, ...pages].map(({ domain }) => domain)),
+    [sources, pages],
+  );
+  const offeredDomains = useMemo(
+    () => offerContentSearchDomains(searchableDomains),
+    [searchableDomains],
+  );
 
   const clearDomain = useCallback((domain: ContentSearchDomain) => {
     if (!isLocalDomain(domain)) return;
@@ -302,66 +340,61 @@ export function ContentSearchProvider({
     }
   }, []);
 
-  const requestOpen = useCallback((request?: ContentSearchOpenOptions) => {
+  const requestOpen = useCallback((request: ContentSearchOpenOptions = {}) => {
+    // The palette or menu that asks for Find has the keyboard only while it is open, so what it
+    // opened over counts as well.
+    const focused = readWorkbenchFocusTrail();
+    const fromFind = isInFindBar(focused[0]);
+    if (!fromFind) openedFromRef.current = focused;
+    const surfaces: SearchableSurface[] = [...sourcesRef.current, ...pagesRef.current];
+    const searchable = new Set(surfaces.map(({ domain }) => domain));
+    const inFocus = fromFind ? undefined : findSurfaceInFocus(surfaces, focused);
+    const wanted = request.preferredDomain ?? inFocus?.domain;
+    const contextId =
+      request.contextId ?? (inFocus?.domain === wanted ? inFocus?.contextId : undefined);
+    const seed = request.query ?? readSingleLineSelectionText(window.getSelection?.()?.toString());
+    const decideDomain = (current: ContentSearchDomain) => {
+      if (wanted || !fromFind) return resolveContentSearchDomain(wanted, current, searchable);
+      // Find in a dialog searches what the dialog shows, and nothing behind it.
+      const cycles = focused[0]?.id === CONTENT_SEARCH_INPUT_ID && !dialogAround(focused[0]);
+      return cycles ? cycleContentSearchDomain(current, searchable) : current;
+    };
     setState((current) => {
-      const focusedInput = document.activeElement?.id === CONTENT_SEARCH_INPUT_ID;
-      const browserAvailable = Boolean(browserTargetRef.current?.available);
-      const focusedSource = [...sourcesRef.current].findLast((source) => source.isFocused?.());
-      const preferredDomain =
-        request?.preferredDomain ??
-        focusedSource?.domain ??
-        (browserAvailable ? "browser" : undefined);
-      const nextDomain =
-        focusedInput && !request?.contextId
-          ? cycleContentSearchDomain(
-              current.domain,
-              browserAvailable,
-              [...sourcesRef.current].some((source) => source.domain === "page"),
-            )
-          : resolveContentSearchDomain(preferredDomain, current.domain, browserAvailable);
-      const selectionSeed =
-        request?.query ?? readSingleLineSelectionText(window.getSelection?.()?.toString());
+      const domain = decideDomain(current.domain);
       return {
         ...current,
         open: true,
-        domain: nextDomain,
-        pageContextId:
-          request?.contextId ??
-          (focusedSource?.domain === "page" ? focusedSource.contextId : current.pageContextId),
-        pageReveal: request?.pageReveal ?? null,
+        domain,
+        contextIdByDomain: contextId
+          ? { ...current.contextIdByDomain, [domain]: contextId }
+          : current.contextIdByDomain,
+        pageReveal: request.pageReveal ?? null,
         chatTarget: null,
+        fieldIntent: current.fieldIntent + 1,
         queryByDomain:
-          selectionSeed !== null && selectionSeed !== undefined
-            ? {
-                ...current.queryByDomain,
-                [nextDomain]: selectionSeed,
-              }
-            : current.queryByDomain,
+          seed === null ? current.queryByDomain : { ...current.queryByDomain, [domain]: seed },
       };
     });
-    focusContentSearchInput();
   }, []);
 
   const close = useCallback((options?: { returnFocus?: boolean }) => {
     openRef.current = false;
     activeEnsureAbortRef.current?.abort();
     activeEnsureAbortRef.current = null;
-    const activeDomain = lastDomainRef.current;
-    if (options?.returnFocus && activeDomain !== "browser")
-      activeSourceRef.current?.returnFocus?.();
+    if (options?.returnFocus) {
+      const page = searchedPageRef.current;
+      searchedSourceRef.current?.returnFocus?.();
+      // Nothing was searched, or it has no use for the keyboard: back to where it was before Find.
+      if (isInFindBar(document.activeElement))
+        returnWorkbenchFocus(
+          [page && findBrowserPage(document, page), ...openedFromRef.current].find(
+            canReceiveWorkbenchFocus,
+          ) ?? null,
+        );
+    }
+    openedFromRef.current = [];
     for (const source of sourcesRef.current.values()) {
       source.clear();
-    }
-    const target = browserTargetRef.current;
-    if (target?.available) {
-      if (options?.returnFocus && activeDomain === "browser") {
-        const browserTabId = CSS.escape(target.browserTabId);
-        const guest = document.querySelector<HTMLElement>(
-          `[data-browser-sidebar-webview-visible="true"] webview[data-browser-sidebar-browser-tab-id="${browserTabId}"]`,
-        );
-        returnWorkbenchFocus(guest, beginWorkbenchFocus());
-      }
-      void target.command({ type: "close-find", ...browserTargetIdentity(target) });
     }
     setState((current) => ({
       ...current,
@@ -373,9 +406,14 @@ export function ContentSearchProvider({
   }, []);
 
   const setDomain = useCallback((domain: ContentSearchDomain) => {
-    if (domain === "browser" && !browserTargetRef.current?.available) return;
-    setState((current) => ({ ...current, domain, chatTarget: null, pageReveal: null }));
-    focusContentSearchInput();
+    if (domain === "browser" && pagesRef.current.length === 0) return;
+    setState((current) => ({
+      ...current,
+      domain,
+      chatTarget: null,
+      pageReveal: null,
+      fieldIntent: current.fieldIntent + 1,
+    }));
   }, []);
 
   const setQuery = useCallback(
@@ -431,7 +469,7 @@ export function ContentSearchProvider({
   const stepLocal = useCallback((domain: ContentSearchLocalDomain, delta: -1 | 1) => {
     setState((current) => {
       const storedMatches = current.resultByDomain[domain]?.matches.length ?? 0;
-      if (storedMatches <= 0) return current;
+      if (storedMatches <= 0 || current.loadingDomain === domain) return current;
       const currentIndex = current.activeIndexByDomain[domain] ?? 0;
       const nextIndex =
         currentIndex < 0
@@ -450,30 +488,6 @@ export function ContentSearchProvider({
     });
   }, []);
 
-  const goNext = useCallback(() => {
-    const domain = state.domain;
-    if (domain === "browser") {
-      const target = browserTargetRef.current;
-      if (target?.available) {
-        void target.command({ type: "find-next", ...browserTargetIdentity(target) });
-      }
-      return;
-    }
-    stepLocal(domain, 1);
-  }, [state.domain, stepLocal]);
-
-  const goPrevious = useCallback(() => {
-    const domain = state.domain;
-    if (domain === "browser") {
-      const target = browserTargetRef.current;
-      if (target?.available) {
-        void target.command({ type: "find-previous", ...browserTargetIdentity(target) });
-      }
-      return;
-    }
-    stepLocal(domain, -1);
-  }, [state.domain, stepLocal]);
-
   const registerLocalSource = useCallback((input: ContentSearchLocalSource) => {
     const { source, release } = createLocalSourceLease(input);
     const { contextId } = source;
@@ -482,39 +496,49 @@ export function ContentSearchProvider({
     return () => {
       if (!sourcesRef.current.delete(source)) return;
       release();
-      if (activeSourceRef.current === source) {
-        activeSourceRef.current = undefined;
+      if (searchedSourceRef.current === source) {
+        searchedSourceRef.current = undefined;
         activeEnsureAbortRef.current?.abort();
       }
       setSources([...sourcesRef.current]);
       setState((current) =>
-        current.pageContextId === contextId
-          ? { ...current, pageContextId: null, pageReveal: null }
+        current.pageReveal && current.contextIdByDomain.page === contextId
+          ? { ...current, pageReveal: null }
           : current,
       );
     };
   }, []);
 
-  const registerBrowserTarget = useCallback((target: ContentSearchBrowserTarget) => {
-    browserTargetRef.current = target;
-    setBrowserTarget(target);
-    return () => {
-      if (browserTargetRef.current !== target) return;
-      browserTargetRef.current = null;
-      setBrowserTarget(null);
-    };
-  }, []);
+  const changePages = useCallback(
+    (change: (pages: readonly SearchablePage[]) => readonly SearchablePage[]) => {
+      pagesRef.current = change(pagesRef.current);
+      setPages(pagesRef.current);
+    },
+    [],
+  );
 
-  useEffect(() => {
-    if (
-      !openRequest ||
-      openRequest.tick <= 0 ||
-      openRequest.tick === lastOpenRequestTickRef.current
-    )
-      return;
-    lastOpenRequestTickRef.current = openRequest.tick;
-    requestOpen(openRequest);
-  }, [openRequest, requestOpen]);
+  const registerBrowserTarget = useCallback(
+    (target: ContentSearchBrowserTarget) => {
+      const page: SearchablePage = {
+        domain: "browser",
+        contextId: makeBrowserSidebarTabKey(target),
+        root: () => findBrowserPagePlace(document, target),
+        target,
+        found: null,
+      };
+      changePages((offered) => [...offered, page]);
+      return () => changePages((offered) => offered.filter((one) => one.target !== target));
+    },
+    [changePages],
+  );
+
+  const reportBrowserFindState = useCallback(
+    (target: ContentSearchBrowserTarget, found: BrowserSidebarFindState) =>
+      changePages((offered) =>
+        offered.map((page) => (page.target === target ? { ...page, found } : page)),
+      ),
+    [changePages],
+  );
 
   useEffect(() => {
     const previousDomain = lastDomainRef.current;
@@ -524,21 +548,12 @@ export function ContentSearchProvider({
     lastDomainRef.current = state.domain;
   }, [clearDomain, state.domain]);
 
-  if (state.domain === "browser" && !hasBrowserTarget) {
-    setState({ ...state, domain: "conversation" });
-  }
-
-  useEffect(() => {
-    if (!state.open || state.domain !== "browser") return;
-    const target = browserTarget;
-    if (!target?.available) return;
-    const query = state.queryByDomain.browser;
-    void target.command({
-      type: "set-find-query",
-      ...browserTargetIdentity(target),
-      query,
+  if (state.domain === "browser" && pages.length === 0) {
+    setState({
+      ...state,
+      domain: resolveContentSearchDomain(undefined, state.domain, searchableDomains),
     });
-  }, [state.domain, state.open, state.queryByDomain.browser, browserTarget]);
+  }
 
   useEffect(() => {
     if (!chatReveal || !chatSessionId || chatReveal.operationId === lastChatRevealIdRef.current)
@@ -553,28 +568,46 @@ export function ContentSearchProvider({
       resultByDomain: { ...current.resultByDomain, conversation: null },
       activeIndexByDomain: { ...current.activeIndexByDomain, conversation: 0 },
       loadingDomain: "conversation",
+      contextIdByDomain: {
+        ...current.contextIdByDomain,
+        conversation: chatFindContextId(chatReveal.target.threadId),
+      },
       chatTarget: { sessionId: chatSessionId, target: chatReveal.target },
+      fieldIntent: current.fieldIntent + 1,
     }));
     chatReveal.consume();
-    focusContentSearchInput();
   }, [chatReveal, chatSessionId]);
 
   if (state.chatTarget && state.chatTarget.sessionId !== chatSessionId)
     setState({ ...state, chatTarget: null });
 
   const query = normalizeContentSearchQuery(state.queryByDomain[state.domain]);
+
+  // A page searches by itself: it is asked once for each query, and told when the search is over.
+  const page = chooseSurface(pages, state.contextIdByDomain.browser);
+  const searchedPage =
+    state.open && state.domain === "browser" && query && page?.target.ready ? page.target : null;
+  useEffect(() => {
+    if (!searchedPage) return;
+    const page = browserTargetIdentity(searchedPage);
+    void searchedPage.command({ type: "set-find-query", ...page, query });
+  }, [searchedPage, query]);
+  useEffect(() => {
+    if (!searchedPage) return;
+    const page = browserTargetIdentity(searchedPage);
+    return () => void searchedPage.command({ type: "close-find", ...page });
+  }, [searchedPage]);
+
   const chatTarget = state.domain === "conversation" ? state.chatTarget : null;
   const reveal = chatTarget?.target;
-  const source = sources.findLast(
-    (candidate) =>
-      candidate.domain === state.domain &&
-      (state.domain !== "page" ||
-        !state.pageContextId ||
-        candidate.contextId === state.pageContextId) &&
-      (!reveal ||
-        (candidate.contextId === `conversation:${reveal.threadId}` &&
-          candidate.readyForChatReveal)),
-  );
+  const candidates = sources.filter((candidate) => candidate.domain === state.domain);
+  const contextId = state.contextIdByDomain[state.domain];
+  // A reveal waits for its own chat, for which no other can stand in.
+  const source = reveal
+    ? candidates.findLast(
+        (candidate) => candidate.contextId === contextId && candidate.readyForChatReveal,
+      )
+    : chooseSurface(candidates, contextId);
   const [localSearchInput, setLocalSearchInput] = useState({
     domain: state.domain,
     open: state.open,
@@ -689,7 +722,9 @@ export function ContentSearchProvider({
 
   useLayoutEffect(() => {
     openRef.current = state.open;
-  }, [state.open]);
+    searchedSourceRef.current = state.open && query ? source : undefined;
+    searchedPageRef.current = searchedPage;
+  }, [state.open, query, source, searchedPage]);
 
   useEffect(() => {
     if (!state.open || !openRef.current || !isLocalDomain(state.domain)) return;
@@ -734,16 +769,13 @@ export function ContentSearchProvider({
   ]);
 
   useEffect(() => {
-    activeSourceRef.current = source;
-  }, [source]);
-
-  useEffect(() => {
     if (!state.open || !query) return;
     return source?.subscribe?.(() => setSourceRevision((revision) => revision + 1));
   }, [source, state.open, query]);
 
   useEffect(() => () => source?.clear(), [source]);
 
+  const findHost = useCallback(() => dialogAround(source?.root() ?? null), [source]);
   const replaceCurrent = useCallback((text: string) => source?.replace?.current(text), [source]);
   const replaceAll = useCallback((text: string) => source?.replace?.all(text), [source]);
 
@@ -753,58 +785,63 @@ export function ContentSearchProvider({
     loading: isLocalDomain(state.domain) && state.loadingDomain === state.domain,
     activeIndex: isLocalDomain(state.domain) ? state.activeIndexByDomain[state.domain] : 0,
     localResult: isLocalDomain(state.domain) ? state.resultByDomain[state.domain] : null,
-    browserFindState: browserTarget?.findState ?? null,
+    browserFindState: page?.found,
   };
   const resultLabel = buildContentSearchResultLabel(labelInput, intl);
   const navigationDisabled = !canNavigateContentSearchMatches(labelInput);
 
+  const step = useCallback(
+    (direction: "next" | "previous") => {
+      if (isLocalDomain(state.domain)) stepLocal(state.domain, direction === "next" ? 1 : -1);
+      else if (searchedPage)
+        void searchedPage.command({
+          type: `find-${direction}`,
+          ...browserTargetIdentity(searchedPage),
+        });
+    },
+    [searchedPage, state.domain, stepLocal],
+  );
+
   useEffect(
     () =>
       registerContentSearchNavigation((direction) => {
-        if (!state.open) return false;
-        if (!navigationDisabled) {
-          if (direction === "previous") goPrevious();
-          else goNext();
-        }
-        return true;
+        if (state.open) step(direction);
+        return state.open;
       }),
-    [state.open, navigationDisabled, goPrevious, goNext],
+    [state.open, step],
   );
 
   const controller = useMemo<ContentSearchController>(
     () => ({
       state,
-      hasBrowserTarget,
-      hasPageTarget,
-      findHost: source?.findHost,
+      offeredDomains,
+      findHost,
       canReplace: Boolean(source?.replace),
       replaceCurrent,
       replaceAll,
-      browserFindState: browserTarget?.findState ?? null,
       resultLabel,
       navigationDisabled,
       requestOpen,
       close,
       setDomain,
       setQuery,
-      goNext,
-      goPrevious,
+      step,
       registerLocalSource,
       registerBrowserTarget,
+      reportBrowserFindState,
     }),
     [
-      browserTarget?.findState,
       close,
-      goNext,
-      goPrevious,
-      hasBrowserTarget,
-      hasPageTarget,
+      findHost,
+      step,
+      offeredDomains,
       source,
       replaceCurrent,
       replaceAll,
       navigationDisabled,
       registerBrowserTarget,
       registerLocalSource,
+      reportBrowserFindState,
       requestOpen,
       resultLabel,
       setDomain,
@@ -815,7 +852,9 @@ export function ContentSearchProvider({
 
   return (
     <ContentSearchRequestsContext.Provider value={setRequests}>
-      <ContentSearchContext.Provider value={controller}>{children}</ContentSearchContext.Provider>
+      <OpenContentSearchContext.Provider value={requestOpen}>
+        <ContentSearchContext.Provider value={controller}>{children}</ContentSearchContext.Provider>
+      </OpenContentSearchContext.Provider>
     </ContentSearchRequestsContext.Provider>
   );
 }
@@ -841,13 +880,22 @@ export function useRegisterContentSearchSource(source: ContentSearchLocalSource 
   }, [registerLocalSource, source]);
 }
 
+/**
+ * Offers a Browser page to Find. What the page found comes beside the target instead of inside it,
+ * because another target is another page to search, and a page's answer must not ask it again.
+ */
 export function useRegisterContentSearchBrowserTarget(
   target: ContentSearchBrowserTarget | null,
+  findState: BrowserSidebarFindState,
 ): void {
   const context = useContentSearchOptional();
   const registerBrowserTarget = context?.registerBrowserTarget;
+  const reportBrowserFindState = context?.reportBrowserFindState;
   useEffect(() => {
     if (!registerBrowserTarget || !target) return undefined;
     return registerBrowserTarget(target);
   }, [registerBrowserTarget, target]);
+  useEffect(() => {
+    if (target) reportBrowserFindState?.(target, findState);
+  }, [reportBrowserFindState, target, findState]);
 }

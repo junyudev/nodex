@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vite-plus/test";
 import { act, waitFor } from "@testing-library/react";
 import { createElement, useLayoutEffect, useMemo } from "react";
+import { browserPagePlaceMarks } from "@/lib/browser-page-place";
 import { render, settleAsyncRender } from "../../test/dom";
 import {
   ContentSearchProvider,
   useContentSearch,
+  useRegisterContentSearchBrowserTarget,
   useRegisterContentSearchSource,
+  type ContentSearchBrowserTarget,
   type ContentSearchController,
   type ContentSearchLocalSource,
 } from "./content-search-context";
@@ -22,6 +25,7 @@ describe("ContentSearchProvider", () => {
   test("a retired Find handle cannot keep exposing its old surface", async () => {
     const oldHost = document.createElement("div");
     const currentHost = document.createElement("div");
+    for (const host of [oldHost, currentHost]) host.setAttribute("role", "dialog");
     let controller: ContentSearchController | undefined;
 
     function FindSource({ host }: { readonly host: HTMLElement }) {
@@ -29,7 +33,7 @@ describe("ContentSearchProvider", () => {
         () => ({
           domain: "conversation",
           contextId: "conversation:thread",
-          findHost: () => host,
+          root: () => host,
           search: (query) => ({ query, matches: [], totalMatches: 0, capped: false }),
           activate: () => {},
           clear: () => {},
@@ -77,6 +81,7 @@ describe("ContentSearchProvider", () => {
         () => ({
           domain: "conversation",
           contextId: "conversation:thread",
+          root: () => null,
           search: (query) => ({
             query,
             totalMatches: 2,
@@ -133,7 +138,7 @@ describe("ContentSearchProvider", () => {
     expect(activatedIds.length).toBe(0);
 
     await act(async () => {
-      controller?.goNext();
+      controller?.step("next");
     });
     await waitFor(() => {
       expect(ensureSignals[0]?.aborted ?? false).toBe(true);
@@ -157,6 +162,7 @@ describe("ContentSearchProvider", () => {
         () => ({
           domain: "conversation",
           contextId: "conversation:thread",
+          root: () => null,
           search: (query) => {
             searchedQueries.push(query);
             if (query === "old") return oldSearch.promise;
@@ -230,6 +236,7 @@ describe("ContentSearchProvider", () => {
         () => ({
           domain: "diff",
           contextId: "diff:thread",
+          root: () => null,
           search: (query, _limit, options) => {
             searchedQueries.push(query);
             if (options) searchSignals.push(options.signal);
@@ -286,6 +293,7 @@ describe("ContentSearchProvider", () => {
         () => ({
           domain: "diff",
           contextId: "diff:thread",
+          root: () => null,
           search: (query) => ({
             query,
             totalMatches: 300,
@@ -319,7 +327,7 @@ describe("ContentSearchProvider", () => {
     });
 
     await act(async () => {
-      controller?.goPrevious();
+      controller?.step("previous");
     });
     await waitFor(() => {
       expect(activatedIds.at(-1)).toBe("match-2");
@@ -328,12 +336,71 @@ describe("ContentSearchProvider", () => {
   });
 });
 
+test("Find searches the one of two Browser pages that the keyboard is in", async () => {
+  const pages = [
+    { browserTabId: "left", found: { query: "words", activeMatchOrdinal: 1, matchCount: 3 } },
+    { browserTabId: "right", found: { query: "words", activeMatchOrdinal: 2, matchCount: 7 } },
+  ].map((page) => ({ ...page, browserConversationId: "chat", browserViewScopeId: "window" }));
+  const asked: string[] = [];
+  let find!: ContentSearchController;
+  function BrowserPage({ page }: { readonly page: (typeof pages)[number] }) {
+    const target = useMemo<ContentSearchBrowserTarget>(
+      () => ({
+        ...page,
+        ready: true,
+        command: async ({ type }) => {
+          asked.push(`${type} ${page.browserTabId}`);
+          return { ok: true };
+        },
+      }),
+      [page],
+    );
+    useRegisterContentSearchBrowserTarget(target, page.found);
+    return (
+      <div {...browserPagePlaceMarks(page)}>
+        <button>{page.browserTabId}</button>
+      </div>
+    );
+  }
+  function ReadFind() {
+    const current = useContentSearch();
+    useLayoutEffect(() => {
+      find = current;
+    }, [current]);
+    return null;
+  }
+  const view = render(
+    <ContentSearchProvider>
+      <ReadFind />
+      {pages.map((page) => (
+        <BrowserPage key={page.browserTabId} page={page} />
+      ))}
+    </ContentSearchProvider>,
+  );
+  await settleAsyncRender();
+  const openFrom = (browserTabId: string, query?: string) =>
+    act(async () => {
+      view.getByRole("button", { name: browserTabId }).focus();
+      find.requestOpen({ query });
+    });
+
+  await openFrom("left", "words");
+  expect(find.resultLabel).toBe("1 / 3 results");
+  await act(async () => find.step("next"));
+  expect(asked.splice(0)).toEqual(["set-find-query left", "find-next left"]);
+
+  await openFrom("right");
+  expect(find.resultLabel).toBe("2 / 7 results");
+  expect(asked.splice(0)).toEqual(["close-find left", "set-find-query right"]);
+  view.unmount();
+});
+
 test.each(["conversation", "diff", "browser"] as const)(
   "Find navigation routes next/previous through the %s domain",
   async (domain) => {
     const { handleWorkbenchShortcut } = await import("@/lib/use-workbench-shortcuts");
-    const { useRegisterContentSearchBrowserTarget } = await import("./content-search-context");
     let controller: ContentSearchController | undefined;
+    const found = { query: "needle", activeMatchOrdinal: 1, matchCount: 2 };
     const browserCommands: string[] = [];
     const activated: number[] = [];
     function Probe() {
@@ -348,6 +415,7 @@ test.each(["conversation", "diff", "browser"] as const)(
             : {
                 domain,
                 contextId: domain,
+                root: () => null,
                 search: (query) => ({
                   query,
                   totalMatches: 2,
@@ -372,14 +440,7 @@ test.each(["conversation", "diff", "browser"] as const)(
           browserConversationId: "browser",
           browserViewScopeId: "main",
           browserTabId: "tab",
-          available: true,
-          findState: {
-            open: true,
-            query: "needle",
-            activeMatchOrdinal: 1,
-            matchCount: 2,
-            caseSensitive: false,
-          },
+          ready: true,
           command: async (command: { type: string }) => {
             browserCommands.push(command.type);
             return { ok: true as const };
@@ -387,7 +448,7 @@ test.each(["conversation", "diff", "browser"] as const)(
         }),
         [],
       );
-      useRegisterContentSearchBrowserTarget(domain === "browser" ? target : null);
+      useRegisterContentSearchBrowserTarget(domain === "browser" ? target : null, found);
       return null;
     }
     const view = render(

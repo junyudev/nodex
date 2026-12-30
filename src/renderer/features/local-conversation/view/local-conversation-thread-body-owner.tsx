@@ -30,6 +30,7 @@ import {
   RetryIcon,
 } from "@/components/shared/icons";
 import {
+  chatFindContextId,
   useRegisterContentSearchSource,
   type ContentSearchLocalSource,
 } from "@/features/content-search/content-search-context";
@@ -231,7 +232,7 @@ function createThreadBodySearchSource({
   readonly reads: ReturnType<typeof createThreadBodySearchReadPort>;
 }) {
   return createLocalConversationSearchSource({
-    routeContextId: bodyThreadId ? `conversation:${bodyThreadId}` : "unavailable",
+    routeContextId: bodyThreadId ? chatFindContextId(bodyThreadId) : "unavailable",
     cwd,
     projectlessOutputDirectory,
     showSubagentActivity,
@@ -1244,6 +1245,7 @@ export function LocalConversationThreadBodyOwner({
     const contentSearchSource: ContentSearchLocalSource = {
       domain: "conversation",
       contextId: searchSource.routeContextId,
+      root: searchReads.readRoot,
       readyForChatReveal,
       publishResult: searchHighlights.publishResult,
       async search(query, limit, options) {

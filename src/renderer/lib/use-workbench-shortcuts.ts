@@ -13,7 +13,6 @@ import type {
   WorkbenchSidebarToggleCommandSource,
   WorkbenchThreadRenameCommandSource,
 } from "../../shared/window-navigation";
-import type { ContentSearchDomain } from "@/features/content-search/content-search-context";
 import {
   createCommandKeymapState,
   EMPTY_KEYBOARD_SHORTCUT_SEQUENCE_STATE,
@@ -45,7 +44,7 @@ export interface WorkbenchShortcutActions {
   switchToProjectIndex: (index: number) => void;
   onRequestNewWindow?: () => void;
   onRequestCommandPalette?: (request?: CommandMenuOpenRequest) => void;
-  onRequestContentSearch?: (preferredDomain?: ContentSearchDomain) => void;
+  onRequestContentSearch?: () => void;
   onRequestSettingsToggle?: () => void;
   onRequestKeyboardShortcuts?: () => void;
   onRequestGoToPages?: () => void;

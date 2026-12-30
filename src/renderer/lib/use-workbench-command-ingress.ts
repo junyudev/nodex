@@ -14,10 +14,6 @@ import type {
   WorkbenchThreadRenameCommandSource,
 } from "../../shared/window-navigation";
 import type { WorkbenchCommandInvocation } from "../../shared/workbench-commands";
-import type {
-  ContentSearchDomain,
-  ContentSearchOpenSource,
-} from "@/features/content-search/content-search-context";
 import type { CommandMenuOpenRequest } from "./command-palette";
 import type { DesktopNotificationActionInvocation } from "../../shared/types";
 import { subscribeDesktopNotificationActions } from "./api";
@@ -29,10 +25,6 @@ export interface WorkbenchCommandPort {
   ) => void;
   readonly toggleSidebar: (source: WorkbenchSidebarToggleCommandSource) => void;
   readonly renameThread: (source: WorkbenchThreadRenameCommandSource) => void;
-  readonly openContentSearch: (
-    source: ContentSearchOpenSource,
-    preferredDomain?: ContentSearchDomain,
-  ) => void;
   readonly cyclePanelTab: (direction: WorkbenchPanelTabCycleDirection) => void;
   readonly closePanelTab: () => void;
   readonly execute: (invocation: WorkbenchCommandInvocation) => boolean;
@@ -100,6 +92,7 @@ export interface WorkbenchExternalIngressHandlers {
   readonly onSessionDeepLinkOpen?: (request: WorkbenchSessionDeepLinkRequest) => void;
   readonly onViewDeepLinkOpen?: (request: WorkbenchViewDeepLinkRequest) => void;
   readonly onRequestNewWindow?: () => void;
+  readonly onOpenContentSearch?: () => void;
 }
 
 function parseReminderOpenRequest(value: unknown): WorkbenchReminderOpenRequest | null {
@@ -236,10 +229,6 @@ export function useWorkbenchCommandIngress(
     (source) => portRef.current?.renameThread(source),
     [],
   );
-  const openContentSearch = useCallback<WorkbenchCommandPort["openContentSearch"]>(
-    (source, preferredDomain) => portRef.current?.openContentSearch(source, preferredDomain),
-    [],
-  );
   const cyclePanelTab = useCallback<WorkbenchCommandPort["cyclePanelTab"]>(
     (direction) => portRef.current?.cyclePanelTab(direction),
     [],
@@ -333,6 +322,9 @@ export function useWorkbenchCommandIngress(
   const onRequestNewWindow = useEffectEvent(() => {
     externalHandlers.onRequestNewWindow?.();
   });
+  const onOpenContentSearch = useEffectEvent(() => {
+    externalHandlers.onOpenContentSearch?.();
+  });
 
   useEffect(() => {
     const notification = takeSpaceNotification();
@@ -359,10 +351,7 @@ export function useWorkbenchCommandIngress(
   useEffect(() => window.api?.onNavigateForward?.(() => navigate("forward", "menu")), [navigate]);
   useEffect(() => window.api?.onToggleSidebar?.(() => toggleSidebar("menu")), [toggleSidebar]);
   useEffect(() => window.api?.onRenameThread?.(() => renameThread("menu")), [renameThread]);
-  useEffect(
-    () => window.api?.onOpenContentSearch?.(() => openContentSearch("menu")),
-    [openContentSearch],
-  );
+  useEffect(() => window.api?.onOpenContentSearch?.(onOpenContentSearch), []);
   useEffect(
     () => window.api?.onCyclePanelTabPrevious?.(() => cyclePanelTab("previous")),
     [cyclePanelTab],
@@ -415,7 +404,6 @@ export function useWorkbenchCommandIngress(
       navigate,
       toggleSidebar,
       renameThread,
-      openContentSearch,
       cyclePanelTab,
       closePanelTab,
       execute,
@@ -438,7 +426,6 @@ export function useWorkbenchCommandIngress(
       goToSettings,
       navigate,
       openCommandPalette,
-      openContentSearch,
       openKeyboardShortcuts,
       openDesktopNotification,
       register,

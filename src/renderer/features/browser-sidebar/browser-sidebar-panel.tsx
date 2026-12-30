@@ -111,6 +111,7 @@ import { createSecureRuntimeId } from "../../../shared/secure-runtime-id";
 import { usePageReloadShortcut } from "@/lib/use-page-reload-shortcut";
 import { useTheme } from "@/lib/use-theme";
 import { openLink } from "@/lib/link-opening";
+import { replaceEqualDeep } from "@/lib/structural-sharing";
 import { useLinkOpening } from "@/lib/web-link-navigation";
 import { BrowserPageDialogOverlay, type BrowserPageDialogAnswer } from "./browser-page-dialog";
 import { BrowserPageOverlay } from "./browser-page-overlay";
@@ -853,24 +854,14 @@ export function BrowserSidebarPanel({
     },
     [credentialCandidate],
   );
-  const contentSearchBrowserTarget = useMemo(() => {
-    if (!activeForContentSearch || pageActionsDisabled) return null;
-    return {
-      ...browserIdentity,
-      available: snapshot.hasBrowserPage && !isBlank,
-      findState: snapshot.findState,
-      command,
-    };
-  }, [
-    activeForContentSearch,
-    browserIdentity,
-    command,
-    isBlank,
-    pageActionsDisabled,
-    snapshot.findState,
-    snapshot.hasBrowserPage,
-  ]);
-  useRegisterContentSearchBrowserTarget(contentSearchBrowserTarget);
+  const contentSearchBrowserTarget = useMemo(
+    () =>
+      activeForContentSearch && !pageActionsDisabled
+        ? { ...browserIdentity, ready: tabRegistered, command }
+        : null,
+    [activeForContentSearch, browserIdentity, command, pageActionsDisabled, tabRegistered],
+  );
+  useRegisterContentSearchBrowserTarget(contentSearchBrowserTarget, snapshot.findState);
 
   useEffect(() => {
     if (!browserRuntimeAvailable) return undefined;
@@ -1179,7 +1170,7 @@ export function BrowserSidebarPanel({
         matchesBrowserSidebarTabIdentity(item, browserIdentity),
       );
       if (!next) return;
-      setSnapshot(next);
+      setSnapshot((current) => replaceEqualDeep(current, next));
     });
     const unsubscribeLocalServers = window.api?.on("browser-sidebar-local-servers", (payload) => {
       const next = payload as BrowserSidebarLocalServersSnapshot | undefined;

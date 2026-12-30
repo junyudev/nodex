@@ -974,11 +974,9 @@ describe("handleWorkbenchShortcut", () => {
 
   test("Cmd+F opens the current Workbench content search", () => {
     let contentSearchCalled = false;
-    let contentSearchDomain: string | undefined;
     const actions = makeActions({
-      onRequestContentSearch: (preferredDomain) => {
+      onRequestContentSearch: () => {
         contentSearchCalled = true;
-        contentSearchDomain = preferredDomain;
       },
     });
 
@@ -997,7 +995,6 @@ describe("handleWorkbenchShortcut", () => {
 
     expect(handled).toBe(true);
     expect(contentSearchCalled).toBe(true);
-    expect(contentSearchDomain).toBeUndefined();
   });
 
   test("Cmd+F can cycle content-search domains from its own input", () => {

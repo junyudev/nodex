@@ -1,10 +1,17 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, vi, test } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
-import type {
-  BrowserSidebarBrowserUseStateSnapshot,
-  BrowserUseCursorState,
-  BrowserUseTabState,
+import { useLayoutEffect } from "react";
+import {
+  type BrowserSidebarBrowserUseStateSnapshot,
+  type BrowserSidebarFindState,
+  type BrowserUseCursorState,
+  type BrowserUseTabState,
 } from "../../../shared/browser-sidebar";
+import {
+  ContentSearchProvider,
+  useContentSearch,
+  type ContentSearchController,
+} from "@/features/content-search/content-search-context";
 import { DEFAULT_BROWSER_DEVICE_TOOLBAR } from "../../../shared/browser/browser-page-viewport";
 import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
@@ -19,17 +26,22 @@ import { resolveFocusedPanelTabCycleScope } from "@/lib/workbench-panel-shortcut
 let BrowserSidebarPanel: (typeof import("./browser-sidebar-panel"))["BrowserSidebarPanel"];
 let invokeCalls: unknown[][] = [];
 let apiListeners = new Map<string, Set<(payload: unknown) => void>>();
+/** What the answer to a tab's registration waits for. */
+let registration = Promise.resolve();
+
+const answerInvoke = async (channel: string, ...args: unknown[]) => {
+  invokeCalls.push([channel, ...args]);
+  if (channel === "browser-downloads-list") return { downloads: [] };
+  if ((args[0] as { type?: string } | undefined)?.type === "register-tab") await registration;
+  return { ok: true };
+};
 
 vi.mock("@/lib/link-opening", () => ({
   openLink: vi.fn(async () => true),
 }));
 
 vi.mock("@/lib/api", () => ({
-  invoke: async (channel: string, ...args: unknown[]) => {
-    invokeCalls.push([channel, ...args]);
-    if (channel === "browser-downloads-list") return { downloads: [] };
-    return { ok: true };
-  },
+  invoke: (channel: string, ...args: unknown[]) => answerInvoke(channel, ...args),
   subscribeProjectSessionChanges: () => () => undefined,
   subscribeProjectChanges: () => () => undefined,
   subscribeCodexHostMessages: () => () => undefined,
@@ -54,16 +66,13 @@ beforeAll(async () => {
 
 beforeEach(() => {
   invokeCalls = [];
+  registration = Promise.resolve();
   vi.mocked(openLink).mockClear();
   apiListeners = new Map();
   Object.defineProperty(window, "api", {
     configurable: true,
     value: {
-      invoke: async (channel: string, ...args: unknown[]) => {
-        invokeCalls.push([channel, ...args]);
-        if (channel === "browser-downloads-list") return { downloads: [] };
-        return { ok: true };
-      },
+      invoke: answerInvoke,
       on: (channel: string, listener: (payload: unknown) => void) => {
         const listeners = apiListeners.get(channel) ?? new Set();
         listeners.add(listener);
@@ -170,6 +179,60 @@ describe("BrowserSidebarPanel chrome", () => {
       input.blur();
     });
     expect(openedAddresses()).toEqual(["https://example.org"]);
+  });
+
+  test("Find asks a page once for each query, as soon as the page can be asked", async () => {
+    let find!: ContentSearchController;
+    let register = () => undefined as void;
+    registration = new Promise((resolve) => {
+      register = resolve;
+    });
+    function ReadFind() {
+      const current = useContentSearch();
+      useLayoutEffect(() => {
+        find = current;
+      }, [current]);
+      return null;
+    }
+    render(
+      <ContentSearchProvider>
+        <ReadFind />
+        <BrowserSidebarPanel
+          tab={loadedBrowserTab}
+          activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
+          activeForContentSearch
+          browserViewScopeId="window-session-1"
+          isVisible
+          onRefreshSessions={async () => []}
+        />
+      </ContentSearchProvider>,
+    );
+    await settleAsyncRender();
+    const pageReports = (findState: BrowserSidebarFindState) =>
+      emitApiEvent("browser-sidebar-state", { tabs: [makeBrowserPageFixture({ findState })] });
+    const asked = () => readBrowserCommandCalls("set-find-query").map(({ query }) => query);
+
+    await act(async () => find.requestOpen({ query: "needle" }));
+    expect(find.state.domain).toBe("browser");
+    expect(find.resultLabel).toBe("Searching…");
+    expect(asked()).toEqual([]);
+    await act(async () => register());
+    expect(asked()).toEqual(["needle"]);
+    await pageReports({ query: "needle", activeMatchOrdinal: null, matchCount: null });
+    await pageReports({ query: "needle", activeMatchOrdinal: 1, matchCount: 3 });
+    expect(find.resultLabel).toBe("1 / 3 results");
+    expect(asked()).toEqual(["needle"]);
+
+    // What the page found for the earlier words is no answer to these.
+    await act(async () => find.setQuery("needles"));
+    expect(find.resultLabel).toBe("Searching…");
+    await pageReports({ query: "needles", activeMatchOrdinal: 0, matchCount: 0 });
+    expect(find.resultLabel).toBe("No results");
+    expect(asked()).toEqual(["needle", "needles"]);
+
+    expect(readBrowserCommandCalls("close-find")).toHaveLength(0);
+    await act(async () => find.close());
+    expect(readBrowserCommandCalls("close-find")).toHaveLength(1);
   });
 
   test("accepts browser events only for the complete Window Session tab identity", async () => {

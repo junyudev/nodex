@@ -1,5 +1,12 @@
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   CloseIcon,
@@ -27,46 +34,51 @@ const NAV_ROW_BASE_CLASS =
 const NAV_ROW_VISIBLE_CLASS = "max-h-9 translate-y-0 border-t py-2 opacity-100";
 const NAV_ROW_HIDDEN_CLASS = "pointer-events-none max-h-0 -translate-y-2 border-t-0 py-0 opacity-0";
 
-interface ContentSearchSurfaceViewProps {
-  open: boolean;
+interface ContentSearchBarProps {
+  fieldRef: RefObject<HTMLInputElement | null>;
   domain: ContentSearchDomain;
   query: string;
-  hasBrowserTarget: boolean;
-  hasPageTarget?: boolean;
-  canReplace?: boolean;
-  onReplaceCurrent?: (text: string) => void;
-  onReplaceAll?: (text: string) => void;
+  /** What else can be searched here, in the order it is offered. */
+  domains: readonly ContentSearchDomain[];
+  canReplace: boolean;
+  onReplaceCurrent: (text: string) => void;
+  onReplaceAll: (text: string) => void;
   loading: boolean;
   resultLabel: string;
   navigationDisabled: boolean;
   onDomainChange: (domain: ContentSearchDomain) => void;
   onQueryChange: (query: string) => void;
   onClose: () => void;
-  onNext: () => void;
-  onPrevious: () => void;
+  onStep: (direction: "next" | "previous") => void;
 }
 
-function domainButtonClass(active: boolean): string {
-  return cn(DOMAIN_BUTTON_CLASS, active && ACTIVE_DOMAIN_BUTTON_CLASS);
-}
+const DOMAIN_ICONS: Record<ContentSearchDomain, ReactNode> = {
+  conversation: <ChatIcon className="size-4" />,
+  diff: <ContentSearchDiffIcon className="size-4" />,
+  browser: <GlobeIcon className="size-4" />,
+  page: <FileIcon className="size-4" />,
+};
 
-function renderDomainButton(input: {
-  domain: ContentSearchDomain;
-  activeDomain: ContentSearchDomain;
-  label: string;
-  children: ReactNode;
-  onDomainChange: (domain: ContentSearchDomain) => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={input.label}
-      className={domainButtonClass(input.activeDomain === input.domain)}
-      onClick={() => input.onDomainChange(input.domain)}
-    >
-      {input.children}
-    </button>
-  );
+function getDomainLabel(domain: ContentSearchDomain, intl: IntlShape): string {
+  if (domain === "conversation")
+    return intl.formatMessage({
+      id: "contentSearch.contentSearchSurface.searchChat",
+      defaultMessage: "Search chat",
+    });
+  if (domain === "diff")
+    return intl.formatMessage({
+      id: "contentSearch.contentSearchSurface.searchDiffs",
+      defaultMessage: "Search diffs",
+    });
+  if (domain === "browser")
+    return intl.formatMessage({
+      id: "contentSearch.contentSearchSurface.searchBrowser",
+      defaultMessage: "Search browser page",
+    });
+  return intl.formatMessage({
+    id: "contentSearch.contentSearchSurface.searchPage",
+    defaultMessage: "Search Page",
+  });
 }
 
 function getPlaceholder(domain: ContentSearchDomain, intl: IntlShape = getIntl()): string {
@@ -105,18 +117,12 @@ function subscribeDialogOverlays(onChange: () => void): () => void {
   return () => observer.disconnect();
 }
 
-function useDialogOverlaySuppressed(open: boolean): boolean {
-  const suppressed = useSyncExternalStore(subscribeDialogOverlays, hasDialogOverlay, () => false);
-  return open && suppressed;
-}
-
-export function ContentSearchSurfaceView({
-  open,
+function ContentSearchBar({
+  fieldRef,
   domain,
   query,
-  hasBrowserTarget,
-  hasPageTarget = false,
-  canReplace = false,
+  domains,
+  canReplace,
   onReplaceCurrent,
   onReplaceAll,
   loading,
@@ -125,13 +131,11 @@ export function ContentSearchSurfaceView({
   onDomainChange,
   onQueryChange,
   onClose,
-  onNext,
-  onPrevious,
-}: ContentSearchSurfaceViewProps) {
+  onStep,
+}: ContentSearchBarProps) {
   const intl = useIntl();
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replacement, setReplacement] = useState("");
-  if (!open) return null;
   const navRowVisible =
     query.trim().length > 0 || loading || resultLabel.length > 0 || (canReplace && replaceOpen);
 
@@ -151,9 +155,7 @@ export function ContentSearchSurfaceView({
             return;
           if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
             event.preventDefault();
-            if (navigationDisabled) return;
-            if (event.shiftKey) onPrevious();
-            else onNext();
+            onStep(event.shiftKey ? "previous" : "next");
             return;
           }
           if (event.key !== "Escape") return;
@@ -165,83 +167,28 @@ export function ContentSearchSurfaceView({
         <div className="col-[1/2] row-[1] flex h-[44px] min-w-0 items-center gap-2 pl-4">
           <SettingsSearchIcon className="size-4 text-token-input-placeholder-foreground" />
           <input
+            ref={fieldRef}
             id={CONTENT_SEARCH_INPUT_ID}
-            aria-label={
-              domain === "page"
-                ? intl.formatMessage({
-                    id: "contentSearch.contentSearchSurface.searchPage",
-                    defaultMessage: "Search Page",
-                  })
-                : undefined
-            }
+            aria-label={domain === "page" ? getDomainLabel(domain, intl) : undefined}
             value={query}
             onChange={(event) => onQueryChange(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key === "Escape") {
-                event.preventDefault();
-                onClose();
-                return;
-              }
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              if (navigationDisabled) return;
-              if (event.shiftKey) {
-                onPrevious();
-              } else {
-                onNext();
-              }
-            }}
             placeholder={getPlaceholder(domain, intl)}
             className="h-6 min-w-0 flex-1 bg-transparent text-base leading-6 text-token-foreground outline-none placeholder:text-token-input-placeholder-foreground"
           />
         </div>
 
         <div className="col-[2/3] row-[1] flex h-[44px] items-center gap-1 text-token-description-foreground">
-          {renderDomainButton({
-            domain: "conversation",
-            activeDomain: domain,
-            label: intl.formatMessage({
-              id: "contentSearch.contentSearchSurface.searchChat",
-              defaultMessage: "Search chat",
-            }),
-            onDomainChange,
-            children: <ChatIcon className="size-4" />,
-          })}
-          {renderDomainButton({
-            domain: "diff",
-            activeDomain: domain,
-            label: intl.formatMessage({
-              id: "contentSearch.contentSearchSurface.searchDiffs",
-              defaultMessage: "Search diffs",
-            }),
-            onDomainChange,
-            children: <ContentSearchDiffIcon className="size-4" />,
-          })}
-          {hasBrowserTarget
-            ? renderDomainButton({
-                domain: "browser",
-                activeDomain: domain,
-                label: intl.formatMessage({
-                  id: "contentSearch.contentSearchSurface.searchBrowser",
-                  defaultMessage: "Search browser page",
-                }),
-                onDomainChange,
-                children: <GlobeIcon className="size-4" />,
-              })
-            : null}
-          {hasPageTarget
-            ? renderDomainButton({
-                domain: "page",
-                activeDomain: domain,
-                label: intl.formatMessage({
-                  id: "contentSearch.contentSearchSurface.searchPage",
-                  defaultMessage: "Search Page",
-                }),
-                onDomainChange,
-                children: <FileIcon className="size-4" />,
-              })
-            : null}
+          {domains.map((offered) => (
+            <button
+              key={offered}
+              type="button"
+              aria-label={getDomainLabel(offered, intl)}
+              className={cn(DOMAIN_BUTTON_CLASS, offered === domain && ACTIVE_DOMAIN_BUTTON_CLASS)}
+              onClick={() => onDomainChange(offered)}
+            >
+              {DOMAIN_ICONS[offered]}
+            </button>
+          ))}
         </div>
 
         <div className="col-[3/4] row-[1] flex h-[44px] items-center pr-4">
@@ -289,7 +236,7 @@ export function ContentSearchSurfaceView({
               })}
               className={NAV_BUTTON_CLASS}
               disabled={navigationDisabled}
-              onClick={onPrevious}
+              onClick={() => onStep("previous")}
             >
               <UpArrowIcon className="size-4" />
             </button>
@@ -301,7 +248,7 @@ export function ContentSearchSurfaceView({
               })}
               className={NAV_BUTTON_CLASS}
               disabled={navigationDisabled}
-              onClick={onNext}
+              onClick={() => onStep("next")}
             >
               <UpArrowIcon className="size-4 rotate-180" />
             </button>
@@ -334,7 +281,7 @@ export function ContentSearchSurfaceView({
                 id: "contentSearch.contentSearchSurface.replaceCurrent",
                 defaultMessage: "Replace current match",
               })}
-              onClick={() => onReplaceCurrent?.(replacement)}
+              onClick={() => onReplaceCurrent(replacement)}
             >
               {intl.formatMessage({
                 id: "contentSearch.contentSearchSurface.replace",
@@ -349,7 +296,7 @@ export function ContentSearchSurfaceView({
                 id: "contentSearch.contentSearchSurface.replaceAll",
                 defaultMessage: "Replace all matches",
               })}
-              onClick={() => onReplaceAll?.(replacement)}
+              onClick={() => onReplaceAll(replacement)}
             >
               {intl.formatMessage({
                 id: "contentSearch.contentSearchSurface.all",
@@ -365,37 +312,54 @@ export function ContentSearchSurfaceView({
 
 export function ContentSearchSurface() {
   const controller = useContentSearch();
-  const portalHost = useSyncExternalStore(
+  const { close } = controller;
+  const { domain, fieldIntent, open } = controller.state;
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const answeredFieldIntentRef = useRef(0);
+  const host = useSyncExternalStore(
     subscribeDialogOverlays,
-    () => controller.findHost?.() ?? document.body,
+    () => controller.findHost() ?? document.body,
     () => null,
   );
-  const suppressed = useDialogOverlaySuppressed(controller.state.open);
-  if (!portalHost || (suppressed && portalHost === document.body)) return null;
+  const dialogOpen = useSyncExternalStore(subscribeDialogOverlays, hasDialogOverlay, () => false);
+  const inDialog = host !== null && host !== document.body;
 
-  const domain = controller.state.domain;
-  const query = controller.state.queryByDomain[domain];
-  const loading = domain !== "browser" && controller.state.loadingDomain === domain;
+  // The field may show long after it was asked for: a render later, or once a dialog has closed.
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    if (!field || answeredFieldIntentRef.current === fieldIntent) return;
+    answeredFieldIntentRef.current = fieldIntent;
+    field.focus();
+    field.select();
+  });
+
+  // A dialog that closes takes the Find inside it along.
+  useLayoutEffect(() => {
+    if (!inDialog) return undefined;
+    return () => {
+      if (!host.isConnected) close();
+    };
+  }, [close, host, inDialog]);
+
+  if (!open || !host || (dialogOpen && !inDialog)) return null;
+
   return createPortal(
-    <ContentSearchSurfaceView
-      key={`${domain}:${controller.state.open}`}
-      hasPageTarget={controller.hasPageTarget}
+    <ContentSearchBar
+      fieldRef={fieldRef}
+      domain={domain}
+      domains={inDialog ? [] : controller.offeredDomains}
+      query={controller.state.queryByDomain[domain]}
       canReplace={controller.canReplace}
       onReplaceCurrent={controller.replaceCurrent}
       onReplaceAll={controller.replaceAll}
-      open={controller.state.open}
-      domain={domain}
-      query={query}
-      hasBrowserTarget={controller.hasBrowserTarget}
-      loading={loading}
+      loading={domain !== "browser" && controller.state.loadingDomain === domain}
       resultLabel={controller.resultLabel}
       navigationDisabled={controller.navigationDisabled}
       onDomainChange={controller.setDomain}
       onQueryChange={controller.setQuery}
-      onClose={() => controller.close({ returnFocus: true })}
-      onNext={controller.goNext}
-      onPrevious={controller.goPrevious}
+      onClose={() => close({ returnFocus: true })}
+      onStep={controller.step}
     />,
-    portalHost,
+    host,
   );
 }

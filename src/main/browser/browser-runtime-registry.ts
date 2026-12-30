@@ -126,6 +126,8 @@ export interface BrowserRuntimeRegistry {
   readonly revokeAuthorizedAttachment: (attachToken: string) => void;
   readonly getGuestOwnership: (guestWebContentsId: number) => BrowserAttachedGuestOwnership | null;
   readonly guestsOwnedBy: (ownerWebContentsId: number) => readonly BrowserAttachedGuestOwnership[];
+  /** Whose tabs a window shows. They outlive the renderer that shows them now. */
+  readonly viewScopeOf: (ownerWebContentsId: number) => string | null;
   readonly markPendingTeardown: (identity: BrowserSidebarTabIdentity, pending: boolean) => void;
   readonly releaseGuest: (guestWebContentsId: number) => void;
   readonly releaseHost: (identity: BrowserSidebarTabIdentity) => void;
@@ -324,6 +326,11 @@ export function makeBrowserRuntimeRegistry(
       return [...guestOwnership.values()].filter(
         (guest) => guest.ownerWebContentsId === ownerWebContentsId,
       );
+    },
+
+    viewScopeOf(ownerWebContentsId) {
+      const rendererInstanceId = rendererInstanceIdByOwner.get(ownerWebContentsId);
+      return rendererSessions.get(rendererInstanceId ?? "")?.browserViewScopeId ?? null;
     },
 
     markPendingTeardown(identity, pending) {
