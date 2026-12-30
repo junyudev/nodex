@@ -355,6 +355,12 @@ measured vertical caption clearance. See [Windows host behavior](product-specs/w
   in their own process: `src/renderer/lib/guest-pointer-boundary.ts` takes
   guests out of hit testing while such a press is held. Gestures and libraries
   can rely on seeing their release; do not add per-gesture guest workarounds.
+- `src/renderer/lib/embedded-page-input.ts` counts what a person does in an
+  embedded guest as done in this document: every press there arrives as an ordinary
+  `pointerdown` and `click`, and every shortcut the guest leaves unused as a
+  `keydown`, on the element the guest shows in. Listen for them as anywhere else; do
+  not add guest listeners per feature. A Browser page floats above the layout, so ask
+  `placeInLayout` in `browser-page-place.ts` what surrounds it.
 - A gesture that follows a pressed pointer across the window (resize handles,
   sashes, splitters) starts through `usePointerDrag` in
   `src/renderer/lib/pointer-drag.ts`, never hand-written `pointerup` listeners.

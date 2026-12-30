@@ -21,6 +21,7 @@ export type BrowserWebContentsLike = Pick<
   | "canGoBack"
   | "canGoForward"
   | "capturePage"
+  | "focusedFrame"
   | "getTitle"
   | "getURL"
   | "getZoomFactor"
@@ -57,7 +58,6 @@ export type BrowserWebContentsLike = Pick<
   readonly mainFrame: Pick<BrowserPageFrame, "executeJavaScript"> & {
     readonly framesInSubtree: readonly BrowserPageFrame[];
   };
-  setIgnoreMenuShortcuts?: WebContents["setIgnoreMenuShortcuts"];
   isCurrentlyAudible?: () => boolean;
   setAudioMuted?: (muted: boolean) => void;
   setBackgroundThrottling: WebContents["setBackgroundThrottling"];

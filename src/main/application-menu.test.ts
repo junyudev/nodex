@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { MenuItemConstructorOptions, Menu, MenuItem } from "electron";
 import type { WorkbenchCommandInvocation } from "../shared/workbench-commands";
-import { createCommandKeymapState } from "../shared/command-keybindings";
+import { createCommandKeymapState, type CommandKeymapState } from "../shared/command-keybindings";
 import {
+  buildEmbeddedPageShortcuts,
   buildNodexSetupMenuItems,
   buildWindowFileMenu,
   buildWorkbenchViewMenu,
@@ -11,24 +12,28 @@ import {
   TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID,
   TOGGLE_FULL_VIEW_MENU_ITEM_ID,
 } from "./application-menu";
-import {
-  ApplicationMenuSnapshots,
-  findNativeMenuAccelerator,
-  matchesNativeMenuAccelerator,
-} from "./application-menu-snapshot";
+import { ApplicationMenuSnapshots } from "./application-menu-snapshot";
 
 describe("application-menu", () => {
+  const viewMenu = (
+    commandKeymapState: CommandKeymapState,
+    onExecuteCommand: (invocation: WorkbenchCommandInvocation) => void = () => undefined,
+  ) =>
+    buildWorkbenchViewMenu({
+      commandKeymapState,
+      onExecuteCommand,
+      onReload: () => undefined,
+      onToggleDevTools: () => undefined,
+      onZoom: () => undefined,
+    });
+
   function workbenchMenuItem(
     menuItemId: string,
     platform: "macOS" | "windows" | "linux",
     overrides: Record<string, string[]> = {},
-    onExecuteCommand: (invocation: WorkbenchCommandInvocation) => void = () => undefined,
+    onExecuteCommand?: (invocation: WorkbenchCommandInvocation) => void,
   ): MenuItemConstructorOptions {
-    const menu = buildWorkbenchViewMenu(
-      createCommandKeymapState(overrides, platform),
-      onExecuteCommand,
-      () => undefined,
-    );
+    const menu = viewMenu(createCommandKeymapState(overrides, platform), onExecuteCommand);
     const submenu = menu.submenu as MenuItemConstructorOptions[];
     const item = submenu.find((candidate) => candidate.id === menuItemId);
     if (!item) throw new Error(`Expected the ${menuItemId} menu item`);
@@ -145,10 +150,8 @@ describe("application-menu", () => {
 
     test("places full view next to the bottom panel and dispatches it once", () => {
       const invocations: WorkbenchCommandInvocation[] = [];
-      const menu = buildWorkbenchViewMenu(
-        createCommandKeymapState({}, "macOS"),
-        (invocation) => invocations.push(invocation),
-        () => undefined,
+      const menu = viewMenu(createCommandKeymapState({}, "macOS"), (invocation) =>
+        invocations.push(invocation),
       );
       const items = menu.submenu as MenuItemConstructorOptions[];
       const bottomIndex = items.findIndex((item) => item.id === TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID);
@@ -158,6 +161,63 @@ describe("application-menu", () => {
       if (typeof item?.click !== "function") throw new Error("Expected a menu click handler");
       item.click({} as never, {} as never, {} as never);
       expect(invocations).toEqual([{ commandId: "toggleFullView", source: "menu" }]);
+    });
+
+    test("holds each shortcut that no shown item has, out of sight and once", () => {
+      const keymap = createCommandKeymapState(
+        { openFolder: [], searchFiles: ["CmdOrCtrl+Alt+F"] },
+        "macOS",
+      );
+      const pressed: string[] = [];
+      const items = buildEmbeddedPageShortcuts(keymap, [viewMenu(keymap)], (shortcut) =>
+        pressed.push(shortcut),
+      );
+      const accelerators = items.map((item) => String(item.accelerator));
+
+      expect(items.every((item) => item.visible === false)).toBe(true);
+      expect(new Set(accelerators).size).toBe(accelerators.length);
+      expect(accelerators).toEqual(
+        expect.arrayContaining([
+          "CommandOrControl+K",
+          "CommandOrControl+Shift+P",
+          "CommandOrControl+Alt+F",
+          "CommandOrControl+G",
+          "CommandOrControl+Alt+9",
+          "Control+`",
+        ]),
+      );
+      for (const kept of [
+        "CommandOrControl+J",
+        "CommandOrControl+Alt+B",
+        "CommandOrControl+O",
+        "Control+M",
+        "Alt+Shift+Space",
+        "C",
+      ]) {
+        expect(accelerators, kept).not.toContain(kept);
+      }
+      const palette = items.find((item) => item.accelerator === "CommandOrControl+Shift+P");
+      palette?.click?.({} as never, {} as never, {} as never);
+      expect(pressed).toEqual(["CmdOrCtrl+Shift+P"]);
+    });
+
+    // Option writes characters on a Mac, and a key of its own types or belongs to the page.
+    test.each([
+      ["macOS", ["Alt+F2", "Control+K"]],
+      ["windows", ["Alt+F2", "Alt+K", "Control+K"]],
+      ["linux", ["Alt+F2", "Alt+K", "Control+K"]],
+    ] as const)("leaves the keys that write to an embedded page on %s", (platform, held) => {
+      const keymap = createCommandKeymapState(
+        { toggleSidebar: ["Alt+K", "Alt+F2", "Ctrl+K", "F2", "K"] },
+        platform,
+      );
+      const [sidebar] = keymap.entries.filter(({ id }) => id === "toggleSidebar");
+      const accelerators = buildEmbeddedPageShortcuts(
+        { ...keymap, entries: [sidebar!] },
+        [],
+        () => undefined,
+      ).map((item) => String(item.accelerator));
+      expect(accelerators.filter((key) => /(?:F2|K)$/u.test(key)).toSorted()).toEqual(held);
     });
 
     test.each(["macOS", "windows", "linux"] as const)(
@@ -233,71 +293,5 @@ describe("application-menu-snapshot", () => {
     action.visible = false;
     expect(snapshots.resolve(1, id)).toBeNull();
     expect(snapshots.read(1, menu).menus[0]!.items).toEqual([]);
-  });
-
-  test("only Main-owned enabled accelerators cross native input after menu removal", () => {
-    const { menu, parent } = fixture();
-    const reload = {
-      label: "Reload",
-      role: "reload",
-      enabled: true,
-      visible: true,
-      accelerator: "Ctrl+R",
-    } as MenuItem;
-    const workspaceAction = {
-      label: "New Chat",
-      id: "file.newThread",
-      enabled: true,
-      visible: true,
-      accelerator: "Ctrl+N",
-    } as MenuItem;
-    const menuOwnedActions = [
-      ["file.newWindow", "Ctrl+Shift+N"],
-      ["view.toggleFullView", "Ctrl+Shift+F"],
-      ["view.toggleBottomPanel", "Ctrl+J"],
-    ].map(([id, accelerator]) => ({ id, enabled: true, visible: true, accelerator }) as MenuItem);
-    const closeWindow = {
-      label: "Close Window",
-      id: "file.closeWindow",
-      enabled: true,
-      visible: true,
-      accelerator: "Ctrl+Shift+W",
-    } as MenuItem;
-    parent.submenu!.items.push(reload, workspaceAction, closeWindow, ...menuOwnedActions);
-    expect(findNativeMenuAccelerator(menu, (key) => key === "Ctrl+R")).toBe(reload);
-    expect(findNativeMenuAccelerator(menu, (key) => key === "Ctrl+N")).toBeNull();
-    expect(findNativeMenuAccelerator(menu, (key) => key === "Ctrl+Shift+W")).toBe(closeWindow);
-    for (const item of menuOwnedActions) {
-      expect(findNativeMenuAccelerator(menu, (key) => key === item.accelerator)).toBe(item);
-    }
-    parent.enabled = false;
-    expect(findNativeMenuAccelerator(menu, () => true)).toBeNull();
-  });
-
-  test("native Zoom In accepts shifted equals and numeric plus without claiming other keys", () => {
-    const event = {
-      key: "+",
-      code: "Equal",
-      ctrlKey: true,
-      altKey: false,
-      metaKey: false,
-      shiftKey: true,
-    };
-    expect(matchesNativeMenuAccelerator(event, "CommandOrControl+Plus")).toBe(true);
-    expect(
-      matchesNativeMenuAccelerator(
-        { ...event, code: "NumpadAdd", shiftKey: false },
-        "CommandOrControl+Plus",
-      ),
-    ).toBe(true);
-    expect(
-      matchesNativeMenuAccelerator(
-        { ...event, key: "=", shiftKey: false },
-        "CommandOrControl+Plus",
-      ),
-    ).toBe(false);
-    expect(
-      matchesNativeMenuAccelerator({ ...event, ctrlKey: false }, "CommandOrControl+Plus"),
-    ).toBe(false);
   });
 });

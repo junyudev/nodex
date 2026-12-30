@@ -175,8 +175,10 @@ header content, including Settings, use an 8 pixel page-surface gutter instead o
 reserving a blank workspace header.
 
 Main's application menu owns commands and their current enabled state. Windows
-presents a window-scoped snapshot through the renderer menubar and removes the
-per-window native menu surface after that presentation connects. Invocation rechecks
+presents a window-scoped snapshot through the renderer menubar. The native menu
+stays set without a bar of its own, because the title bar is hidden, and hears the
+shortcuts that the focused page, editor or Terminal leaves unused, as on macOS and
+Linux. Invocation from the menubar rechecks
 snapshot membership, enabled and visible ancestry, and the requesting window's focused
 content. A refreshed menu or snapshot revokes old item IDs. Navigate remains under
 View; Settings is under Edit, Quit (`Ctrl+Q`) ends File, and Check for Updates and

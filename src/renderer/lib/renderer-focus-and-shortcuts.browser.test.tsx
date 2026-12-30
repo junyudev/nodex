@@ -470,3 +470,137 @@ describe("renderer command keymap", () => {
     expect(isComposerDictationShortcut(event, loaded)).toBe(false);
   });
 });
+
+describe("embedded pages", () => {
+  const tab = {
+    browserConversationId: "chat",
+    browserViewScopeId: "window",
+    browserTabId: "tab",
+  };
+
+  /** A Browser page above the group that shows it, and an HTML file in a group of its own. */
+  function PagesBesideSurfaces({ onPress, onClick }: Record<"onPress" | "onClick", () => void>) {
+    return (
+      <main>
+        <section data-testid="group" onPointerDownCapture={onPress} onClick={onClick}>
+          <div {...browserPagePlaceMarks(tab)} style={{ width: 200, height: 100 }} />
+        </section>
+        <section data-testid="file" onPointerDownCapture={onPress} onClick={onClick} />
+        <NodexPopover modal={false}>
+          <NodexPopoverTrigger>
+            <button type="button">Open popover</button>
+          </NodexPopoverTrigger>
+          <NodexPopoverContent>
+            <input aria-label="Search" />
+          </NodexPopoverContent>
+        </NodexPopover>
+        <NodexDropdownMenu
+          finalFocus={() => true}
+          triggerButton={<button type="button">Open menu</button>}
+        >
+          <NodexDropdownItem>Rename</NodexDropdownItem>
+        </NodexDropdownMenu>
+      </main>
+    );
+  }
+
+  test("a press in one closes what is open and counts where the page shows", async () => {
+    const onPress = vi.fn();
+    const onClick = vi.fn();
+    const view = render(<PagesBesideSurfaces onPress={onPress} onClick={onClick} />);
+    const layer = document.createElement("div");
+    markBrowserPageLayer(layer, tab);
+    document.body.append(layer);
+    const pages = [embedPage(layer, 7), embedPage(view.getByTestId("file"), 8)];
+    const main = hearEmbeddedPages();
+    const surfaces = [
+      ["Open popover", () => view.queryByRole("textbox", { name: "Search" })],
+      ["Open menu", () => view.queryByRole("menuitem", { name: "Rename" })],
+    ] as const;
+    try {
+      for (const [index, page] of pages.entries()) {
+        for (const [name, find] of surfaces) {
+          await openPopup(view.getByRole("button", { name }), find);
+          onPress.mockClear();
+
+          // The keyboard leaves this document for the page, and then the press is reported.
+          await act(async () => {
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          });
+          await act(async () => main.report("guest-pressed", { webContentsId: 7 + index }));
+
+          await waitFor(() => expect(find(), `${name} beside page ${index}`).toBeNull());
+          expect(onPress).toHaveBeenCalledOnce();
+          await settleFocus();
+          expect(document.activeElement, `${name} beside page ${index}`).toBe(page);
+        }
+      }
+      expect(onClick).not.toHaveBeenCalled();
+    } finally {
+      main.stop();
+      layer.remove();
+      view.unmount();
+    }
+  });
+
+  test("one that answers late does not take the keyboard from what asked for it since", async () => {
+    beginWorkbenchFocus();
+    const view = render(
+      <main>
+        <input aria-label="Title" />
+        <div data-testid="file" />
+      </main>,
+    );
+    const field = view.getByRole("textbox", { name: "Title" });
+    const page = embedPage(view.getByTestId("file"), 7);
+    try {
+      // A palette gives the page the keyboard back, and the dialog its command opens asks for it.
+      page.focus();
+      field.focus();
+      enterEmbeddedPage(page);
+      await settleFocus();
+      expect(document.activeElement).toBe(field);
+
+      // The answer is in, so from now on only a press in the page looks like this.
+      enterEmbeddedPage(page);
+      await settleFocus();
+      expect(document.activeElement).toBe(page);
+
+      // What the command opened hides the page before it has answered.
+      field.focus();
+      page.focus();
+      page.blur();
+      enterEmbeddedPage(page);
+      await settleFocus();
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  test("a shortcut one has no use for reaches the app from where the page shows", () => {
+    const view = render(<PagesBesideSurfaces onPress={() => {}} onClick={() => {}} />);
+    const layer = document.createElement("div");
+    markBrowserPageLayer(layer, tab);
+    document.body.append(layer);
+    embedPage(layer, 7);
+    const main = hearEmbeddedPages();
+    const keymap = createCommandKeymapState({}, resolveCodexRendererCommandPlatform());
+    const heard: Array<EventTarget | null> = [];
+    const stop = listenForAppShortcuts(keymap.platform, (event) => {
+      if (matchesKeyboardActionCommand(event, keymap, "toggleFileTreePanel")) {
+        heard.push(event.target);
+      }
+    });
+    try {
+      main.report("guest-shortcut-unused", { webContentsId: 7, shortcut: "CmdOrCtrl+Shift+E" });
+      main.report("guest-shortcut-unused", { webContentsId: 9, shortcut: "CmdOrCtrl+Shift+E" });
+      expect(heard).toEqual([view.getByTestId("group").firstElementChild]);
+    } finally {
+      stop();
+      main.stop();
+      layer.remove();
+      view.unmount();
+    }
+  });
+});

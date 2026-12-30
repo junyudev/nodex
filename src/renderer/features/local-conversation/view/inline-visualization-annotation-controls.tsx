@@ -1,5 +1,5 @@
 import { FormattedMessage, getIntl, useIntl } from "@/lib/i18n";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import { NodexOptionPicker } from "@/components/ui/dropdown";
 import {
@@ -118,15 +118,25 @@ export function InlineVisualizationAnnotationControls({
     topLeftResizeProps,
     topRightResizeProps,
   } = useInlineVisualizationInspectorPanel(snapshot.open && snapshot.visible);
+  const root = useRef<HTMLDivElement>(null);
+  const isPressInVisualization = ({ target }: Event) =>
+    target instanceof Element &&
+    target.matches("webview") &&
+    root.current?.parentElement?.contains(target) === true;
   if (!snapshot.visible) return null;
   return (
-    <div data-testid="visualization-annotation-ui" className="absolute bottom-2 right-2 z-10">
+    <div
+      ref={root}
+      data-testid="visualization-annotation-ui"
+      className="absolute bottom-2 right-2 z-10"
+    >
       <NodexPopover
         open={snapshot.open}
         modal={false}
         onOpenChange={(open, details) => {
           if (
             details.reason === "focus-out" ||
+            (details.reason === "outside" && isPressInVisualization(details.event)) ||
             (details.reason === "escape" &&
               details.event instanceof KeyboardEvent &&
               details.event.isComposing)

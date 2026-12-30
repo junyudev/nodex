@@ -14,6 +14,7 @@ import {
   formatCommandShortcutLabel,
   getPrimaryCommandAccelerator,
   keyboardEventToAccelerator,
+  keyPressForAccelerator,
   matchKeyboardShortcutSequence,
   matchesKeyboardEventToCommand,
   matchesKeyboardEventToAccelerator,
@@ -56,6 +57,25 @@ describe("command keybindings", () => {
       defaultMessage: entry.description,
     });
   });
+
+  test.each(["macOS", "windows", "linux"] as const)(
+    "the press each %s shortcut stands for is recognized as that shortcut",
+    (platform) => {
+      const shortcuts = [
+        ...createCommandKeymapState({}, platform).entries.flatMap((entry) =>
+          entry.keybindings.map((binding) => binding.key ?? ""),
+        ),
+        "CmdOrCtrl+Plus",
+      ].filter((key) => key && !key.includes(" ") && !key.startsWith("Mouse"));
+      expect(shortcuts.length).toBeGreaterThan(50);
+      for (const shortcut of shortcuts) {
+        const press = keyPressForAccelerator(shortcut, platform);
+        expect(press, shortcut).not.toBeNull();
+        expect(matchesKeyboardEventToAccelerator(press!, shortcut, platform), shortcut).toBe(true);
+      }
+      expect(keyPressForAccelerator("G P", platform)).toBeNull();
+    },
+  );
 
   test("formats the fixed block activation shortcut for each platform", () => {
     expect(formatAcceleratorLabel("CmdOrCtrl+Enter", "macOS")).toBe("⌘⏎");

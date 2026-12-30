@@ -10,6 +10,7 @@ import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 import { makeBrowserPageFixture } from "../../test/browser-page-fixture";
 import { render, settleAsyncRender } from "../../test/dom";
+import { keydownForChord } from "../../test/workbench-chords";
 import { browserSidebarRendererWebviewManager } from "./browser-sidebar-webview-manager";
 import { openLink } from "@/lib/link-opening";
 import { workbenchPanelContainsFocus } from "@/lib/workbench-focus-landing";
@@ -322,6 +323,47 @@ describe("BrowserSidebarPanel chrome", () => {
     expect(resolveFocusedPanelTabCycleScope(page)).toEqual({ panelId: "right", leafId: "second" });
     expect(workbenchPanelContainsFocus("right", page)).toBe(true);
     expect(workbenchPanelContainsFocus("bottom", page)).toBe(false);
+    view.unmount();
+  });
+
+  test("Reload loads the page again from wherever in its panel group the keyboard is", async () => {
+    const view = render(
+      <>
+        <textarea aria-label="Message" />
+        <section data-app-shell-focus-area="right-panel">
+          <div data-panel-group-leaf-id="second">
+            <button type="button">Tab</button>
+          </div>
+          <div data-panel-group-leaf-id="second">
+            <BrowserSidebarPanel
+              tab={loadedBrowserTab}
+              activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
+              browserViewScopeId="window-session-1"
+              isVisible
+              onRefreshSessions={async () => []}
+            />
+          </div>
+        </section>
+      </>,
+    );
+    await settleAsyncRender();
+    const press = async (focused: HTMLElement, chord: string) => {
+      const event = new KeyboardEvent("keydown", keydownForChord(chord));
+      await act(async () => void focused.dispatchEvent(event));
+      const ignored = readBrowserCommandCalls("reload").map((command) => command.ignoreCache);
+      invokeCalls = [];
+      return { claimed: event.defaultPrevented, ignored };
+    };
+
+    const tab = view.getByRole("button", { name: "Tab" });
+    const address = view.getByPlaceholderText("Search or enter a URL");
+    expect(await press(tab, "CmdOrCtrl+R")).toEqual({ claimed: true, ignored: [false] });
+    expect(await press(address, "CmdOrCtrl+Shift+R")).toEqual({ claimed: true, ignored: [true] });
+    // Anywhere else it is the window's.
+    expect(await press(view.getByRole("textbox", { name: "Message" }), "CmdOrCtrl+R")).toEqual({
+      claimed: false,
+      ignored: [],
+    });
     view.unmount();
   });
 

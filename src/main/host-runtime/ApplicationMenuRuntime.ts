@@ -1,10 +1,7 @@
 import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
-import {
-  ApplicationMenuSnapshots,
-  findNativeMenuAccelerator,
-  matchesNativeMenuAccelerator,
-} from "../application-menu-snapshot";
+import { ApplicationMenuSnapshots } from "../application-menu-snapshot";
 import type { ApplicationMenuSnapshot } from "../../shared/application-menu";
+import type { IpcEvents } from "../../shared/ipc-api";
 import type { BrowserWindow } from "electron";
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import * as Cause from "effect/Cause";
@@ -32,10 +29,12 @@ import type { CommandKeymapState } from "../../shared/command-keybindings";
 import {
   commandTitleMessage,
   getPrimaryCommandAccelerator,
+  matchesKeyboardEventToAccelerator,
   NEXT_PANEL_TAB_COMMAND_ID,
   PREVIOUS_PANEL_TAB_COMMAND_ID,
   toElectronAccelerator,
 } from "../../shared/command-keybindings";
+import { PAGE_FILE_HTML_SCHEME } from "../../shared/page-file-html";
 import {
   CLOSE_PANEL_TAB_HOST_CHANNEL,
   CYCLE_PANEL_TAB_NEXT_HOST_CHANNEL,
@@ -57,11 +56,13 @@ import {
   type WorkbenchCommandInvocation,
 } from "../../shared/workbench-commands";
 import {
+  buildEmbeddedPageShortcuts,
   buildNodexSetupMenuItems,
   buildWindowFileMenu,
   buildWindowEditMenu,
   buildWorkbenchViewMenu,
   newWindowMenuLabel,
+  readAppShortcuts,
   windowHistoryMenuLabel,
 } from "../application-menu";
 import { runAgentSkillSetup } from "../agent-skill-setup";
@@ -72,32 +73,47 @@ import { ScopedCallbackRuntime } from "../app/ScopedCallbackRuntime";
 import type { AppUpdateRuntimeError } from "./AppUpdateRuntime";
 import type { WindowRuntimeService } from "../window-runtime/WindowRuntime";
 import type { BrowserGuestHost } from "../browser-application/BrowserApplication";
+import { browserShortcutEvent } from "../browser-application/browser-guest-shortcuts";
 import { syncWindowNavigationChrome, type WindowZoomCommand } from "../window-navigation-chrome";
 import { getMainIntl, onMainLocaleChange } from "../i18n/main-intl";
 import { getFocusedFrameOwner } from "../platform/electron/FocusedWebContents";
 
+type MenuContents = Pick<
+  WebContents,
+  | "id"
+  | "getURL"
+  | "getZoomLevel"
+  | "isDestroyed"
+  | "redo"
+  | "reload"
+  | "reloadIgnoringCache"
+  | "setZoomLevel"
+  | "toggleDevTools"
+  | "undo"
+> & { readonly hostWebContents?: Pick<WebContents, "id"> | null };
+
 export interface ApplicationMenuNativePort {
-  readonly subscribeToWindowInput?: (
-    window: BrowserWindow,
-    listener: (event: Electron.Event, input: Electron.Input) => void,
-  ) => () => void;
   readonly shouldUseDarkColors: () => boolean;
-  readonly getFocusedWebContents: () =>
-    | (Pick<
-        WebContents,
-        "id" | "isDestroyed" | "undo" | "redo" | "getZoomLevel" | "setZoomLevel"
-      > & { readonly hostWebContents?: Pick<WebContents, "id"> | null })
-    | null;
+  readonly getFocusedWebContents: () => MenuContents | null;
+  /** The page that a page's developer tools belong to, or null when it is no such tools. */
+  readonly findInspected: (contents: MenuContents) => MenuContents | null;
   readonly buildFromTemplate: (template: MenuItemConstructorOptions[]) => Menu;
   readonly homePath: string;
   readonly isInApplicationsFolder: boolean;
   readonly setApplicationMenu: (menu: Menu | null) => void;
   readonly setDockMenu: (menu: Menu | null) => void;
-  readonly subscribeToFocus: (listener: () => void) => () => void;
+  readonly subscribe: (listeners: {
+    readonly focusChanged: () => void;
+    /** Before the page that has the keyboard gets a key, and long before the menu does. */
+    readonly keyPressed: (
+      contents: Pick<WebContents, "setIgnoreMenuShortcuts">,
+      input: Electron.Input,
+    ) => void;
+  }) => () => void;
 }
 
 export interface ApplicationMenuRuntimeOptions {
-  readonly browser: Pick<BrowserGuestHost, "restorePageZooms" | "zoomPage">;
+  readonly browser: Pick<BrowserGuestHost, "reloadPage" | "restorePageZooms" | "zoomPage">;
   readonly checkForUpdates: Effect.Effect<unknown, AppUpdateRuntimeError>;
   readonly environmentPath?: string;
   readonly initialCommandKeymap: CommandKeymapState;
@@ -128,47 +144,49 @@ export class ApplicationMenuRuntime extends Context.Service<
 const electronNative = (
   rendererDestruction: WebContentsDestructionSubscriptions["Service"],
 ): ApplicationMenuNativePort => ({
-  subscribeToWindowInput: (window, listener) => {
-    const contents = window.webContents;
-    contents.on("before-input-event", listener);
-    return () => {
-      if (!contents.isDestroyed()) contents.off("before-input-event", listener);
-    };
-  },
   shouldUseDarkColors: () => nativeTheme.shouldUseDarkColors,
   getFocusedWebContents: getFocusedFrameOwner,
+  findInspected: (tools) =>
+    webContents
+      .getAllWebContents()
+      .find((contents) => contents.devToolsWebContents?.id === tools.id) ?? null,
   buildFromTemplate: (template) => Menu.buildFromTemplate(template),
   homePath: app.getPath("home"),
   isInApplicationsFolder:
     typeof app.isInApplicationsFolder !== "function" || app.isInApplicationsFolder(),
   setApplicationMenu: (menu) => Menu.setApplicationMenu(menu),
   setDockMenu: (menu) => app.dock?.setMenu(menu ?? Menu.buildFromTemplate([])),
-  subscribeToFocus: (listener) => {
+  subscribe: ({ focusChanged, keyPressed }) => {
     const releases = new Map<WebContents, () => void>();
     const attach = (contents: WebContents) => {
       if (contents.isDestroyed() || releases.has(contents)) return;
+      const onInput = (_event: Electron.Event, input: Electron.Input) => {
+        if (input.type === "keyDown") keyPressed(contents, input);
+      };
       const release = () => {
-        contents.off("focus", listener);
-        contents.off("blur", listener);
+        contents.off("focus", focusChanged);
+        contents.off("blur", focusChanged);
+        contents.off("before-input-event", onInput);
         releaseDestruction();
         releases.delete(contents);
       };
       const destroyed = () => {
         release();
-        listener();
+        focusChanged();
       };
-      contents.on("focus", listener);
-      contents.on("blur", listener);
+      contents.on("focus", focusChanged);
+      contents.on("blur", focusChanged);
+      contents.on("before-input-event", onInput);
       const releaseDestruction = rendererDestruction.subscribe(contents, destroyed);
       releases.set(contents, release);
     };
     const created = (_event: Electron.Event, contents: WebContents) => attach(contents);
     webContents.getAllWebContents().forEach(attach);
     app.on("web-contents-created", created);
-    app.on("browser-window-focus", listener);
+    app.on("browser-window-focus", focusChanged);
     return () => {
       app.off("web-contents-created", created);
-      app.off("browser-window-focus", listener);
+      app.off("browser-window-focus", focusChanged);
       for (const release of releases.values()) release();
     };
   },
@@ -198,7 +216,6 @@ export const live = (
         );
       };
       const snapshots = new ApplicationMenuSnapshots();
-      const installedWindows = new Map<number, () => void>();
       let invocationWindow: BrowserWindow | null = null;
       const targetWindow = () => invocationWindow ?? options.windows.getLastFocused();
       const focusedContents = () => {
@@ -225,6 +242,22 @@ export const live = (
         for (const candidate of options.windows.all()) {
           syncWindowNavigationChrome(candidate, options.platform, native.shouldUseDarkColors());
         }
+      };
+      /** Loads what has the keyboard again if it is a page of its own, and the window otherwise. */
+      const reloadFocusedContents = (ignoreCache: boolean): void => {
+        const focused = focusedContents();
+        if (focused && options.browser.reloadPage(focused.id, ignoreCache)) return;
+        const contents = focused?.getURL().startsWith(`${PAGE_FILE_HTML_SCHEME}:`)
+          ? focused
+          : targetWindow()?.webContents;
+        if (!contents || contents.isDestroyed()) return;
+        if (ignoreCache) contents.reloadIgnoringCache();
+        else contents.reload();
+      };
+      const toggleDevTools = (): void => {
+        const focused = focusedContents() ?? targetWindow()?.webContents;
+        if (!focused || focused.isDestroyed()) return;
+        (native.findInspected(focused) ?? focused).toggleDevTools();
       };
       let applicationMenu: Menu | null = null;
       let historyGeneration = 0;
@@ -381,42 +414,7 @@ export const live = (
           } finally {
             invocationWindow = null;
           }
-          const result = snapshots.read(webContentsId, applicationMenu);
-          if (!installedWindows.has(webContentsId)) {
-            const release =
-              native.subscribeToWindowInput?.(window, (event, input) => {
-                if (input.type !== "keyDown" || input.isAutoRepeat || input.isComposing) return;
-                const item = findNativeMenuAccelerator(applicationMenu, (accelerator) =>
-                  matchesNativeMenuAccelerator(
-                    {
-                      key: input.key,
-                      code: input.code,
-                      ctrlKey: input.control,
-                      altKey: input.alt,
-                      shiftKey: input.shift,
-                      metaKey: input.meta,
-                    },
-                    accelerator,
-                  ),
-                );
-                if (!item) return;
-                event.preventDefault();
-                invocationWindow = window;
-                try {
-                  item.click(
-                    { triggeredByAccelerator: true } as Electron.KeyboardEvent,
-                    window,
-                    focusedContents() as WebContents,
-                  );
-                } finally {
-                  invocationWindow = null;
-                }
-              }) ?? (() => {});
-            installedWindows.set(webContentsId, release);
-            window.setAutoHideMenuBar(true);
-            window.removeMenu();
-          }
-          return result;
+          return snapshots.read(webContentsId, applicationMenu);
         });
       const invoke = (webContentsId: number, itemId: string) =>
         Effect.sync(() => {
@@ -438,6 +436,20 @@ export const live = (
           }
         });
       let currentCommandKeymap = options.initialCommandKeymap;
+      /** A shortcut acts once, however long its keys are held, but a menu acts on every repeat. */
+      const keepHeldShortcutFromMenu = (
+        contents: Pick<WebContents, "setIgnoreMenuShortcuts">,
+        input: Electron.Input,
+      ): void => {
+        const press = browserShortcutEvent(input);
+        const { platform } = currentCommandKeymap;
+        contents.setIgnoreMenuShortcuts(
+          input.isAutoRepeat &&
+            readAppShortcuts(currentCommandKeymap).some((shortcut) =>
+              matchesKeyboardEventToAccelerator(press, shortcut, platform),
+            ),
+        );
+      };
       const refresh = (commandKeymap: CommandKeymapState): void => {
         currentCommandKeymap = commandKeymap;
         options.onKeymapChanged?.(commandKeymap);
@@ -576,8 +588,17 @@ export const live = (
               },
             ],
           },
-          buildWorkbenchViewMenu(commandKeymap, sendWorkbenchCommand, zoomFocusedContents),
-          { role: "windowMenu" },
+          buildWorkbenchViewMenu({
+            commandKeymapState: commandKeymap,
+            onExecuteCommand: sendWorkbenchCommand,
+            onReload: reloadFocusedContents,
+            onToggleDevTools: toggleDevTools,
+            onZoom: zoomFocusedContents,
+          }),
+          // Other systems have these in the window's frame, and there the role would take ⌃W and ⌃M.
+          ...(options.platform === "darwin"
+            ? [{ role: "windowMenu" } satisfies MenuItemConstructorOptions]
+            : []),
         ];
         if (options.platform === "win32") {
           const file = appTemplate.find((item) => item.id === "menu.file")!;
@@ -605,10 +626,6 @@ export const live = (
           const [navigation] = appTemplate.splice(navigationIndex, 1);
           const view = appTemplate.find((item) => item.id === "menu.view")!;
           (view.submenu as MenuItemConstructorOptions[]).push({ type: "separator" }, navigation!);
-          appTemplate.splice(
-            appTemplate.findIndex((item) => item.role === "windowMenu"),
-            1,
-          );
           appTemplate.push({
             label: getMainIntl().formatMessage({
               id: "main.appMenu.help.title",
@@ -624,15 +641,30 @@ export const live = (
             ],
           });
         }
+        const view = appTemplate.find((item) => item.id === "menu.view")!;
+        (view.submenu as MenuItemConstructorOptions[]).push(
+          ...buildEmbeddedPageShortcuts(commandKeymap, appTemplate, (shortcut) => {
+            const window = targetWindow();
+            const page = focusedContents();
+            if (!page || page.hostWebContents?.id !== window?.webContents.id) return;
+            const channel = "guest-shortcut-unused" satisfies keyof IpcEvents;
+            const payload: IpcEvents[typeof channel] = { webContentsId: page.id, shortcut };
+            safeSendToWindow(window, channel, [payload]);
+          }),
+        );
         snapshots.clear();
         applicationMenu = native.buildFromTemplate(appTemplate);
         native.setApplicationMenu(applicationMenu);
-        for (const id of installedWindows.keys()) options.windows.get(id)?.removeMenu();
         updateHistoryItems();
       };
 
       yield* Effect.acquireRelease(
-        Effect.sync(() => native.subscribeToFocus(updateHistoryItems)),
+        Effect.sync(() =>
+          native.subscribe({
+            focusChanged: updateHistoryItems,
+            keyPressed: keepHeldShortcutFromMenu,
+          }),
+        ),
         (release) => Effect.sync(release),
       );
       yield* options.windows.events.pipe(
@@ -641,8 +673,6 @@ export const live = (
             if (event.kind === "released") {
               historyByWindow.delete(event.window.webContentsId);
               snapshots.release(event.window.webContentsId);
-              installedWindows.get(event.window.webContentsId)?.();
-              installedWindows.delete(event.window.webContentsId);
             }
             updateHistoryItems();
           }),
@@ -673,8 +703,6 @@ export const live = (
             applicationMenu = null;
             historyByWindow.clear();
             snapshots.clear();
-            for (const release of installedWindows.values()) release();
-            installedWindows.clear();
           }),
       ).pipe(Effect.map(({ service }) => service));
     }),

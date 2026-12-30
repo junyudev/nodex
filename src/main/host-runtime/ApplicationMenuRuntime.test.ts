@@ -15,6 +15,23 @@ import {
   live,
 } from "./ApplicationMenuRuntime";
 
+type FocusedPage = NonNullable<ReturnType<ApplicationMenuNativePort["getFocusedWebContents"]>>;
+
+const embeddedPage = (page: Partial<FocusedPage>): FocusedPage => ({
+  id: 99,
+  hostWebContents: { id: 1 },
+  getURL: () => "nodex-visualization://card/",
+  getZoomLevel: () => 0,
+  isDestroyed: () => false,
+  redo: () => {},
+  reload: () => {},
+  reloadIgnoringCache: () => {},
+  setZoomLevel: () => {},
+  toggleDevTools: () => {},
+  undo: () => {},
+  ...page,
+});
+
 it.effect("owns native menus and refreshes commands without replacing the runtime", () =>
   Effect.gen(function* () {
     const templates: MenuItemConstructorOptions[][] = [];
@@ -26,10 +43,13 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     let zoomLevel = 0;
     const browserPageId = 98;
     const pageZooms: string[] = [];
+    const reloaded: string[] = [];
+    const inspected: number[] = [];
     let pagesRestored = 0;
     const nativeButtonPositions: Array<{ x: number; y: number }> = [];
     let focused: ReturnType<ApplicationMenuNativePort["getFocusedWebContents"]> = null;
-    let notifyFocus = () => {};
+    let listeners: Parameters<ApplicationMenuNativePort["subscribe"]>[0] | null = null;
+    const notifyFocus = () => listeners?.focusChanged();
     const window = {
       close: () => {
         closeCount += 1;
@@ -45,6 +65,9 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
         setZoomLevel: (level: number) => {
           zoomLevel = level;
         },
+        reload: () => reloaded.push("window"),
+        reloadIgnoringCache: () => reloaded.push("window, ignoring its cache"),
+        toggleDevTools: () => inspected.push(1),
         send: (channel: string, ...args: unknown[]) => sent.push({ channel, args }),
       },
     } as unknown as BrowserWindow;
@@ -56,6 +79,10 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     const native: ApplicationMenuNativePort = {
       shouldUseDarkColors: () => false,
       getFocusedWebContents: () => focused,
+      findInspected: (tools) =>
+        tools.id === 100
+          ? embeddedPage({ id: 99, toggleDevTools: () => inspected.push(99) })
+          : null,
       buildFromTemplate: (template) => {
         templates.push(template);
         const findItem = (
@@ -79,10 +106,10 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
       isInApplicationsFolder: true,
       setApplicationMenu: (menu) => applicationMenus.push(menu),
       setDockMenu: (menu) => dockMenus.push(menu),
-      subscribeToFocus: (listener) => {
-        notifyFocus = listener;
+      subscribe: (subscribed) => {
+        listeners = subscribed;
         return () => {
-          notifyFocus = () => {};
+          listeners = null;
         };
       },
     };
@@ -90,6 +117,11 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     const context = yield* Layer.buildWithScope(
       live({
         browser: {
+          reloadPage: (webContentsId, ignoreCache) => {
+            if (webContentsId !== browserPageId) return false;
+            reloaded.push(ignoreCache ? "Browser page, ignoring its cache" : "Browser page");
+            return true;
+          },
           zoomPage: (webContentsId, zoom) => {
             if (webContentsId !== browserPageId) return false;
             pageZooms.push(String(zoom));
@@ -129,15 +161,15 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
 
     const viewMenu = initialApplicationTemplate.find((item) => item.label === "View");
     const viewItems = viewMenu?.submenu as MenuItemConstructorOptions[];
-    const zoomCommand = (id: string) => {
+    const viewCommand = (id: string) => {
       const item = viewItems.find((candidate) => candidate.id === id);
       if (typeof item?.click !== "function") throw new Error(`Expected ${id} menu command`);
       item.click({} as never, {} as never, {} as never);
     };
-    zoomCommand("view.zoomIn");
-    zoomCommand("view.zoomIn");
-    zoomCommand("view.zoomOut");
-    zoomCommand("view.resetZoom");
+    viewCommand("view.zoomIn");
+    viewCommand("view.zoomIn");
+    viewCommand("view.zoomOut");
+    viewCommand("view.resetZoom");
     assert.strictEqual(zoomLevel, 0);
     assert.deepEqual(nativeButtonPositions, [
       { x: 16, y: 18 },
@@ -147,24 +179,41 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     ]);
     assert.strictEqual(pagesRestored, 4);
     let guestZoomLevel = 0;
-    focused = {
-      id: 99,
-      isDestroyed: () => false,
-      undo: () => {},
-      redo: () => {},
+    focused = embeddedPage({
       getZoomLevel: () => guestZoomLevel,
       setZoomLevel: (level) => {
         guestZoomLevel = level;
       },
-    };
-    zoomCommand("view.zoomIn");
+    });
+    viewCommand("view.zoomIn");
     assert.strictEqual(guestZoomLevel, 0.5);
     focused = { ...focused, id: browserPageId };
-    zoomCommand("view.zoomIn");
+    viewCommand("view.zoomIn");
     assert.deepEqual(pageZooms, ["in"]);
     assert.strictEqual(guestZoomLevel, 0.5);
     assert.strictEqual(zoomLevel, 0);
     assert.strictEqual(nativeButtonPositions.length, 4);
+
+    // A page with an address of its own loads again by itself. Everything else belongs to the
+    // window, as does the content of a card, which a reload of the card alone would lose.
+    viewCommand("view.reload");
+    viewCommand("view.forceReload");
+    assert.deepEqual(reloaded.splice(0), ["Browser page", "Browser page, ignoring its cache"]);
+    focused = embeddedPage({
+      getURL: () => "nodex-page-file://grant/report.html",
+      reload: () => reloaded.push("HTML file"),
+    });
+    viewCommand("view.reload");
+    focused = embeddedPage({ reload: () => reloaded.push("card") });
+    viewCommand("view.reload");
+    focused = null;
+    viewCommand("view.reload");
+    viewCommand("view.forceReload");
+    assert.deepEqual(reloaded, ["HTML file", "window", "window", "window, ignoring its cache"]);
+    viewCommand("view.toggleDevTools");
+    focused = embeddedPage({ id: 100 });
+    viewCommand("view.toggleDevTools");
+    assert.deepEqual(inspected, [1, 99]);
     focused = null;
 
     const navigateMenu = initialApplicationTemplate.find((item) => item.label === "Navigate");
@@ -175,6 +224,42 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     back.click({} as never, {} as never, {} as never);
     assert.deepEqual(sent, [{ channel: "navigate-back", args: [] }]);
 
+    // What the window's own page leaves unused stays unused; an embedded page's comes to it.
+    const palette = viewItems.find((item) => item.accelerator === "CommandOrControl+K");
+    if (typeof palette?.click !== "function") throw new Error("Expected a held shortcut");
+    assert.isFalse(palette.visible);
+    for (const page of [
+      { id: 1, hostWebContents: null },
+      { id: 97, hostWebContents: { id: 2 } },
+      { id: 99, hostWebContents: { id: 1 } },
+    ]) {
+      focused = embeddedPage(page);
+      palette.click({} as never, {} as never, {} as never);
+    }
+    assert.deepEqual(sent.splice(1), [
+      {
+        channel: "guest-shortcut-unused",
+        args: [{ webContentsId: 99, shortcut: "CmdOrCtrl+K" }],
+      },
+    ]);
+    focused = null;
+
+    // A menu acts again on every repeat of a key that is held.
+    const keptFromMenu = (key: string, isAutoRepeat: boolean): boolean => {
+      let kept = false;
+      listeners?.keyPressed({ setIgnoreMenuShortcuts: (ignore) => (kept = ignore) }, {
+        type: "keyDown",
+        key,
+        code: `Key${key.toUpperCase()}`,
+        meta: true,
+        isAutoRepeat,
+      } as never);
+      return kept;
+    };
+    assert.isFalse(keptFromMenu("j", false));
+    assert.isTrue(keptFromMenu("j", true));
+    assert.isFalse(keptFromMenu("z", true));
+
     const edit = initialApplicationTemplate.find((item) => item.role === "editMenu");
     const redo = (edit?.submenu as MenuItemConstructorOptions[]).find(
       (item) => item.id === "edit.redo",
@@ -183,16 +268,11 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     redo.click({} as never, {} as never, {} as never);
     assert.deepEqual(sent.at(-1), { channel: "execute-focused-history", args: ["redo"] });
     let guestRedoCount = 0;
-    focused = {
-      id: 99,
-      isDestroyed: () => false,
-      undo: () => {},
-      getZoomLevel: () => 0,
-      setZoomLevel: () => {},
+    focused = embeddedPage({
       redo: () => {
         guestRedoCount += 1;
       },
-    };
+    });
     redo.click({} as never, {} as never, {} as never);
     assert.strictEqual(guestRedoCount, 1);
     assert.strictEqual(sent.length, 2);
@@ -236,14 +316,7 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
     assert.strictEqual(redo.label, "Redo");
     assert.strictEqual(redo.enabled, true);
     yield* runtime.publishHistory(1, { generation: nextGeneration, sequence: 1, snapshot });
-    focused = {
-      id: 99,
-      isDestroyed: () => false,
-      undo: () => {},
-      redo: () => {},
-      getZoomLevel: () => 0,
-      setZoomLevel: () => {},
-    };
+    focused = embeddedPage({});
     notifyFocus();
     assert.strictEqual(redo.label, "Redo");
     assert.strictEqual(redo.enabled, true);
@@ -266,11 +339,6 @@ it.effect("owns native menus and refreshes commands without replacing the runtim
 
 it.effect("routes renderer menu commands to their requesting window and focused child", () =>
   Effect.gen(function* () {
-    const reloaded: number[] = [];
-    const inputListeners = new Map<
-      number,
-      (event: Electron.Event, input: Electron.Input) => void
-    >();
     const buildMenu = (items: MenuItemConstructorOptions[]): Menu => {
       const nativeItems = items.map((item) => ({
         ...item,
@@ -279,13 +347,8 @@ it.effect("routes renderer menu commands to their requesting window and focused 
         visible: item.visible ?? true,
         enabled: item.enabled ?? true,
         submenu: Array.isArray(item.submenu) ? buildMenu(item.submenu) : undefined,
-        click: (event: Electron.KeyboardEvent, window: BrowserWindow) => {
-          if (item.role === "reload") {
-            reloaded.push(window.webContents.id);
-            return;
-          }
-          item.click?.({} as never, window, event);
-        },
+        click: (event: Electron.KeyboardEvent, window: BrowserWindow) =>
+          item.click?.({} as never, window, event),
       }));
       const menu = {
         items: nativeItems,
@@ -302,14 +365,10 @@ it.effect("routes renderer menu commands to their requesting window and focused 
     };
     const sent: Array<{ id: number; channel: string; payload?: unknown }> = [];
     const closed: number[] = [];
-    const removed: number[] = [];
-    let newWindows = 0;
     const windowAt = (id: number) =>
       ({
         isDestroyed: () => false,
         close: () => closed.push(id),
-        removeMenu: () => removed.push(id),
-        setAutoHideMenuBar: () => {},
         webContents: {
           id,
           isDestroyed: () => false,
@@ -322,15 +381,17 @@ it.effect("routes renderer menu commands to their requesting window and focused 
     const scope = yield* Scope.make();
     const context = yield* Layer.buildWithScope(
       live({
-        browser: { zoomPage: () => false, restorePageZooms: () => {} },
+        browser: {
+          reloadPage: () => false,
+          restorePageZooms: () => {},
+          zoomPage: () => false,
+        },
         platform: "win32",
         initialCommandKeymap: createCommandKeymapState({}, "windows"),
         checkForUpdates: Effect.void,
         isPackaged: false,
         resourcesPath: "/resources",
-        requestNewWindow: () => {
-          newWindows++;
-        },
+        requestNewWindow: () => {},
         showMessage: () => Effect.succeed({ response: 0, checkboxChecked: false }),
         windows: {
           all: () => [first, second],
@@ -341,18 +402,13 @@ it.effect("routes renderer menu commands to their requesting window and focused 
         native: {
           shouldUseDarkColors: () => false,
           getFocusedWebContents: () => focused,
+          findInspected: () => null,
           buildFromTemplate: buildMenu,
-          subscribeToWindowInput: (window, listener) => {
-            inputListeners.set(window.webContents.id, listener);
-            return () => {
-              inputListeners.delete(window.webContents.id);
-            };
-          },
           homePath: "/tmp",
           isInApplicationsFolder: true,
           setApplicationMenu: () => {},
           setDockMenu: () => {},
-          subscribeToFocus: () => () => {},
+          subscribe: () => () => {},
         },
       }).pipe(Layer.provide(scopedCallbackRuntimeLive)),
       scope,
@@ -374,65 +430,14 @@ it.effect("routes renderer menu commands to their requesting window and focused 
     assert.isFalse(yield* runtime.invoke(2, close.id));
     assert.isTrue(yield* runtime.invoke(1, close.id));
     assert.deepEqual(closed, [1]);
-    assert.deepEqual(removed, [1]);
-    let prevented = false;
-    const event = {
-      preventDefault: () => {
-        prevented = true;
-      },
-    } as Electron.Event;
-    const input = {
-      type: "keyDown",
-      key: "r",
-      code: "KeyR",
-      control: true,
-      shift: false,
-      alt: false,
-      meta: false,
-      isAutoRepeat: false,
-      isComposing: false,
-    } as Electron.Input;
-    inputListeners.get(1)?.(event, input);
-    assert.isTrue(prevented);
-    assert.deepEqual(reloaded, [1]);
-    inputListeners.get(1)?.(event, { ...input, isAutoRepeat: true });
-    assert.deepEqual(reloaded, [1]);
-    const press = (key: string, shift = false): boolean => {
-      prevented = false;
-      inputListeners.get(1)?.(event, { ...input, key, code: `Key${key.toUpperCase()}`, shift });
-      return prevented;
-    };
-    assert.isTrue(press("n", true));
-    assert.strictEqual(newWindows, 1);
-    assert.isTrue(press("f", true));
-    assert.isTrue(press("j"));
-    assert.deepEqual(sent.splice(0), [
-      {
-        id: 1,
-        channel: "execute-workbench-command",
-        payload: { commandId: "toggleFullView", source: "menu" },
-      },
-      {
-        id: 1,
-        channel: "execute-workbench-command",
-        payload: { commandId: "toggleBottomPanel", source: "menu" },
-      },
-    ]);
-    assert.isFalse(press("n"));
     const generation = yield* runtime.bindHistory(1);
     yield* runtime.publishHistory(1, { generation, sequence: 1, snapshot: null });
     let undoCount = 0;
-    focused = {
-      id: 99,
-      hostWebContents: { id: 1 },
-      isDestroyed: () => false,
+    focused = embeddedPage({
       undo: () => {
         undoCount++;
       },
-      redo: () => {},
-      getZoomLevel: () => 0,
-      setZoomLevel: () => {},
-    };
+    });
     const guestSnapshot = yield* runtime.snapshot(1);
     const undo = guestSnapshot.menus[1]!.items.find(
       (item) => item.type !== "separator" && item.label === "Undo",
@@ -446,6 +451,5 @@ it.effect("routes renderer menu commands to their requesting window and focused 
     yield* runtime.snapshot(1);
     assert.isFalse(yield* runtime.invoke(1, undo.id));
     yield* Scope.close(scope, Exit.void);
-    assert.strictEqual(inputListeners.size, 0);
   }),
 );

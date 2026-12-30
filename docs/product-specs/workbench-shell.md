@@ -456,12 +456,11 @@ place of windows. Nodex never opens a separate window for a page.
 
 ### Browser shortcuts
 
-A focused Browser page gives New Chat, New Window, Focus Address, New Tab and
-Close Tab to Nodex. Address and tab actions use the Browser that has focus.
-The page gets first refusal on the command palette, Page search, Workbench Find
-and its match navigation, and chat navigation. Nodex defers to page handlers
-in the top-level document and same-origin frames. Configured shortcuts apply
-to the focused page. Text editing and Back/Forward stay with the Browser page.
+A Browser tab keeps these from its page: New Chat and choosing its Project, New
+Window, Focus Address, New Tab, Close Tab, the bottom panel, the side panel, Full
+View, and Back and Forward. Address and tab actions use the Browser that has
+focus, and Back and Forward move through the page's own history. Configured
+shortcuts apply to the focused page. Text editing stays with the Browser page.
 
 ### Browser annotations
 
@@ -628,9 +627,11 @@ another site, the page it is embedded in. Nodex never shows them as a system dia
 
 - Existing global command palette, settings, and editor shortcuts remain in force. Undo/redo is local to the focused editable surface; the shell owns no Project-wide history stack.
 - Native Zoom and Undo/Redo target the frame that currently owns input focus. Hidden retained pages and standby interactive responses cannot take those commands from Workbench; a focused embedded page keeps its own commands.
+- The Reload shortcut loads the Browser page or HTML file that shows where the keyboard is, be it in the page, on its tab or in its address field, and otherwise the window. The menu item chosen with the pointer does so while the keyboard is in the page itself. A visualization or an app card is reloaded with the window, which holds its content.
+- A shortcut acts once however long it is held. Zoom and Undo/Redo repeat.
 - The previous stage-order shortcuts (`View -> Card -> Thread -> Diff`) are retired as primary shell semantics.
 - Project/Session/surface keyboard shortcuts follow the hierarchy: Project disclosure control, Project navigation control, Session row, owner primary, and right/bottom panel groups.
-- `Cmd/Ctrl+J` executes the shell-global `toggleBottomPanel` command and shows or hides the selected Scene's bottom panel. Toolbar, command palette, Browser-runtime keyboard handling, and desktop application menu share the same shell executor; Electron owns the desktop accelerator so one keypress cannot toggle twice. It works from editable and desktop Browser surfaces, preserves explicit user unassignment, and safely no-ops only when no Scene is active.
+- `Cmd/Ctrl+J` executes the shell-global `toggleBottomPanel` command and shows or hides the selected Scene's bottom panel. Toolbar, command palette, Browser tabs, and the desktop application menu share the same shell executor; that menu owns the desktop accelerator so one keypress cannot toggle twice. It works from editable and desktop Browser surfaces, preserves explicit user unassignment, and safely no-ops only when no Scene is active.
 - `Ctrl+\`` focuses an existing eligible Terminal surface or creates one in the selected Scene's bottom panel. `Alt+Cmd/Ctrl+S` starts Side chat only in an eligible Session Scene. The global terminal drawer is not part of the Scene model.
 - `Cmd/Ctrl+Shift+[` and `Cmd/Ctrl+Shift+]` cycle the previous/next tab for the focused right or bottom panel tab group in the selected Project, Session, Inbox, or Library Scene. Cycling resolves the nearest split leaf or the last focused leaf from the native menu route, wraps within that leaf, works from Page editor content in that leaf, no-ops for zero or one tab, and does not replace plain `Cmd/Ctrl+[` / `Cmd/Ctrl+]` app-window Back/Forward.
 - `Cmd/Ctrl+W` closes the active closable tab in the focused right or bottom panel tab group through the owning Session or Scene tab adapter, with the same close semantics as tab chrome. It works from Page editor content in that leaf, ignores input fields and dialogs, no-ops for non-closable tabs, and must not close the app window. Closing an inactive tab preserves the current selection. A Browser tab created or duplicated to the right records its opener in an ephemeral, generation-scoped tree. Closing an active current-generation child selects the nearest right descendant of the same opener tree, then the nearest left descendant, then its opener. Selecting an unrelated tab or moving/reordering a tracked tab invalidates that affinity. Without a valid opener result, selection stays within the same split leaf and follows physical order: the right neighbor first, then the left neighbor at the row edge. Visit recency does not override either rule. Close-button and middle-click single-tab closes use the same routing. On macOS, Close Window uses `Cmd+Shift+W`.

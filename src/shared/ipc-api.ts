@@ -3448,6 +3448,10 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "composer-prediction-settings-changed": import("./composer-prediction-settings").ComposerPredictionSettings;
   "desktop-notification:action": DesktopNotificationActionInvocation;
   "readback:event": import("./readback").ReadbackEvent & { readonly spaceId: string };
+  /** Someone pressed in an embedded page, which the window's own document hears nothing of. */
+  "guest-pressed": { webContentsId: number };
+  /** Someone pressed a shortcut in an embedded page that has no use for it. */
+  "guest-shortcut-unused": { webContentsId: number; shortcut: string };
   "electron-window:fullscreen-changed": { fullscreen: boolean };
   "electron-window:focus-changed": { isFocused: boolean };
   "electron-window-opaque-surface-changed": {

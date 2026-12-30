@@ -114,6 +114,8 @@ export interface BrowserGuestHost {
     sourceUrl: string,
     dragToken: string,
   ) => boolean;
+  /** Loads a guest's page again, or returns false when the guest shows no Browser page. */
+  readonly reloadPage: BrowserState["reloadGuest"];
   /** Zooms the site of a guest's page, or returns false when the guest shows no Browser page. */
   readonly zoomPage: BrowserState["zoomGuest"];
   /** Shows every page at the zoom of its site again after something else zoomed it. */
@@ -330,6 +332,8 @@ export const live = (
         revokeAttachment: (attachToken) => state.revokeAuthorizedWebviewAttachment(attachToken),
         startImageDrag: (guestWebContentsId, sourceUrl, dragToken) =>
           state.startBrowserImageDrag(guestWebContentsId, sourceUrl, dragToken),
+        reloadPage: (guestWebContentsId, ignoreCache) =>
+          state.reloadGuest(guestWebContentsId, ignoreCache),
         zoomPage: (guestWebContentsId, zoom) => state.zoomGuest(guestWebContentsId, zoom),
         restorePageZooms: () => state.syncPageZooms(),
       };

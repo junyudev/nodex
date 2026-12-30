@@ -3,6 +3,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import type { CDPSession } from "@vitest/browser-playwright";
 import { createInlineVisualizationAnnotations } from "@/lib/inline-visualization/inline-visualization-annotations";
+import { embedPage, hearEmbeddedPages } from "../../../test/embedded-page";
 import { InlineVisualizationAnnotationControls } from "./inline-visualization-annotation-controls";
 import "../../../globals.css";
 
@@ -244,5 +245,29 @@ test("a shrinking viewport clamps the panel without clearing edits, and nonmodal
     view.unmount();
     owner.dispose();
     await page.viewport(1200, 900);
+  }
+});
+
+test("a press in the visualization keeps its panel open, and one in another page closes it", async () => {
+  await page.viewport(1200, 900);
+  const owner = inspectorOwner();
+  const elsewhere = document.createElement("div");
+  document.body.append(elsewhere);
+  embedPage(elsewhere, 2);
+  const { view } = await openInspector(owner);
+  embedPage(view.container, 1);
+  const main = hearEmbeddedPages();
+  const press = (webContentsId: number) =>
+    act(async () => main.report("guest-pressed", { webContentsId }));
+  try {
+    await press(1);
+    expect(owner.getSnapshot().open).toBe(true);
+    await press(2);
+    expect(owner.getSnapshot().open).toBe(false);
+  } finally {
+    main.stop();
+    elsewhere.remove();
+    view.unmount();
+    owner.dispose();
   }
 });

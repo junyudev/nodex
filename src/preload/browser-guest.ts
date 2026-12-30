@@ -846,33 +846,17 @@ function isGuestTextInput(event: KeyboardEvent): boolean {
 function onWorkbenchGuestKeyDown(event: KeyboardEvent): void {
   const shortcuts = workbenchShortcuts;
   if (!shortcuts || !event.isTrusted || !mayUseGuestShortcut(event)) return;
+  // Main has already claimed the others, before the page saw them.
+  if (guestShortcutUsesNativeIngress(event) || isBrowserEditingChord(event)) return;
   if (!event.metaKey && !event.ctrlKey && isGuestTextInput(event)) return;
-  if (isBrowserEditingChord(event)) return;
-
-  const match = (bindings: string[]) =>
-    bindings.find((binding) =>
-      matchesKeyboardEventToAccelerator(event, binding, shortcuts.platform),
+  for (const { commandId, bindings } of shortcuts.reserved) {
+    const binding = bindings.find((one) =>
+      matchesKeyboardEventToAccelerator(event, one, shortcuts.platform),
     );
-
-  if (!guestShortcutUsesNativeIngress(event)) {
-    for (const item of shortcuts.reserved) {
-      const binding = match(item.bindings);
-      if (!binding) continue;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      ipcRenderer.send("browser-workbench-shortcut", item.commandId, binding);
-      return;
-    }
-  }
-
-  for (const item of shortcuts.pageFirst) {
-    const binding = match(item.bindings);
     if (!binding) continue;
-    // A task boundary lets even later page handlers decide whether to cancel the event.
-    setTimeout(() => {
-      if (!event.defaultPrevented)
-        ipcRenderer.send("browser-workbench-shortcut", item.commandId, binding);
-    }, 0);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    ipcRenderer.send("browser-workbench-shortcut", commandId, binding);
     return;
   }
 }

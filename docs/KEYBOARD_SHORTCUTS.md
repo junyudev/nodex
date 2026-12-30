@@ -42,9 +42,18 @@ the key's place on a US keyboard.
 included. `⌘/Ctrl+B` does the same outside Pages and messages, and in one while
 the cursor sits at the very start of the title, body or message with nothing
 selected, where Bold has nothing to act on, so an empty composer still toggles
-the sidebar. A web page in a Browser tab gets both chords first and they toggle
-the sidebar when it does not use them. In a Terminal, both work on macOS; on
-Windows and Linux they belong to the program running there.
+the sidebar. In a Terminal, both work on macOS; on Windows and Linux `Ctrl+B`
+belongs to the program running there.
+
+A web page in a Browser tab, an HTML file, a visualization and an app card get
+every shortcut first, in whichever of their frames has the keyboard. One that the
+page has no use for does what it does elsewhere, as if pressed where the page
+shows. A Browser tab keeps a few shortcuts from its page, so that no page can take
+them over: new chat and new window, the address, opening and closing tabs, the
+panels, full view, and Back and Forward, which there move through the page's own
+history. Keys that write stay with the page: those without `⌘`, `Ctrl` or `Alt`,
+and on a Mac those that Option writes a character with. On macOS, the system keeps
+`⌘⇧/` for its Help menu while such a page has the keyboard.
 
 Bare bindings, Board commands, and sequences such as `G` then `P` require
 workbench focus outside editors, fields, and local surfaces. Two-chord
@@ -93,6 +102,8 @@ an available command owns the prefix. A mismatch is tried as a fresh shortcut.
 | `⌘/Ctrl+Alt+K`                | Choose projects                  | Opens the list of places Home can show: every Project, recent solos, and the chats without a Project                                                                                                                            |
 | `⌘/Ctrl+Alt+0`                | Show all projects or your choice | Switches Home between every place and the solos and mutes the window had last                                                                                                                                                   |
 | `⌘/Ctrl+Alt+R`                | Rename chat                      | Opens `Rename chat` for the active session                                                                                                                                                                                      |
+| `⌘/Ctrl+R`                    | Reload                           | Loads the Browser page or HTML file again that shows where the keyboard is, also from its tab or address field. Anywhere else it reloads the window                                                                             |
+| `⌘/Ctrl+Shift+R`              | Force Reload                     | Reloads the same without using what is cached                                                                                                                                                                                   |
 | `MouseBack`                   | Back                             | Desktop mouse back button; routes to the same app-window workbench history command                                                                                                                                              |
 | `MouseForward`                | Forward                          | Desktop mouse forward button; routes to the same app-window workbench history command                                                                                                                                           |
 | `⌘/Ctrl+,`                    | Toggle settings route            | Opens/closes the full-window settings route shell                                                                                                                                                                               |
@@ -128,19 +139,19 @@ These keys work while the Aerial view board has focus. See [Aerial view](product
 
 ## Panel Shortcuts
 
-| Shortcut         | Action              | Notes                                                                                                                                                                                                                                                            |
-| ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `⌘/Ctrl+J`       | Toggle bottom panel | Shows or hides the active Scene's bottom panel. Opening onto a Terminal moves the cursor into it, and hiding hands the cursor back. Works from editable surfaces, Terminals and desktop Browser tabs through the application menu, including the Windows menubar |
-| `⌘/Ctrl+Shift+F` | Toggle full view    | Expands the Session content panel to fill the window, or returns to split view; works from editable surfaces and desktop Browser tabs                                                                                                                            |
-| `⌘/Ctrl+Shift+E` | Files               | Opens a Files tab in the active Scene                                                                                                                                                                                                                            |
-| `Alt+⌘/Ctrl+S`   | Side chat           | Starts a side chat in the active panel target                                                                                                                                                                                                                    |
-| `⌘/Ctrl+T`       | Browser             | Opens a durable New tab in a Session or Project Scene. From the address field or a focused Browser page, opens a New tab in that Browser group                                                                                                                   |
-| `Ctrl+Shift+G`   | Review              | Opens or focuses the singleton Review tab                                                                                                                                                                                                                        |
-| `Ctrl+\``        | Terminal            | Focuses or creates a Session Terminal tab. Hides an already-focused Terminal                                                                                                                                                                                     |
-| `⌘/Ctrl+Alt+B`   | Toggle side panel   | Shows or hides the chat’s content panel                                                                                                                                                                                                                          |
-| `⌘/Ctrl+Shift+[` | Previous panel tab  | Uses the focused right or bottom panel tab group in the active Session, Project, Inbox, or Library Scene; wraps within the same split group                                                                                                                      |
-| `⌘/Ctrl+Shift+]` | Next panel tab      | Uses the focused right or bottom panel tab group in the active Session, Project, Inbox, or Library Scene; wraps within the same split group                                                                                                                      |
-| `⌘/Ctrl+W`       | Close panel tab     | Closes the active closable tab in the focused right or bottom panel tab group, then reveals that leaf's most recently active remaining tab                                                                                                                       |
+| Shortcut         | Action              | Notes                                                                                                                                                                                         |
+| ---------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `⌘/Ctrl+J`       | Toggle bottom panel | Shows or hides the active Scene's bottom panel. Opening onto a Terminal moves the cursor into it, and hiding hands the cursor back. Works from editable surfaces, Terminals and Browser pages |
+| `⌘/Ctrl+Shift+F` | Toggle full view    | Expands the Session content panel to fill the window, or returns to split view; works from editable surfaces and desktop Browser tabs                                                         |
+| `⌘/Ctrl+Shift+E` | Files               | Opens a Files tab in the active Scene                                                                                                                                                         |
+| `Alt+⌘/Ctrl+S`   | Side chat           | Starts a side chat in the active panel target                                                                                                                                                 |
+| `⌘/Ctrl+T`       | Browser             | Opens a durable New tab in a Session or Project Scene. From the address field or a focused Browser page, opens a New tab in that Browser group                                                |
+| `Ctrl+Shift+G`   | Review              | Opens or focuses the singleton Review tab                                                                                                                                                     |
+| `Ctrl+\``        | Terminal            | Focuses or creates a Session Terminal tab. Hides an already-focused Terminal                                                                                                                  |
+| `⌘/Ctrl+Alt+B`   | Toggle side panel   | Shows or hides the chat’s content panel. Works from editable surfaces and Browser pages; on Linux, a Terminal passes it to the running program                                                |
+| `⌘/Ctrl+Shift+[` | Previous panel tab  | Uses the focused right or bottom panel tab group in the active Session, Project, Inbox, or Library Scene; wraps within the same split group                                                   |
+| `⌘/Ctrl+Shift+]` | Next panel tab      | Uses the focused right or bottom panel tab group in the active Session, Project, Inbox, or Library Scene; wraps within the same split group                                                   |
+| `⌘/Ctrl+W`       | Close panel tab     | Closes the active closable tab in the focused right or bottom panel tab group, then reveals that leaf's most recently active remaining tab                                                    |
 
 Panel tools use the same availability rules as the menus and command palette.
 A projectless Session can open Browser, Terminal, and Files, and gains Side chat
@@ -189,13 +200,14 @@ These actions require the current Workbench tab to present a Database View. Boar
 | `Escape`                                                 | Close or revert             | The focused overlay, Find, or address field handles Escape first. In the Browser or its annotation editor, Escape cancels the selection or exits annotation mode. |
 | `MouseBack` / `MouseForward`                             | Browser page back / forward | Mouse buttons pressed inside the remote page navigate that Browser tab; these are distinct from app-window mouse Back/Forward outside the guest                   |
 
-**Zoom In**, **Zoom Out** and **Actual Size** in the **View** menu zoom the focused
-web page along the steps of Browser options, from 25% through 500%. With focus
-anywhere else they zoom the app, which leaves web pages as they are.
+**Zoom In** (`⌘/Ctrl` with `+` or `=`), **Zoom Out** (`⌘/Ctrl+-`) and **Actual Size**
+(`⌘/Ctrl+0`) in the **View** menu zoom the focused web page along the steps of Browser
+options, from 25% through 500%. With focus anywhere else they zoom the app, which leaves
+web pages as they are. The number pad works too.
 
-Reload, hard reload, print, screenshot, device emulation, Profile data
-clearing, downloads, and annotation actions use the Browser toolbar/menu unless
-a separately listed app command owns an accelerator.
+Print, screenshot, device emulation, Profile data clearing, downloads, and
+annotation actions use the Browser toolbar/menu unless a separately listed app
+command owns an accelerator.
 
 ### Workbench Panel Borders
 
@@ -387,7 +399,7 @@ Mermaid Code previews additionally use Enter or Space on a focused diagram to op
 
 The editable command registry and accelerator helpers live in `src/shared/command-keybindings.ts`. Renderer query/mutation state uses `codex-command-keymap-state`, `set-codex-command-keybinding`, and `reset-codex-command-keybindings`; main-process persistence writes user overrides to `~/.nodex/config.toml`.
 
-Workbench navigation keyboard and mouse shortcuts are classified by `src/renderer/lib/keyboard-action-runtime.ts` and `src/renderer/lib/use-workbench-shortcuts.ts`, then routed into the shell's shared panel-action dispatcher in `src/renderer/components/workbench/workbench-shell.tsx`. Contextual surfaces register capabilities through `src/renderer/lib/contextual-keyboard-actions.ts`; the Workbench owns gesture arbitration and sequence state while the active Board owns Page state and execution. That dispatcher consumes `workbench-panel-capabilities.ts`, as do the bottom-panel toolbar, command palette, browser-runtime keyboard fallback, and typed desktop application-menu request. Electron owns its application-menu accelerator while the browser runtime owns the renderer key listener, preventing one keypress from toggling twice. Owner-scoped panel tab cycling and close-tab remain owned by `WorkbenchShell` because they depend on the active Project, Session, Inbox, or Library Scene, focused panel leaf, and the owning Session projection or durable Scene surface registry. Retired stage/sliding-window shortcuts are deliberately left unhandled so the mounted editor or application surface can claim them.
+Workbench navigation keyboard and mouse shortcuts are classified by `src/renderer/lib/keyboard-action-runtime.ts` and `src/renderer/lib/use-workbench-shortcuts.ts`, then routed into the shell's shared panel-action dispatcher in `src/renderer/components/workbench/workbench-shell.tsx`. Contextual surfaces register capabilities through `src/renderer/lib/contextual-keyboard-actions.ts`; the Workbench owns gesture arbitration and sequence state while the active Board owns Page state and execution. That dispatcher consumes `workbench-panel-capabilities.ts`, as do the bottom-panel toolbar, command palette, browser-runtime keyboard fallback, and typed desktop application-menu request. Electron owns its application-menu accelerator while the browser runtime owns the renderer key listener, preventing one keypress from toggling twice. On every desktop system the focused page hears a key before that menu does. Keys that an embedded page leaves unused come to the menu alone, so it also holds the remaining modifier shortcuts out of sight (`buildEmbeddedPageShortcuts` in `src/main/application-menu.ts`), and `src/renderer/lib/embedded-page-input.ts` presses them again where the page shows. Owner-scoped panel tab cycling and close-tab remain owned by `WorkbenchShell` because they depend on the active Project, Session, Inbox, or Library Scene, focused panel leaf, and the owning Session projection or durable Scene surface registry. Retired stage/sliding-window shortcuts are deliberately left unhandled so the mounted editor or application surface can claim them.
 Collaborative title/body undo is owned by the mounted Block Document surface. Its chronological lane combines local Yjs StackItems with opaque Core structural inverse tokens; remote changes never create local entries, and there is no Workbench- or Project-wide undo shortcut owner.
 Terminal panel shortcut routing is in `src/renderer/lib/use-workbench-shortcuts.ts`. The bottom-panel toggle and the Terminal shortcut reach the Workbench from inside a Terminal, so the shortcut that opened it also hides it; on Windows and Linux the default `Ctrl+J` therefore toggles the panel rather than sending the shell a newline. Tab cycling stays with the Terminal, so cycling onto a Terminal tab leaves the cursor outside it. A focused Terminal handles these keys first, in `src/renderer/lib/terminal-keyboard.ts`, and passes everything else to the running program:
 

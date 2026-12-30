@@ -1,4 +1,5 @@
 import type { Session, WebContents, WebPreferences } from "electron";
+import { onGuestPress } from "./guest-press";
 
 interface GuestParams {
   nodeintegration?: string;
@@ -95,11 +96,11 @@ export function lockGuestNavigation(options: {
 /** Single-use native input evidence, confined to this exact WebContents and active owner. */
 export function trackGuestUserGesture(guest: WebContents, isActive: () => boolean) {
   let lastGesture: number | undefined;
-  const onMouse = (_event: Electron.Event, input: Electron.MouseInputEvent): void => {
-    if (!isActive() || input.type !== "mouseDown") return;
+  const stopPresses = onGuestPress(guest, () => {
+    if (!isActive()) return;
     lastGesture = performance.now();
     guest.focus();
-  };
+  });
   const onKey = (_event: Electron.Event, input: Electron.Input): void => {
     if (
       !isActive() ||
@@ -110,7 +111,6 @@ export function trackGuestUserGesture(guest: WebContents, isActive: () => boolea
       return;
     lastGesture = performance.now();
   };
-  guest.on("before-mouse-event", onMouse);
   guest.on("before-input-event", onKey);
   return {
     clear: () => {
@@ -123,7 +123,7 @@ export function trackGuestUserGesture(guest: WebContents, isActive: () => boolea
     },
     release: () => {
       lastGesture = undefined;
-      guest.removeListener("before-mouse-event", onMouse);
+      stopPresses();
       guest.removeListener("before-input-event", onKey);
     },
   };

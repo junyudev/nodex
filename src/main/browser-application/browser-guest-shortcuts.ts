@@ -4,20 +4,15 @@ import {
   type CommandKeymapState,
   type KeyboardShortcutEventLike,
 } from "../../shared/command-keybindings";
-import {
-  FIND_NEXT_COMMAND_ID,
-  FIND_PREVIOUS_COMMAND_ID,
-  type WorkbenchCommandId,
-} from "../../shared/workbench-commands";
-import { TOGGLE_SIDEBAR_COMMAND_ID } from "../../shared/window-navigation";
+import type { WorkbenchCommandId } from "../../shared/workbench-commands";
 
-/** Main routes these itself: a new window, the page's own history, or the owner's sidebar. */
-type MainGuestShortcutCommand =
-  | "newWindow"
-  | "navigateBack"
-  | "navigateForward"
-  | typeof TOGGLE_SIDEBAR_COMMAND_ID;
+/** Main carries these out itself: a new window, and the page's own history. */
+type MainGuestShortcutCommand = "newWindow" | "navigateBack" | "navigateForward";
 
+/**
+ * What a browser keeps from its pages. A page gets every other shortcut first, and the
+ * application menu hears the ones it has no use for.
+ */
 const RESERVED_COMMANDS = [
   "newThread",
   "chooseNewChatProject",
@@ -26,45 +21,23 @@ const RESERVED_COMMANDS = [
   "openBrowserTab",
   "closeTab",
   "toggleBottomPanel",
+  "toggleSidePanel",
   "toggleFullView",
   "navigateBack",
   "navigateForward",
 ] as const satisfies readonly (WorkbenchCommandId | MainGuestShortcutCommand)[];
 
-const FIXED_FIND_BINDINGS: Partial<Record<string, string>> = {
-  [FIND_NEXT_COMMAND_ID]: "CmdOrCtrl+G",
-  [FIND_PREVIOUS_COMMAND_ID]: "CmdOrCtrl+Shift+G",
-};
-
-const PAGE_FIRST_COMMANDS = [
-  "openCommandMenu",
-  "searchPages",
-  "findInThread",
-  FIND_NEXT_COMMAND_ID,
-  FIND_PREVIOUS_COMMAND_ID,
-  "previousThread",
-  "nextThread",
-  "nextThreadNeedingAttention",
-  TOGGLE_SIDEBAR_COMMAND_ID,
-] as const satisfies readonly (WorkbenchCommandId | MainGuestShortcutCommand)[];
-
-type ReservedCommand = (typeof RESERVED_COMMANDS)[number];
-type PageFirstCommand = (typeof PAGE_FIRST_COMMANDS)[number];
-export type BrowserGuestShortcutCommand = ReservedCommand | PageFirstCommand;
+export type BrowserGuestShortcutCommand = (typeof RESERVED_COMMANDS)[number];
 
 export function makeBrowserGuestShortcuts(keymap: CommandKeymapState) {
-  const bindingsFor = <Id extends BrowserGuestShortcutCommand>(commandId: Id) => {
-    const entry = getCommandEntry(keymap, commandId);
-    // Find navigation currently has fixed bindings. A registry entry supersedes them.
-    const fixed = FIXED_FIND_BINDINGS[commandId];
-    const bindings =
-      entry?.keybindings.flatMap(({ key }) => (key ? [key] : [])) ?? (fixed ? [fixed] : []);
-    return { commandId, bindings };
-  };
   return {
     platform: keymap.platform,
-    reserved: RESERVED_COMMANDS.map(bindingsFor),
-    pageFirst: PAGE_FIRST_COMMANDS.map(bindingsFor),
+    reserved: RESERVED_COMMANDS.map((commandId) => ({
+      commandId,
+      bindings:
+        getCommandEntry(keymap, commandId)?.keybindings.flatMap(({ key }) => (key ? [key] : [])) ??
+        [],
+    })),
   };
 }
 
@@ -83,7 +56,7 @@ export function browserShortcutEvent(input: Electron.Input): KeyboardShortcutEve
 
 export function mayRouteNativeShortcut(input: Electron.Input): boolean {
   return (
-    (input.type === "keyDown" || input.type === "keyUp") &&
+    input.type === "keyDown" &&
     !input.isComposing &&
     !["Process", "Dead", "AltGraph"].includes(input.key) &&
     !input.modifiers?.some((modifier) => ["altgr", "altgraph"].includes(modifier.toLowerCase()))
@@ -93,11 +66,9 @@ export function mayRouteNativeShortcut(input: Electron.Input): boolean {
 export function matchBrowserGuestShortcut(
   event: KeyboardShortcutEventLike,
   shortcuts: BrowserGuestShortcuts,
-) {
-  const matches = ({ bindings }: { bindings: string[] }) =>
-    bindings.some((key) => matchesKeyboardEventToAccelerator(event, key, shortcuts.platform));
-  const reserved = shortcuts.reserved.find(matches);
-  if (reserved) return { ...reserved, pageFirst: false } as const;
-  const pageFirst = shortcuts.pageFirst.find(matches);
-  return pageFirst ? ({ ...pageFirst, pageFirst: true } as const) : null;
+): BrowserGuestShortcutCommand | null {
+  const match = shortcuts.reserved.find(({ bindings }) =>
+    bindings.some((key) => matchesKeyboardEventToAccelerator(event, key, shortcuts.platform)),
+  );
+  return match?.commandId ?? null;
 }
