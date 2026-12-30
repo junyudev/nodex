@@ -38,6 +38,7 @@ import {
   parseLibraryDatabaseModuleReadResultV2,
 } from "../../shared/database-module-v2-transport";
 import { CoreModuleResponseError } from "./core-client";
+import { coreCommandFailureCode, type CoreRefusalCodes } from "./core-command-failure";
 import {
   applyResultCursor,
   applyResultDelivery,
@@ -192,47 +193,46 @@ const readDatabaseSnapshot = async (
   return snapshot;
 };
 
+const databaseRefusalCodes: CoreRefusalCodes<DatabaseModuleErrorV2["code"]> = {
+  invalid_input: "invalid_request",
+  unauthorized: "invalid_request",
+  agent_turn_ended: "invalid_request",
+  agent_session_unavailable: "invalid_request",
+  agent_generation_changed: "invalid_request",
+  agent_binding_malformed: "invalid_request",
+  not_found: "resource_not_found",
+  ambiguous: "identity_conflict",
+  conflict: "identity_conflict",
+  stale_store_epoch: "store_not_initialized",
+  revision_conflict: "revision_conflict",
+  generation_conflict: "revision_conflict",
+  head_conflict: "revision_conflict",
+  patch_not_found: "revision_conflict",
+  patch_ambiguous: "revision_conflict",
+  patch_overlap: "revision_conflict",
+  idempotency_key_reused: "operation_id_collision",
+  idempotency_window_expired: "recovery_required",
+  legacy_idempotency_unavailable: "recovery_required",
+  protected_owner_deletion: "unsupported_operation",
+  document_update_missing_dependencies: "revision_conflict",
+  invalid_document_schema: "state_corrupt",
+  materialization_stale: "revision_conflict",
+  schema_unsupported: "unsupported_operation",
+  store_corrupt: "state_corrupt",
+  protocol_incompatible: "unsupported_operation",
+  event_replay_unavailable: "unsupported_operation",
+  resource_exhausted: "resource_exhausted",
+};
+
 export const mapCoreDatabaseModuleError = (
   error: CoreModuleError,
   operationId?: string,
-): DatabaseModuleErrorV2 => {
-  const code = (() => {
-    switch (error.code) {
-      case "invalid_input":
-        return "invalid_request";
-      case "not_found":
-        return "resource_not_found";
-      case "revision_conflict":
-      case "generation_conflict":
-      case "head_conflict":
-        return "revision_conflict";
-      case "idempotency_key_reused":
-        return "operation_id_collision";
-      case "idempotency_window_expired":
-        return "recovery_required";
-      case "resource_exhausted":
-        return "resource_exhausted";
-      case "conflict":
-      case "ambiguous":
-        return "identity_conflict";
-      case "stale_store_epoch":
-        return "store_not_initialized";
-      case "store_corrupt":
-      case "invalid_document_schema":
-        return "state_corrupt";
-      case "schema_unsupported":
-        return "unsupported_operation";
-      default:
-        return "unknown";
-    }
-  })() satisfies DatabaseModuleErrorV2["code"];
-  return {
-    code,
-    message: error.message,
-    retryable: error.retryable,
-    ...(operationId ? { operationId } : {}),
-  };
-};
+): DatabaseModuleErrorV2 => ({
+  code: coreCommandFailureCode(error, databaseRefusalCodes),
+  message: error.message,
+  retryable: error.retryable,
+  ...(operationId ? { operationId } : {}),
+});
 
 const failure = (error: unknown): Extract<DatabaseModuleReadResultV2, { readonly ok: false }> => {
   if (error instanceof CoreModuleResponseError) {

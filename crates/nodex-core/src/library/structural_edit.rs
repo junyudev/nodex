@@ -4039,10 +4039,8 @@ fn ensure_destination_outside_closure(
         .iter()
         .any(|document| document.document_id == target.document_id)
     {
-        return Err(StoreError::new(
-            StoreErrorCode::Conflict,
-            "Structural paste destination is inside the copied ownership closure",
-            false,
+        return Err(invalid(
+            "Content can't be copied into itself or anything it contains.",
         ));
     }
     Ok(())
@@ -9031,63 +9029,59 @@ mod tests {
             .expect("capture result")
             .clipboard
             .expect("clipboard token");
-        let target_head = heads(TARGET_DOCUMENT);
+        let paste = |operation_id: &str,
+                     bundle: LibraryStructuralClipboardToken,
+                     document_id: &str| {
+            let (generation, head_seq) = heads(document_id);
+            module.apply(
+                &context,
+                ModuleApplyRequest {
+                    contract_version: LIBRARY_CONTRACT_VERSION,
+                    operation_id: operation_id.to_owned(),
+                    store_epoch: StoreEpoch("epoch-1".to_owned()),
+                    intent: LibraryIntent::ApplyStructuralEdit {
+                        command: Box::new(LibraryStructuralEditCommand::PasteClipboard {
+                            bundle,
+                            target: LibraryStructuralTarget {
+                                target_document_id: document_id.to_owned(),
+                                parent_block_id: None,
+                                before_block_id: None,
+                                target_head: nodex_core_contracts::library::LibraryDocumentHead {
+                                    document_id: document_id.to_owned(),
+                                    generation,
+                                    head_seq,
+                                },
+                            },
+                        }),
+                    },
+                },
+            )
+        };
         let invalid_clipboard = LibraryStructuralClipboardToken {
             capability: "0".repeat(64),
             ..clipboard.clone()
         };
-        let invalid_paste = module
-            .apply(
-                &context,
-                ModuleApplyRequest {
-                    contract_version: LIBRARY_CONTRACT_VERSION,
-                    operation_id: "clipboard:paste-invalid-capability".to_owned(),
-                    store_epoch: StoreEpoch("epoch-1".to_owned()),
-                    intent: LibraryIntent::ApplyStructuralEdit {
-                        command: Box::new(LibraryStructuralEditCommand::PasteClipboard {
-                            bundle: invalid_clipboard,
-                            target: LibraryStructuralTarget {
-                                target_document_id: TARGET_DOCUMENT.to_owned(),
-                                parent_block_id: None,
-                                before_block_id: None,
-                                target_head: nodex_core_contracts::library::LibraryDocumentHead {
-                                    document_id: TARGET_DOCUMENT.to_owned(),
-                                    generation: target_head.0,
-                                    head_seq: target_head.1,
-                                },
-                            },
-                        }),
-                    },
-                },
-            )
-            .expect_err("invalid clipboard capability");
-        assert_eq!(invalid_paste.code, CoreErrorCode::Unauthorized);
-        assert_eq!(heads(TARGET_DOCUMENT), target_head);
-        let pasted = module
-            .apply(
-                &context,
-                ModuleApplyRequest {
-                    contract_version: LIBRARY_CONTRACT_VERSION,
-                    operation_id: "clipboard:paste".to_owned(),
-                    store_epoch: StoreEpoch("epoch-1".to_owned()),
-                    intent: LibraryIntent::ApplyStructuralEdit {
-                        command: Box::new(LibraryStructuralEditCommand::PasteClipboard {
-                            bundle: clipboard.clone(),
-                            target: LibraryStructuralTarget {
-                                target_document_id: TARGET_DOCUMENT.to_owned(),
-                                parent_block_id: None,
-                                before_block_id: None,
-                                target_head: nodex_core_contracts::library::LibraryDocumentHead {
-                                    document_id: TARGET_DOCUMENT.to_owned(),
-                                    generation: target_head.0,
-                                    head_seq: target_head.1,
-                                },
-                            },
-                        }),
-                    },
-                },
-            )
-            .expect("paste clipboard");
+        for (operation_id, bundle, document_id, refusal) in [
+            (
+                "clipboard:paste-invalid-capability",
+                invalid_clipboard,
+                TARGET_DOCUMENT,
+                CoreErrorCode::Unauthorized,
+            ),
+            (
+                "clipboard:paste-into-copied-page",
+                clipboard.clone(),
+                SUBPAGE_DOCUMENT,
+                CoreErrorCode::InvalidInput,
+            ),
+        ] {
+            let head = heads(document_id);
+            let refused = paste(operation_id, bundle, document_id).expect_err(operation_id);
+            assert_eq!(refused.code, refusal);
+            assert_eq!(heads(document_id), head);
+        }
+        let pasted =
+            paste("clipboard:paste", clipboard.clone(), TARGET_DOCUMENT).expect("paste clipboard");
         let result = pasted
             .committed
             .value
