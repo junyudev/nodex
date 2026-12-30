@@ -1,83 +1,37 @@
-import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { build } from "esbuild";
-import type { ElectronApplication } from "playwright";
 import { expect, test } from "vite-plus/test";
-import { launchTestElectron } from "../../../scripts/testing/launch-electron";
+import { withEmbeddedPages } from "../../../scripts/testing/embedded-pages";
 import type { PageSearchFixture } from "../../../tests/fixtures/page-search/electron-main";
 
 /**
  * Two sites, by turns: a page, a frame of the other site far down in it within a component, one of
  * its own inside that, and a plain one at the end. A screen or more is between the page's words.
  */
-const documents = (port: number): Record<string, string> => ({
-  "/window": `<input autofocus><webview src="http://127.0.0.1:${port}/page"></webview>`,
-  "/page": `<p>early word</p>
+const documents = ({ own, other }: { readonly own: string; readonly other: string }) => ({
+  window: `<input autofocus><webview src="${own}/page"></webview>`,
+  page: `<p>early word</p>
     <p style="margin: 2000px 0">late word</p>
     <div><template shadowrootmode="open">
-      <iframe src="http://localhost:${port}/frame"></iframe>
+      <iframe src="${other}/frame"></iframe>
     </template></div>
-    <iframe src="http://localhost:${port}/last"></iframe>`,
-  "/frame": `<p>word</p><iframe src="http://127.0.0.1:${port}/inside"></iframe><p>word</p>`,
-  "/inside": "<p>word</p><p>word</p>",
-  "/last": "<p>word</p>",
+    <iframe src="${other}/last"></iframe>`,
+  frame: `<p>word</p><iframe src="${own}/inside"></iframe><p>word</p>`,
+  inside: "<p>word</p><p>word</p>",
+  last: "<p>word</p>",
 });
 
-test("finds every word in a page and its frames while the window has the keyboard", async () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "nodex-page-search-"));
-  const server = createServer((request, response) => {
-    const { port } = server.address() as AddressInfo;
-    response.setHeader("content-type", "text/html");
-    response.end(`<!doctype html>${documents(port)[request.url ?? ""] ?? ""}`);
-  });
-  let application: ElectronApplication | undefined;
-  try {
-    server.listen(0);
-    await once(server, "listening");
-    const main = path.join(directory, "main.js");
-    await build({
-      bundle: true,
-      entryPoints: [path.resolve("tests/fixtures/page-search/electron-main.ts")],
-      external: ["electron"],
-      format: "cjs",
-      outfile: main,
-      platform: "node",
-      target: "node24",
-    });
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/window`;
-    const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
-    application = await launchTestElectron({
-      args: [main, "--home", directory, "--url", url],
-      env: env as Record<string, string>,
-    });
-    const running = application;
-    const evaluate = (script: string, frame?: string): Promise<unknown> =>
-      running.evaluate(
-        ({ webContents }, { name, code }) => {
-          const page = webContents.getAllWebContents().find((one) => one.getType() === "webview");
-          const frames = page?.mainFrame.framesInSubtree ?? [];
-          const asked = name ? frames.find((one) => one.url.endsWith(name)) : page?.mainFrame;
-          return asked?.executeJavaScript(code);
-        },
-        { name: frame, code: script },
-      );
-    for (const frame of ["/page", "/frame", "/inside", "/last"])
-      await expect.poll(() => evaluate("document.readyState", frame)).toBe("complete");
+test("finds every word in a page and its frames while the window has the keyboard", () =>
+  withEmbeddedPages({ fixture: "page-search", documents }, async ({ application, evaluate }) => {
     const search = (query: string): ReturnType<PageSearchFixture["search"]> =>
-      running.evaluate((_electron, words) => globalThis.pageSearch.search(words), query);
+      application.evaluate((_electron, words) => globalThis.pageSearch.search(words), query);
     const steps = async (count: number, forward: boolean) => {
       const found: string[] = [];
       for (let step = 0; step < count; step += 1)
         found.push(
-          await running.evaluate((_electron, on) => globalThis.pageSearch.step(on), forward),
+          await application.evaluate((_electron, on) => globalThis.pageSearch.step(on), forward),
         );
       return found;
     };
-    const place = () => evaluate("scrollY");
+    const place = () => evaluate("page", "scrollY");
     const found = (...matches: number[]) => matches.map((match) => `${match}/7`);
 
     expect(await search("word")).toBe("1/7");
@@ -98,21 +52,16 @@ test("finds every word in a page and its frames while the window has the keyboar
     // A page that names the part in view in its address is still the same page. Another entry in the
     // history with another address is another page.
     expect(await search("word")).toBe("1/7");
-    await evaluate("history.replaceState(null, '', '/page/part')");
+    await evaluate("page", "history.replaceState(null, '', '/page/part')");
     expect(await steps(1, true)).toEqual(found(2));
-    await evaluate("history.pushState(null, '', '#part')");
+    await evaluate("page", "history.pushState(null, '', '#part')");
     expect(await steps(1, false)).toEqual(found(1));
     expect(await steps(1, true)).toEqual(found(2));
-    await evaluate("history.pushState(null, '', '/page/other')");
+    await evaluate("page", "history.pushState(null, '', '/page/other')");
     expect(await steps(1, true)).toEqual(found(1));
 
     // A page that has lost everything it had found says so.
     expect(await search("word")).toBe("1/7");
-    await evaluate("document.body.replaceChildren()");
+    await evaluate("page", "document.body.replaceChildren()");
     expect(await steps(1, true)).toEqual(["0/0"]);
-  } finally {
-    await application?.close();
-    server.close();
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
+  }));

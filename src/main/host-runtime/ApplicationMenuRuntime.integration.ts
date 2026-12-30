@@ -1,20 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
-import { once } from "node:events";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { build } from "esbuild";
 import type { ElectronApplication } from "playwright";
 import { expect, test } from "vite-plus/test";
-import { launchTestElectron } from "../../../scripts/testing/launch-electron";
+import { withEmbeddedPages } from "../../../scripts/testing/embedded-pages";
 import type { ApplicationMenuFixture } from "../../../tests/fixtures/application-menu/electron-main";
 
 const onMac = process.platform === "darwin";
 
 /** Each document keeps the keys it heard, and uses those that `used` names. */
-const documentHtml = (embedded: string) => `<!doctype html>
-  <style>
+const documentHtml = (embedded = "") => `<style>
     body { margin: 0 }
     input, iframe, webview { display: flex; width: 300px; height: 40px; border: 0; padding: 0 }
     iframe { height: 80px }
@@ -42,7 +34,7 @@ const KEYS = {
   "=": { code: "Equal", windows: 187, mac: 24 },
 } as const;
 
-async function withWindow(
+function withWindow(
   run: (fixture: {
     readonly application: ElectronApplication;
     readonly pageId: number;
@@ -57,101 +49,60 @@ async function withWindow(
     readonly told: () => Promise<ApplicationMenuFixture>;
   }) => Promise<void>,
 ): Promise<void> {
-  const directory = mkdtempSync(path.join(tmpdir(), "nodex-application-menu-"));
-  const loaded: string[] = [];
-  const server = createServer((request, response) => {
-    const { port } = server.address() as AddressInfo;
-    const embedded: Record<string, string> = {
-      "/window": `<webview src="http://127.0.0.1:${port}/page"></webview>`,
-      "/page": `<iframe src="http://localhost:${port}/frame"></iframe>`,
-    };
-    if (request.url && request.url !== "/favicon.ico") loaded.push(request.url.slice(1));
-    response.setHeader("content-type", "text/html");
-    response.end(documentHtml(embedded[request.url ?? ""] ?? ""));
-  });
-  let application: ElectronApplication | undefined;
-  try {
-    server.listen(0);
-    await once(server, "listening");
-    const main = path.join(directory, "main.js");
-    await build({
-      bundle: true,
-      entryPoints: [path.resolve("tests/fixtures/application-menu/electron-main.ts")],
-      external: ["electron"],
-      format: "cjs",
-      outfile: main,
-      platform: "node",
-      target: "node24",
-    });
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/window`;
-    const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
-    application = await launchTestElectron({
-      args: [main, "--home", directory, "--url", url],
-      env: env as Record<string, string>,
+  return withEmbeddedPages(
+    {
+      fixture: "application-menu",
+      documents: ({ own, other }) => ({
+        window: documentHtml(`<webview src="${own}/page"></webview>`),
+        page: documentHtml(`<iframe src="${other}/frame"></iframe>`),
+        frame: documentHtml(),
+      }),
       // Everywhere but on a Mac, a menu hears the keys of the active window only.
       windows: onMac ? "background" : "foreground",
-    });
-    const running = application;
-    const evaluate = <T>(place: Place, script: string): Promise<T> =>
-      running.evaluate(
-        ({ webContents }, { name, script }) => {
-          const frames = webContents
-            .getAllWebContents()
-            .flatMap((contents) => contents.mainFrame.framesInSubtree);
-          const frame = frames.find((one) => one.url.endsWith(name))!;
-          return frame.executeJavaScript(script) as Promise<T>;
-        },
-        { name: `/${place}`, script },
-      );
-    const loadedPageId = () =>
-      running.evaluate(
+    },
+    async ({ application, evaluate, loaded, pointAt, window }) => {
+      const pageId = await application.evaluate(
         ({ webContents }) =>
-          webContents
-            .getAllWebContents()
-            .find(
-              (contents) =>
-                contents.getType() === "webview" &&
-                !contents.isLoading() &&
-                contents.mainFrame.frames.some((frame) => frame.url.endsWith("/frame")),
-            )?.id ?? null,
+          webContents.getAllWebContents().find((contents) => contents.getType() === "webview")!.id,
       );
-    await expect.poll(loadedPageId).not.toBeNull();
-    const window = await running.firstWindow();
-    const keyboard = await window.context().newCDPSession(window);
-    await run({
-      application: running,
-      evaluate,
-      loaded,
-      pageId: (await loadedPageId())!,
-      press: async (place, key, how) => {
-        const used = how === "used" ? [key] : [];
-        await evaluate(place, `heard = []; used = ${JSON.stringify(used)}`);
-        await window.mouse.click(20, FIELDS[place]);
-        await expect.poll(() => evaluate(place, "document.hasFocus()")).toBe(true);
-        const event = {
-          key,
-          code: KEYS[key].code,
-          modifiers: onMac ? 4 : 2,
-          windowsVirtualKeyCode: KEYS[key].windows,
-          // Chromium hands only the keys that have one on to the application.
-          nativeVirtualKeyCode: onMac ? KEYS[key].mac : KEYS[key].windows,
-          text: key,
-          unmodifiedText: key,
-        };
-        const dispatch = (type: "rawKeyDown" | "keyUp", autoRepeat = false) =>
-          keyboard.send("Input.dispatchKeyEvent", { ...event, type, autoRepeat });
-        for (const autoRepeat of how === "held" ? [false, true, true] : [false])
-          await dispatch("rawKeyDown", autoRepeat);
-        // Nobody answers for the key's release once its page has made way for the reloaded one.
-        void dispatch("keyUp").catch(() => undefined);
-      },
-      told: () => running.evaluate(() => globalThis.toldToWindow),
-    });
-  } finally {
-    await application?.close();
-    server.close();
-    rmSync(directory, { recursive: true, force: true });
-  }
+      const keyboardIn = () =>
+        application.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]!.webContents.focusedFrame?.url.split("/").at(-1),
+        );
+      const keyboard = await window.context().newCDPSession(window);
+      await run({
+        application,
+        evaluate,
+        loaded,
+        pageId,
+        press: async (place, key, how) => {
+          const used = how === "used" ? [key] : [];
+          await evaluate(place, `heard = []; used = ${JSON.stringify(used)}`);
+          await pointAt(place, 20, FIELDS[place]);
+          await window.mouse.down();
+          await window.mouse.up();
+          await expect.poll(keyboardIn).toBe(place);
+          const event = {
+            key,
+            code: KEYS[key].code,
+            modifiers: onMac ? 4 : 2,
+            windowsVirtualKeyCode: KEYS[key].windows,
+            // Chromium hands only the keys that have one on to the application.
+            nativeVirtualKeyCode: onMac ? KEYS[key].mac : KEYS[key].windows,
+            text: key,
+            unmodifiedText: key,
+          };
+          const dispatch = (type: "rawKeyDown" | "keyUp", autoRepeat = false) =>
+            keyboard.send("Input.dispatchKeyEvent", { ...event, type, autoRepeat });
+          for (const autoRepeat of how === "held" ? [false, true, true] : [false])
+            await dispatch("rawKeyDown", autoRepeat);
+          // Nobody answers for the key's release once its page has made way for the reloaded one.
+          void dispatch("keyUp").catch(() => undefined);
+        },
+        told: () => application.evaluate(() => globalThis.toldToWindow),
+      });
+    },
+  );
 }
 
 test("carries out the shortcuts that a page has no use for, wherever the page is", () =>
