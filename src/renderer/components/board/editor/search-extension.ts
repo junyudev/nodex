@@ -346,12 +346,25 @@ export function revealNfmSearchBlock(
   });
 }
 
-/** Leaving Find hands the active match to the editor as its selection. */
+/**
+ * Leaving Find hands the active match to the editor as its selection. A match that has been folded
+ * away since leaves the caret on the toggle that hides it.
+ */
 export function selectActiveNfmSearchMatch(
-  editor: EditorWithSearchCommands & { focus: () => void },
+  editor: EditorWithSearchNavigation & {
+    focus: () => void;
+    setTextCursorPosition: (blockId: string, placement: "end") => void;
+  },
 ): void {
   const { activeMatch } = getNfmSearchState(editor);
-  if (activeMatch) {
+  const blockId =
+    activeMatch && getBlockIdAtPosition(editor.prosemirrorState.doc, activeMatch.from);
+  const [foldedIn] = blockId
+    ? getCollapsedToggleAncestorIds(editor.domElement, blockId, (id) => editor.getParentBlock(id))
+    : [];
+  if (foldedIn) {
+    editor.setTextCursorPosition(foldedIn, "end");
+  } else if (activeMatch) {
     editor.transact((tr) => {
       tr.setSelection(TextSelection.create(tr.doc, activeMatch.from, activeMatch.to));
     });

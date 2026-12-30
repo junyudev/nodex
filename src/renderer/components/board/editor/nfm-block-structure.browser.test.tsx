@@ -1,4 +1,9 @@
-import { BlockNoteEditor, type PartialBlock, SideMenuExtension } from "@blocknote/core";
+import {
+  BlockNoteEditor,
+  getNodeById,
+  type PartialBlock,
+  SideMenuExtension,
+} from "@blocknote/core";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { applyRendererThemeForTest, installRendererThemeFixture } from "@/test/renderer-theme";
 import { nfmSchema } from "./nfm-schema";
@@ -373,6 +378,61 @@ describe("block node view identity", () => {
         expect(editor.getParentBlock("new")?.id).toBe(nested ? "parent" : undefined);
       },
     );
+
+    test("folding a toggle takes a selection that rests in it to the toggle's own line", async () => {
+      const { editor, toggle, expanded } = mountEditor([
+        block("before", "paragraph", "before"),
+        block("full", "toggleListItem", "outer", [
+          block("text", "paragraph", "one two"),
+          block("nested", "toggleListItem", "inner", [block("deep", "paragraph", "deep")]),
+        ]),
+        block("after", "paragraph", "after"),
+      ]);
+      const textStart = (id: string) => {
+        const block = getNodeById(id, editor.prosemirrorState.doc);
+        if (!block) throw new Error(`Missing Block: ${id}`);
+        return block.posBeforeNode + 2;
+      };
+      const foldWith = async (id: string, anchor: number, head: number) => {
+        await act(async () => {
+          for (const each of ["full", "nested"]) if (!expanded(each)) toggle(each).click();
+          editor.transact((tr) => tr.setSelection(TextSelection.create(tr.doc, anchor, head)));
+          toggle(id).click();
+          await settle();
+        });
+        expect(expanded(id)).toBe(false);
+        return [editor.prosemirrorState.selection.anchor, editor.prosemirrorState.selection.head];
+      };
+      const [before, outer, text, inner, deep, after] = [
+        "before",
+        "full",
+        "text",
+        "nested",
+        "deep",
+        "after",
+      ].map(textStart) as [number, number, number, number, number, number];
+      const outerEnd = outer + "outer".length;
+      const innerEnd = inner + "inner".length;
+
+      for (const [anchor, head] of [
+        [text + 2, text + 2],
+        [text, text + 3],
+        [deep + 1, deep + 1],
+        [text + 1, after + 2],
+        [after + 2, text + 1],
+        [before + 1, text + 1],
+      ] as const)
+        expect(await foldWith("full", anchor, head)).toEqual([outerEnd, outerEnd]);
+      expect(await foldWith("nested", deep, deep + 4)).toEqual([innerEnd, innerEnd]);
+
+      // What the toggle does not hide keeps its selection, also one that runs across the toggle.
+      for (const [id, anchor, head] of [
+        ["full", outer + 1, outer + 3],
+        ["full", before + 1, after + 2],
+        ["nested", text, text + 3],
+      ] as const)
+        expect(await foldWith(id, anchor, head)).toEqual([anchor, head]);
+    });
 
     test("keeps toggle identity through synchronized placement while preserving live views during typing", async () => {
       const { editor, doc, content, toggle, placeholder, expanded } = mountEditor([

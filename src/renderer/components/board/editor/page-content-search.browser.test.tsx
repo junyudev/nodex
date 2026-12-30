@@ -263,6 +263,35 @@ test("Page Find highlights without taking the caret, follows edits, and hands it
   expect(getNfmSearchState(editor).query).toBe("");
 });
 
+test("Page Find leaves the caret on the toggle when its match has been folded away", async () => {
+  const editor = makeEditor("folded");
+  const view = render(
+    <ContentSearchProvider>
+      <ContentSearchSurface />
+      <Editor editor={editor} contextId="folded" />
+    </ContentSearchProvider>,
+  );
+  const input = await open(editor);
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  await waitFor(() => expect(getNfmSearchState(editor).activeIndex).toBe(1));
+  const toggle = view.container.querySelector<HTMLElement>(".bn-toggle-wrapper")!;
+  await waitFor(() => expect(toggle.dataset.showChildren).toBe("true"));
+  await act(async () => {
+    fireEvent.click(toggle.querySelector(".bn-toggle-button")!);
+  });
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Escape" });
+  });
+  expect(editor.prosemirrorView?.hasFocus()).toBe(true);
+  expect(toggle.dataset.showChildren).toBe("false");
+  const { selection } = editor.prosemirrorState;
+  expect(selection.empty).toBe(true);
+  expect(selection.$from.parent.textContent).toBe("Details");
+  expect(selection.$from.parentOffset).toBe("Details".length);
+});
+
 test("Page reveal activates the addressed Block and focused child editors retain one Find", async () => {
   const parent = makeEditor("parent");
   const child = makeEditor("child");

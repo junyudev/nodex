@@ -67,6 +67,11 @@ under its own header; a toggle with children never shows that action. This
 remains true during selection changes, synchronized placement, and history
 replay without reloading the Page.
 
+Folding a toggle that holds the caret, or an end of the selection, puts the
+caret at the end of the toggle's own line. Nothing stays selected that cannot be
+seen, so keys and the formatting menu never act on folded text. A selection that
+runs across the whole toggle stays.
+
 ## Persistence invariant
 
 Current Page Documents use `nodex.page@4`; Synced Block Documents use
