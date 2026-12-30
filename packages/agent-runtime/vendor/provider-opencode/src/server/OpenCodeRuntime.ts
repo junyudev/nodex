@@ -9,7 +9,6 @@ import {
   type FilePartInput,
   type Model,
   type OpencodeClient,
-  type PermissionRuleset,
   type ProviderListResponse,
   type QuestionAnswer,
   type QuestionRequest,

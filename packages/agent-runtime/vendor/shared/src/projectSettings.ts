@@ -9,7 +9,6 @@ import {
   type ThreadEnvMode,
   type WorktreeCleanupRules,
 } from "@nodex/runtime-contracts";
-import { normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
 
 /**
