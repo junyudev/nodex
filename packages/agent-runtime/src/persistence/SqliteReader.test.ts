@@ -9,14 +9,34 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 import * as SqliteClient from "../../vendor/shared/src/nodeSqliteClient.ts";
-const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
+const { startedWorkers, underWay, ANNOUNCING } = vi.hoisted(() => ({
+  startedWorkers: [] as Array<NodeWorkerThreads.Worker>,
+  /** Turns 1 once a statement calls `announce()`, so SQLite is executing it by then. */
+  underWay: new Int32Array(new SharedArrayBuffer(4)),
+  ANNOUNCING: `
+const sqlite = require("node:sqlite");
+sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+  constructor(...args) {
+    super(...args);
+    const { underWay } = require("node:worker_threads").workerData;
+    this.function("announce", () => {
+      Atomics.store(underWay, 0, 1);
+      Atomics.notify(underWay, 0);
+      return 1;
+    });
+  }
+};`,
+}));
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
   class RecordedWorker extends actual.Worker {
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(...args);
+    constructor(source: string, options: NodeWorkerThreads.WorkerOptions) {
+      super(`${ANNOUNCING}\n${source}`, {
+        ...options,
+        workerData: { ...options.workerData, underWay },
+      });
       // These tests follow the connections; the checkpoint worker opens beside the writer.
-      if (args[1]?.name !== "sqlite-checkpoint") startedWorkers.push(this);
+      if (options.name !== "sqlite-checkpoint") startedWorkers.push(this);
     }
   }
   return { ...actual, Worker: RecordedWorker };
@@ -237,25 +257,17 @@ it.effect("retires an interrupted in-flight SQL generation before the next reade
       yield* countEntries(sql).pipe(SqliteClient.readOnly);
       const worker = startedWorkers.at(-1)!;
       const priorCount = startedWorkers.length;
-      let announce: () => void = () => {};
-      const dispatched = new Promise<void>((resolve) => {
-        announce = resolve;
-      });
-      const originalPost = worker.postMessage.bind(worker);
-      const posted = vi.spyOn(worker, "postMessage").mockImplementation((message, ...rest) => {
-        originalPost(message, ...rest);
-        if (message.statements?.[0]?.sql.includes("WITH RECURSIVE")) announce();
-      });
       const terminated = vi.spyOn(worker, "terminate");
+      const announced = Atomics.waitAsync(underWay, 0, 0);
       try {
         const operation = yield* sql
           .withTransaction(sql`
-        WITH RECURSIVE sequence(value) AS (VALUES(1) UNION ALL
+        WITH RECURSIVE sequence(value) AS (VALUES(announce()) UNION ALL
           SELECT value+1 FROM sequence WHERE value<100000000)
         SELECT SUM(value) AS total FROM sequence
       `)
           .pipe(SqliteClient.readOnly, Effect.forkChild);
-        yield* Effect.promise(() => dispatched);
+        yield* Effect.promise(async () => announced.value);
         yield* Fiber.interrupt(operation);
         assert.equal(terminated.mock.calls.length, 1);
         // A replacement reads successfully while retirement of the cancelled native SQL is pending.
@@ -264,7 +276,6 @@ it.effect("retires an interrupted in-flight SQL generation before the next reade
         assert.isAbove(worker.threadId, 0);
         return worker;
       } finally {
-        posted.mockRestore();
         terminated.mockRestore();
       }
     }),
