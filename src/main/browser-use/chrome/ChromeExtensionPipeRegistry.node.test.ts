@@ -3,10 +3,6 @@ import net, { type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import {
-  BrowserUseNativePipeFrameDecoder,
-  encodeBrowserUseNativePipeFrame,
-} from "../native-pipe-framing";
 import { ChromeExtensionPipeRegistry } from "./ChromeExtensionPipeRegistry";
 import {
   ChromeExtensionPipeError,
@@ -14,7 +10,11 @@ import {
   type ChromeExtensionPipeTransport,
 } from "./ChromeExtensionPipeTransport";
 import { withMacChromiumFamilies } from "./ChromeBrowserFamilyRegistry";
-import { TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
+import {
+  createTestExtensionHost,
+  TEST_CHROME_AUTHORITY,
+  type TestExtensionHostOptions,
+} from "./chrome-test-fixture";
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -26,60 +26,14 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { force: true, recursive: true })));
 });
 
-interface FakeBackendOptions {
-  readonly closeOnConnect?: () => boolean;
-  readonly extensionId?: string;
-  readonly extensionInstanceId?: string;
-  readonly family?: string;
-  readonly onFocus?: () => void;
-  readonly type?: "extension" | "iab";
-}
-
 async function makeBackend(
   directory: string,
   name: string,
-  options: FakeBackendOptions,
+  options: TestExtensionHostOptions,
   requests: Array<{ readonly method: string; readonly params: unknown }>,
 ): Promise<string> {
   const socketPath = path.join(directory, name);
-  const server = net.createServer((socket) => {
-    if (options.closeOnConnect?.()) {
-      socket.destroy();
-      return;
-    }
-    const decoder = new BrowserUseNativePipeFrameDecoder();
-    socket.on("error", () => socket.destroy());
-    socket.on("data", (chunk) => {
-      for (const message of decoder.push(chunk)) {
-        const request = JSON.parse(message) as {
-          id: number;
-          method: string;
-          params: unknown;
-        };
-        requests.push({ method: request.method, params: request.params });
-        const result =
-          request.method === "getInfo"
-            ? {
-                family: options.family ?? "chrome",
-                metadata: {
-                  extensionId: options.extensionId ?? "hehggadaopoacecdllhhajmbjkdcmajg",
-                  extensionInstanceId: options.extensionInstanceId ?? "instance-1",
-                },
-                type: options.type ?? "extension",
-              }
-            : {};
-        if (request.method === "focusTab" && options.onFocus) {
-          options.onFocus();
-          continue;
-        }
-        socket.write(
-          encodeBrowserUseNativePipeFrame(
-            JSON.stringify({ jsonrpc: "2.0", id: request.id, result }),
-          ),
-        );
-      }
-    });
-  });
+  const server = createTestExtensionHost(options, requests);
   servers.push(server);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -215,6 +169,22 @@ describe.skipIf(process.platform === "win32")("Chrome extension Unix socket regi
 
     teamId = "WRONGTEAM";
     expect((await registry.refresh()).instances[0]?.application).toBeUndefined();
+  });
+
+  test("finds a browser opened later where the platform does not tell of new hosts", async () => {
+    const directory = await makeDirectory();
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      healthCheckIntervalMs: 10,
+      transport: makeTransport({ directory }),
+    });
+    try {
+      expect((await registry.start()).providerReady).toBe(false);
+      await makeBackend(directory, "extension.sock", {}, []);
+      await expect.poll(() => registry.snapshot().providerReady).toBe(true);
+    } finally {
+      registry.stop();
+    }
   });
 
   test("fails closed for duplicate instance identities and unsafe tab ids", async () => {

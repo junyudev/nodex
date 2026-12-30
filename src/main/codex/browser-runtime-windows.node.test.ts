@@ -558,7 +558,7 @@ it.effect(
             ownerSid: "S-1-5-21-1",
             currentUserSid: "S-1-5-21-1",
           }),
-        enumeratePipes: () => Effect.succeed({ names: [], truncated: false }),
+        enumeratePipes: () => Effect.succeed([]),
         readRegistration: ({ browser }) => Effect.sync(() => registry.get(browser) ?? null),
         writeRegistration: (key, previous, target) =>
           Effect.sync(() => {

@@ -532,7 +532,8 @@ function makeWindowsChromeControlRuntime(
         registration = await windows.reconcile(action);
         failure = null;
         if (registration.status !== "usable") stopRegistry();
-        else if (!registry) {
+        else if (registry) await registry.refresh();
+        else {
           registry = windows.makeRegistry();
           await registry.start();
           unsubscribe = registry.subscribe(publish);

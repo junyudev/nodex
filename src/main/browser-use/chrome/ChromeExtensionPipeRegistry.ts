@@ -418,7 +418,8 @@ export class ChromeExtensionPipeRegistry {
   }
 
   private updateHealthCheck(active: boolean): void {
-    if (!this.started || !active) {
+    // Where nothing tells when a host starts, only a regular check finds a browser opened later.
+    if (!this.started || (!active && this.transport.subscribe)) {
       if (this.healthCheckTimer !== null) clearInterval(this.healthCheckTimer);
       this.healthCheckTimer = null;
       return;

@@ -43,6 +43,7 @@ export interface ChromeExtensionPipeTransport {
     signal: AbortSignal,
     names: ReadonlySet<string> | null,
   ) => Promise<ChromeHostDiscovery>;
+  /** Hears when a host may have started. Absent where the platform does not tell. */
   readonly subscribe?: (listener: () => void) => () => void;
   readonly withPeer: <T>(
     endpoint: string,

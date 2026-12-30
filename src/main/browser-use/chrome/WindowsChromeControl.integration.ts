@@ -12,6 +12,8 @@ import {
   WindowsDesktopTools,
   windowsDesktopToolsLayer,
 } from "../../platform/node/WindowsDesktopTools";
+import { createTestExtensionHost, TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
+import { ChromeExtensionPipeRegistry } from "./ChromeExtensionPipeRegistry";
 import { windowsChromeFileSecurity, WindowsChromeHostRejected } from "./WindowsChromeNativeHost";
 import { createWindowsChromePipeTransport } from "./WindowsChromePipeTransport";
 import { createWindowsChromeRegistration } from "./WindowsChromeRegistration";
@@ -77,6 +79,42 @@ testOnWindows(
     }
   },
 );
+
+testOnWindows("connects a browser that opens after Nodex, for as long as it runs", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const native = yield* WindowsDesktopTools;
+      const callbacks = yield* ScopedCallbackRuntime;
+      const registry = new ChromeExtensionPipeRegistry({
+        authority: TEST_CHROME_AUTHORITY,
+        healthCheckIntervalMs: 100,
+        // This process plays the browser's host.
+        transport: createWindowsChromePipeTransport({
+          callbacks,
+          native,
+          nativeHostPath: process.execPath,
+          verifyHost: async () => {},
+          verifyForeignHost: async () => {
+            throw new WindowsChromeHostRejected("Not this test's host");
+          },
+        }),
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.stop()));
+      yield* Effect.promise(async () => {
+        registry.start();
+        expect((await registry.refresh()).instances).toEqual([]);
+        const browser = createTestExtensionHost();
+        browser.listen(`\\\\.\\pipe\\codex-browser-use-${randomUUID()}`);
+        try {
+          await expect.poll(() => registry.snapshot().instances).toHaveLength(1);
+        } finally {
+          browser.close();
+        }
+        await expect.poll(() => registry.snapshot().instances).toEqual([]);
+      });
+    }).pipe(Effect.scoped, Effect.provide(platform())),
+  );
+});
 
 testOnWindows("binds the outgoing pipe transport to the OS-reported server image", async () => {
   await Effect.runPromise(

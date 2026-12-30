@@ -1,6 +1,7 @@
 /* @effect-diagnostics asyncFunction:off newPromise:off globalTimers:off -- Node stdio and Duplex adapter. */
 import { observeChildStdioErrors } from "./child-stdio-errors";
 import { spawn } from "node:child_process";
+import { readdir } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { Duplex, PassThrough, type Writable } from "node:stream";
 import * as Context from "effect/Context";
@@ -13,6 +14,7 @@ import { z } from "zod";
 const MAX_REQUEST = 384 * 1024;
 const MAX_RESPONSE = 4 * 1024 * 1024;
 const MAX_CHUNK = 65_536;
+const PIPE_NAMESPACE = "\\\\.\\pipe\\";
 
 const certificate = z.object({ subject: z.string(), issuer: z.string() });
 const authenticode = z.discriminatedUnion("status", [
@@ -55,7 +57,6 @@ const processIdentity = z.object({
   imagePath: z.string(),
 });
 const pipeConnection = z.object({ connection: pid, peer: processIdentity });
-const pipeNames = z.object({ names: z.array(z.string()), truncated: z.boolean() });
 const hex = z.string().regex(/^(?:[0-9a-f]{2})*$/u);
 const registryValue = z.object({
   kind: z.number().int().nonnegative(),
@@ -141,10 +142,7 @@ export interface WindowsDesktopToolsService {
   ) => NativeEffect<readonly WindowsProcessIdentity[]>;
   readonly listenPipe: (prefix: string) => NativeEffect<WindowsPipeListener, Scope.Scope>;
   readonly connectPipe: (endpoint: string) => NativeEffect<WindowsPipeConnection, Scope.Scope>;
-  readonly enumeratePipes: (
-    prefix: string,
-    limit: number,
-  ) => NativeEffect<z.infer<typeof pipeNames>>;
+  readonly enumeratePipes: (prefix: string) => NativeEffect<readonly string[]>;
   readonly processIdentity: (pid: number) => NativeEffect<WindowsProcessIdentity>;
   readonly descendants: (
     root: WindowsProcessIdentity,
@@ -430,7 +428,16 @@ export function makeWindowsDesktopTools(coreExecutable: string): WindowsDesktopT
       open({ op: "connectPipe", endpoint }, pipeConnection).pipe(
         Effect.map(({ native, value }) => native.stream(value)),
       ),
-    enumeratePipes: (prefix, limit) => once({ op: "enumeratePipes", prefix, limit }, pipeNames),
+    // Reading the namespace connects to no pipe and, unlike the other operations, needs no helper
+    // process, so it can be repeated for as long as the app runs.
+    enumeratePipes: (prefix) =>
+      Effect.tryPromise({
+        try: async () =>
+          (await readdir(PIPE_NAMESPACE))
+            .filter((name) => name.toLowerCase().startsWith(prefix.toLowerCase()))
+            .map((name) => PIPE_NAMESPACE + name),
+        catch: (cause) => nativeError("enumeratePipes", cause),
+      }),
     processIdentity: (pid) => once({ op: "processIdentity", pid }, processIdentity),
     descendants: (root) => once({ op: "descendants", root }, z.array(processIdentity)),
     terminateSubtree: (root) => once({ op: "terminateSubtree", root }, z.array(pid)),

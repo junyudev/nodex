@@ -10,7 +10,6 @@ import {
 } from "./ChromeExtensionPipeTransport";
 
 const WINDOWS_CHROME_PIPE_PREFIX = "codex-browser-use";
-const MAX_PIPE_NAMES = 256;
 const maxVerifiedImages = 64;
 const normalizeImagePath = (image: string) => path.win32.normalize(image).toLowerCase();
 
@@ -62,11 +61,9 @@ export function createWindowsChromePipeTransport(options: {
   return {
     discover: async (signal, names) => {
       const prefix = `\\\\.\\pipe\\${WINDOWS_CHROME_PIPE_PREFIX}`;
-      const listed = await callbacks.runPromise(
-        native.enumeratePipes(WINDOWS_CHROME_PIPE_PREFIX, MAX_PIPE_NAMES),
-        { signal },
+      const present = new Set(
+        await callbacks.runPromise(native.enumeratePipes(WINDOWS_CHROME_PIPE_PREFIX), { signal }),
       );
-      const present = new Set(listed.names);
       for (const endpoint of foreignPipes) {
         if (!present.has(endpoint)) foreignPipes.delete(endpoint);
       }
