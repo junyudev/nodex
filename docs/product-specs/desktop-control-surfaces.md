@@ -34,9 +34,8 @@ Nodex uses.
 Development instances leave the user's registration alone by default. An
 explicitly opted-in development instance shares a trusted existing registration
 and registers anywhere else for the duration of that launch. On clean exit it
-gives back any registration it still owns. On macOS, disposable Electron
-scenarios use a registration home inside their own Profile. Windows scenarios
-leave HKCU untouched.
+gives back any registration it still owns. Test instances neither register with
+the user's browsers nor connect to them.
 
 Computer Use is available only when its verified helper and operating-system requirements are ready. Its service uses the Desktop Tools runtime and the owning Profile without requiring a separately installed Codex app or sharing another Profile’s configuration. A failure in one control backend does not weaken or implicitly enable another. Desktop tools are available to local Agent execution. Remote and WSL execution do not receive local desktop tools. Native picture-in-picture is available on macOS.
 

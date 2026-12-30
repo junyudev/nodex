@@ -294,8 +294,10 @@ temporary registration. Browser Settings identifies the development registration
 Quit the development instance to give the registration back to the previous owner.
 Only one development instance at a time can register against your own browser. If a development
 Profile is deleted after an abrupt exit, the installed app repairs a dangling
-registration at startup. Electron scenarios register under their disposable
-Profile, so they can exercise Chrome control with a disposable browser home.
+registration at startup. Electron scenarios neither register with your browsers
+nor connect to them, so what you have open can't change a test. The opt-in probe
+`vp run desktop-tools:probe:chrome:disposable` exercises control of a real browser
+in a disposable browser profile.
 
 On Apple Silicon, launch with `vp run dev --home <absolute-task-home> --app-components`
 to download Desktop Tools into the development Profile. This sets

@@ -15,7 +15,7 @@ export const MainConfigValue = Schema.Struct({
     Schema.Union([
       Schema.Struct({ kind: Schema.Literal("disabled") }),
       Schema.Struct({
-        kind: Schema.Literals(["production", "development", "disposable"]),
+        kind: Schema.Literals(["production", "development"]),
         homeDirectory: Schema.String,
       }),
     ]),

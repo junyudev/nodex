@@ -187,17 +187,23 @@ export interface NodexElectronLaunchInput {
  */
 export type E2eWindowPresentation = ElectronTestWindowPresentation;
 
+/** What a parent process may have set for its own app, and no scenario takes over. */
+const PARENT_LAUNCH_VARIABLES = new Set([
+  "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+  "ELECTRON_RENDERER_URL",
+  "NODEX_INTERNAL_BROWSER_HOST_MODE",
+]);
+
 export async function launchNodexElectronApplication(
   input: NodexElectronLaunchInput,
 ): Promise<ElectronApplication> {
   const executablePath =
     input.executablePath ?? (await prepareElectronRuntime({ projectRoot: repositoryRoot }));
-  // Each scenario owns its renderer build and initialize identity. Explicit launch overrides
-  // below remain available for scenarios that intentionally exercise a development server.
+  // Each scenario owns its renderer build and initialize identity, and stays away from the user's
+  // own browsers. Explicit launch overrides below remain available for scenarios that
+  // intentionally exercise a development server.
   const inheritedEnvironment = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) => key !== "CODEX_INTERNAL_ORIGINATOR_OVERRIDE" && key !== "ELECTRON_RENDERER_URL",
-    ),
+    Object.entries(process.env).filter(([key]) => !PARENT_LAUNCH_VARIABLES.has(key)),
   );
   return await launchTestElectron({
     windows: input.windows,
@@ -220,8 +226,6 @@ export async function launchNodexElectronApplication(
       ...input.environment,
       ...(input.codexHome ? { CODEX_HOME: input.codexHome } : {}),
       NODEX_HOME: input.nodexHome,
-      // Main derives the registration home from the disposable Profile.
-      NODEX_INTERNAL_BROWSER_HOST_MODE: "disposable",
       NODEX_PROJECTS_DIR: input.projectsDirectory,
       NODEX_INTERNAL_SCENARIO_DOWNLOADS: path.join(path.dirname(input.nodexHome), "downloads"),
       ...(input.isolatedHostHome ? { NODEX_INTERNAL_SCENARIO_HOME: input.isolatedHostHome } : {}),

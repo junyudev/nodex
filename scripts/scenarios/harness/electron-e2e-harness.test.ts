@@ -31,9 +31,10 @@ test("launches the scenario build independently of the parent development render
   expect(environment).toMatchObject({ NODEX_HOME: fixture.nodexHome, NODE_ENV: "test" });
 });
 
-test("keeps native host registration out of the real browsers", async () => {
+test("never registers with the user's own browsers, whatever the parent does", async () => {
+  vi.stubEnv("NODEX_INTERNAL_BROWSER_HOST_MODE", "development");
   await launchNodexElectronApplication(fixture);
-  expect(launch.mock.calls[0]?.[0].env.NODEX_INTERNAL_BROWSER_HOST_MODE).toBe("disposable");
+  expect(launch.mock.calls[0]?.[0].env).not.toHaveProperty("NODEX_INTERNAL_BROWSER_HOST_MODE");
 });
 
 test.skipIf(process.platform !== "darwin")(

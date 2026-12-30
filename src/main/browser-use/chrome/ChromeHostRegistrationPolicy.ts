@@ -1,13 +1,11 @@
-import path from "node:path";
-
 export type ChromeHostRegistration =
   | { readonly kind: "disabled" }
-  | {
-      readonly kind: "production" | "development" | "disposable";
-      readonly homeDirectory: string;
-    };
+  | { readonly kind: "production" | "development"; readonly homeDirectory: string };
 
-/** Launchers declare intent. Only Main selects the destination and grants real-home access. */
+/**
+ * Decides whether this instance registers with the person's browsers and connects to them.
+ * Launchers declare intent. Only Main grants access.
+ */
 export function resolveChromeHostRegistration(input: {
   readonly isPackaged: boolean;
   readonly platform: NodeJS.Platform;
@@ -18,12 +16,8 @@ export function resolveChromeHostRegistration(input: {
   readonly launchMode: string | undefined;
   readonly hasScenarioHome: boolean;
 }): ChromeHostRegistration {
-  if (input.platform === "win32" && (input.hasScenarioHome || input.launchMode === "disposable")) {
-    return { kind: "disabled" };
-  }
-  if (input.launchMode === "disposable") {
-    return { kind: "disposable", homeDirectory: path.join(input.nodexHome, "browser-host-home") };
-  }
+  // On Windows the registration belongs to the account, whatever home a scenario has.
+  if (input.platform === "win32" && input.hasScenarioHome) return { kind: "disabled" };
   if (!input.isPackaged && input.isolatedRunId && input.launchMode === "development") {
     return { kind: "development", homeDirectory: input.homeDirectory };
   }

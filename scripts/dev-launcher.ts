@@ -408,9 +408,7 @@ export const createDevLaunchPlan = (input: {
     ...(input.arguments.appComponents ? { NODEX_DEV_APP_COMPONENTS: "1" } : {}),
     NODEX_INTERNAL_BROWSER_HOST_MODE: input.arguments.registerBrowserHost
       ? "development"
-      : usesSkillsSeed
-        ? "disposable"
-        : undefined,
+      : undefined,
     ...(usesSkillsSeed
       ? {
           NODEX_INTERNAL_SCENARIO_HOME: path.join(input.home.root, "home"),
