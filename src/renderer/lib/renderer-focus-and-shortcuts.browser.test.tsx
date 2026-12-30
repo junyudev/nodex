@@ -471,6 +471,121 @@ describe("renderer command keymap", () => {
   });
 });
 
+/** Opens a menu or popover, which takes the keyboard a moment after it has appeared. */
+async function openPopup(button: HTMLElement, find: () => HTMLElement | null) {
+  await act(async () => userEvent.click(button));
+  await waitFor(() =>
+    expect(find()?.closest("[role=menu], [role=dialog]")).toContain(document.activeElement),
+  );
+}
+
+/** One that has gone hands the keyboard back a moment later as well. */
+const settleFocus = () => act(async () => new Promise(requestAnimationFrame));
+
+describe("closing menus", () => {
+  test("leave the keyboard in the field that was clicked, and give it back otherwise", async () => {
+    const title = createRef<HTMLButtonElement>();
+    // A menu names its own button, or something else, as what gets the keyboard back.
+    const view = render(
+      <main>
+        <input aria-label="Message" />
+        <p>Plain words</p>
+        <button type="button" ref={title}>
+          Title
+        </button>
+        <NodexDropdownMenu
+          finalFocus={() => true}
+          triggerButton={<button type="button">Own button</button>}
+        >
+          <NodexDropdownItem>Rename</NodexDropdownItem>
+        </NodexDropdownMenu>
+        <NodexDropdownMenu
+          finalFocus={() => title.current}
+          triggerButton={<button type="button">Beside a title</button>}
+        >
+          <NodexDropdownItem>Rename</NodexDropdownItem>
+        </NodexDropdownMenu>
+      </main>,
+    );
+    const field = view.getByRole("textbox", { name: "Message" });
+    const item = () => view.queryByRole("menuitem", { name: "Rename" });
+    try {
+      for (const [name, owner] of [
+        ["Own button", view.getByRole("button", { name: "Own button" })],
+        ["Beside a title", title.current],
+      ] as const) {
+        for (const [close, home] of [
+          [() => userEvent.click(field), field],
+          [() => userEvent.click(view.getByText("Plain words")), owner],
+          [() => userEvent.keyboard("{Escape}"), owner],
+        ] as const) {
+          await openPopup(view.getByRole("button", { name }), item);
+
+          await act(async () => close());
+
+          await waitFor(() => expect(item()).toBeNull());
+          await waitFor(() => expect(document.activeElement, name).toBe(home));
+          await settleFocus();
+          expect(document.activeElement, name).toBe(home);
+        }
+      }
+    } finally {
+      view.unmount();
+    }
+  });
+
+  test("the list of projects gives the keyboard back to where it was opened from", async () => {
+    function ProjectList() {
+      const [open, setOpen] = useState(false);
+      const [heading, setHeading] = useState<HTMLElement | null>(null);
+      return (
+        <main
+          onKeyDown={(event) => {
+            if (event.key === "F2") setOpen(true);
+          }}
+        >
+          <button type="button" ref={setHeading}>
+            Projects
+          </button>
+          <input aria-label="Message" />
+          <SidebarHomeScopeList
+            scope={ALL_HOME_SCOPE}
+            soloMute={false}
+            places={[
+              { member: "web", name: "Web", appearance: null, status: null, openCount: null },
+            ]}
+            recent={[]}
+            anchor={heading}
+            open={open}
+            onOpenChange={setOpen}
+            onScopeChange={() => {}}
+            onRememberScope={() => {}}
+          />
+        </main>
+      );
+    }
+    const view = render(<ProjectList />);
+    const search = () => view.queryByRole("combobox");
+    try {
+      for (const origin of [
+        view.getByRole("textbox", { name: "Message" }),
+        view.getByRole("button", { name: "Projects" }),
+      ]) {
+        await act(async () => origin.focus());
+        await act(async () => userEvent.keyboard("{F2}"));
+        await waitFor(() => expect(document.activeElement).toBe(search()));
+
+        await act(async () => userEvent.keyboard("{Escape}"));
+
+        await waitFor(() => expect(search()).toBeNull());
+        await waitFor(() => expect(document.activeElement).toBe(origin));
+      }
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
 describe("embedded pages", () => {
   const tab = {
     browserConversationId: "chat",
