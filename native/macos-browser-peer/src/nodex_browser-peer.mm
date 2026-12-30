@@ -13,10 +13,16 @@ bool ProcessInfo(pid_t pid, proc_bsdinfo &info) {
   return pid > 1 && proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info);
 }
 
+// macOS gives the id of a process that ended to a new one. Together with the time it started,
+// an id names one process only.
+double StartedAt(const proc_bsdinfo &info) {
+  return static_cast<double>(info.pbi_start_tvsec) * 1e6 +
+         static_cast<double>(info.pbi_start_tvusec);
+}
+
 bool SameProcess(const proc_bsdinfo &first, const proc_bsdinfo &second) {
   return first.pbi_pid == second.pbi_pid && first.pbi_ppid == second.pbi_ppid &&
-         first.pbi_start_tvsec == second.pbi_start_tvsec &&
-         first.pbi_start_tvusec == second.pbi_start_tvusec;
+         StartedAt(first) == StartedAt(second);
 }
 
 NSString *ExecutablePath(pid_t pid) {
@@ -196,7 +202,19 @@ NSString *ReadIdentifier(napi_env env, napi_value value, size_t maxLength = 1024
   return [NSString stringWithUTF8String:buffer];
 }
 
-napi_value MatchesPeerIdentity(napi_env env, napi_callback_info info) {
+napi_value CreateProcess(napi_env env, const proc_bsdinfo &info) {
+  napi_value process, pid, startedAt;
+  if (napi_create_object(env, &process) != napi_ok ||
+      napi_create_uint32(env, info.pbi_pid, &pid) != napi_ok ||
+      napi_create_double(env, StartedAt(info), &startedAt) != napi_ok ||
+      napi_set_named_property(env, process, "pid", pid) != napi_ok ||
+      napi_set_named_property(env, process, "startedAt", startedAt) != napi_ok) return nullptr;
+  return process;
+}
+
+// The peer's process if it carries the expected signature, false for any other program and null
+// for one that cannot be read.
+napi_value VerifyPeerProcess(napi_env env, napi_callback_info info) {
   @autoreleasepool {
     size_t argc = 3;
     napi_value argv[3], result;
@@ -228,13 +246,32 @@ napi_value MatchesPeerIdentity(napi_env env, napi_callback_info info) {
     NSDictionary *claims = CopySigningInfo(peer);
     if ([claims isEqualToDictionary:expected]) {
       NSDictionary *validated = CopyAppleGenericSigningInfo(peer);
-      if (validated) napi_get_boolean(env, [validated isEqualToDictionary:expected], &result);
+      proc_bsdinfo process{};
+      if (validated && ![validated isEqualToDictionary:expected]) {
+        napi_get_boolean(env, false, &result);
+      } else if (validated && ProcessInfo(audit_token_to_pid(token), process)) {
+        result = CreateProcess(env, process);
+      }
     } else if (claims) {
       napi_get_boolean(env, false, &result);
     }
     CFRelease(peer);
     return result;
   }
+}
+
+napi_value IsProcessRunning(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2], result;
+  int32_t pid;
+  double startedAt;
+  proc_bsdinfo process{};
+  const bool running = napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) == napi_ok &&
+      argc == 2 && napi_get_value_int32(env, argv[0], &pid) == napi_ok &&
+      napi_get_value_double(env, argv[1], &startedAt) == napi_ok &&
+      ProcessInfo(pid, process) && StartedAt(process) == startedAt;
+  napi_get_boolean(env, running, &result);
+  return result;
 }
 
 napi_value IsBrowserRunning(napi_env env, napi_callback_info info) {
@@ -260,8 +297,9 @@ napi_value IsBrowserRunning(napi_env env, napi_callback_info info) {
 napi_value Init(napi_env env, napi_value exports) {
   const napi_property_descriptor methods[] = {
     {"readBrowserIdentity", nullptr, ReadSocketIdentity<BrowserIdentity>, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"matchesPeerIdentity", nullptr, MatchesPeerIdentity, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"readPeerIdentity", nullptr, ReadSocketIdentity<PeerIdentity>, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"verifyPeerProcess", nullptr, VerifyPeerProcess, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"isProcessRunning", nullptr, IsProcessRunning, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"isBrowserRunning", nullptr, IsBrowserRunning, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   return napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods) == napi_ok ? exports : nullptr;

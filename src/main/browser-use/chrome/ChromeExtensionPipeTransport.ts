@@ -27,8 +27,15 @@ export class ChromeExtensionPipeError extends Error {
   }
 }
 
+export interface ChromeHostEndpoint {
+  readonly path: string;
+  /** Differs once another host has taken the same path. */
+  readonly identity: string;
+}
+
 export interface ChromeHostDiscovery {
-  readonly endpoints: readonly string[];
+  /** The hosts that run now. */
+  readonly endpoints: readonly ChromeHostEndpoint[];
   /** Keep checking unreadable peers even when there is no connected host yet. */
   readonly retryPending?: boolean;
 }
@@ -55,7 +62,7 @@ export interface ChromeExtensionPipeTransport {
 export async function mapConcurrent<A, B>(
   values: readonly A[],
   concurrency: number,
-  transform: (value: A) => Promise<B>,
+  transform: (value: A, index: number) => Promise<B>,
 ): Promise<B[]> {
   const results = new Array<B>(values.length);
   let nextIndex = 0;
@@ -67,7 +74,7 @@ export async function mapConcurrent<A, B>(
         if (index >= values.length) return;
         const value = values[index];
         if (value === undefined) return;
-        results[index] = await transform(value);
+        results[index] = await transform(value, index);
       }
     }),
   );

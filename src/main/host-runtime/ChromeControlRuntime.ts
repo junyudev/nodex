@@ -616,7 +616,7 @@ export interface ChromeControlRuntimeOptions {
   readonly macBrowserPeer?: {
     readonly addonPath: string;
     readonly bridgeScriptPath: string;
-    readonly matchesHostPeer: MacChromePipeTransportOptions["matchesHostPeer"];
+    readonly verifyHostPeer: MacChromePipeTransportOptions["verifyHostPeer"];
   };
   readonly localAppData?: string;
   readonly runtimeStateHome: string;
@@ -977,7 +977,7 @@ const chromeControlLayer = (
               bridgeScriptPath: options.macBrowserPeer.bridgeScriptPath,
               expectedPeerIdentity: peerIdentity,
               nodePath: bundle.paths.node,
-              matchesHostPeer: options.macBrowserPeer.matchesHostPeer,
+              verifyHostPeer: options.macBrowserPeer.verifyHostPeer,
             }),
             onDiagnostic: (diagnostic) => logger.warn("Chrome provider diagnostic", diagnostic),
             onSnapshot: (snapshot) =>

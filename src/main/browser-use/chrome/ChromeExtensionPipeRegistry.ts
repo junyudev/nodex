@@ -14,6 +14,7 @@ import {
   ChromeExtensionPipeError,
   mapConcurrent,
   type ChromeHostDiscovery,
+  type ChromeHostEndpoint,
   type ChromeBrowserPeerIdentity,
   type ChromeExtensionPipeFailureCode,
   type ChromeExtensionPipeTransport,
@@ -21,6 +22,7 @@ import {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 1_000;
 const DEFAULT_HEALTH_CHECK_INTERVAL_MS = 5_000;
+const INCOMPLETE_ANSWER_INTERVAL_MS = 60_000;
 const MAX_CANDIDATE_SOCKETS = 64;
 const MAX_CONCURRENT_PROBES = 8;
 const PROBE_SESSION_ID = "nodex-chrome-provider-probe";
@@ -51,6 +53,13 @@ export interface ChromeExtensionInstanceSnapshot extends ChromeExtensionBackendI
 
 interface RegisteredChromeExtension extends ChromeExtensionInstanceSnapshot {
   readonly socketPath: string;
+}
+
+interface AnsweredHost {
+  readonly identity: string;
+  /** Null for a host whose extension Nodex does not know. */
+  readonly instance: RegisteredChromeExtension | null;
+  readonly askAgainAt: number;
 }
 
 export interface ChromeExtensionPipeRegistrySnapshot {
@@ -224,6 +233,17 @@ async function requestStream(
   });
 }
 
+function countInstances(
+  instances: readonly (RegisteredChromeExtension | null)[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const instance of instances) {
+    if (!instance) continue;
+    counts.set(instance.extensionInstanceId, (counts.get(instance.extensionInstanceId) ?? 0) + 1);
+  }
+  return counts;
+}
+
 function publicSnapshot(
   instances: readonly RegisteredChromeExtension[],
   revision: number,
@@ -256,7 +276,13 @@ function sameInstances(
   });
 }
 
-/** Bounded registry for verified Chrome extension native-pipe backends. */
+/**
+ * Bounded registry for verified Chrome extension native-pipe backends.
+ *
+ * A host is asked once which browser it serves and stays connected for as long as it runs. A busy
+ * computer or a slow browser therefore never looks like a disconnected one, and the regular check
+ * for hosts that came or went costs next to nothing.
+ */
 export class ChromeExtensionPipeRegistry {
   private readonly authority: ChromeBrowserAuthority;
   private readonly candidateSocketNames: ReadonlySet<string> | null;
@@ -265,6 +291,7 @@ export class ChromeExtensionPipeRegistry {
   private readonly onSnapshot: NonNullable<ChromeExtensionPipeRegistryOptions["onSnapshot"]>;
   private readonly requestTimeoutMs: number;
   private readonly transport: ChromeExtensionPipeTransport;
+  private readonly hosts = new Map<string, AnsweredHost>();
   private healthCheckTimer: NodeJS.Timeout | null = null;
   private instances: readonly RegisteredChromeExtension[] = [];
   private readonly listeners = new Set<(snapshot: ChromeExtensionPipeRegistrySnapshot) => void>();
@@ -319,6 +346,7 @@ export class ChromeExtensionPipeRegistry {
     this.unsubscribeTransport = null;
     if (this.healthCheckTimer !== null) clearInterval(this.healthCheckTimer);
     this.healthCheckTimer = null;
+    this.hosts.clear();
     this.instances = [];
     this.probeFailure = undefined;
     this.probeFailureCodes.clear();
@@ -371,6 +399,7 @@ export class ChromeExtensionPipeRegistry {
         current.family !== exactInstance.family ||
         this.stopped
       ) {
+        this.hosts.delete(exactInstance.socketPath);
         throw new Error("Chrome extension instance changed before focus");
       }
       if (exactInstance.application) {
@@ -412,9 +441,13 @@ export class ChromeExtensionPipeRegistry {
 
   private scheduleWatchedRefresh(): void {
     if (!this.started || this.stopped) return;
-    void this.refresh().catch((error) => {
-      this.onDiagnostic({ code: "watch-refresh-failed", detail: safeErrorCode(error) });
-    });
+    // A check under way may have listed the hosts before this one started.
+    const listed = this.refreshPromise?.catch(() => undefined) ?? Promise.resolve();
+    void listed
+      .then(() => this.refresh())
+      .catch((error) => {
+        this.onDiagnostic({ code: "watch-refresh-failed", detail: safeErrorCode(error) });
+      });
   }
 
   private updateHealthCheck(active: boolean): void {
@@ -448,40 +481,37 @@ export class ChromeExtensionPipeRegistry {
 
     if (this.stopped) return this.snapshot();
     const candidates = discovery.endpoints.slice(0, MAX_CANDIDATE_SOCKETS);
+    for (const [socketPath, { identity }] of this.hosts) {
+      if (candidates.some((host) => host.path === socketPath && host.identity === identity))
+        continue;
+      this.hosts.delete(socketPath);
+    }
+
     const failures = new Map<ChromeExtensionPipeFailureCode, string>();
-    const inspected = await mapConcurrent(candidates, MAX_CONCURRENT_PROBES, async (socketPath) => {
-      const params = { session_id: PROBE_SESSION_ID, turn_id: PROBE_SESSION_ID };
-      try {
-        let browser: ChromeBrowserPeerIdentity | null = null;
-        const response = await this.withPeer(socketPath, async (request, peer) => {
-          browser = peer;
-          return await request("getInfo", params);
-        });
-        const info = parseBackendInfo(response, this.authority);
-        if (!info) return null;
-        const application = resolveBrowserApplication(this.authority, info, browser);
-        return {
-          ...info,
-          socketPath,
-          ...(application ? { application } : {}),
-        } satisfies RegisteredChromeExtension;
-      } catch (error) {
-        const code = probeFailureCode(error);
-        if (code === "not-extension-host") return null;
-        if (!failures.has(code)) failures.set(code, safeErrorDetail(error));
-        return null;
+    const asked = new Set<string>();
+    const ask = (host: ChromeHostEndpoint) => {
+      asked.add(host.path);
+      return this.askHost(host, failures);
+    };
+    const answers = await mapConcurrent(candidates, MAX_CONCURRENT_PROBES, async (host) => {
+      const answered = this.hosts.get(host.path);
+      if (answered && Date.now() < answered.askAgainAt) return answered.instance;
+      return await ask(host);
+    });
+    // An extension that connects again starts its new host while the old one is still ending. Only
+    // an answer given now tells which of them it uses.
+    const claims = countInstances(answers);
+    const inspected = await mapConcurrent(answers, MAX_CONCURRENT_PROBES, async (answer, index) => {
+      const host = candidates[index]!;
+      if (!answer || claims.get(answer.extensionInstanceId) === 1 || asked.has(host.path)) {
+        return answer;
       }
+      this.hosts.delete(host.path);
+      return await ask(host);
     });
     if (this.stopped) return this.snapshot();
 
-    const instanceCounts = new Map<string, number>();
-    for (const instance of inspected) {
-      if (!instance) continue;
-      instanceCounts.set(
-        instance.extensionInstanceId,
-        (instanceCounts.get(instance.extensionInstanceId) ?? 0) + 1,
-      );
-    }
+    const instanceCounts = countInstances(inspected);
     const instances = inspected
       .filter((instance): instance is RegisteredChromeExtension => {
         if (!instance) return false;
@@ -505,6 +535,47 @@ export class ChromeExtensionPipeRegistry {
       instances.length === 0 ? probeFailure : undefined,
       discovery.retryPending,
     );
+  }
+
+  private async askHost(
+    { path: socketPath, identity }: ChromeHostEndpoint,
+    failures: Map<ChromeExtensionPipeFailureCode, string>,
+  ): Promise<RegisteredChromeExtension | null> {
+    const params = { session_id: PROBE_SESSION_ID, turn_id: PROBE_SESSION_ID };
+    const later = () => Date.now() + INCOMPLETE_ANSWER_INTERVAL_MS;
+    try {
+      let browser: ChromeBrowserPeerIdentity | null = null;
+      const response = await this.withPeer(socketPath, async (request, peer) => {
+        browser = peer;
+        return await request("getInfo", params);
+      });
+      const info = parseBackendInfo(response, this.authority);
+      const application = info
+        ? resolveBrowserApplication(this.authority, info, browser)
+        : undefined;
+      const instance = info
+        ? { ...info, socketPath, ...(application ? { application } : {}) }
+        : null;
+      this.hosts.set(socketPath, {
+        askAgainAt: application ? Number.POSITIVE_INFINITY : later(),
+        identity,
+        instance,
+      });
+      return instance;
+    } catch (error) {
+      const code = probeFailureCode(error);
+      if (code === "not-extension-host") {
+        this.hosts.delete(socketPath);
+        return null;
+      }
+      const answered = this.hosts.get(socketPath);
+      if (answered) {
+        this.hosts.set(socketPath, { ...answered, askAgainAt: later() });
+        return answered.instance;
+      }
+      if (!failures.has(code)) failures.set(code, safeErrorDetail(error));
+      return null;
+    }
   }
 
   private replaceInstances(
