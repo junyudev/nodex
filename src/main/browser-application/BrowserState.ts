@@ -7,10 +7,6 @@ import {
   EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL,
   type WorkbenchCommandInvocation,
 } from "../../shared/workbench-commands";
-import {
-  TOGGLE_SIDEBAR_COMMAND_ID,
-  TOGGLE_SIDEBAR_HOST_CHANNEL,
-} from "../../shared/window-navigation";
 import { safeSendToWebContents } from "../ipc-safe-send";
 import {
   browserShortcutEvent,
@@ -23,6 +19,7 @@ import {
 import { BrowserAnnotations } from "../browser/BrowserAnnotations";
 import { randomUUID } from "node:crypto";
 import { BrowserPageDialogs } from "../browser/BrowserPageDialogs";
+import { onGuestPress } from "../guests/guest-press";
 import { installBrowserPageDialogAdapter } from "../platform/electron/BrowserPageDialogAdapter";
 import type { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import {
@@ -463,9 +460,6 @@ export class BrowserState {
       return true;
     }
     const owner = this.electron.webContentsFromId(page.ownerWebContentsId);
-    if (commandId === TOGGLE_SIDEBAR_COMMAND_ID) {
-      return safeSendToWebContents(owner, TOGGLE_SIDEBAR_HOST_CHANNEL);
-    }
     const invocation: WorkbenchCommandInvocation = {
       commandId,
       source: "keyboard_shortcut",
@@ -475,14 +469,13 @@ export class BrowserState {
   }
 
   forwardGuestPageShortcut(guestId: number, commandId: unknown, accelerator: unknown): void {
-    const bindings = this.guestShortcuts;
-    if (!bindings || typeof accelerator !== "string") return;
-    const binding = [...bindings.pageFirst, ...bindings.reserved].find(
-      (binding) => binding.commandId === commandId && binding.bindings.includes(accelerator),
+    if (typeof accelerator !== "string") return;
+    const reserved = this.guestShortcuts?.reserved.find(
+      (one) => one.commandId === commandId && one.bindings.includes(accelerator),
     );
-    if (!binding) return;
+    if (!reserved) return;
     const contents = this.electron.webContentsFromId(guestId);
-    if (contents) this.dispatchGuestShortcut(contents, binding.commandId);
+    if (contents) this.dispatchGuestShortcut(contents, reserved.commandId);
   }
 
   private routeGuestInput(
@@ -490,25 +483,18 @@ export class BrowserState {
     event: Electron.Event,
     input: Electron.Input,
   ): void {
-    const shortcuts = this.guestShortcuts;
     const keyboardEvent = browserShortcutEvent(input);
-    const match =
-      shortcuts && mayRouteNativeShortcut(input) && !isBrowserEditingChord(keyboardEvent)
-        ? matchBrowserGuestShortcut(keyboardEvent, shortcuts)
-        : null;
-    // Page-owned first refusal requires bypassing Electron's application menu for this key.
-    contents.setIgnoreMenuShortcuts?.(match !== null);
     if (
-      input.type !== "keyDown" ||
-      match?.pageFirst !== false ||
+      !this.guestShortcuts ||
+      !mayRouteNativeShortcut(input) ||
+      isBrowserEditingChord(keyboardEvent) ||
       !guestShortcutUsesNativeIngress(keyboardEvent)
     )
       return;
-    if (input.isAutoRepeat) {
+    const commandId = matchBrowserGuestShortcut(keyboardEvent, this.guestShortcuts);
+    if (!commandId) return;
+    if (input.isAutoRepeat || this.dispatchGuestShortcut(contents, commandId))
       event.preventDefault();
-      return;
-    }
-    if (this.dispatchGuestShortcut(contents, match.commandId)) event.preventDefault();
   }
 
   private getPermissionPage(webContentsId: number): BrowserPermissionPage | null {
@@ -2896,6 +2882,18 @@ export class BrowserState {
         )
         .pipe(Effect.andThen(Effect.sync(() => this.syncPageZooms())));
     });
+  }
+
+  /** Loads a guest's page again. Returns false when the guest shows no tab. */
+  reloadGuest(guestWebContentsId: number, ignoreCache: boolean): boolean {
+    const tab = this.tabs.get(this.webContentsTabIds.get(guestWebContentsId) ?? "");
+    if (!tab) return false;
+    this.fork(
+      this.handleCommand({ type: "reload", ...browserIdentity(tab), ignoreCache }).pipe(
+        Effect.ignore,
+      ),
+    );
+    return true;
   }
 
   /** Zooms the site of a guest's page. Returns false when the guest shows no tab. */

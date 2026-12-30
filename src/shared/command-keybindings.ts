@@ -69,7 +69,17 @@ export const FIND_MATCH_SHORTCUTS = {
   previous: "CmdOrCtrl+Shift+G",
 } as const;
 export const FIND_MATCH_SHORTCUT_POLICY = LOCAL_SHORTCUT;
+/** The first nine Projects of the sidebar, in its order. */
+export const PROJECT_JUMP_SHORTCUTS = Array.from(
+  { length: 9 },
+  (_, index) => `CmdOrCtrl+Alt+${index + 1}`,
+);
 export const PROJECT_JUMP_SHORTCUT_POLICY = EDITABLE_SHORTCUT;
+/** They load the page again that shows where the keyboard is, or else the window. */
+export const RELOAD_SHORTCUTS = {
+  reload: "CmdOrCtrl+R",
+  forceReload: "CmdOrCtrl+Shift+R",
+} as const;
 
 export interface CommandRegistryEntry {
   id: string;
@@ -906,7 +916,7 @@ export const CODEX_COMMAND_REGISTRY = [
     "Show or hide the side panel",
     180,
     "app",
-    EDITABLE_SHORTCUT,
+    LOCAL_SHORTCUT,
     ["CmdOrCtrl+Alt+B"],
   ),
   command(
@@ -2822,6 +2832,35 @@ export function matchesMouseEventToCommand(
   const mouseKey = event.button === 3 ? "MouseBack" : event.button === 4 ? "MouseForward" : null;
   if (!mouseKey) return false;
   return commandAcceleratorsInclude(state, commandId, mouseKey);
+}
+
+const DOM_KEY_NAMES: Readonly<Record<string, string>> = {
+  Up: "ArrowUp",
+  Down: "ArrowDown",
+  Left: "ArrowLeft",
+  Right: "ArrowRight",
+  Space: " ",
+  Plus: "+",
+};
+
+/** The key press an accelerator stands for, to tell a document of one that it did not hear. */
+export function keyPressForAccelerator(
+  accelerator: string,
+  platform: RuntimePlatform = resolveRuntimePlatform(),
+): KeyboardShortcutEventLike | null {
+  const [chord, ...sequel] = normalizeAccelerator(accelerator).split(" ");
+  const parsed = chord && sequel.length === 0 ? parseChord(chord) : null;
+  if (!parsed?.key || parsed.key.startsWith("Mouse")) return null;
+  const command = parsed.modifiers.includes("CmdOrCtrl");
+  const shift = parsed.modifiers.includes("Shift");
+  const letter = parsed.key.length === 1 && !shift;
+  return {
+    key: DOM_KEY_NAMES[parsed.key] ?? (letter ? parsed.key.toLowerCase() : parsed.key),
+    metaKey: command && platform === "macOS",
+    ctrlKey: parsed.modifiers.includes("Ctrl") || (command && platform !== "macOS"),
+    altKey: parsed.modifiers.includes("Alt"),
+    shiftKey: shift,
+  };
 }
 
 export function toElectronAccelerator(accelerator: string | null | undefined): string | undefined {

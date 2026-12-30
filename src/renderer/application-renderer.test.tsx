@@ -109,7 +109,7 @@ describe("application renderer mount", () => {
     const error = new Error("initial route failed");
     const loggedErrors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const restartApplication = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(window, "api", { configurable: true, value: { restartApplication } });
+    installWindowApi({ on: () => () => {}, restartApplication });
     harness.content = (
       <ReadyWorkbench>
         <ApplicationSurface resetKey={null}>
@@ -137,7 +137,7 @@ describe("application renderer mount", () => {
   test("records a contained failure once while the rest of the window keeps working", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const invoke = vi.fn().mockResolvedValue(undefined);
-    installWindowApi({ invoke });
+    installWindowApi({ invoke, on: () => () => {} });
     const error = new Error("message failed");
     const captureRenderFailure = vi.fn();
     installRenderFailureCapture(captureRenderFailure);

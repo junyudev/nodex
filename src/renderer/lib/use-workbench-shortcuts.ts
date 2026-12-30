@@ -5,6 +5,7 @@ import {
   CAPTURE_TO_INBOX_COMMAND_ID,
   TOGGLE_BOTTOM_PANEL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
+  TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandId,
 } from "../../shared/workbench-commands";
 import type {
@@ -18,6 +19,7 @@ import {
   EMPTY_KEYBOARD_SHORTCUT_SEQUENCE_STATE,
   getCommandEntry,
   matchKeyboardShortcutSequence,
+  PROJECT_JUMP_SHORTCUTS,
   PROJECT_JUMP_SHORTCUT_POLICY,
   matchesKeyboardEventToAccelerator,
   matchesMouseEventToCommand,
@@ -261,7 +263,11 @@ export function handleWorkbenchShortcut(
     return actions.onRequestLatestToastAction?.() ?? false;
   }
 
-  for (const commandId of [TOGGLE_BOTTOM_PANEL_COMMAND_ID, TOGGLE_FULL_VIEW_COMMAND_ID] as const) {
+  for (const commandId of [
+    TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+    TOGGLE_SIDE_PANEL_COMMAND_ID,
+    TOGGLE_FULL_VIEW_COMMAND_ID,
+  ] as const) {
     if (!matches(commandId)) continue;
     if (!actions.onRequestWorkbenchCommand) return false;
     actions.onRequestWorkbenchCommand(commandId);
@@ -275,10 +281,10 @@ export function handleWorkbenchShortcut(
   }
 
   if (e.altKey && (e.ctrlKey || e.metaKey)) {
-    for (let index = 0; index < Math.min(actions.projectOrder.length, 9); index++) {
-      if (!matchesKeyboardEventToAccelerator(e, `CmdOrCtrl+Alt+${index + 1}`, keymap.platform)) {
-        continue;
-      }
+    const index = PROJECT_JUMP_SHORTCUTS.findIndex((shortcut) =>
+      matchesKeyboardEventToAccelerator(e, shortcut, keymap.platform),
+    );
+    if (index >= 0 && index < actions.projectOrder.length) {
       if (!keyboardActionMayRun(e, PROJECT_JUMP_SHORTCUT_POLICY, keymap.platform)) return false;
       actions.switchToProjectIndex(index);
       return true;

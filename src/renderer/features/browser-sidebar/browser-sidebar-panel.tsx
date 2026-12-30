@@ -108,6 +108,7 @@ import { isBlankBrowserUrl } from "../../../shared/browser-url";
 import { normalizeBrowserAddressInput } from "../../../shared/browser-address-input";
 import { isErrorPageExternalUrl } from "../../../shared/browser-url-policy";
 import { createSecureRuntimeId } from "../../../shared/secure-runtime-id";
+import { usePageReloadShortcut } from "@/lib/use-page-reload-shortcut";
 import { useTheme } from "@/lib/use-theme";
 import { openLink } from "@/lib/link-opening";
 import { useLinkOpening } from "@/lib/web-link-navigation";
@@ -431,6 +432,13 @@ export function BrowserSidebarPanel({
     [browserConversationId, browserTabId, browserViewScopeId],
   );
   const browserIdentityKey = makeBrowserSidebarTabKey(browserIdentity);
+  /** Commands for a tab are refused until the tab is known outside the window. */
+  const tabRegistered = registeredBrowserKey === browserIdentityKey;
+  const reload = (ignoreCache = false) => {
+    // The shortcut asks in a New tab as well, which has no page to load.
+    if (!pageActionsDisabled) void command({ type: "reload", ...browserIdentity, ignoreCache });
+  };
+  usePageReloadShortcut(panelRef, reload);
   const respondToPermissionPrompt = async (
     prompt: BrowserPermissionPrompt,
     action: BrowserPermissionAction,
@@ -487,7 +495,7 @@ export function BrowserSidebarPanel({
     threadId: codexSessionId,
   });
   useEffect(() => {
-    if (!registeredBrowserKey) return;
+    if (!tabRegistered) return;
     void command({
       type: "configure-annotations",
       ...browserIdentity,
@@ -507,7 +515,7 @@ export function BrowserSidebarPanel({
               }),
         ),
       );
-  }, [annotationDestination, browserIdentity, command, registeredBrowserKey]);
+  }, [annotationDestination, browserIdentity, command, tabRegistered]);
   useEffect(
     () =>
       window.api?.on("browser-annotation-open", (payload) => {
@@ -773,8 +781,7 @@ export function BrowserSidebarPanel({
     });
   };
 
-  const siteInfoAvailable =
-    browserRuntimeAvailable && !isBlank && registeredBrowserKey === browserIdentityKey;
+  const siteInfoAvailable = browserRuntimeAvailable && !isBlank && tabRegistered;
   const siteInfoKey = JSON.stringify([
     browserIdentityKey,
     siteInfoAvailable,
@@ -1218,7 +1225,7 @@ export function BrowserSidebarPanel({
   useLayoutEffect(() => {
     if (
       !browserRuntimeAvailable ||
-      registeredBrowserKey !== browserIdentityKey ||
+      !tabRegistered ||
       !shouldMountWebview ||
       downloadsOpen ||
       profileImportOpen ||
@@ -1270,12 +1277,11 @@ export function BrowserSidebarPanel({
     };
   }, [
     browserIdentity,
-    browserIdentityKey,
     browserStorageId,
     browserRuntimeAvailable,
     downloadsOpen,
     profileImportOpen,
-    registeredBrowserKey,
+    tabRegistered,
     shouldMountWebview,
     snapshot.failure,
     tab.projectId,
@@ -1548,7 +1554,7 @@ export function BrowserSidebarPanel({
                     void command({ type: "stop", ...browserIdentity });
                     return;
                   }
-                  void command({ type: "reload", ...browserIdentity });
+                  reload();
                 }}
               >
                 {snapshot.isLoading ? (
@@ -1849,9 +1855,7 @@ export function BrowserSidebarPanel({
             <BrowserOverflowMenu
               snapshot={snapshot}
               disabled={pageActionsDisabled}
-              onHardReload={() => {
-                void command({ type: "reload", ...browserIdentity, ignoreCache: true });
-              }}
+              onHardReload={() => reload(true)}
               deviceToolbarVisible={deviceToolbar.visible}
               onToggleDeviceToolbar={() => showDeviceToolbar(!deviceToolbar.visible)}
               onSetZoom={setZoom}

@@ -1,5 +1,5 @@
 import { getIntl, useIntl } from "@/lib/i18n";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import {
   AttachmentIcon,
@@ -34,6 +34,7 @@ import {
 } from "@/lib/library-file-resources";
 import { pageFileHasSourceView, resolvePageFileViewKind } from "@/lib/page-file-view-kind";
 import { useLibraryMetadata } from "@/lib/use-library-navigation";
+import { usePageReloadShortcut } from "@/lib/use-page-reload-shortcut";
 import { useTheme } from "@/lib/use-theme";
 import type { ContentRoutingContext } from "../../../shared/content-routing-context";
 import { getFileManagerRevealMessage } from "../../../shared/file-link-openers";
@@ -84,6 +85,9 @@ export function PageFileViewer({
     : null;
   const sourceView = pageFileHasSourceView(kind) && showSource;
   const htmlPreview = kind === "html" && !sourceView;
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const reload = () => setReloads((count) => count + 1);
+  usePageReloadShortcut(viewerRef, htmlPreview ? reload : null);
 
   const save = async (): Promise<void> => {
     if (!authority) return;
@@ -109,7 +113,11 @@ export function PageFileViewer({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-surface" data-page-file-viewer={kind}>
+    <div
+      ref={viewerRef}
+      className="flex h-full min-h-0 flex-col bg-surface"
+      data-page-file-viewer={kind}
+    >
       <ViewerHeader
         className="@container/file-header w-full"
         density="compact"
@@ -166,7 +174,7 @@ export function PageFileViewer({
                       defaultMessage: "Reload",
                     })}
                     tooltipDelayOpen
-                    onClick={() => setReloads((count) => count + 1)}
+                    onClick={reload}
                   >
                     <RefreshIcon className="icon-sm" />
                   </ViewerIconButton>

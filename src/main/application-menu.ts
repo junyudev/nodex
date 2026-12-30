@@ -1,13 +1,17 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { SurfaceHistoryDirection } from "../shared/surface-history";
 import {
+  FIND_MATCH_SHORTCUTS,
   getPrimaryCommandAccelerator,
+  PROJECT_JUMP_SHORTCUTS,
+  RELOAD_SHORTCUTS,
   toElectronAccelerator,
   type CommandKeymapState,
 } from "../shared/command-keybindings";
 import {
   TOGGLE_BOTTOM_PANEL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
+  TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandInvocation,
 } from "../shared/workbench-commands";
 import type { WindowZoomCommand } from "./window-navigation-chrome";
@@ -15,6 +19,7 @@ import { getMainIntl, defineMessages } from "./i18n/main-intl";
 
 export const NEW_WINDOW_MENU_ITEM_ID = "file.newWindow";
 export const TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID = "view.toggleBottomPanel";
+export const TOGGLE_SIDE_PANEL_MENU_ITEM_ID = "view.toggleSidePanel";
 export const TOGGLE_FULL_VIEW_MENU_ITEM_ID = "view.toggleFullView";
 export const INSTALL_CLI_MENU_ITEM_ID = "app.installCli";
 export const SET_UP_AGENT_SKILLS_MENU_ITEM_ID = "app.setupAgentSkills";
@@ -153,82 +158,190 @@ export function buildWindowFileMenu(options: WindowFileMenuOptions): MenuItemCon
   };
 }
 
-export function buildWorkbenchViewMenu(
-  commandKeymapState: CommandKeymapState,
-  onExecuteCommand: (invocation: WorkbenchCommandInvocation) => void,
-  onZoom: (command: WindowZoomCommand) => void,
-): MenuItemConstructorOptions {
-  const isWindows = commandKeymapState.platform === "windows";
+interface WorkbenchViewMenuOptions {
+  readonly commandKeymapState: CommandKeymapState;
+  readonly onExecuteCommand: (invocation: WorkbenchCommandInvocation) => void;
+  readonly onReload: (ignoreCache: boolean) => void;
+  readonly onToggleDevTools: () => void;
+  readonly onZoom: (command: WindowZoomCommand) => void;
+}
+
+export function buildWorkbenchViewMenu({
+  commandKeymapState,
+  onExecuteCommand,
+  onReload,
+  onToggleDevTools,
+  onZoom,
+}: WorkbenchViewMenuOptions): MenuItemConstructorOptions {
+  const commandItem = (
+    id: string,
+    commandId: WorkbenchCommandInvocation["commandId"],
+    label: string,
+  ): MenuItemConstructorOptions => ({
+    id,
+    label,
+    accelerator: toElectronAccelerator(getPrimaryCommandAccelerator(commandKeymapState, commandId)),
+    click: () => onExecuteCommand({ commandId, source: "menu" }),
+  });
+  /** `others` are the keys that do the same without being shown, as in every browser. */
+  const zoomItems = (
+    id: string,
+    command: WindowZoomCommand,
+    label: string,
+    accelerator: string,
+    others: readonly string[],
+  ): MenuItemConstructorOptions[] => {
+    const click = () => onZoom(command);
+    return [
+      { id, label, accelerator, click },
+      ...others.map((other) => ({ label, accelerator: other, visible: false, click })),
+    ];
+  };
   return {
     id: "menu.view",
     label: getMainIntl().formatMessage({ id: "main.appMenu.view.title", defaultMessage: "View" }),
     submenu: [
-      {
-        id: TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID,
-        label: getMainIntl().formatMessage({
+      commandItem(
+        TOGGLE_SIDE_PANEL_MENU_ITEM_ID,
+        TOGGLE_SIDE_PANEL_COMMAND_ID,
+        getMainIntl().formatMessage({
+          id: "main.appMenu.view.toggleSidePanel",
+          defaultMessage: "Toggle Side Panel",
+        }),
+      ),
+      commandItem(
+        TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID,
+        TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+        getMainIntl().formatMessage({
           id: "main.appMenu.view.toggleBottomPanel",
           defaultMessage: "Toggle Bottom Panel",
         }),
-        accelerator: toElectronAccelerator(
-          getPrimaryCommandAccelerator(commandKeymapState, TOGGLE_BOTTOM_PANEL_COMMAND_ID),
-        ),
-        click: () => {
-          onExecuteCommand({
-            commandId: TOGGLE_BOTTOM_PANEL_COMMAND_ID,
-            source: "menu",
-          });
-        },
-      },
-      {
-        id: TOGGLE_FULL_VIEW_MENU_ITEM_ID,
-        label: getMainIntl().formatMessage({
+      ),
+      commandItem(
+        TOGGLE_FULL_VIEW_MENU_ITEM_ID,
+        TOGGLE_FULL_VIEW_COMMAND_ID,
+        getMainIntl().formatMessage({
           id: "main.appMenu.view.toggleFullView",
           defaultMessage: "Toggle Full View",
         }),
-        accelerator: toElectronAccelerator(
-          getPrimaryCommandAccelerator(commandKeymapState, TOGGLE_FULL_VIEW_COMMAND_ID),
-        ),
-        click: () => {
-          onExecuteCommand({
-            commandId: TOGGLE_FULL_VIEW_COMMAND_ID,
-            source: "menu",
-          });
-        },
+      ),
+      { type: "separator" },
+      // Electron's own items for these act on any page embedded in the window, shown or not.
+      {
+        id: "view.reload",
+        label: getMainIntl().formatMessage({
+          id: "main.appMenu.view.reload",
+          defaultMessage: "Reload",
+        }),
+        accelerator: toElectronAccelerator(RELOAD_SHORTCUTS.reload),
+        click: () => onReload(false),
+      },
+      {
+        id: "view.forceReload",
+        label: getMainIntl().formatMessage({
+          id: "main.appMenu.view.forceReload",
+          defaultMessage: "Force Reload",
+        }),
+        accelerator: toElectronAccelerator(RELOAD_SHORTCUTS.forceReload),
+        click: () => onReload(true),
+      },
+      {
+        id: "view.toggleDevTools",
+        label: getMainIntl().formatMessage({
+          id: "main.appMenu.view.toggleDevTools",
+          defaultMessage: "Toggle Developer Tools",
+        }),
+        accelerator: commandKeymapState.platform === "macOS" ? "Alt+Command+I" : "Control+Shift+I",
+        click: onToggleDevTools,
       },
       { type: "separator" },
-      { role: "reload", ...(isWindows ? { accelerator: "Ctrl+R" } : {}) },
-      { role: "forceReload", ...(isWindows ? { accelerator: "Ctrl+Shift+R" } : {}) },
-      { role: "toggleDevTools", ...(isWindows ? { accelerator: "Ctrl+Shift+I" } : {}) },
-      { type: "separator" },
-      {
-        id: "view.resetZoom",
-        label: getMainIntl().formatMessage({
+      ...zoomItems(
+        "view.resetZoom",
+        "reset",
+        getMainIntl().formatMessage({
           id: "main.appMenu.view.actualSize",
           defaultMessage: "Actual Size",
         }),
-        accelerator: "CommandOrControl+0",
-        click: () => onZoom("reset"),
-      },
-      {
-        id: "view.zoomIn",
-        label: getMainIntl().formatMessage({
+        "CommandOrControl+0",
+        ["CommandOrControl+num0"],
+      ),
+      ...zoomItems(
+        "view.zoomIn",
+        "in",
+        getMainIntl().formatMessage({
           id: "main.appMenu.view.zoomIn",
           defaultMessage: "Zoom In",
         }),
-        accelerator: "CommandOrControl+Plus",
-        click: () => onZoom("in"),
-      },
-      {
-        id: "view.zoomOut",
-        label: getMainIntl().formatMessage({
+        "CommandOrControl+Plus",
+        ["CommandOrControl+=", "CommandOrControl+numadd"],
+      ),
+      ...zoomItems(
+        "view.zoomOut",
+        "out",
+        getMainIntl().formatMessage({
           id: "main.appMenu.view.zoomOut",
           defaultMessage: "Zoom Out",
         }),
-        accelerator: "CommandOrControl+-",
-        click: () => onZoom("out"),
-      },
+        "CommandOrControl+-",
+        ["CommandOrControl+numsub"],
+      ),
       { type: "separator" },
-      { role: "togglefullscreen", ...(isWindows ? { accelerator: "F11" } : {}) },
+      {
+        role: "togglefullscreen",
+        ...(commandKeymapState.platform === "windows" ? { accelerator: "F11" } : {}),
+      },
     ],
   };
+}
+
+const acceleratorsIn = (items: readonly MenuItemConstructorOptions[]): string[] =>
+  items.flatMap((item) =>
+    Array.isArray(item.submenu) ? acceleratorsIn(item.submenu) : (item.accelerator ?? []),
+  );
+
+/** Every shortcut that acts in the app's windows, whether a command has it or it is fixed. */
+export function readAppShortcuts(keymap: CommandKeymapState): string[] {
+  return [
+    ...keymap.entries
+      .filter(({ available, shortcutScope }) => available && shortcutScope !== "os-global")
+      // Dictation lasts while its key is held, and a menu never hears of a release.
+      .filter(({ id }) => id !== "composerDictationHold")
+      .flatMap(({ keybindings }) => keybindings.flatMap(({ key }) => key ?? [])),
+    ...Object.values(FIND_MATCH_SHORTCUTS),
+    ...PROJECT_JUMP_SHORTCUTS,
+    ...Object.values(RELOAD_SHORTCUTS),
+  ];
+}
+
+/**
+ * Whether these keys write nothing wherever they are pressed. Keys without a modifier are text, or
+ * belong to what has the keyboard, and on a Mac Option writes a character of its own.
+ */
+function isChord(accelerator: string, platform: CommandKeymapState["platform"]): boolean {
+  const keys = accelerator.split("+");
+  if (keys.includes("CommandOrControl") || keys.includes("Control")) return true;
+  if (!keys.includes("Alt")) return false;
+  const key = keys.at(-1)!;
+  return platform !== "macOS" || (key.length > 1 && key !== "Space");
+}
+
+/**
+ * The window's page hears most of the app's shortcuts itself. While a page embedded in it has the
+ * keyboard, it hears none, and the keys that page has no use for come to this menu alone. So the
+ * menu holds those shortcuts too, out of sight. `onShortcut` must act for an embedded page only:
+ * what the window's own page left unused, it left on purpose.
+ */
+export function buildEmbeddedPageShortcuts(
+  keymap: CommandKeymapState,
+  shown: readonly MenuItemConstructorOptions[],
+  onShortcut: (shortcut: string) => void,
+): MenuItemConstructorOptions[] {
+  const taken = new Set(acceleratorsIn(shown));
+  return readAppShortcuts(keymap).flatMap((shortcut) => {
+    const accelerator = toElectronAccelerator(shortcut);
+    if (!accelerator || !isChord(accelerator, keymap.platform)) return [];
+    if (taken.has(accelerator)) return [];
+    taken.add(accelerator);
+    return [{ label: shortcut, accelerator, visible: false, click: () => onShortcut(shortcut) }];
+  });
 }

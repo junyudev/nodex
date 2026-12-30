@@ -9,6 +9,7 @@ import {
   browserPageHtml,
   clickInBrowserPage,
   openBrowserPage,
+  pressMacShortcut,
   startBrowserSite,
   visibleBrowserGuest,
 } from "./support/browser-page";
@@ -116,6 +117,7 @@ test("Browser page shortcuts respect page handlers and annotation keys stay with
       `
       <input id="editor" value="Guest text">
       <button id="guest-target">Page control</button>
+      <p>Words, and more words.</p>
       <script>
         window.addEventListener("keydown", (event) => {
           if (!event.metaKey && !event.ctrlKey) return;
@@ -185,21 +187,21 @@ test("Browser page shortcuts respect page handlers and annotation keys stay with
         await pressGuest("Backspace", { primary: false });
         await expect.poll(() => guestState("document.activeElement.value")).toBe("Guest tex");
 
-        await pressGuest("K");
+        // What the page uses is its own, and what it leaves unused does what it does everywhere.
+        await pressMacShortcut(harness, page, "k");
         await expect.poll(() => guestState("document.body.dataset.lastKey")).toBe("k");
-        await pressGuest("F");
+        await pressMacShortcut(harness, page, "f");
         await expect.poll(() => guestState("document.body.dataset.lastKey")).toBe("f");
-        await pressGuest("G");
-        await expect
-          .poll(readInvocations)
-          .toEqual([
-            expect.objectContaining({ commandId: "findNext", source: "keyboard_shortcut" }),
-          ]);
+        const palette = page.getByRole("combobox", { name: "Command palette search" });
+        await expect(palette).toBeHidden();
         await expect(page.getByPlaceholder("Find in page")).toBeHidden();
+        await pressMacShortcut(harness, page, "p");
+        await expect(palette).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(palette).toBeHidden();
         // A page that calls preventDefault on the address chord still yields to the Browser.
         await pressGuest("L");
         await expect.poll(readInvocations).toEqual([
-          expect.objectContaining({ commandId: "findNext" }),
           expect.objectContaining({
             commandId: "focusBrowserAddressBar",
             source: "keyboard_shortcut",
@@ -210,7 +212,7 @@ test("Browser page shortcuts respect page handlers and annotation keys stay with
         await expect(
           page.locator("[data-browser-sidebar-address-input='true']:visible"),
         ).toBeFocused();
-        expect(await guestState("document.body.dataset.lastKey")).toBe("g");
+        expect(await guestState("document.body.dataset.lastKey")).toBe("p");
 
         const rebind = await page.evaluate(() =>
           window.api?.invoke("set-codex-command-keybinding", "focusBrowserAddressBar", {
@@ -226,7 +228,6 @@ test("Browser page shortcuts respect page handlers and annotation keys stay with
         await expect
           .poll(readInvocations)
           .toEqual([
-            expect.objectContaining({ commandId: "findNext" }),
             expect.objectContaining({ commandId: "focusBrowserAddressBar" }),
             expect.objectContaining({ commandId: "focusBrowserAddressBar" }),
           ]);
@@ -252,7 +253,6 @@ test("Browser page shortcuts respect page handlers and annotation keys stay with
         await annotate.click();
         await expect(commentMode).toBeVisible();
         await page.keyboard.press("ControlOrMeta+k");
-        const palette = page.getByRole("combobox", { name: "Command palette search" });
         await expect(palette).toBeFocused();
         await page.keyboard.press("Escape");
         await expect(palette).toBeHidden();
@@ -261,9 +261,16 @@ test("Browser page shortcuts respect page handlers and annotation keys stay with
         await commentMode.focus();
         await page.keyboard.press("ControlOrMeta+f");
         const findInput = page.getByPlaceholder("Find in page");
-        await expect(findInput).toBeVisible();
-        await findInput.focus();
         await expect(findInput).toBeFocused();
+        const findBar = page.locator("[data-content-search-surface]");
+        await page.keyboard.type("words");
+        await expect(findBar).toContainText("1 / 2 results");
+        await page.keyboard.press("Enter");
+        await expect(findBar).toContainText("2 / 2 results");
+        // The page that is searched leaves the keyboard in the field.
+        await page.keyboard.type("worth");
+        await expect(findInput).toHaveValue("wordsworth");
+        await expect(findBar).toContainText("No results");
         await page.keyboard.press("Escape");
         await expect(findInput).toBeHidden();
         await expect(commentMode).toBeVisible();

@@ -11,8 +11,8 @@
  * {@link POINTER_HELD_ROOT_ATTRIBUTE} and `globals.css` takes embedded guests out of hit testing.
  * That restores the platform's contract for every gesture in the renderer without any of them
  * knowing about guests. Native drag and drop ends the press (`pointercancel`, `dragstart`), so a
- * drag into a guest still reaches it. A press that begins inside a guest never reaches this
- * document and is left alone.
+ * drag into a guest still reaches it. A press that begins inside a guest stays there as a whole;
+ * `embedded-page-input.ts` tells this document that there was one.
  */
 
 /** Present on the root element while a press that began in this document is held. */

@@ -63,7 +63,7 @@ export function handleKey({
   sendText: (data: string) => void;
 }): boolean {
   if (event.type !== "keydown") return true;
-  // Keep this out of the PTY. In Electron the application menu owns the chord, including the Windows shim.
+  // Kept out of the PTY and left unused, so that in Electron the application menu acts on it.
   if (isBottomPanelToggle?.(event)) return false;
   if (onNewTerminalTab && metaOnly(event, ["t"])) {
     consume(event);

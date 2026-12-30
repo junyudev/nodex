@@ -386,11 +386,9 @@ export function WorkbenchShell({
   useWorkbenchShortcuts({
     projectOrder,
     switchToProjectIndex: navigateToProjectIndex,
-    onRequestNewWindow: window.api?.onRequestNewWindow
-      ? undefined
-      : () => {
-          void handleRequestNewWindow();
-        },
+    onRequestNewWindow: () => {
+      void handleRequestNewWindow();
+    },
     onRequestCommandPalette: workbenchCommands.openCommandPalette,
     onRequestGoToPages: workbenchCommands.goToPages,
     onRequestGoToInsights: workbenchCommands.goToInsights,

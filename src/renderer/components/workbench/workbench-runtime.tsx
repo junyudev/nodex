@@ -564,10 +564,9 @@ import {
 } from "../../../shared/window-navigation";
 import {
   CAPTURE_TO_INBOX_COMMAND_ID,
-  FIND_NEXT_COMMAND_ID,
-  FIND_PREVIOUS_COMMAND_ID,
   TOGGLE_BOTTOM_PANEL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
+  TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandInvocation,
 } from "../../../shared/workbench-commands";
 import { navigateContentSearch } from "@/features/content-search/content-search-keyboard";
@@ -4716,6 +4715,9 @@ export function WorkbenchRuntime({
       case TOGGLE_BOTTOM_PANEL_COMMAND_ID:
         toggleActiveBottomPanel();
         return true;
+      case TOGGLE_SIDE_PANEL_COMMAND_ID:
+        toggleActiveSidePanel();
+        return true;
       case TOGGLE_FULL_VIEW_COMMAND_ID:
         toggleActiveWorkspaceFullView();
         return true;
@@ -4724,27 +4726,6 @@ export function WorkbenchRuntime({
         return true;
       case "chooseNewChatProject":
         void sessionCommands.chooseNewChatProject(newChatProjectId);
-        return true;
-      case "openCommandMenu":
-        openCommandPalette({ mode: "root" });
-        return true;
-      case "searchPages":
-        openCommandPalette({ mode: "pages" });
-        return true;
-      case "findInThread":
-        // The menu opens Find through its own channel; this request comes from a shortcut.
-        requestContentSearchOpen("keyboard_shortcut", browserTab ? "browser" : undefined);
-        return true;
-      case FIND_NEXT_COMMAND_ID:
-        return navigateContentSearch("next");
-      case FIND_PREVIOUS_COMMAND_ID:
-        return navigateContentSearch("previous");
-      case "nextThread":
-      case "previousThread":
-        void chatLifecycleCommands.stepChat(commandId === "nextThread" ? "next" : "previous");
-        return true;
-      case "nextThreadNeedingAttention":
-        void chatLifecycleCommands.openNextChatNeedingReader();
         return true;
     }
   };
@@ -4774,6 +4755,7 @@ export function WorkbenchRuntime({
       if (
         !selectedSessionDetailReady &&
         (invocation.commandId === TOGGLE_BOTTOM_PANEL_COMMAND_ID ||
+          invocation.commandId === TOGGLE_SIDE_PANEL_COMMAND_ID ||
           invocation.commandId === TOGGLE_FULL_VIEW_COMMAND_ID)
       ) {
         pendingWorkbenchCommandInvocationsRef.current.push(invocation);
@@ -5475,7 +5457,6 @@ export function WorkbenchRuntime({
       executeNavigation={navigateWindowHistory}
       executeWorkbenchCommand={executeWorkbenchCommand}
       toggleSidebar={toggleSidebarCollapsed}
-      toggleSidePanel={toggleActiveSidePanel}
       openInbox={captureInbox}
       openAgentsTab={agentsTabScene ? showAgentsTab : null}
       newPage={newPageOwner ? () => void openNewPage(newPageOwner, { panelId: "right" }) : null}

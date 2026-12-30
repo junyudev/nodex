@@ -109,6 +109,38 @@ export async function clickInBrowserPage(
   }
 }
 
+/** The place of a letter on a Mac keyboard, which makes a key press one that macOS knows. */
+const MAC_KEY_CODES = { f: 3, k: 40, p: 35 } as const;
+
+/**
+ * Presses ⌘ with a letter as a Mac keyboard does: the page that has the keyboard gets it first,
+ * and the application menu gets what that page leaves unused. Keys from Playwright's own
+ * keyboard, or from `sendInputEvent`, end at the page.
+ */
+export async function pressMacShortcut(
+  harness: ElectronScenarioHarness,
+  page: Page,
+  letter: keyof typeof MAC_KEY_CODES,
+) {
+  // A window that stays out of the desktop never gets the keyboard from the system.
+  await harness.application.evaluate(({ BrowserWindow }) => {
+    for (const { webContents } of BrowserWindow.getAllWindows()) webContents.isFocused = () => true;
+  });
+  const keyboard = await page.context().newCDPSession(page);
+  const event = {
+    key: letter,
+    code: `Key${letter.toUpperCase()}`,
+    modifiers: 4,
+    nativeVirtualKeyCode: MAC_KEY_CODES[letter],
+    text: letter,
+    unmodifiedText: letter,
+    windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0),
+  };
+  await keyboard.send("Input.dispatchKeyEvent", { ...event, type: "rawKeyDown" });
+  await keyboard.send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+  await keyboard.detach();
+}
+
 /**
  * Clicks app UI drawn over a Browser page, once the pointer is routed to it rather than to the
  * page beneath.

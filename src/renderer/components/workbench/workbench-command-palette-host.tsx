@@ -42,6 +42,7 @@ import {
   CAPTURE_TO_INBOX_COMMAND_ID,
   TOGGLE_BOTTOM_PANEL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
+  TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandInvocation,
 } from "../../../shared/workbench-commands";
 import {
@@ -124,7 +125,6 @@ interface WorkbenchCommandPaletteHostProps {
   readonly executeNavigation: (direction: WorkbenchNavigationDirection) => void;
   readonly executeWorkbenchCommand: (invocation: WorkbenchCommandInvocation) => void;
   readonly toggleSidebar: () => void;
-  readonly toggleSidePanel: () => void;
   readonly openAutomations: () => void;
   readonly openInbox: () => void;
   readonly openAgentsTab: (() => void) | null;
@@ -176,7 +176,6 @@ export function WorkbenchCommandPaletteHost({
   executeNavigation,
   executeWorkbenchCommand,
   toggleSidebar,
-  toggleSidePanel,
   openAutomations,
   openInbox,
   openAgentsTab,
@@ -226,11 +225,6 @@ export function WorkbenchCommandPaletteHost({
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const keymap =
       commandKeymapState ?? createCommandKeymapState({}, resolveCodexRendererCommandPlatform());
-    if (matchesKeyboardActionCommand(event, keymap, "toggleSidePanel")) {
-      event.preventDefault();
-      toggleSidePanel();
-      return;
-    }
     if (!matchesKeyboardActionCommand(event, keymap, "openFolder")) return;
     event.preventDefault();
     flushSync(() => setOpen(false));
@@ -355,7 +349,12 @@ export function WorkbenchCommandPaletteHost({
       void onOpenSessionInNewWindow?.(activeSession);
     },
     toggleSidebar,
-    toggleSidePanel,
+    toggleSidePanel: () => {
+      executeWorkbenchCommand({
+        commandId: TOGGLE_SIDE_PANEL_COMMAND_ID,
+        source: "command_palette",
+      });
+    },
     toggleBottomPanel: () => {
       executeWorkbenchCommand({
         commandId: TOGGLE_BOTTOM_PANEL_COMMAND_ID,
