@@ -87,7 +87,8 @@ interface FollowUpsContext {
   readonly actions: InboxActions;
   readonly arranging: FollowUpArranging;
   readonly selected: ReadonlySet<string>;
-  readonly onToggleSelected: (rowKey: string) => void;
+  /** What a row's checkbox does; without it the row offers none. */
+  readonly toggle: (item: InboxItem) => (() => void) | undefined;
   /** Names a row's Project, where rows from every Project share the list. */
   readonly projectLabel: (item: InboxItem) => ReactNode;
   /** Every row belongs to the same Project, so a closed one need not name it. */
@@ -101,9 +102,9 @@ interface FollowUpsContext {
   readonly onOpenPage: (pageId: string) => void;
   readonly onOpenSession: (sessionId: string) => void;
   readonly nowMs: number;
-  /** What the reader is writing for whole batches, by batch. */
-  readonly batchDrafts: Readonly<Record<string, InboxDispatchDraft | null>>;
-  readonly onBatchDraftChange: (batchId: string, draft: InboxDispatchDraft | null) => void;
+  /** What the reader is writing for a message or a whole batch, by its id. */
+  readonly drafts: Readonly<Record<string, InboxDispatchDraft>>;
+  readonly onDraftChange: (id: string, draft: InboxDispatchDraft | null) => void;
   /** The rows under the pointer's drag. */
   readonly dragging: ReadonlySet<string>;
 }
@@ -122,9 +123,10 @@ function FollowUpRow({
   readonly context: FollowUpsContext;
 }) {
   const intl = useIntl();
-  const [expanded, setExpanded] = useState(false);
-  const rowKey = inboxRowKey(item);
-  const selected = context.selected.has(rowKey);
+  // A row with something half written opens to it.
+  const [expanded, setExpanded] = useState(() => Boolean(context.drafts[item.pageId]));
+  const selected = context.selected.has(inboxRowKey(item));
+  const toggle = context.toggle(item);
   const { setNodeRef, setActivatorNodeRef, listeners } = useDraggable({ id: item.pageId });
   const move = inboxConfirmableMove(item, context.nowMs);
   // In its own section the whole list is one decision, so its rows need not repeat it.
@@ -167,17 +169,19 @@ function FollowUpRow({
               : "opacity-0 group-hover/follow-up:opacity-100 focus-within:opacity-100",
           )}
         >
-          <NodexCheckbox
-            ariaLabel={intl.formatMessage(
-              {
-                id: "inbox.followUpsView.select",
-                defaultMessage: "Select “{title}”",
-              },
-              { title: item.title },
-            )}
-            checked={selected}
-            onCheckedChange={() => context.onToggleSelected(rowKey)}
-          />
+          {toggle ? (
+            <NodexCheckbox
+              ariaLabel={intl.formatMessage(
+                {
+                  id: "inbox.followUpsView.select",
+                  defaultMessage: "Select “{title}”",
+                },
+                { title: item.title },
+              )}
+              checked={selected}
+              onCheckedChange={toggle}
+            />
+          ) : null}
         </span>
         <button
           ref={setActivatorNodeRef}
@@ -358,9 +362,8 @@ function FollowUpBatch({
   const [open, setOpen] = useState(true);
   const { batch, items, elsewhere } = group;
   const { actions, arranging } = context;
-  const draft = context.batchDrafts[batch.batchId] ?? null;
-  const setDraft = (next: InboxDispatchDraft | null) =>
-    context.onBatchDraftChange(batch.batchId, next);
+  const draft = context.drafts[batch.batchId] ?? null;
+  const setDraft = (next: InboxDispatchDraft | null) => context.onDraftChange(batch.batchId, next);
   const pageIds = batch.members.map(({ pageId }) => pageId);
   const naming = arranging.naming === batch.batchId;
   const { setNodeRef, isOver, active } = useDroppable({
@@ -536,7 +539,8 @@ function FollowUpBatch({
         <div className="px-2 pb-2">
           <InboxDispatchEditor
             embedded
-            initial={draft}
+            draft={draft}
+            onEdit={setDraft}
             projects={context.projects}
             agents={context.agents}
             inboxProjectId={targetProjectId}
@@ -554,7 +558,6 @@ function FollowUpBatch({
                 chat,
               );
               if (done) setDraft(null);
-              return done;
             }}
           />
         </div>
@@ -729,15 +732,10 @@ export function FollowUpsView({
   /** Whether the reader lets Nodex start batches without asking. */
   readonly nodexStarts: boolean;
   readonly suggestionsOffered: boolean;
-} & Omit<
-  FollowUpsContext,
-  "nowMs" | "dragging" | "oneProject" | "batchDrafts" | "onBatchDraftChange"
->) {
+} & Omit<FollowUpsContext, "nowMs" | "dragging" | "oneProject">) {
   const intl = useIntl();
   const nowMs = useInboxClock();
   const [dragged, setDragged] = useState<readonly InboxItem[]>([]);
-  // Kept here, because a batch leaves the view while its start is on its way.
-  const [batchDrafts, setBatchDrafts] = useState<FollowUpsContext["batchDrafts"]>({});
   const sensors = useSensors(
     useSensor(ContinuousPointerSensor, {
       activationConstraint: { distance: DRAG_ACTIVATION_PX },
@@ -762,9 +760,6 @@ export function FollowUpsView({
   const context: FollowUpsContext = {
     ...shared,
     nowMs,
-    batchDrafts,
-    onBatchDraftChange: (batchId, draft) =>
-      setBatchDrafts((current) => ({ ...current, [batchId]: draft })),
     oneProject: new Set(items.map(({ scope }) => inboxScopeProjectId(scope))).size === 1,
     dragging: new Set(dragged.map((item) => item.pageId)),
   };

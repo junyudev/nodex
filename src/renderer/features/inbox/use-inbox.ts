@@ -1,3 +1,6 @@
+import { tabDrafts, useWindowDraft } from "@/lib/workbench-tab-draft";
+import type { InboxDispatchDraft } from "./inbox-dispatch-editor";
+import { draftWithout } from "./use-inbox-selection";
 import { useEffect, useEffectEvent, useMemo } from "react";
 import {
   useInfiniteQuery,
@@ -5,12 +8,14 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type InfiniteData,
 } from "@tanstack/react-query";
 import type {
   ActivityFilter,
   ActivityRow,
   InboxCounts,
   InboxItem,
+  InboxWindow,
   InboxScope,
   UpdateInboxSettingsInput,
 } from "../../../shared/inbox";
@@ -188,4 +193,67 @@ export function useInboxActivity(scope: InboxScope, filter: ActivityFilter, enab
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: query.fetchNextPage,
   };
+}
+
+type DispatchDrafts = Readonly<Record<string, InboxDispatchDraft>>;
+type DispatchDraftChange =
+  | InboxDispatchDraft
+  | null
+  | ((current: InboxDispatchDraft) => InboxDispatchDraft | null);
+const dispatchDrafts = tabDrafts<DispatchDrafts>("inbox-dispatch");
+
+function changeDispatchDraft(
+  current: DispatchDrafts,
+  id: string,
+  change: DispatchDraftChange,
+): DispatchDrafts | null {
+  const { [id]: held, ...others } = current;
+  const draft = typeof change === "function" ? held && change(held) : change;
+  if (draft) return { ...others, [id]: draft };
+  return Object.keys(others).length ? others : null;
+}
+
+export type InboxDispatchDrafts = ReturnType<typeof useInboxDispatchDrafts>;
+
+/**
+ * What is being written for messages waiting in one view: by message, by batch, and under `bulk`
+ * for the selected ones together. Only a complete window from Core can tell that a message left:
+ * an optimistic departure can be refused, and one beyond the last loaded page can still wait.
+ */
+export function useInboxDispatchDrafts(scopeKey: string, filter: "inbox" | "follow_ups") {
+  const client = useQueryClient();
+  const queryKey = queryKeys.inbox.window(scopeKey, filter);
+  const [drafts, , update] = useWindowDraft(dispatchDrafts, JSON.stringify(queryKey), (revise) => {
+    const cache = client.getQueryCache();
+    return cache.subscribe((event) => {
+      if (
+        event.type !== "updated" ||
+        event.action.type !== "success" ||
+        event.query !== cache.find({ queryKey })
+      )
+        return;
+      const pages = client.getQueryData<InfiniteData<InboxWindow>>(queryKey)?.pages;
+      if (!pages || pages.at(-1)?.nextCursor !== null) return;
+      const waiting = new Set(
+        pages.flatMap((page) =>
+          page.items.filter((item) => item.rowKind === "intake").map((item) => item.pageId),
+        ),
+      );
+      revise((current) => {
+        const kept = Object.entries(current).flatMap(([id, draft]) => {
+          const left = draftWithout(draft, ({ pageId }) => !waiting.has(pageId));
+          return left ? [[id, left] as const] : [];
+        });
+        if (kept.length === 0) return null;
+        const unchanged =
+          kept.length === Object.keys(current).length &&
+          kept.every(([id, draft]) => current[id] === draft);
+        return unchanged ? current : Object.fromEntries(kept);
+      });
+    });
+  });
+  const edit = (id: string, change: DispatchDraftChange) =>
+    update((current) => changeDispatchDraft(current ?? {}, id, change));
+  const entries: DispatchDrafts = drafts ?? {};
+  return { drafts: entries, edit };
 }

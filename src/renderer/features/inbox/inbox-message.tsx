@@ -391,7 +391,8 @@ export function InboxMessage({
   readonly highlighted?: boolean;
   /** While any message is selected, every row shows its checkbox. */
   readonly selectionActive: boolean;
-  readonly onToggleSelected: () => void;
+  /** Left out where the row can neither join nor leave the selection. */
+  readonly onToggleSelected?: () => void;
   /**
    * The chats the message's Page is linked to, shown at the start of its text; null when its row
    * already opens the chat.
@@ -468,21 +469,23 @@ export function InboxMessage({
                 : "opacity-0 group-hover/message:opacity-100 focus-within:opacity-100",
             )}
           >
-            <NodexCheckbox
-              ariaLabel={
-                selected
-                  ? intl.formatMessage({
-                      id: "inbox.inboxMessage.deselectMessage",
-                      defaultMessage: "Deselect message",
-                    })
-                  : intl.formatMessage({
-                      id: "inbox.inboxMessage.selectMessage",
-                      defaultMessage: "Select message",
-                    })
-              }
-              checked={selected}
-              onCheckedChange={onToggleSelected}
-            />
+            {onToggleSelected ? (
+              <NodexCheckbox
+                ariaLabel={
+                  selected
+                    ? intl.formatMessage({
+                        id: "inbox.inboxMessage.deselectMessage",
+                        defaultMessage: "Deselect message",
+                      })
+                    : intl.formatMessage({
+                        id: "inbox.inboxMessage.selectMessage",
+                        defaultMessage: "Select message",
+                      })
+                }
+                checked={selected}
+                onCheckedChange={onToggleSelected}
+              />
+            ) : null}
           </span>
           <InboxImportantStar important={item.important} onUnmark={onUnmarkImportant} />
         </>

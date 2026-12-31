@@ -70,7 +70,6 @@ import { cn } from "@/lib/utils";
 import { ThreadTimestampSeparator } from "@/features/local-conversation/view/shared/thread-timestamp-separator";
 import { captureStartLabel, captureStartRequest } from "./inbox-capture-card";
 import { InboxComposer } from "./inbox-composer";
-import type { InboxDispatchDraft } from "./inbox-dispatch-editor";
 import { InboxDeleteDialog, type InboxDeleteRequest } from "./inbox-delete-dialog";
 import { InboxImportantBar } from "./inbox-important";
 import { InboxMessage, InboxMessageMenu } from "./inbox-message";
@@ -111,6 +110,7 @@ import { InboxCaptureRecovery } from "./inbox-capture-recovery";
 import { useInboxCapture, useInboxSending } from "./use-inbox-capture";
 import { useInboxImageAccess } from "./use-inbox-image-access";
 import { useInboxJump, useInboxMessagesInView } from "./use-inbox-important";
+import { messageRow, useInboxSelection } from "./use-inbox-selection";
 import { useInboxActions } from "./use-inbox-actions";
 import { useOpenInboxNotes } from "./use-open-inbox-notes";
 import { useAutomationsQuery } from "@/lib/use-automations-query";
@@ -118,6 +118,7 @@ import { useInboxDepartures } from "./use-inbox-departures";
 import { placeInStream, sentInboxItem, waitsInInbox } from "./inbox-intents";
 import {
   useInboxActivity,
+  useInboxDispatchDrafts,
   useInboxFollowUps,
   useInboxSnooze,
   useInboxStream,
@@ -534,10 +535,7 @@ export function InboxRoute({
   const [view, setView] = useState<InboxView>(initialPlace.view);
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>(initialPlace.activityFilter);
   const [followsInitially] = useState(() => initiallyFollowsInbox(scopeKey));
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [manualDrafts, setManualDrafts] = useState<Readonly<Record<string, InboxDispatchDraft>>>(
-    {},
-  );
+  const drafts = useInboxDispatchDrafts(scopeKey, view === "follow_ups" ? "follow_ups" : "inbox");
   // What the reader changed on a suggestion before deciding, by row, so confirming several rows
   // together sends each as its row shows it.
   const [rowEdits, setRowEdits] = useState<Readonly<Record<string, InboxRowEdit>>>({});
@@ -548,16 +546,10 @@ export function InboxRoute({
     readonly pageIds: readonly string[] | null;
     readonly rows: string;
   } | null>(null);
-  // What the reader is writing for the selected rows together.
-  const [bulkDraft, setBulkDraft] = useState<InboxDispatchDraft | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<InboxDeleteRequest | null>(null);
   // An external navigation request changes the view before rendering it. A handled message is
   // found among the messages Activity holds.
-  if (visible && entryOpen && view !== entryOpen.view) {
-    setSelected(new Set());
-    setBulkDraft(null);
-    setView(entryOpen.view);
-  }
+  if (visible && entryOpen && view !== entryOpen.view) setView(entryOpen.view);
   if (
     visible &&
     entryOpen?.view === "activity" &&
@@ -675,7 +667,8 @@ export function InboxRoute({
             item.rowKind === "turn" ||
             (item.rowKind === "intake" && !departures.outcomeOf(item.pageId)),
         );
-  const selectedItems = selectable.filter((item) => selected.has(inboxRowKey(item)));
+  const selection = useInboxSelection({ view, rows: selectable, drafts });
+  const { selected, items: selectedItems } = selection;
   const selectedMoves = inboxConfirmableMoves(selectedItems, nowMs);
   // What Nodex's line offers: every move the Inbox's advice holds, and the rows it has not seen.
   const inboxMoves = inboxConfirmableMoves(inboxItems, nowMs);
@@ -693,7 +686,7 @@ export function InboxRoute({
     setHighlightVerb(null);
     setLineOpen(false);
     const chosen = inboxMoves.filter((move) => !verb || move.verb === verb);
-    setSelected(new Set(rowKeysOf(chosen)));
+    selection.choose(new Set(rowKeysOf(chosen)));
     // What was chosen may be out of view; the earliest of it is brought into view.
     const first = chosen[0];
     if (first)
@@ -772,14 +765,13 @@ export function InboxRoute({
         : null;
     });
     // Rows that could not be handled stay selected beside their reason, ready to try again.
-    const decided = new Set<string>();
-    for (const move of moves) {
-      if (failed.includes(move)) continue;
-      decided.add(inboxRowKey(move.item));
-      if (move.kind === "proposal")
-        for (const pageId of move.proposal.pageIds) decided.add(`intake:${pageId}`);
-    }
-    setSelected((current) => new Set([...current].filter((key) => !decided.has(key))));
+    selection.leave(
+      moves.flatMap((move) => {
+        if (failed.includes(move)) return [];
+        if (move.kind !== "proposal") return [move.item];
+        return [move.item, ...move.proposal.pageIds.map((pageId) => messageRow({ pageId }))];
+      }),
+    );
   };
 
   const viewport = useInboxViewport({
@@ -838,47 +830,23 @@ export function InboxRoute({
     return () => observer.disconnect();
   }, [following, scrollRef, stickToBottomRef]);
 
-  const changeView = (next: InboxView) => {
-    setSelected(new Set());
-    setBulkDraft(null);
-    setView(next);
-  };
   const changeActivityFilter = (next: ActivityFilter) => {
     if (next === activityFilter) return;
     // Another filter is another timeline: it opens at its newest facts.
     viewport.followLatest("activity", next);
     setActivityFilter(next);
   };
-  const toggleSelected = (rowKey: string) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(rowKey)) next.delete(rowKey);
-      else next.add(rowKey);
-      return next;
-    });
-  const selectAll = (rowKeys: readonly string[], select: boolean) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      for (const rowKey of rowKeys) {
-        if (select) next.add(rowKey);
-        else next.delete(rowKey);
-      }
-      return next;
-    });
-  const clearSelection = () => {
-    setSelected(new Set());
-    setBulkDraft(null);
-  };
-  /** Rows that were handled are no longer selected; ones selected since then still are. */
-  const deselect = (items: readonly InboxItem[]) => {
-    selectAll(items.map(inboxRowKey), false);
-    setBulkDraft(null);
-  };
-  const arranging = useFollowUpArranging(followUpGroups.batches, actions, clearSelection);
+  const clearSelection = () => selection.choose(new Set());
+  const arranging = useFollowUpArranging(followUpGroups.batches, actions, (pageIds) =>
+    selection.tick?.(
+      pageIds.map((pageId) => inboxRowKey(messageRow({ pageId }))),
+      false,
+    ),
+  );
   const send = async (intent: InboxSendInput) => {
     stickToBottomRef.current = true;
     viewport.followLatest("inbox");
-    if (view !== "inbox") changeView("inbox");
+    if (view !== "inbox") setView("inbox");
     return await actions.send(intent);
   };
   const imageAccess = useInboxImageAccess(scope.kind === "project" ? scope : { kind: "library" });
@@ -933,13 +901,6 @@ export function InboxRoute({
     setInstructing(null);
     if (instructing.pageIds) clearSelection();
   };
-  const setManualDraft = (pageId: string, draft: InboxDispatchDraft | null) =>
-    setManualDrafts((current) => {
-      const next = { ...current };
-      if (draft) next[pageId] = draft;
-      else delete next[pageId];
-      return next;
-    });
   const requestDelete = (items: readonly InboxItem[]) =>
     setDeleteRequest({
       items,
@@ -971,7 +932,7 @@ export function InboxRoute({
         highlighted={highlighted.has(rowKey)}
         selectionActive={selectedItems.length > 0}
         suggestionsOffered={suggestionsOffered}
-        onToggleSelected={() => toggleSelected(rowKey)}
+        onToggleSelected={selection.toggle(item)}
         onOpenPage={() => onOpenPage(item.pageId)}
         onOpenChat={() => (chat ? onOpenSession(chat.session_id) : onOpenPage(item.pageId))}
         onReply={(text) => replyTo(item, text)}
@@ -1037,7 +998,7 @@ export function InboxRoute({
         policy={rowPolicy}
         decided={departures.outcomeOf(item.pageId)}
         actions={actions}
-        manualDraft={manualDrafts[item.pageId] ?? null}
+        manualDraft={drafts.drafts[item.pageId] ?? null}
         groupedWithKey={anchor && anchor !== item.pageId ? (keysByPage.get(anchor) ?? null) : null}
         menu={menu}
         members={(proposal?.pageIds ?? []).flatMap((pageId) => {
@@ -1057,7 +1018,7 @@ export function InboxRoute({
         onOpenPage={onOpenPage}
         onOpenSession={onOpenSession}
         onOpenAutomation={onOpenAutomation}
-        onManualDraftChange={(draft) => setManualDraft(item.pageId, draft)}
+        onManualDraftChange={(draft) => drafts.edit(item.pageId, draft)}
         onReply={item.source.kind === "nodex" ? () => replyTo(item) : undefined}
         rowEdit={rowEdits[item.pageId] ?? null}
         onRowEditChange={(update) =>
@@ -1088,7 +1049,7 @@ export function InboxRoute({
         selected={selected.has(inboxRowKey(item))}
         highlighted={highlighted.has(inboxRowKey(item))}
         selectionActive={selectedItems.length > 0}
-        onToggleSelected={() => toggleSelected(inboxRowKey(item))}
+        onToggleSelected={selection.toggle(item)}
         linkedChats={triage.opensChat ? null : (linkedChats.get(item.pageId) ?? null)}
         onOpenChat={onOpenSession}
         onOpenAutomation={onOpenAutomation}
@@ -1114,7 +1075,7 @@ export function InboxRoute({
         selected={selected}
         highlighted={row.group.items.some((item) => highlighted.has(inboxRowKey(item)))}
         selectionActive={selectedItems.length > 0}
-        onSelect={selectAll}
+        onSelect={selection.tick}
         onOpenChat={onOpenSession}
         onAccept={actions.acceptTurns}
         renderTurn={(item) => renderTurn(item, true)}
@@ -1169,7 +1130,7 @@ export function InboxRoute({
             })
       }
       onOpenNotes={() => void openNotes()}
-      onViewChange={changeView}
+      onViewChange={setView}
       agents={agents}
       onOpenDatabase={onOpenDatabase}
       onOpenAgents={onOpenAgents}
@@ -1281,6 +1242,8 @@ export function InboxRoute({
               )}
             >
               <FollowUpsView
+                drafts={drafts.drafts}
+                onDraftChange={drafts.edit}
                 sections={followUpGroups}
                 nodexGroups={!isRemoteSpace() && policy.kind === "automatic"}
                 nodexStarts={settings.autoHandle.includes("start_batches")}
@@ -1290,7 +1253,7 @@ export function InboxRoute({
                 actions={actions}
                 arranging={arranging}
                 selected={new Set(selectedItems.map(inboxRowKey))}
-                onToggleSelected={toggleSelected}
+                toggle={selection.toggle}
                 projectLabel={projectLabel}
                 renderTriage={(item, children) => renderTriage(item, followUps.items, children)}
                 onConfirm={(moves) => void confirm(moves)}
@@ -1376,9 +1339,9 @@ export function InboxRoute({
                   <FollowUpMoveMenu items={selectedItems} arranging={arranging} />
                 ) : null
               }
-              draft={bulkDraft}
-              onDraftChange={setBulkDraft}
-              onDecided={deselect}
+              draft={selection.draft}
+              onDraftChange={selection.write}
+              onDecided={selection.leave}
               advice={
                 suggestionsOffered && view === "inbox"
                   ? {
@@ -1562,7 +1525,7 @@ export function InboxRoute({
             const { items } = deleteRequest;
             setDeleteRequest(null);
             void actions.delete(items.map((item) => item.pageId)).then((done) => {
-              if (done) deselect(items);
+              if (done) selection.leave(items);
             });
           }}
         />

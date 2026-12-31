@@ -207,7 +207,9 @@ export function draftFromAction(
     case "send_to_chat":
       return {
         type: action.type,
-        ...(action.type === "fork_chat" ? { newWorktree: action.newWorktree } : {}),
+        ...(action.type === "fork_chat"
+          ? { newWorktree: action.newWorktree, sourceSessionId: action.sessionId }
+          : {}),
         projectId: null,
         sessionId: action.sessionId,
         prompt: inboxPromptWithAdditions(action.prompt, action.additions),
@@ -260,7 +262,8 @@ export function draftForInboxItem(
     action ?? inboxNewChatAction(projectId, messageTextOf(item.body)),
     messageTextOf(item.body),
   );
-  const sourceSessionId = item.source.kind === "agent" ? item.source.sessionId : null;
+  const sourceSessionId =
+    (item.source.kind === "agent" ? item.source.sessionId : null) ?? draft.sourceSessionId ?? null;
   return {
     ...draft,
     ...(proposal?.state !== "open" && draft.skills ? { skills: [] } : {}),
@@ -374,7 +377,8 @@ const projectForType = (
  * messages' own Project unless the person chooses another, and the messages follow their work.
  */
 export function InboxDispatchEditor({
-  initial,
+  draft,
+  onEdit,
   projects,
   agents,
   inboxProjectId = null,
@@ -384,7 +388,9 @@ export function InboxDispatchEditor({
   onCancel,
   onEditTask,
 }: {
-  readonly initial: InboxDispatchDraft;
+  /** Its owner keeps it, so what is written outlives the row and the view it was written in. */
+  readonly draft: InboxDispatchDraft;
+  readonly onEdit: (draft: InboxDispatchDraft) => void;
   /** What a new chat can run on, and the Inbox's own choice it starts from. */
   readonly agents: InboxAgents;
   /** Inside a message's strip the form takes the strip's frame instead of its own. */
@@ -402,14 +408,15 @@ export function InboxDispatchEditor({
     action: InboxDispatchAction,
     chat: InboxChat | null,
     droppedSkillNames?: readonly string[],
-  ) => Promise<boolean>;
+  ) => Promise<unknown>;
   readonly onCancel: () => void;
   /** Opens an automationDecision's task, where its folders, workspace and schedule change for every run. */
   readonly onEditTask?: (automationId: string) => void;
 }) {
   const intl = useIntl();
   const baseAgent = assigned ? inboxAgentChoiceOf(assigned) : agents.settings.chatAgent;
-  const [draft, setDraft] = useState(initial);
+  const setDraft = (edit: (current: InboxDispatchDraft) => InboxDispatchDraft) =>
+    onEdit(edit(draft));
   const [submitting, setSubmitting] = useState(false);
   const activeProjects = useMemo(
     () => projects.filter((project) => project.lifecycle === "active"),
@@ -417,7 +424,6 @@ export function InboxDispatchEditor({
   );
   const [chatQuery, setChatQuery] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
-  const [selectedChat, setSelectedChat] = useState(initial.chat ?? initial.proposal?.chat ?? null);
   // Every started chat can take the messages; their own Project's chats are listed first.
   const chatSearch = useChatSearch({
     enabled: chatOpen,
@@ -445,8 +451,7 @@ export function InboxDispatchEditor({
       ? activeProjects.filter((project) => project.id !== inboxProjectId)
       : activeProjects;
   // A fork is always of the chat the message came from; sending starts from that chat too.
-  const sourceSessionId =
-    initial.sourceSessionId ?? (initial.type === "fork_chat" ? initial.sessionId : null);
+  const sourceSessionId = draft.sourceSessionId ?? null;
   const selectType = (type: ActionType) =>
     setDraft((current) => ({
       ...current,
@@ -480,8 +485,9 @@ export function InboxDispatchEditor({
           defaultMessage: "Choose a Project",
         }));
   const chosenChat =
-    chats.find((chat) => chat.sessionId === draft.sessionId) ??
-    (selectedChat?.sessionId === draft.sessionId ? selectedChat : null);
+    [...chats, draft.chat, draft.proposal?.chat].find(
+      (chat) => chat?.sessionId === draft.sessionId,
+    ) ?? null;
   const sourceChat = useQuery({
     ...projectSessionDetailQueryOptions(sourceSessionId ?? ""),
     enabled: sourceSessionId !== null,
@@ -505,11 +511,10 @@ export function InboxDispatchEditor({
     if (!action || skillAvailability.pending) return;
     setSubmitting(true);
     const chat = action.type === "send_to_chat" || action.type === "fork_chat" ? chosenChat : null;
-    const done = droppedSkillNames.length
-      ? await onSubmit(action, chat, droppedSkillNames)
-      : await onSubmit(action, chat);
+    await (droppedSkillNames.length
+      ? onSubmit(action, chat, droppedSkillNames)
+      : onSubmit(action, chat));
     setSubmitting(false);
-    if (done) onCancel();
   };
 
   return (
@@ -660,8 +665,8 @@ export function InboxDispatchEditor({
               ) : null
             }
             onValueChange={(sessionId) => {
-              setSelectedChat(chats.find((chat) => chat.sessionId === sessionId) ?? null);
-              setDraft((current) => ({ ...current, sessionId }));
+              const chat = chats.find((entry) => entry.sessionId === sessionId) ?? null;
+              setDraft((current) => ({ ...current, sessionId, chat }));
             }}
             contentMaxHeight="tall"
           />

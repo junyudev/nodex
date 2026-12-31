@@ -1001,6 +1001,9 @@ stays in the menu, where it changes the suggestion); `Reopen` for a message
 marked done; `Mark important` or `Unmark important`; `Kind`; and `Delete`. A
 Nodex post takes no advice, so it has no menu. `Handle manually` opens the dispatch editor
 in place of the strip, starting from the current suggestion when there is one.
+If you leave the Inbox and return in this window, the prompt stays with the message,
+selection or batch you wrote it for, as long as any of its messages waits. Cancelling
+or handling the messages clears it. If the action fails, the prompt stays ready to edit.
 `Open page`, `Copy` and `Edit` act on the message itself, so they sit on its
 text, in that order: in the bottom-right corner of the message text, shown while
 the message is hovered or one of them has keyboard focus. Hidden, they leave the
@@ -1407,7 +1410,9 @@ gutters stay reserved. The bar's actions are icon buttons:
   `Suggest` and asks for advice on each row instead.
 - **Tell Nodex how to handle these:** turns the composer to Nodex for the selected rows, as
   [Tidying up](#tidying-up) describes.
-- **Handle manually:** opens the dispatch editor for the whole selection.
+- **Handle manually:** opens the dispatch editor for the whole selection. While it is open, a
+  message you select joins it and one you deselect leaves it, so it sends exactly what is marked.
+  It keeps at least one message; Cancel puts it away and leaves the rows selected.
 - **Snooze**
 - **Add to Todo**
 - **Save to Notes**

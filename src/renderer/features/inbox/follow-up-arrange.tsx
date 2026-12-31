@@ -48,12 +48,12 @@ export function useFollowUpArranging(
   batches: readonly FollowUpBatchGroup[],
   actions: Pick<InboxActions, "arrange">,
   /** The rows stand in their new place, so they need no selection any more. */
-  onMoved: () => void,
+  onMoved: (pageIds: readonly string[]) => void,
 ): FollowUpArranging {
   const [naming, setNaming] = useState<string | null>(null);
   const move = (pageIds: readonly string[], destination: InboxFollowUpDestination) => {
     if (pageIds.length === 0) return Promise.resolve(false);
-    onMoved();
+    onMoved(pageIds);
     return actions.arrange(pageIds, destination);
   };
   return {

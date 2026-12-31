@@ -37,6 +37,7 @@ import { INBOX_HOLD_LABELS } from "./inbox-presentation";
 import { INBOX_EASE_OUT } from "./inbox-stream-item";
 import { describeInboxMoveBreakdown, type InboxConfirmableMove } from "./inbox-tidy";
 import type { InboxActions } from "./use-inbox-actions";
+import { messageRow } from "./use-inbox-selection";
 
 /** What Nodex can be asked about the selected rows, where it advises them. */
 export interface InboxBulkAdvice {
@@ -75,13 +76,13 @@ export function InboxBulkBar({
   readonly advice: InboxBulkAdvice | null;
   /** Moves the selected follow-ups between batches. */
   readonly arrange: ReactNode;
-  /** What the reader is writing for all of them, kept by the view while the rows leave and return. */
+  /** What the reader is writing for all of them, which goes on naming the messages it is for. */
   readonly draft: InboxDispatchDraft | null;
   readonly onDraftChange: (draft: InboxDispatchDraft | null) => void;
   readonly onConfirm: () => void;
   readonly onDelete: () => void;
   /** Hears which rows were handled, once Core has taken it. */
-  readonly onDecided: (items: readonly InboxItem[]) => void;
+  readonly onDecided: (rows: readonly Pick<InboxItem, "rowKind" | "pageId">[]) => void;
   readonly onClear: () => void;
 }) {
   const intl = useIntl();
@@ -118,7 +119,8 @@ export function InboxBulkBar({
         <div className="rounded-2xl border border-token-border bg-token-main-surface-primary p-2 shadow-lg">
           <InboxDispatchEditor
             embedded
-            initial={draft}
+            draft={draft}
+            onEdit={onDraftChange}
             projects={projects}
             agents={agents}
             inboxProjectId={projectId}
@@ -134,8 +136,7 @@ export function InboxBulkBar({
                 basis,
                 choice,
               );
-              if (done) onDecided(items);
-              return done;
+              if (done) onDecided(basis.map(messageRow));
             }}
           />
         </div>
