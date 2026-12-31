@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
 } from "@nodex/runtime-contracts";
+import { recordedOpenCodeChild } from "../testing.ts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
@@ -150,6 +151,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
   nativeSessionId: string,
   client: object,
   onConnect?: (directory: string) => void,
+  recordedSubagent?: ProviderAdapter.ProviderAdapterV2OpenSessionInput["recordedSubagent"],
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
   const threadId = ThreadId.make(`thread-opencode-${suffix}`);
@@ -178,6 +180,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     } as unknown as ProviderHost.ProviderHost["Service"]),
   );
   const runtime = yield* adapter.openSession({
+    ...(recordedSubagent && { recordedSubagent }),
     threadId,
     providerSessionId: ProviderSessionId.make(`session-opencode-${suffix}`),
     modelSelection,
@@ -950,11 +953,206 @@ describe("OpenCodeAdapterV2", () => {
       ),
   );
 
+  const taskHarness = Effect.fnUntraced(function* (
+    prior?: ProviderAdapter.ProviderAdapterV2RecordedSubagent,
+  ) {
+    const native = asyncEventStream();
+    const push = (e: unknown) => Effect.promise(() => native.push(e));
+    const aborted: string[] = [];
+    let rootPrompt = "";
+    const { runtime, providerThread, startTurn } = yield* makeOpenCodeRuntimeHarness(
+      "child",
+      "root",
+      {
+        event: { subscribe: async () => ({ stream: native.stream }) },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          get: async ({ sessionID }: { sessionID: string }) => ({
+            data: {
+              id: sessionID,
+              parentID: sessionID === "nested" ? "child" : "root",
+              permission: [],
+            },
+          }),
+          messages: async () => ({ data: [] }),
+          update: async () => ({ data: true }),
+          promptAsync: async ({ messageID }: { messageID: string }) => {
+            rootPrompt = messageID;
+            return { data: true };
+          },
+          abort: async ({ sessionID }: { sessionID: string }) => {
+            aborted.push(sessionID);
+            return { data: true };
+          },
+          children: async ({ sessionID }: { sessionID: string }) => ({
+            data: sessionID === "child" ? [{ id: "nested" }] : [],
+          }),
+        },
+      },
+      undefined,
+      (id) => Effect.succeed(id === prior?.childThread.id ? prior : undefined),
+    );
+    const task = (
+      id: string,
+      status: "pending" | "running" | "completed" | "error",
+      sessionID = "root",
+      child = "child",
+    ) =>
+      push({
+        type: "message.part.updated",
+        properties: {
+          sessionID,
+          part: {
+            id,
+            sessionID,
+            messageID: "assistant",
+            type: "tool",
+            tool: "task",
+            callID: id,
+            state: {
+              status,
+              input:
+                status === "pending"
+                  ? {}
+                  : { prompt: "look around", ...(prior && { task_id: child }) },
+              title: "Explore",
+              metadata: { sessionId: child },
+              time: { start: 2, end: 3 },
+              output: "Done",
+              error: "Task cancelled",
+            },
+          },
+        },
+      });
+    const prompt = (sessionID: string) =>
+      push({
+        type: "message.updated",
+        properties: {
+          sessionID,
+          info: {
+            id: sessionID === "root" ? rootPrompt : `${sessionID}-${prior ? 2 : 1}`,
+            sessionID,
+            role: "user",
+            time: { created: 2 },
+          },
+        },
+      });
+    const idle = (sessionID: string) => push({ type: "session.idle", properties: { sessionID } });
+    yield* startTurn("hello", providerThread, { runId: RunId.make(prior ? "later" : "initial") });
+    yield* prompt("root");
+    const events = yield* runtime.events.pipe(
+      Stream.takeUntil((e) => e.type === "turn.terminal"),
+      Stream.runCollect,
+      Effect.forkScoped,
+    );
+    return {
+      runtime,
+      providerThread,
+      task,
+      prompt,
+      idle,
+      push,
+      aborted,
+      events: Fiber.join(events),
+    };
+  });
+
+  it.effect("continues the recorded subagent and its turn numbers after a restart", () =>
+    Effect.gen(function* () {
+      const run = (prior?: ProviderAdapter.ProviderAdapterV2RecordedSubagent) =>
+        Effect.gen(function* () {
+          const { task, prompt, idle, push, events } = yield* taskHarness(prior);
+          const id = prior ? "resume" : "launch";
+          yield* task(id, "pending");
+          yield* task(id, "running");
+          yield* prompt("child");
+          yield* push({
+            type: "message.part.updated",
+            properties: {
+              sessionID: "child",
+              part: {
+                id: "part",
+                type: "text",
+                sessionID: "child",
+                messageID: prior ? "child-2" : "child-1",
+                text: prior ? "also this" : "look around",
+              },
+            },
+          });
+          yield* idle("child");
+          yield* task(id, "completed");
+          yield* idle("root");
+          return yield* events;
+        }).pipe(Effect.scoped);
+      const prior = recordedOpenCodeChild(yield* run());
+      const events = yield* run({ ...prior, turnItemOrdinal: 7 });
+      assert.isFalse(events.some((e) => e.type === "app_thread.created"));
+      const tasks = events.filter((e) => e.type === "subagent.updated").map((e) => e.subagent);
+      assert.deepEqual([...new Set(tasks.map((task) => task.id))], [prior.task.id]);
+      assert.deepInclude(tasks.at(-1), {
+        runId: RunId.make("later"),
+        childThreadId: prior.childThread.id,
+        status: "completed",
+        result: "Done",
+      });
+      const rows = events.filter((e) => e.type === "turn_item.updated").map((e) => e.turnItem);
+      assert.equal(rows.find((row) => row.nodeId === prior.task.id)?.ordinal, 7);
+      const child = events
+        .filter((e) => e.type === "provider_turn.updated")
+        .find((e) => e.threadId === prior.childThread.id);
+      assert.equal(child?.providerTurn.ordinal, 2);
+      assert.isTrue(
+        rows.some(
+          (row) =>
+            row.threadId === prior.childThread.id &&
+            row.type === "user_message" &&
+            row.text === "also this",
+        ),
+      );
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect("stops one subagent and its descendants while the parent finishes normally", () =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, task, prompt, idle, aborted, events } = yield* taskHarness();
+      yield* task("launch", "running");
+      yield* prompt("child");
+      yield* task("deep", "running", "child", "nested");
+      yield* prompt("nested");
+      const stop = () => runtime.stopSubagent!({ providerThread, nativeTaskId: "launch" });
+      assert.equal((yield* stop()).type, "stopping");
+      yield* task("launch", "error");
+      yield* idle("root");
+      const seen = yield* events;
+      const tasks = seen.filter((e) => e.type === "subagent.updated").map((e) => e.subagent);
+      assert.isTrue(tasks.some((t) => t.stoppable && t.status === "running"));
+      for (const id of ["launch", "deep"]) {
+        assert.deepInclude(
+          tasks.findLast((t) => t.nativeTaskRef?.nativeId === id),
+          { status: "interrupted", result: null },
+        );
+      }
+      assert.deepInclude(seen.at(-1), { type: "turn.terminal", status: "completed" });
+      const again = yield* stop();
+      assert.equal(again.type, "ended");
+      if (again.type === "ended") {
+        const { events } = yield* again.output[0]!;
+        assert.isTrue(
+          events.some((e) => e.type === "subagent.updated" && e.subagent.status === "interrupted"),
+        );
+      }
+      assert.deepEqual(aborted, ["child", "nested"]);
+    }).pipe(
+      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
+      Effect.scoped,
+    ),
+  );
+
   // Event order from a live OpenCode 1.18.32 run of a `task` call with
   // background=true: the task part completes at launch, the root session
   // settles, and the child session stays busy until its own work ends.
-  it.effect.each(["accept", "stop"] as const)(
-    "keeps a background task child approval on its original Run until %s",
+  it.effect.each(["accept", "stop", "retirement"] as const)(
+    "keeps a background task child on its original Run until %s",
     (ending) =>
       Effect.gen(function* () {
         const nativeEvents = asyncEventStream();
@@ -967,6 +1165,7 @@ describe("OpenCodeAdapterV2", () => {
           nativeThreadId?: string;
         }> = [];
         const nativeReplies: unknown[] = [];
+        const aborted: string[] = [];
         const harness = yield* makeOpenCodeRuntimeHarness("background-child", root, {
           event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
           session: {
@@ -980,8 +1179,13 @@ describe("OpenCodeAdapterV2", () => {
               promptId = input.messageID;
               return { data: true };
             },
-            abort: async () => ({ data: true }),
-            children: async () => ({ data: [] }),
+            abort: async ({ sessionID }: { sessionID: string }) => {
+              aborted.push(sessionID);
+              return { data: true };
+            },
+            children: async ({ sessionID }: { sessionID: string }) => ({
+              data: sessionID === root ? [{ id: child }] : [],
+            }),
           },
           permission: {
             reply: async (request: unknown) => {
@@ -1022,8 +1226,8 @@ describe("OpenCodeAdapterV2", () => {
           hostExecutionIdentity: identity,
         });
         const terminal = yield* harness.runtime.events.pipe(
-          Stream.filter((event) => event.type === "turn.terminal"),
-          Stream.runHead,
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
           Effect.forkScoped,
         );
         const taskPart = (status: "running" | "completed") => ({
@@ -1057,30 +1261,57 @@ describe("OpenCodeAdapterV2", () => {
           properties: { sessionID, status: { type } },
         });
 
-      yield* push({
-        type: "message.updated",
-        properties: {
-          sessionID: root,
-          info: { id: promptId, sessionID: root, role: "user", time: { created: 1 } },
-        },
-      });
-      yield* push(status(root, "busy"));
-      yield* push(taskPart("running"));
-      yield* push({
-        type: "session.created",
-        properties: {
-          sessionID: child,
-          info: { id: child, parentID: root, time: { created: 2, updated: 2 } },
-        },
-      });
-      yield* push(status(child, "busy"));
-      yield* push({ type: "message.updated", properties: {
-        sessionID: child, info: { id: "child-prompt", sessionID: child, role: "user", time: { created: 2 } },
-      } });
-      yield* push(taskPart("completed"));
-      yield* push(status(root, "idle"));
-      assert.equal(Option.getOrUndefined(yield* Fiber.join(terminal))?.status, "completed");
-      assert.isTrue(yield* hasPendingBackgroundWork, "the running child must pin idle release");
+        yield* push({
+          type: "message.updated",
+          properties: {
+            sessionID: root,
+            info: { id: promptId, sessionID: root, role: "user", time: { created: 1 } },
+          },
+        });
+        yield* push(status(root, "busy"));
+        yield* push(taskPart("running"));
+        yield* push({
+          type: "session.created",
+          properties: {
+            sessionID: child,
+            info: { id: child, parentID: root, time: { created: 2, updated: 2 } },
+          },
+        });
+        yield* push(status(child, "busy"));
+        yield* push({
+          type: "message.updated",
+          properties: {
+            sessionID: child,
+            info: { id: "child-prompt", sessionID: child, role: "user", time: { created: 2 } },
+          },
+        });
+        yield* push(taskPart("completed"));
+        yield* push(status(root, "idle"));
+        const seen = yield* Fiber.join(terminal);
+        assert.deepInclude(seen.at(-1), { type: "turn.terminal", status: "completed" });
+        const task = seen.filter((e) => e.type === "subagent.updated").at(-1)?.subagent;
+        assert.deepInclude(task, { status: "running", result: null, stoppable: true });
+        assert.isTrue(yield* hasPendingBackgroundWork, "the running child must pin idle release");
+
+        if (ending === "retirement") {
+          const rootEnd = seen.find((e) => e.type === "turn.terminal")!;
+          yield* harness.runtime.interruptTurn({
+            providerThread: harness.providerThread,
+            providerTurnId: rootEnd.providerTurnId,
+            requireTerminalAcknowledgement: true,
+          });
+          assert.deepEqual(aborted, [child]);
+          assert.isFalse(yield* hasPendingBackgroundWork);
+          const end = yield* harness.runtime.events.pipe(
+            Stream.filter((e) => e.type === "subagent.updated"),
+            Stream.runHead,
+          );
+          assert.deepInclude(Option.getOrThrow(end).subagent, {
+            id: task!.id,
+            status: "interrupted",
+          });
+          return;
+        }
 
         const second = {
           ...identity,

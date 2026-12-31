@@ -1332,16 +1332,17 @@ its work and its end as they happen, also after the chat's own reply has ended, 
 waits for the chat to reply again. A subagent that another subagent started appears at once, because
 Claude Code tells only the subagent that started it. When Claude Code resumes a finished subagent on
 its own, an automatic Run of the chat takes it up; that Run ends with Claude's reply, or after two
-minutes without one while the subagent keeps reporting. A Codex subagent that is given more work
-goes on in its own row and conversation, also after Nodex was restarted, and what it starts itself
-is listed in its conversation.
+minutes without one while the subagent keeps reporting. A Codex or OpenCode subagent that is given
+more work goes on in its own row and conversation, also after Nodex was restarted, and what it
+starts itself is listed in its conversation.
 The task's details offer Stop when the Agent can end the subagent alone and the reader may stop
 its Run. The row shows Stopping immediately and keeps that state until the subagent reports how
 it ended. A provider-native subagent is stopped through its owning parent Run. If it is no
 longer at work, Stop settles it at once with its real outcome and output where the Agent's
 session still knows them, and as stopped otherwise, together with everything it had started.
 The reply that started it goes on. A Codex reply can wait for a subagent and Codex does not say
-that one was stopped, so Nodex tells the reply while it is still under way.
+that one was stopped, so Nodex tells the reply while it is still under way. OpenCode 2 can end one
+subagent alone since 2.6.6. Before that, a command the subagent left running could wake it again.
 Stopping an application-owned subagent interrupts its executing turn, cancels its queued
 follow-ups and stops the work it delegated. Those turns send no result or wake to their
 delegator. Already-settled turns keep their results. Stop from inside the subagent's own chat
@@ -1845,7 +1846,7 @@ and takes none of the ten places. Opening a finished chat also loads it, to pred
 next message; it takes a place once ten minutes pass without a Turn. The next message in an
 unloaded chat loads it again, and starting to write one loads it ahead of time. Subagents
 count as part of the chat that started them: what they do or left running keeps it loaded,
-and they are unloaded with it.
+and they are unloaded with it. OpenCode reports commands left running since 2.6.6.
 
 When the person starts writing to an idle chat, the Composer asks for its Agent ahead of
 the message, at most every 30 seconds per chat. Desktop can request prewarm for an existing
