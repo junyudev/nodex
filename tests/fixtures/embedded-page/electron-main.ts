@@ -15,6 +15,7 @@ import {
   settleKeyboard,
 } from "../../../src/main/guests/guest-keyboard";
 import { hearOut, reportGuestPresses } from "../../../src/main/guests/guest-press";
+import type { EmbeddedPageHandover } from "../../../src/shared/ipc-api";
 
 /** Searches the first page. */
 export interface PageSearchFixture {
@@ -62,11 +63,12 @@ const program = Effect.gen(function* () {
       resolve(page);
     }),
   );
-  const hear = async (heardPress: number, to?: number) => {
+  const hear = async (heardPress: number, to?: EmbeddedPageHandover) => {
+    if (to?.stage === "before") return settleKeyboard(window, heardPress, to);
     // oxlint-disable-next-line nodex/no-real-time-wait-in-tests -- What Chromium tells Main about the keyboard takes another way, and can be there first.
     await setTimeout(10);
     const settled = settleKeyboard(window, heardPress, to);
-    if (to !== undefined) globalThis.meanwhile(webContents.fromId(to));
+    if (to !== undefined) globalThis.meanwhile(webContents.fromId(to.pageId));
     await settled;
   };
   const focused = () => {

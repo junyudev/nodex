@@ -7,7 +7,7 @@ import {
   type WebContents,
   type WebFrameMain,
 } from "electron";
-import type { IpcEvents } from "../../shared/ipc-api";
+import type { EmbeddedPageHandover, IpcEvents } from "../../shared/ipc-api";
 import { safeSendToWindow } from "../ipc-safe-send";
 import { hearOut, onGuestPress } from "./guest-press";
 
@@ -36,7 +36,7 @@ interface EmbeddedPage {
 
 export interface KeyboardPlace {
   readonly frameId: number;
-  /** Who has had the frame keep its field, which it may have lost since. */
+  /** Who has the frame keep its field before taking the keyboard back. */
   readonly keptBy?: Keeper;
 }
 
@@ -208,7 +208,7 @@ export async function keyboardArrival(key: PageKey): Promise<void> {
 }
 
 /**
- * Called when a window has moved the keyboard, to the page with an id or away from its pages.
+ * Called when a window takes the keyboard, and before and after it gives it to a page.
  * Answers once Chromium and the window agree on where it is.
  *
  * Main hears of it a moment after it happened. The window may have moved the keyboard on by then,
@@ -219,13 +219,20 @@ export async function keyboardArrival(key: PageKey): Promise<void> {
 export async function settleKeyboard(
   window: BrowserWindow,
   heardPress: number,
-  to?: number,
+  to?: EmbeddedPageHandover,
 ): Promise<void> {
   const isPressedSince = ({ press }: EmbeddedPage) => press > heardPress;
   const holder = holders.get(window);
   if (holder && !isPressedSince(holder)) hold(window, undefined);
-  const contents = to === undefined ? undefined : webContents.fromId(to);
+  const contents = to === undefined ? undefined : webContents.fromId(to.pageId);
   const page = contents && pages.get(contents);
+  // The frame still names its field until Chromium hands the page the keyboard. Main can
+  // hear that the window took it only after that, and the page can change fields while away.
+  if (to?.stage === "before") {
+    if (page?.place?.keptBy === "keyboard" && !isPressedSince(page))
+      await ask(page.contents, page.place, keepFieldBy("keyboard"));
+    return;
+  }
   const known = answered(hearOut(window));
   // Also if the window has taken it again. The page has lost its place then as well, and Find, for
   // which that may have been, would not know where someone was.
@@ -298,7 +305,6 @@ function leave(page: EmbeddedPage): void {
   // The main document does not lose its field.
   if (isAway || !place || isAt(place, contents.mainFrame)) return;
   page.place = { ...place, keptBy: "keyboard" };
-  void ask(contents, place, keepFieldBy("keyboard"));
 }
 
 const isAt = (place: KeyboardPlace, frame: WebFrameMain): boolean =>

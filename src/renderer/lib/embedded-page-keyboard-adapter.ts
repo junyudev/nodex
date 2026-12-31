@@ -1,9 +1,9 @@
+import type { EmbeddedPageHandover } from "../../shared/ipc-api";
 import { invokeRendererControl } from "./renderer-command";
 
-/**
- * Tells Main that this window has moved the keyboard, to the embedded page with an id or away from
- * all of them, after it had heard of a press. Answers once Chromium has nothing more to say about
- * the move.
- */
-export const settleEmbeddedPageKeyboard = (heardPress: number, to?: number): Promise<void> =>
+/** Coordinates taking and returning the keyboard with the window's embedded pages. */
+export const settleEmbeddedPageKeyboard = (
+  heardPress: number,
+  to?: EmbeddedPageHandover,
+): Promise<void> =>
   invokeRendererControl("embedded-page:keyboard-moved", heardPress, to).catch(() => undefined);

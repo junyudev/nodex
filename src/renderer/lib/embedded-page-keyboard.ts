@@ -1,4 +1,4 @@
-import type { IpcEvents } from "../../shared/ipc-api";
+import type { EmbeddedPageHandover, IpcEvents } from "../../shared/ipc-api";
 import { embeddedPageId } from "./embedded-page-input";
 
 type PageElement = Electron.WebviewTag & { readonly contentWindow?: Window | null };
@@ -6,27 +6,21 @@ type PageElement = Electron.WebviewTag & { readonly contentWindow?: Window | nul
 /**
  * Has the pages embedded in a window take and leave the keyboard like any other element of it.
  *
- * Two elements show such a page: Electron's `webview`, and within it a frame of Chromium's. Both
- * can be focused, and neither does it well. Focusing the `webview` raises no event, and does
- * nothing while another page has the keyboard. The frame is what Base UI remembers and focuses
- * when a menu closes, but then stays the `activeElement` of the document even once the person has
- * clicked in another page, which would not get the keyboard back from the next menu. So there is
- * one way for both.
+ * The window focuses Electron's `webview` while Main has the page keep its field. Then it
+ * focuses Chromium's frame inside it. Base UI remembers that inner frame when a menu opens,
+ * so focusing either element has to take the same route.
  *
- * `settle` is called when the window has moved the keyboard, to the page with an id or away from all
- * of them, with the last press in a page that the window had heard of. It answers once Chromium has
- * nothing more to say about the move.
+ * The window tells Main when it takes the keyboard, and before and after giving it to a page,
+ * with the last press in a page it has heard of.
  */
 export function installEmbeddedPageKeyboard(
   view: Window & typeof globalThis,
-  settle: (heardPress: number, to?: number) => Promise<void>,
+  settle: (heardPress: number, to?: EmbeddedPageHandover) => Promise<void>,
 ): void {
   const { document, HTMLElement, HTMLIFrameElement } = view;
   const Page = view.customElements.get("webview");
   if (!Page) return;
   const { blur, focus } = HTMLElement.prototype;
-  const tell = (page: PageElement, type: string, relatedTarget: Element | null = null) =>
-    page.dispatchEvent(new view.FocusEvent(type, { bubbles: true, composed: true, relatedTarget }));
 
   let heardPress: IpcEvents["embedded-page:pressed"] = 0;
   view.api?.on("embedded-page:pressed", (press) => (heardPress = press as typeof heardPress));
@@ -36,13 +30,27 @@ export function installEmbeddedPageKeyboard(
   const give = async (page: PageElement) => {
     const before = document.activeElement;
     if (before === page || !canBeFocused(page)) return;
+    const pageId = embeddedPageId(page);
+    if (pageId === undefined) return;
     if (before instanceof Page) (before as PageElement).blur();
+    // The window needs to see the new focus at once. Moving into the inner frame would
+    // already clear the field, so let the webview itself hold focus until Main is ready.
+    letHostTakeFocus(page);
+    focus.call(page, { preventScroll: true });
+    if (document.activeElement !== page) return;
+    const press = heardPress;
+    await settle(press, { pageId, stage: "before" });
+    // A click may already have taken the keyboard into this page or elsewhere.
+    if (document.activeElement !== page || page.shadowRoot?.activeElement) return;
+    if (!canBeFocused(page) || embeddedPageId(page) !== pageId) return;
+    await handOver(page, pageId, press);
+  };
+  const handOver = async (page: PageElement, pageId: number, press: number) => {
     page.contentWindow?.focus();
     if (document.activeElement !== page) return;
     const giving: typeof given = { page };
     given = giving;
-    tell(page, "focusin", before);
-    await settle(heardPress, embeddedPageId(page));
+    await settle(press, { pageId, stage: "after" });
     if (given !== giving) return;
     returnToNext();
     given = null;
@@ -79,11 +87,13 @@ export function installEmbeddedPageKeyboard(
   view.api?.on("embedded-page:keyboard-lost", (id) => {
     const page = document.activeElement as PageElement | null;
     // It may be on its way there already.
-    if (given || !(page instanceof Page) || embeddedPageId(page) !== id || !canBeFocused(page))
-      return;
-    // Focusing what has the focus does nothing.
+    if (given || !(page instanceof Page) || !canBeFocused(page)) return;
+    const pageId = embeddedPageId(page);
+    if (pageId === undefined || pageId !== id) return;
+    // Focusing what has the focus does nothing. The frame that had the keyboard is gone, so there
+    // is no field to keep, and someone may be typing already.
     blur.call(page);
-    void give(page);
+    void handOver(page, pageId, heardPress);
   });
 
   Object.assign(Page.prototype, {
@@ -93,8 +103,11 @@ export function installEmbeddedPageKeyboard(
     blur(this: PageElement) {
       if (document.activeElement !== this) return;
       if (given?.page === this) given.next = null;
+      // A blur of the webview itself already raises focusout.
+      const wasInside = this.shadowRoot?.activeElement;
       blur.call(this);
-      tell(this, "focusout");
+      if (wasInside)
+        this.dispatchEvent(new view.FocusEvent("focusout", { bubbles: true, composed: true }));
     },
   });
   HTMLIFrameElement.prototype.focus = function (options) {
@@ -102,6 +115,13 @@ export function installEmbeddedPageKeyboard(
     if (root instanceof view.ShadowRoot && root.host instanceof Page) root.host.focus();
     else HTMLElement.prototype.focus.call(this, options);
   };
+}
+
+/** A permanent negative tab index would make Tab skip the page itself on the next visit. */
+function letHostTakeFocus(host: HTMLElement): void {
+  if (host.hasAttribute("tabindex")) return;
+  host.tabIndex = -1;
+  host.addEventListener("blur", () => host.removeAttribute("tabindex"), { once: true });
 }
 
 const canBeFocused = (element: Element): boolean =>

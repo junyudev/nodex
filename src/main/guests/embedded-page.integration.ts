@@ -215,8 +215,6 @@ test("gives an embedded page the keyboard back where it had it", () =>
       await isIn(place);
       await takeForAMoment();
       await isIn(place);
-
-      await click(place);
       await type(place, "ab", "ab");
       await press("ArrowLeft");
       await run("take()");

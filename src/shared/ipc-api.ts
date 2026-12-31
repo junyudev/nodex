@@ -703,6 +703,11 @@ import type {
   MiniSettings,
 } from "./mini";
 
+export interface EmbeddedPageHandover {
+  readonly pageId: number;
+  readonly stage: "before" | "after";
+}
+
 export interface IpcApi
   extends
     MiniIpcApi,
@@ -1719,7 +1724,10 @@ export interface IpcApi
     args: [publication: import("./surface-history").FocusedHistoryPublication];
     result: void;
   };
-  "embedded-page:keyboard-moved": { args: [heardPress: number, to?: number]; result: void };
+  "embedded-page:keyboard-moved": {
+    args: [heardPress: number, to?: EmbeddedPageHandover];
+    result: void;
+  };
   "native-context-menu:show": {
     args: [items: NativeContextMenuItem[], options?: NativeContextMenuOptions];
     result: NativeContextMenuChoice | null;
