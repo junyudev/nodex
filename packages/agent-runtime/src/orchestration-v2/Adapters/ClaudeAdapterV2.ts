@@ -10268,14 +10268,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             node: artifacts.node,
           });
           yield* emitProviderEvent({
-            type: "runtime_request.updated",
-            driver: CLAUDE_PROVIDER,
-            runtimeRequest: artifacts.request,
-          });
-          yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CLAUDE_PROVIDER,
             turnItem: artifacts.turnItem,
+          });
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver: CLAUDE_PROVIDER,
+            runtimeRequest: artifacts.request,
           });
         });
 

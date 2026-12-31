@@ -21,6 +21,7 @@ import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "./fixtures/index.ts";
 import {
+  assertCardsPrecedeTheirRequests,
   assertProviderNativeSubagentRootTurns,
   materializeFixtureInput,
   projectionFor,
@@ -130,6 +131,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
   ).pipe(provideDeterministicTestRuntime);
   input.driver.assertOutput(result, transcript);
   assertProviderNativeSubagentRootTurns(result);
+  assertCardsPrecedeTheirRequests(result);
   const expectedAbsentWorkspacePaths = input.driver.expectedAbsentWorkspacePaths;
   if (expectedAbsentWorkspacePaths !== undefined) {
     yield* Effect.gen(function* () {
