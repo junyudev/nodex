@@ -9,15 +9,19 @@ export const ownClipboardName = (application: ElectronApplication): string =>
   `nodex-test-${application.process().pid}`;
 
 /**
- * Gives a test app on macOS a clipboard of its own, so it never replaces what the person at this
- * computer has copied, and apps of tests that run side by side do not copy over each other.
- * Elsewhere a test app uses the clipboard of its desktop session.
+ * Loads one of the native modules beside this file into a test app on macOS, ahead of the app
+ * itself. They keep the app apart from the person at this computer: with a clipboard of its own it
+ * never replaces what they have copied, and apps of tests that run side by side do not copy over
+ * each other; a concealed app does not hear where their pointer goes. Elsewhere a test app shares
+ * its desktop session.
  */
-export function ownClipboardArguments(): readonly string[] {
+export function nativePreload(
+  name: "electron-own-clipboard" | "electron-ignored-pointer",
+): readonly string[] {
   if (process.platform !== "darwin") return [];
-  const source = path.resolve("scripts/testing/electron-own-clipboard.mm");
+  const source = path.resolve("scripts/testing", `${name}.mm`);
   const digest = createHash("sha256").update(readFileSync(source)).digest("hex").slice(0, 16);
-  const module = path.resolve(".generated/test-clipboard", `${process.arch}-${digest}.node`);
+  const module = path.resolve(".generated/test-preloads", `${name}-${process.arch}-${digest}.node`);
   if (!existsSync(module)) {
     mkdirSync(path.dirname(module), { recursive: true });
     // Another worker may be compiling it too. A rename lets each publish a complete file.

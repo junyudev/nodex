@@ -1,6 +1,6 @@
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { ownClipboardArguments } from "./electron-own-clipboard";
+import { nativePreload } from "./electron-native-preload";
 import { launchTestElectron } from "./launch-electron";
 import { isolatedElectronArguments } from "../isolated-run/electron-arguments";
 
@@ -9,7 +9,7 @@ const always = [
   path.resolve("scripts/testing/electron-inspected-globals.cjs"),
   "-r",
   path.resolve("scripts/testing/electron-self-contained.cjs"),
-  ...ownClipboardArguments(),
+  ...nativePreload("electron-own-clipboard"),
 ];
 const { launch } = vi.hoisted(() => ({ launch: vi.fn() }));
 vi.mock("playwright", () => ({ _electron: { launch } }));
@@ -33,6 +33,7 @@ test("installs the background policy and strips Node mode from the supplied envi
     env: { FIXTURE: "yes" },
     args: [
       ...always,
+      ...nativePreload("electron-ignored-pointer"),
       "-r",
       path.resolve("scripts/testing/electron-background-windows.cjs"),
       ...options.args,
