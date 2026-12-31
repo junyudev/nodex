@@ -200,7 +200,10 @@ export const makeWithCapture = (
           for: waitSentence(resolved.condition, resolved.label),
           until: new Date(created.deadline_at_ms).toISOString(),
           ...(reading.summary ? { now: reading.summary } : {}),
-          next: "End your turn. Nodex wakes this chat once with the result, at the deadline, or if it can no longer watch it.",
+          next:
+            authority.threadId === authority.rootThreadId
+              ? "End your turn. Nodex wakes this chat once with the result, at the deadline, or if it can no longer watch it."
+              : "End your turn, and say in your result what you are waiting for. Nodex wakes the Agent that leads this chat, not you; it continues your task from there.",
         });
       },
       Effect.catch(() =>
