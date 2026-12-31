@@ -264,8 +264,10 @@ diagnostic for Copy diagnostics.
 A reply includes everything its subagents do, and dozens of them can return at once. Output
 waits to be recorded for as long as recording takes, however many updates that is. Streamed text
 that is still waiting is recorded in one piece, and of a subagent's or workflow's waiting progress
-only the latest is recorded. Only output beyond 32 MB of waiting updates is let go and then
-recovered like any other output Nodex missed.
+only the latest is recorded. When a reply has more than 32 MiB of updates waiting for its
+writer, Nodex moves the oldest updates to temporary storage and reads them back in order.
+Other chats and Stop can continue while the writer catches up. The temporary copy goes
+away when the backlog drains or the reply stops listening.
 
 Missed Codex output comes back for the reply and each of its subagents. Finished work is read
 from Codex's own history, with the times Codex gives it. What Codex keeps no record of comes
@@ -297,8 +299,8 @@ chat and that chat's subagents, so the work of observing a reply does not grow w
 number of replies running beside it. Nodex ends a shared process only when it has
 exited, when its connection can no longer carry messages, or on an explicit lifecycle
 action such as shutdown, idle release or a sign-in change. A problem in Nodex's own
-handling of one chat's output, such as falling behind a burst of events, a message too
-large to keep or a failed write, makes only that chat's reply reattach and reconcile; it
+handling of one chat's output, such as a single update too large to keep or a failed
+write, makes only that chat's reply reattach and reconcile. It
 never stops the process serving the others. When a shared process does stop, every reply
 it served recovers on its own as described below, and each failure keeps the reason the
 process ended for Copy diagnostics. How much an Agent streams is never a failure by itself:

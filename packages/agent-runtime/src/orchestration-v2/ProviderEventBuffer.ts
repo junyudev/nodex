@@ -1,9 +1,12 @@
 import type { ProviderThreadId, ThreadId } from "@nodex/runtime-contracts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { openProviderEventSpool } from "../platform/node/ProviderEventSpool.ts";
 
 export function providerEventThreadId(
   event: ProviderAdapter.ProviderAdapterV2Event,
@@ -216,3 +219,111 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
       Queue.fail(ready, cause).pipe(Effect.asVoid),
   };
 });
+
+/**
+ * A Run may write more slowly than its Agent talks. Keep the newest events in memory so
+ * progress can still join them. Once a reader owns the stream, move the oldest waiting
+ * events to private temporary storage as needed. The shared pump must never wait for
+ * that reader: it also carries other chats and the answers to control requests.
+ */
+export const makeProviderEventSubscription = Effect.fnUntraced(function* (options: {
+  readonly threadId: ThreadId;
+  readonly mapError: (cause: unknown) => ProviderAdapter.ProviderAdapterEventStreamError;
+  readonly maxBytes?: number;
+}) {
+  type Event = ProviderAdapter.ProviderAdapterV2Event;
+  type StreamError = ProviderAdapter.ProviderAdapterV2Error;
+  const buffer = yield* BoundedQueue.make<Event, StreamError>({
+    label: "Provider event subscription",
+    maxItems: BoundedQueue.AGENT_OUTPUT_BUDGET.maxItems,
+    maxBytes: options.maxBytes ?? BoundedQueue.AGENT_OUTPUT_BUDGET.maxBytes,
+    sizeOf: ProviderAdapter.providerEventBytes,
+    joining: ProviderAdapter.joiningProgress,
+    mapOverflow: options.mapError,
+  });
+  let reading = false;
+  let spool: ReturnType<typeof openProviderEventSpool> | undefined;
+  const discardSpool = () => {
+    spool?.close();
+    spool = undefined;
+  };
+  const fail = (cause: Cause.Cause<StreamError>) =>
+    Effect.sync(() => {
+      discardSpool();
+      BoundedQueue.failCauseUnsafe(buffer, cause);
+    });
+  const spillOldest = Effect.try({
+    try: () => {
+      const entry = Queue.takeUnsafe(buffer.queue);
+      if (entry === undefined || Exit.isFailure(entry)) return false;
+      spool ??= openProviderEventSpool();
+      spool.append(entry.value.value);
+      buffer.backlog.release(entry.value);
+      return true;
+    },
+    catch: options.mapError,
+  });
+  const makeRoom = Effect.fnUntraced(function* (event: Event) {
+    const remaining = yield* Effect.try({
+      try: () => buffer.maxBytes - ProviderAdapter.providerEventBytes(event),
+      catch: options.mapError,
+    });
+    // A single oversized event still needs normal observation recovery. Otherwise
+    // move one event at a time so a large incoming item doesn't monopolize the pump.
+    if (remaining < 0) {
+      discardSpool();
+      BoundedQueue.overflowUnsafe(buffer);
+      return false;
+    }
+    while (buffer.backlog.bytes > remaining) {
+      if (!(yield* spillOldest)) return false;
+    }
+    return yield* BoundedQueue.offer(buffer, event);
+  });
+  const offer = Effect.fnUntraced(function* (event: Event) {
+    // An unopened subscription has no consumer scope to release temporary storage.
+    if (!reading) return yield* BoundedQueue.offer(buffer, event);
+    if (yield* BoundedQueue.tryOffer(buffer, event)) return true;
+    if (buffer.queue.state._tag !== "Open") return false;
+    return yield* makeRoom(event).pipe(
+      Effect.catch((error) => fail(Cause.fail(error)).pipe(Effect.as(false))),
+    );
+  });
+  // A wake only means there is work. The event that woke us may itself have moved to
+  // disk before this fiber runs, so choose the head and take it in one synchronous step.
+  const take: Effect.Effect<Event, StreamError | Cause.Done> = Effect.suspend(() => {
+    reading = true;
+    if (spool !== undefined) {
+      try {
+        const event = spool.take();
+        if (event !== undefined) return Effect.succeed(event);
+        discardSpool();
+      } catch (cause) {
+        return Effect.fail(options.mapError(cause));
+      }
+    }
+    const entry = Queue.takeUnsafe(buffer.queue);
+    if (entry === undefined) return Effect.andThen(Queue.peek(buffer.queue), take);
+    if (Exit.isFailure(entry)) return Effect.failCause(entry.cause);
+    buffer.backlog.release(entry.value);
+    return Effect.succeed(entry.value.value);
+  });
+  const close = Effect.sync(() => {
+    discardSpool();
+    Queue.endUnsafe(buffer.queue);
+    Queue.shutdownUnsafe(buffer.queue);
+    buffer.backlog.clear();
+  });
+  return {
+    threadId: options.threadId,
+    offer,
+    events: Stream.fromEffectRepeat(take).pipe(Stream.ensuring(close)),
+    close,
+    end: BoundedQueue.end(buffer),
+    fail,
+    failAfterDrain: (error: StreamError) => BoundedQueue.failAfterDrain(buffer, error),
+  };
+});
+export type ProviderEventSubscription = Effect.Success<
+  ReturnType<typeof makeProviderEventSubscription>
+>;
