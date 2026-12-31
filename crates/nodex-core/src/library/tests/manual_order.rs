@@ -104,6 +104,20 @@ fn content(library: &LibraryModule, page: &str) -> LibraryPageContent {
     *value
 }
 
+fn document_blocks(kernel: &SqliteStoreKernel, library: &LibraryModule, page: &str) -> Vec<String> {
+    let document = content(library, page).document_id;
+    kernel
+        .readers()
+        .read_default(move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT block_id FROM document_block_index WHERE document_id = ?1 ORDER BY ordinal",
+            )?;
+            let rows = statement.query_map([document], |row| row.get::<_, String>(0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap()
+}
+
 fn target() -> LibraryBlockTransferTarget {
     group_target(SOURCE, VIEW, None)
 }
@@ -666,9 +680,10 @@ fn whole_database_clipboard_copy_preserves_explicit_and_implicit_order() {
     }
 }
 
-fn move_pages(
+fn transfer(
     library: &LibraryModule,
     operation: &str,
+    mode: LibraryBlockTransferMode,
     roots: &[&str],
     source: LibraryBlockTransferSource,
     target: LibraryBlockTransferTarget,
@@ -679,7 +694,7 @@ fn move_pages(
         LibraryIntent::TransferBlocks {
             intent: LibraryBlockTransferLogicalIntent {
                 actor: serde_json::json!({"kind": "test"}),
-                mode: LibraryBlockTransferMode::Move,
+                mode,
                 root_block_ids: roots.iter().map(|id| (*id).to_owned()).collect(),
                 causal_dependencies: Vec::new(),
                 source,
@@ -693,6 +708,23 @@ fn move_pages(
     .block_transfer
     .unwrap()
     .history
+}
+
+fn move_pages(
+    library: &LibraryModule,
+    operation: &str,
+    roots: &[&str],
+    source: LibraryBlockTransferSource,
+    target: LibraryBlockTransferTarget,
+) -> Option<LibraryStructuralHistoryToken> {
+    transfer(
+        library,
+        operation,
+        LibraryBlockTransferMode::Move,
+        roots,
+        source,
+        target,
+    )
 }
 
 fn reverse_move(
@@ -893,13 +925,7 @@ fn dropped_cards_restore_each_views_order_and_keep_intervening_document_edits() 
         assert_eq!(after.effective_group_key, before.effective_group_key);
     };
     check_cards();
-    let blocks = |page: &str| {
-        let document = content(&library, page).document_id;
-        kernel.readers().read_default(move |connection| {
-            Ok(connection.prepare("SELECT block_id FROM document_block_index WHERE document_id = ?1 ORDER BY ordinal")?
-                .query_map([document], |row| row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
-        }).unwrap()
-    };
+    let blocks = |page: &str| document_blocks(&kernel, &library, page);
     let first = blocks(PAGE)[0].clone();
     let undo = move_pages(
         &library,
@@ -1338,6 +1364,110 @@ fn moving_subpages_replays_separate_runs_and_release_ends_the_return_trip() {
         CoreErrorCode::RevisionConflict
     );
     assert_eq!(bodies(), after);
+}
+
+#[test]
+fn an_identical_move_or_copy_can_be_made_again() {
+    const DEST: &str = "018f0000-0000-7000-8000-000000009005";
+    const CARD: &str = "018f0000-0000-7000-8000-000000009006";
+    const TEXT: &str = "018f0000-0000-7000-8000-000000009007";
+    let (_directory, kernel, library, database) = fixture();
+    for page in [PAGE, DEST, CARD] {
+        create_page(&library, page);
+    }
+    let inside = |page: &str| LibraryBlockTransferSource::Page {
+        page_id: page.into(),
+    };
+    let board = || LibraryBlockTransferSource::DataSource {
+        data_source_id: SOURCE.into(),
+    };
+    move_pages(
+        &library,
+        "populate",
+        &[CARD],
+        LibraryBlockTransferSource::Library {
+            library_id: "library-1".into(),
+        },
+        target(),
+    )
+    .unwrap();
+    for round in ["first", "second"] {
+        let undo = move_pages(
+            &library,
+            &format!("{round}-drop"),
+            &[CARD],
+            board(),
+            page_target(PAGE),
+        )
+        .unwrap();
+        assert!(ordered_pages(&database).is_empty(), "{round}");
+        reverse_move(&library, &format!("{round}-undo"), undo).unwrap();
+        assert_eq!(ordered_pages(&database), [CARD], "{round}");
+    }
+
+    let current = content(&library, PAGE);
+    OwnedDocumentModule::new("profile-1", "library-1", &kernel)
+        .apply(
+            &context(),
+            ModuleApplyRequest {
+                contract_version: OWNED_DOCUMENT_CONTRACT_VERSION,
+                operation_id: "write-text".into(),
+                store_epoch: StoreEpoch("epoch-1".into()),
+                intent: OwnedDocumentIntent::ApplyOperationBatch {
+                    document_id: current.document_id,
+                    generation: current.document_generation,
+                    expected_head_seq: current.document_head_seq,
+                    operations: vec![ContractDocumentBlockOperation::InsertBlock {
+                        block: serde_json::json!({"id":TEXT,"type":"paragraph","props":{},
+                            "content":[{"type":"text","text":"Moved text","styles":{}}],
+                            "children":[]}),
+                        parent_block_id: None,
+                        before_block_id: None,
+                    }],
+                    actor: serde_json::json!({"kind":"test"}),
+                },
+            },
+        )
+        .unwrap();
+    let texts = |page: &str| {
+        content(&library, page)
+            .body_markdown
+            .matches("Moved text")
+            .count()
+    };
+    for round in ["first", "second"] {
+        move_pages(
+            &library,
+            &format!("{round}-text-away"),
+            &[TEXT],
+            inside(PAGE),
+            page_target(DEST),
+        );
+        assert_eq!((texts(PAGE), texts(DEST)), (0, 1), "{round}");
+        move_pages(
+            &library,
+            &format!("{round}-text-back"),
+            &[TEXT],
+            inside(DEST),
+            page_target(PAGE),
+        );
+        assert_eq!((texts(PAGE), texts(DEST)), (1, 0), "{round}");
+    }
+    let before = document_blocks(&kernel, &library, PAGE).len();
+    for (round, copies) in [("first", 1), ("second", 2)] {
+        for (kind, root, source) in [("text", TEXT, inside(PAGE)), ("card", CARD, board())] {
+            transfer(
+                &library,
+                &format!("{round}-{kind}-copy"),
+                LibraryBlockTransferMode::Copy,
+                &[root],
+                source,
+                page_target(PAGE),
+            );
+        }
+        let after = document_blocks(&kernel, &library, PAGE).len();
+        assert_eq!(after, before + 2 * copies, "{round}");
+    }
 }
 
 #[test]
