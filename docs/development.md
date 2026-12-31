@@ -105,8 +105,9 @@ with first-party source filtering and a separate development transform cache.
 Resolve the asynchronous Babel plugin before returning configuration to Electron Vite.
 Keep Babel's mutable native hook filter attached when wrapping its transform.
 
-The install lifecycle prepares pinned Electron, then runs `electron-builder install-app-deps`, which rebuilds
-`node-pty` for Electron. Do not run `vp rebuild` for it: that can replace the
+The install lifecycle prepares pinned Electron, then runs `electron-builder install-app-deps`, which compiles
+`node-pty` for Electron. This is its only build: `allowBuilds` keeps the package's own install script off,
+because pnpm may run it before `node-gyp` has its patch. Do not run `vp rebuild` for it: that can replace the
 Electron-compatible binary with a host-Node binary. SQLite and collaborative
 Document authority are native Rust code and do not use a Node addon.
 
@@ -116,7 +117,7 @@ preload JavaScript loads through Node package resolution. Keep the rest in
 renderer. Prepared builds check the emitted JavaScript against this contract.
 
 - `node-pty` loads an Electron-compatible native addon and a platform helper
-  from its package. The install lifecycle rebuilds it for Electron.
+  from its package. The install lifecycle compiles it for Electron.
 - `@sentry/electron` stays external because bundling its Main entry fails in
   the production linker. Its separate bundler entry points pull in build-only
   tooling, which is filtered from the application archive. Source-map upload
