@@ -152,6 +152,14 @@ identities. Every later Paste and every Copy paste clones. Private MIME, HTML,
 Main readiness, renderer state, and optimistic UI can never substitute for that
 claim.
 
+The claim is the clipboard's. It lasts as long as its bundle: until it is pasted, the
+Cut is undone, or the next capture replaces it. The Cut's inverse recipe names the
+bundle, so redoing the Cut establishes the claim again while the clipboard still
+holds it. The recipe itself belongs to a surface's history and may end much earlier,
+when its editor or window closes, the history is cleared, or the application
+restarts. That must not turn the move into a copy, which would leave every link to
+the original Page behind.
+
 ### Paste freezes target intent and fallback
 
 The destination handles the clipboard event synchronously. Before waiting, it

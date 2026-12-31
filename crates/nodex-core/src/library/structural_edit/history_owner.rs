@@ -395,7 +395,6 @@ fn drain_recipes(
         if state == "available" {
             slice.bytes += payload_bytes;
             connection.execute("UPDATE structural_history_recipes SET state = 'consumed', consumed_at = ?1 WHERE recipe_operation_id = ?2", params![now, id])?;
-            connection.execute("UPDATE structural_cut_claims SET state = 'revoked', revision = revision + 1, updated_at = ?1 WHERE delete_recipe_operation_id = ?2 AND state = 'available'", params![now, id])?;
             projects.insert(project);
         }
         release_terminal_recipe(connection, &id)?;

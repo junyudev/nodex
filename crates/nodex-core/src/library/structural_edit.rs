@@ -356,6 +356,19 @@ enum StructuralRecipeAction {
 struct StructuralHistoryRecipe {
     version: u32,
     action: StructuralRecipeAction,
+    /// The clipboard that holds what a Cut took out, so that redoing the Cut can claim it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cut_bundle_id: Option<String>,
+}
+
+impl StructuralHistoryRecipe {
+    fn new(action: StructuralRecipeAction) -> Self {
+        Self {
+            version: RECIPE_VERSION,
+            action,
+            cut_bundle_id: None,
+        }
+    }
 }
 
 type RootExpansion = BTreeMap<String, Vec<String>>;
@@ -785,8 +798,8 @@ pub(super) fn reverse(
                 recipe.action.clone(),
             )?;
             let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
+                cut_bundle_id: recipe.cut_bundle_id.clone(),
+                ..StructuralHistoryRecipe::new(applied.inverse.clone())
             };
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
@@ -860,6 +873,12 @@ pub(super) fn reverse(
                          WHERE delete_recipe_operation_id = ?2 AND state = 'available'",
                         params![now, token.recipe_operation_id],
                     )?;
+                    if let Some(bundle_id) = &inverse_recipe.cut_bundle_id
+                        && let StructuralRecipeAction::RestoreDeleted { snapshot, .. } =
+                            &inverse_recipe.action
+                    {
+                        claim_cut(connection, operation_id, &now, bundle_id, snapshot)?;
+                    }
                     history_owner::release_terminal_recipe(connection, &token.recipe_operation_id)?;
                     Ok(())
                 },
@@ -1003,7 +1022,7 @@ fn delete_selection(
     let project_id = actor_project_id.as_deref();
     let mut parent = load_and_authorize_source(connection, context, library_id, selection, true)?;
     let snapshot = capture_snapshot(connection, library_id, &parent, selection)?;
-    let cut_bundle = match reason {
+    let cut_bundle_id = match reason {
         LibraryStructuralDeleteReason::Delete => None,
         LibraryStructuralDeleteReason::Cut { bundle } => {
             let authority = read_bundle(connection, library_id, store_epoch, bundle)?;
@@ -1013,7 +1032,7 @@ fn delete_selection(
                     "The selected content changed after it was copied to the clipboard",
                 ));
             }
-            Some(authority)
+            Some(bundle.bundle_id.clone())
         }
     };
     let now = sqlite_now(connection)?;
@@ -1042,12 +1061,12 @@ fn delete_selection(
                 direction,
             )?;
             let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
+                cut_bundle_id: cut_bundle_id.clone(),
+                ..StructuralHistoryRecipe::new(applied.inverse.clone())
             };
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
-            let operation_kind = if cut_bundle.is_some() {
+            let operation_kind = if cut_bundle_id.is_some() {
                 "cut_structural_selection"
             } else {
                 "delete_structural_selection"
@@ -1101,21 +1120,8 @@ fn delete_selection(
                         &transition_snapshot_refs(&applied),
                         &now,
                     )?;
-                    if let Some(bundle) = &cut_bundle {
-                        connection.execute(
-                            "INSERT INTO structural_cut_claims( \
-                           bundle_id, source_document_id, source_root_ids_json, \
-                           delete_recipe_operation_id, revision, state, consumed_by_operation_id, \
-                           created_at, updated_at \
-                         ) VALUES (?1, ?2, ?3, ?4, 1, 'available', NULL, ?5, ?5)",
-                            params![
-                                bundle.token.bundle_id,
-                                snapshot.source.document_id,
-                                canonical_json(&root_ids(&snapshot.roots), "Cut roots")?,
-                                operation_id,
-                                now,
-                            ],
-                        )?;
+                    if let Some(bundle_id) = &cut_bundle_id {
+                        claim_cut(connection, operation_id, &now, bundle_id, &snapshot)?;
                     }
                     Ok(())
                 },
@@ -1171,10 +1177,7 @@ fn paste_clipboard(
                     assets_root,
                     &now,
                 )?;
-            let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
-            };
+            let inverse_recipe = StructuralHistoryRecipe::new(applied.inverse.clone());
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
             let operation_kind = if authority.cut_claim.is_some() {
@@ -1337,10 +1340,7 @@ fn duplicate_selection(
                 assets_root,
                 &now,
             )?;
-            let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
-            };
+            let inverse_recipe = StructuralHistoryRecipe::new(applied.inverse.clone());
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
             let result = structural_result(
@@ -1467,10 +1467,7 @@ fn move_selection(
                 target_location.clone(),
             )?;
             applied.resume = source_resume.clone();
-            let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
-            };
+            let inverse_recipe = StructuralHistoryRecipe::new(applied.inverse.clone());
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
             let result = structural_result(
@@ -1656,10 +1653,7 @@ fn replace_selection(
                 }
             };
             inserted.additional_snapshots.push(deleted_snapshot);
-            let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: inserted.inverse.clone(),
-            };
+            let inverse_recipe = StructuralHistoryRecipe::new(inserted.inverse.clone());
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
             let operation_kind = match replacement {
@@ -1773,10 +1767,7 @@ fn turn_selection_into(
                 snapshot.clone(),
                 target.clone(),
             )?;
-            let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
-            };
+            let inverse_recipe = StructuralHistoryRecipe::new(applied.inverse.clone());
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
             let snapshots = transition_snapshot_refs(&applied);
@@ -1908,10 +1899,7 @@ fn merge_block_backward(
                 },
                 state.clone(),
             )?;
-            let inverse_recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
-            };
+            let inverse_recipe = StructuralHistoryRecipe::new(applied.inverse.clone());
             let (history, recipe_payload) =
                 history_token(operation_id, store_epoch, &inverse_recipe)?;
             let snapshots = transition_snapshot_refs(&applied);
@@ -3097,12 +3085,6 @@ fn release_history(
                     library_id,
                     recipe_project.as_deref(),
                 )?;
-                connection.execute(
-                    "UPDATE structural_cut_claims SET state = 'revoked', revision = revision + 1, \
-                       updated_at = ?1 \
-                     WHERE delete_recipe_operation_id = ?2 AND state = 'available'",
-                    params![now, token.recipe_operation_id],
-                )?;
                 history_owner::release_terminal_recipe(connection, &token.recipe_operation_id)?;
             }
             let result = empty_structural_result("release_structural_history");
@@ -4196,20 +4178,16 @@ fn read_bundle(
         .optional()?
         .map(
             |(source_document_id, roots_json, delete_recipe_operation_id)| {
-                if history_owner::recipe_owner_is_closed(connection, &delete_recipe_operation_id)? {
-                    return Ok(None);
-                }
                 let source_root_ids = serde_json::from_str::<Vec<String>>(&roots_json)
                     .map_err(|_| corrupt("Structural cut claim roots are invalid"))?;
-                Ok::<Option<CutClaim>, StoreError>(Some(CutClaim {
+                Ok::<CutClaim, StoreError>(CutClaim {
                     source_document_id,
                     source_root_ids,
                     delete_recipe_operation_id,
-                }))
+                })
             },
         )
-        .transpose()?
-        .flatten();
+        .transpose()?;
     if let Some(claim) = &cut_claim
         && (claim.source_document_id != clipboard_snapshot.source.document_id
             || claim.source_root_ids != root_ids(&clipboard_snapshot.roots))
@@ -4219,17 +4197,18 @@ fn read_bundle(
         ));
     }
     let snapshot = if let Some(claim) = &cut_claim {
-        let (recipe_hash, recipe_operation_id) = connection
+        // Whether the Cut can still be undone says nothing here: its Undo ends with the Page,
+        // the window or a cleared history, the clipboard with the next copy or cut.
+        let recipe_hash = connection
             .query_row(
-                "SELECT recipe_hash, recipe_operation_id FROM structural_history_recipes \
-                 WHERE recipe_operation_id = ?1 AND library_id = ?2 \
-                   AND store_epoch = ?3 AND state = 'available'",
-                params![claim.delete_recipe_operation_id, library_id, store_epoch,],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                "SELECT recipe_hash FROM structural_history_recipes \
+                 WHERE recipe_operation_id = ?1 AND library_id = ?2 AND store_epoch = ?3",
+                params![claim.delete_recipe_operation_id, library_id, store_epoch],
+                |row| row.get::<_, String>(0),
             )
             .optional()?
-            .ok_or_else(|| conflict("Cut history is no longer available"))?;
-        let recipe_json = history_payload::read(connection, &recipe_operation_id)?;
+            .ok_or_else(|| corrupt("Structural cut claim has no recipe"))?;
+        let recipe_json = history_payload::read(connection, &claim.delete_recipe_operation_id)?;
         if !constant_time_equal(
             sha256(recipe_json.as_bytes()).as_bytes(),
             recipe_hash.as_bytes(),
@@ -4258,6 +4237,32 @@ fn read_bundle(
     })
 }
 
+/// Lets the clipboard move the content this Cut has just taken out, as long as it still holds it.
+/// Undoing the Cut ends that, and redoing it claims the content again.
+fn claim_cut(
+    connection: &Connection,
+    operation_id: &str,
+    now: &str,
+    bundle_id: &str,
+    content: &OwnershipClosureSnapshot,
+) -> Result<(), StoreError> {
+    connection.execute(
+        "INSERT OR REPLACE INTO structural_cut_claims( \
+           bundle_id, source_document_id, source_root_ids_json, delete_recipe_operation_id, \
+           revision, state, consumed_by_operation_id, created_at, updated_at \
+         ) SELECT bundle_id, ?2, ?3, ?4, 1, 'available', NULL, ?5, ?5 \
+         FROM structural_clipboard_leases WHERE bundle_id = ?1 AND state = 'active'",
+        params![
+            bundle_id,
+            content.source.document_id,
+            canonical_json(&root_ids(&content.roots), "Cut roots")?,
+            operation_id,
+            now,
+        ],
+    )?;
+    Ok(())
+}
+
 fn consume_cut_claim(
     connection: &Connection,
     operation_id: &str,
@@ -4275,16 +4280,16 @@ fn consume_cut_claim(
     if changed != 1 {
         return Err(conflict("Cut clipboard claim was already consumed"));
     }
-    let changed = connection.execute(
+    let superseded = connection.execute(
         "UPDATE structural_history_recipes SET state = 'superseded', consumed_at = ?1, \
            superseded_by_recipe_operation_id = ?2 \
          WHERE recipe_operation_id = ?3 AND state = 'available'",
         params![now, operation_id, delete_recipe_operation_id],
     )?;
-    if changed != 1 {
-        return Err(conflict("Cut history changed before paste"));
+    // An Undo that was given up before the paste has released what it retained already.
+    if superseded == 1 {
+        history_owner::release_terminal_recipe(connection, delete_recipe_operation_id)?;
     }
-    history_owner::release_terminal_recipe(connection, delete_recipe_operation_id)?;
     Ok(())
 }
 
@@ -4457,17 +4462,14 @@ pub(super) fn prepare_page_mention_history(
         source: snapshot.source.clone(),
         direction: LibraryStructuralDeleteDirection::Backward,
     };
-    let inverse_recipe = StructuralHistoryRecipe {
-        version: RECIPE_VERSION,
-        action: StructuralRecipeAction::WithInlineContent {
-            action: Box::new(delete_action),
-            host_page_id: host_page_id.to_owned(),
-            host_document_id: host_document_id.to_owned(),
-            block_id: host_block_id.to_owned(),
-            expected_content: replacement_content,
-            replacement_content: expected_content,
-        },
-    };
+    let inverse_recipe = StructuralHistoryRecipe::new(StructuralRecipeAction::WithInlineContent {
+        action: Box::new(delete_action),
+        host_page_id: host_page_id.to_owned(),
+        host_document_id: host_document_id.to_owned(),
+        block_id: host_block_id.to_owned(),
+        expected_content: replacement_content,
+        replacement_content: expected_content,
+    });
     let (history, recipe_payload) = history_token(operation_id, store_epoch, &inverse_recipe)?;
     let result = structural_result(
         "create_page_mention",
@@ -7744,6 +7746,7 @@ mod tests {
         );
 
         let recipe = normalize_stored_recipe(StructuralHistoryRecipe {
+            cut_bundle_id: None,
             version: RECIPE_VERSION,
             action: StructuralRecipeAction::RestoreTurnedSelection {
                 state: TurnedSelectionState {
@@ -7783,6 +7786,7 @@ mod tests {
             "content": [{ "type": "text", "text": "Page mention", "styles": {} }],
         }]);
         let recipe = normalize_stored_recipe(StructuralHistoryRecipe {
+            cut_bundle_id: None,
             version: RECIPE_VERSION,
             action: StructuralRecipeAction::WithInlineContent {
                 action: Box::new(StructuralRecipeAction::DeleteActive {

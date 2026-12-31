@@ -1295,9 +1295,10 @@ update cannot perform any subset of that work.
 
 A Structural Clipboard Bundle is an immutable same-Library snapshot addressed
 by a bounded capability. A cut claim is its separate single-use right to move
-the captured identities once. A Structural History Recipe is a durable,
-single-use forward inverse; reversing it creates a new recipe rather than
-rewinding storage. Clipboard and history authorities retain their closure only
+the captured identities once. It belongs to the clipboard and outlives the view,
+the window and the history in which the Cut was made. A Structural History Recipe
+is a durable, single-use forward inverse; reversing it creates a new recipe rather
+than rewinding storage. Clipboard and history authorities retain their closure only
 while their lease or recipe remains reachable.
 
 ### Content interaction history
