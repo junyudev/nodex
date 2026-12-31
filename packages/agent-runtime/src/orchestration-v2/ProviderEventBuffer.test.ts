@@ -15,7 +15,7 @@ import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { makeProviderEventBuffer } from "./ProviderEventBuffer.ts";
+import { makeProviderEventBuffer, makeProviderEventSubscription } from "./ProviderEventBuffer.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const event = (thread: string, text: string): ProviderAdapter.ProviderAdapterV2Event => ({
@@ -67,16 +67,14 @@ const flush = (
     streaming: added !== undefined,
   },
 });
-const makeBuffer = (maxItems = 2) =>
-  makeProviderEventBuffer({
-    maxItems,
-    mapOverflow: (cause) =>
-      new ProviderAdapter.ProviderAdapterEventStreamError({
-        driver,
-        providerSessionId: ProviderSessionId.make("shared"),
-        cause,
-      }),
+const streamError = (cause: unknown) =>
+  new ProviderAdapter.ProviderAdapterEventStreamError({
+    driver,
+    providerSessionId: ProviderSessionId.make("shared"),
+    cause,
   });
+const makeBuffer = (maxItems = 2) =>
+  makeProviderEventBuffer({ maxItems, mapOverflow: streamError });
 
 it.effect("preserves FIFO causality across threads with independent admission budgets", () =>
   Effect.scoped(
@@ -211,4 +209,30 @@ it.effect(
         assert.deepEqual(observed, [event("sibling", "first"), fresh]);
       }),
     ),
+);
+
+it.effect("drains a burst larger than the Run's memory budget in order before a disconnect", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const initial = event("root", "first");
+      const subscription = yield* makeProviderEventSubscription({
+        threadId: ThreadId.make("root"),
+        mapError: streamError,
+        maxBytes: 2 * ProviderAdapter.providerEventBytes(initial),
+      });
+      const pull = yield* Stream.toPull(subscription.events);
+      yield* subscription.offer(initial);
+      assert.deepEqual(yield* pull, [initial]);
+      const burst = ["one", "two", "three", "four", "five", "six"].map((text) =>
+        event("root", text),
+      );
+      for (const next of burst.slice(0, 4)) yield* subscription.offer(next);
+      assert.deepEqual(yield* pull, [burst[0]!]);
+      for (const next of burst.slice(4)) yield* subscription.offer(next);
+      const disconnect = streamError("disconnected");
+      yield* subscription.failAfterDrain(disconnect);
+      for (const next of burst.slice(1)) assert.deepEqual(yield* pull, [next]);
+      assert.strictEqual(yield* Effect.flip(pull), disconnect);
+    }),
+  ),
 );

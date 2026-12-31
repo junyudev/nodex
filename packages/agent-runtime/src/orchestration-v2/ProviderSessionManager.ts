@@ -5,7 +5,6 @@ import type { McpProviderSessionConfig } from "@nodex/provider-core/server/mcpSe
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "../nodex/SideChat.ts";
 import { stepsReminder, subagentInstructions, threadDirectsWork } from "../nodex/Instructions.ts";
-import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { AgentScope } from "@nodex/runtime-shared/AgentScope";
 import * as KeyedLock from "@nodex/runtime-shared/KeyedLock";
@@ -59,7 +58,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
-import { makeProviderEventAddresses, type ProviderEventAddresses } from "./ProviderEventBuffer.ts";
+import {
+  makeProviderEventAddresses,
+  makeProviderEventSubscription,
+  type ProviderEventAddresses,
+  type ProviderEventSubscription,
+} from "./ProviderEventBuffer.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -295,7 +299,7 @@ interface LiveSessionEntry {
   readonly openedRuntimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-  readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, EventSubscription>>;
+  readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, ProviderEventSubscription>>;
   readonly terminalPublicationWaiters: Ref.Ref<ReadonlyMap<string, Deferred.Deferred<void>>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
@@ -345,11 +349,6 @@ interface IdleThread {
   readonly threadId: ThreadId;
   readonly generation: number;
 }
-
-type EventSubscription = BoundedQueue.BoundedQueue<
-  ProviderAdapter.ProviderAdapterV2Event,
-  ProviderAdapter.ProviderAdapterV2Error
->;
 
 export interface ProviderSessionManagerV2LayerOptions {
   /** Maximum inactivity before an idle provider process is released. */
@@ -868,7 +867,6 @@ export const layerWithOptions = (
                 return { mcpCredentialId, issued: true };
               }),
             );
-      const subscriptionThreads = new WeakMap<object, ThreadId>();
       const runtimeViews = new WeakMap<object, Map<ThreadId, ManagedProviderSession>>();
       /**
        * The subscribers an event or loss concerns: the replies of its thread and of the
@@ -880,10 +878,7 @@ export const layerWithOptions = (
           const subscribers = Array.from(yield* Ref.get(entry.eventSubscribers));
           if (threadId === undefined) return subscribers;
           const lineage = entry.eventAddresses.lineage(threadId);
-          const owners = subscribers.filter(([, queue]) => {
-            const owner = subscriptionThreads.get(queue);
-            return owner !== undefined && lineage.has(owner);
-          });
+          const owners = subscribers.filter(([, queue]) => lineage.has(queue.threadId));
           if (owners.length > 0) return owners;
           const attached =
             (yield* Ref.get(sessions)).get(sessionKey(entry.runtime.providerSessionId))
@@ -905,9 +900,13 @@ export const layerWithOptions = (
             Effect.forEach(
               subscribers,
               ([id, queue]) =>
-                BoundedQueue.offer(queue, event).pipe(
-                  Effect.flatMap((offered) => (offered ? Effect.void : dropSubscriber(entry, id))),
-                ),
+                queue
+                  .offer(event)
+                  .pipe(
+                    Effect.flatMap((offered) =>
+                      offered ? Effect.void : dropSubscriber(entry, id),
+                    ),
+                  ),
               { discard: true },
             ),
           ),
@@ -921,21 +920,15 @@ export const layerWithOptions = (
             cause,
           });
           const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-          yield* Effect.forEach(
-            subscribers.values(),
-            (queue) => BoundedQueue.failAfterDrain(queue, error),
-            { discard: true },
-          );
+          yield* Effect.forEach(subscribers.values(), (queue) => queue.failAfterDrain(error), {
+            discard: true,
+          });
         });
 
       const closeSubscribers = (entry: LiveSessionEntry) =>
         Effect.gen(function* () {
           const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-          yield* Effect.forEach(
-            subscribers.values(),
-            (queue) => BoundedQueue.clear(queue).pipe(Effect.andThen(BoundedQueue.end(queue))),
-            { discard: true },
-          );
+          yield* Effect.forEach(subscribers.values(), (queue) => queue.close, { discard: true });
         });
 
       // Preserve already-published terminal events while ending subscriptions.
@@ -944,7 +937,7 @@ export const layerWithOptions = (
       const endSubscribers = (entry: LiveSessionEntry) =>
         Effect.gen(function* () {
           const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-          yield* Effect.forEach(subscribers.values(), (queue) => BoundedQueue.end(queue), {
+          yield* Effect.forEach(subscribers.values(), (queue) => queue.end, {
             discard: true,
           });
         });
@@ -2278,58 +2271,41 @@ export const layerWithOptions = (
         );
 
       const makeEventSubscription = (
-        subscribers: Ref.Ref<ReadonlyMap<number, EventSubscription>>,
+        subscribers: Ref.Ref<ReadonlyMap<number, ProviderEventSubscription>>,
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         threadId: ThreadId,
       ): Effect.Effect<ProviderAdapter.ProviderAdapterV2EventSubscription> =>
         Effect.gen(function* () {
-          const queue = yield* BoundedQueue.make<
-            ProviderAdapter.ProviderAdapterV2Event,
-            ProviderAdapter.ProviderAdapterV2Error
-          >({
-            label: "Provider event subscription",
-            ...BoundedQueue.AGENT_OUTPUT_BUDGET,
-            sizeOf: ProviderAdapter.providerEventBytes,
-            joining: ProviderAdapter.joiningProgress,
-            mapOverflow: (cause) =>
+          const queue = yield* makeProviderEventSubscription({
+            threadId,
+            mapError: (cause) =>
               new ProviderAdapter.ProviderAdapterEventStreamError({
                 driver: runtime.driver,
                 providerSessionId: runtime.providerSessionId,
                 cause,
               }),
           });
-          subscriptionThreads.set(queue, threadId);
           const subscriberId = yield* Ref.getAndUpdate(nextSubscriberId, (value) => value + 1);
           yield* Ref.update(subscribers, (current) => {
             const updated = new Map(current);
             updated.set(subscriberId, queue);
             return updated;
           });
-          const close = Ref.modify(subscribers, (current) => {
-            if (!current.has(subscriberId)) {
-              return [false, current] as const;
-            }
+          const detach = Ref.update(subscribers, (current) => {
+            if (!current.has(subscriberId)) return current;
             const updated = new Map(current);
             updated.delete(subscriberId);
-            return [true, updated] as const;
-          }).pipe(
-            Effect.flatMap((removed) =>
-              removed
-                ? BoundedQueue.clear(queue).pipe(
-                    Effect.andThen(BoundedQueue.end(queue)),
-                    Effect.asVoid,
-                  )
-                : Effect.void,
-            ),
-          );
-          const events = BoundedQueue.stream(queue).pipe(Stream.ensuring(close));
+            return updated;
+          });
+          const close = detach.pipe(Effect.andThen(queue.close));
+          const events = queue.events.pipe(Stream.ensuring(detach));
           return { events, close } satisfies ProviderAdapter.ProviderAdapterV2EventSubscription;
         });
 
       const decorateRuntime = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         nativeGeneration: number,
-        eventSubscribers: Ref.Ref<ReadonlyMap<number, EventSubscription>>,
+        eventSubscribers: Ref.Ref<ReadonlyMap<number, ProviderEventSubscription>>,
         terminalPublicationWaiters: LiveSessionEntry["terminalPublicationWaiters"],
         threadId: ThreadId,
       ): ManagedProviderSession => {
@@ -2991,9 +2967,9 @@ export const layerWithOptions = (
                   Effect.forEach(
                     affected,
                     ([id, queue]) =>
-                      BoundedQueue.fail(queue, signal.cause).pipe(
-                        Effect.andThen(dropSubscriber(entry, id)),
-                      ),
+                      queue
+                        .fail(Cause.fail(signal.cause))
+                        .pipe(Effect.andThen(dropSubscriber(entry, id))),
                     { discard: true },
                   ),
                 ),
@@ -3122,11 +3098,9 @@ export const layerWithOptions = (
                   cause,
                 });
                 const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-                yield* Effect.forEach(
-                  subscribers.values(),
-                  (queue) => BoundedQueue.failCause(queue, cause),
-                  { discard: true },
-                );
+                yield* Effect.forEach(subscribers.values(), (queue) => queue.fail(cause), {
+                  discard: true,
+                });
                 yield* Effect.sleep("100 millis");
                 return;
               }
@@ -3437,9 +3411,9 @@ export const layerWithOptions = (
                 attributes: { provider: adapter.driver, operation: "open" },
               }),
             );
-            const eventSubscribers = yield* Ref.make<ReadonlyMap<number, EventSubscription>>(
-              new Map(),
-            );
+            const eventSubscribers = yield* Ref.make<
+              ReadonlyMap<number, ProviderEventSubscription>
+            >(new Map());
             const terminalPublicationWaiters = yield* Ref.make<
               ReadonlyMap<string, Deferred.Deferred<void>>
             >(new Map());
