@@ -86,6 +86,16 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provide(NodeServices.layer),
 );
 
+/**
+ * What a command committed. The identity and favicon of these projects come from background
+ * enrichment, which can finish between any two reads.
+ */
+const committed = (project: Project): Project => ({
+  ...project,
+  repositoryIdentity: null,
+  faviconPath: null,
+});
+
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
   service: ProjectService.ProjectService["Service"],
   projectId: ProjectId,
@@ -243,7 +253,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       const first = yield* service.create(input);
       // A retry re-plans against the row it created; its receipt still answers.
       const retried = yield* service.create(input);
-      assert.deepEqual(retried, first);
+      assert.deepEqual(committed(retried), committed(first));
       const updateInput = {
         commandId: CommandId.make("command:retry:update"),
         projectId,
@@ -252,7 +262,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       yield* service.update(updateInput);
       yield* service.update(updateInput);
 
-      const committed = yield* sql<{
+      const commits = yield* sql<{
         readonly sequence: number;
         readonly event_type: string;
         readonly receipt_sequence: number;
@@ -267,13 +277,13 @@ it.layer(layerTest)("ProjectService", (it) => {
         ORDER BY events.sequence
       `;
       assert.deepEqual(
-        committed.map((row) => [row.event_type, row.status, row.aggregate_kind]),
+        commits.map((row) => [row.event_type, row.status, row.aggregate_kind]),
         [
           ["project.created", "accepted", "project"],
           ["project.meta-updated", "accepted", "project"],
         ],
       );
-      for (const row of committed) assert.equal(row.receipt_sequence, row.sequence);
+      for (const row of commits) assert.equal(row.receipt_sequence, row.sequence);
       assert.isTrue(Option.getOrThrow(yield* service.getById(projectId)).autoPull);
     }),
   );
@@ -339,7 +349,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       });
       const input = { commandId: CommandId.make("command:delete-retry:delete"), projectId };
       const deleted = yield* service.delete(input);
-      assert.deepEqual(yield* service.delete(input), deleted);
+      assert.deepEqual(committed(yield* service.delete(input)), committed(deleted));
       const events = yield* sql<{ readonly command_id: string }>`
         SELECT command_id FROM orchestration_events
         WHERE stream_id = ${projectId} AND event_type = 'project.deleted'
