@@ -15,6 +15,7 @@ use nodex_core_protocol::ResponseEnvelope;
 use nodex_core_protocol::client::CoreClient;
 use serde::Serialize;
 
+use crate::deeplink::{NodexDeepLinkKind, build_in_space};
 use crate::error::{CliError, CliErrorCode};
 use crate::runtime::{
     CommandOutput, map_client_error, map_core_error, resolve_page_selector, unwrap_library,
@@ -129,13 +130,16 @@ pub(crate) fn execute(
                 if items.is_empty() {
                     return "No imports yet.\n".to_owned();
                 }
-                items.iter().map(summary_text).collect()
+                items
+                    .iter()
+                    .map(|item| summary_text(client, item))
+                    .collect()
             })
         }
         ImportCommand::Show { import_id } => {
             let value = report(client, import_id)?;
             output(&value, json_output, || {
-                let mut text = summary_text(&value.summary);
+                let mut text = summary_text(client, &value.summary);
                 write_notices(&mut text, &value.notices);
                 for failure in &value.failures {
                     let _ = writeln!(text, "{}: {}", failure.source_path, failure.message);
@@ -200,7 +204,7 @@ fn start(
             value = report(client, value.import_id)?.summary;
         }
     }
-    output(&value, json_output, || summary_text(&value))
+    output(&value, json_output, || summary_text(client, &value))
 }
 
 fn choices(
@@ -278,7 +282,7 @@ fn mutate(
         &intent,
     )?;
     let value = apply(client, operation, intent)?;
-    output(&value, json_output, || summary_text(&value))
+    output(&value, json_output, || summary_text(client, &value))
 }
 
 fn absolute(cwd: &Path, path: &Path) -> Result<String, CliError> {
@@ -426,7 +430,7 @@ fn write_notices(text: &mut String, notices: &[ImportNotice]) {
     }
 }
 
-fn summary_text(summary: &ImportSummary) -> String {
+fn summary_text(client: &CoreClient, summary: &ImportSummary) -> String {
     let progress = summary.progress;
     let state = match summary.state {
         ImportState::Planning => "Planning",
@@ -444,8 +448,12 @@ fn summary_text(summary: &ImportSummary) -> String {
         progress.total,
         progress.failed
     );
-    if let Some(root) = &summary.root_page_id {
-        let _ = writeln!(text, "Root Page: nodex://pages/{root}");
+    let library_id = &client.handshake.library_id;
+    let root = summary.root_page_id.as_deref();
+    if let Some(url) =
+        root.and_then(|root| build_in_space(NodexDeepLinkKind::Page, root, library_id))
+    {
+        let _ = writeln!(text, "Root Page: {url}");
     }
     if let Some(error) = &summary.error {
         let _ = writeln!(text, "{error}");

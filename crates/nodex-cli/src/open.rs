@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::cli::OpenResourceArgs;
 use crate::content_context::ProjectSelector;
-use crate::deeplink::{NodexDeepLinkKind, build};
+use crate::deeplink::{NodexDeepLinkKind, build_in_space};
 use crate::error::{CliError, CliErrorCode};
 use crate::runtime::{CommandOutput, resolve_page_selector, unwrap_database, unwrap_library};
 use crate::view::resolve_view_selector;
@@ -64,6 +64,7 @@ pub(crate) fn page(
         return Err(internal("Core Page open validation escaped its identity"));
     }
     open(
+        client,
         NodexDeepLinkKind::Page,
         "page",
         page_id,
@@ -91,6 +92,7 @@ pub(crate) fn view(
     };
     validate_view_descriptor(&value, &view_id)?;
     open(
+        client,
         NodexDeepLinkKind::View,
         "view",
         view_id,
@@ -113,13 +115,14 @@ fn validate_view_descriptor(value: &DatabaseViewRecord, view_id: &str) -> Result
 }
 
 fn open(
+    client: &CoreClient,
     kind: NodexDeepLinkKind,
     resource_kind: &'static str,
     id: String,
     print_only: bool,
     json_output: bool,
 ) -> Result<CommandOutput, CliError> {
-    let url = build(kind, &id)
+    let url = build_in_space(kind, &id, &client.handshake.library_id)
         .ok_or_else(|| internal("validated Core identity cannot be encoded as a deep link"))?;
     let launch = launch(&url, print_only)?;
     let unsupported = launch.status == LaunchStatus::Unsupported;

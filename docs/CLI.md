@@ -198,7 +198,8 @@ Property identity; historical-key matches report the matched key separately.
 UI highlighting and unrelated Properties are omitted. Use `read` for full
 content and SQL for additional metadata. `context`, `ls`, `tree`,
 `sed`, `history` and `rg` retain their focused terminal workflows. `open page`
-and `open view` produce validated Nodex deep links.
+and `open view` open a Page or a saved View in the desktop app, or print its link with `--print`.
+That link names the connected Space, as every link followed from outside Nodex must.
 
 `inbox send [TEXT]` leaves one message in Follow-ups, beside the Inbox, from TEXT or redirected
 stdin and starts no work. The text is read as message text and becomes the Page

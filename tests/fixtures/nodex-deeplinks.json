@@ -1,9 +1,11 @@
 {
+  "spaceId": "space:one/two",
   "valid": [
     {
       "kind": "page",
       "id": "page:alpha/beta",
       "canonical": "nodex://pages/page%3Aalpha%2Fbeta",
+      "inSpace": "nodex://pages/page%3Aalpha%2Fbeta?spaceId=space%3Aone%2Ftwo",
       "accepted": [
         "nodex://pages/page%3Aalpha%2Fbeta",
         "nodex:///pages/page%3Aalpha%2Fbeta",
@@ -15,6 +17,7 @@
       "kind": "session",
       "id": "session:42",
       "canonical": "nodex://sessions/session%3A42",
+      "inSpace": "nodex://sessions/session%3A42?spaceId=space%3Aone%2Ftwo",
       "accepted": [
         "nodex://sessions/session%3A42",
         "nodex:///sessions/session%3A42"
@@ -24,6 +27,7 @@
       "kind": "view",
       "id": "view:规划",
       "canonical": "nodex://views/view%3A%E8%A7%84%E5%88%92",
+      "inSpace": "nodex://views/view%3A%E8%A7%84%E5%88%92?spaceId=space%3Aone%2Ftwo",
       "accepted": [
         "nodex://views/view%3A%E8%A7%84%E5%88%92",
         "nodex:///views/view%3A%E8%A7%84%E5%88%92"

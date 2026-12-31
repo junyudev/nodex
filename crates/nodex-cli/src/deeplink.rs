@@ -39,6 +39,13 @@ pub fn build(kind: NodexDeepLinkKind, id: &str) -> Option<String> {
     ))
 }
 
+/// A link to hand out of Nodex. Nothing around it says which Space it means, so it names one;
+/// the desktop app refuses a link from outside that does not.
+pub fn build_in_space(kind: NodexDeepLinkKind, id: &str, space_id: &str) -> Option<String> {
+    let link = build(kind, id)?;
+    valid_id(space_id).then(|| format!("{link}?spaceId={}", percent_encode(space_id)))
+}
+
 pub(crate) fn resource_url(kind: NodexDeepLinkKind, id: &str) -> Result<String, CliError> {
     build(kind, id).ok_or_else(|| {
         CliError::new(
@@ -148,16 +155,20 @@ mod tests {
     use super::*;
 
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Vectors {
+        space_id: String,
         valid: Vec<ValidVector>,
         invalid: Vec<InvalidVector>,
     }
 
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct ValidVector {
         kind: String,
         id: String,
         canonical: String,
+        in_space: String,
         accepted: Vec<String>,
     }
 
@@ -186,6 +197,10 @@ mod tests {
             assert_eq!(
                 build(expected_kind, &vector.id).as_deref(),
                 Some(vector.canonical.as_str())
+            );
+            assert_eq!(
+                build_in_space(expected_kind, &vector.id, &vectors.space_id).as_deref(),
+                Some(vector.in_space.as_str())
             );
             for accepted in vector.accepted {
                 assert_eq!(

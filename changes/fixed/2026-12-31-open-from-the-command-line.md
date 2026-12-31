@@ -1,0 +1,1 @@
+`nodex open page` and `nodex open view` open your Page or View in the app again. Nodex follows a link from outside only when it says which Space it belongs to, and these commands left that out, so nothing happened. The link they print with `--print`, and the one `nodex import` shows for what it imported, now also work wherever you paste them.

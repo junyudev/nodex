@@ -8,18 +8,19 @@ import {
   parsePageDeepLink,
   parseSessionDeepLink,
   parseViewDeepLink,
+  type SpaceDeepLinkTarget,
 } from "./nodex-deeplink";
 
 describe("Nodex deep-link conformance", () => {
   test.each(vectors.valid)(
     "builds and parses $kind vector $canonical",
-    ({ accepted, canonical, id, kind }) => {
-      const build =
+    ({ accepted, canonical, id, inSpace, kind }) => {
+      const build = (space: SpaceDeepLinkTarget) =>
         kind === "page"
-          ? () => buildPageDeepLink({ pageId: id })
+          ? buildPageDeepLink({ ...space, pageId: id })
           : kind === "session"
-            ? () => buildSessionDeepLink({ sessionId: id })
-            : () => buildViewDeepLink({ viewId: id });
+            ? buildSessionDeepLink({ ...space, sessionId: id })
+            : buildViewDeepLink({ ...space, viewId: id });
       const parse =
         kind === "page"
           ? (value: string) => parsePageDeepLink(value)?.pageId ?? null
@@ -27,7 +28,8 @@ describe("Nodex deep-link conformance", () => {
             ? (value: string) => parseSessionDeepLink(value)?.sessionId ?? null
             : (value: string) => parseViewDeepLink(value)?.viewId ?? null;
 
-      expect(build()).toBe(canonical);
+      expect(build({})).toBe(canonical);
+      expect(build({ spaceId: vectors.spaceId })).toBe(inSpace);
       for (const value of accepted) {
         expect(parse(value)).toBe(id);
       }
