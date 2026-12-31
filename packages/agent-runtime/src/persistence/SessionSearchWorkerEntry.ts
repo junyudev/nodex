@@ -50,6 +50,10 @@ export function runSessionSearchWorker(filename: string) {
           const result = yield* Effect.result(
             Effect.gen(function* () {
               if (request === "prepare") {
+                // Wait here without a transaction or the Runtime's writer. The slice still
+                // selects its own revision inside a snapshot if another indexer wins the race.
+                while (!(yield* reader`SELECT 1 FROM session_search_dirty LIMIT 1`).length)
+                  yield* Effect.sleep("50 millis");
                 slice = yield* prepareSearchIndexSlice(reader);
                 return slice !== null;
               }
