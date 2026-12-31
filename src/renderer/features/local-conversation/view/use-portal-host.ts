@@ -12,9 +12,14 @@ function resolvePortalHost({
   conversationId,
 }: PortalHostTarget): HTMLElement | null {
   if (typeof document === "undefined") return null;
-  if (conversationId === null || conversationId === undefined) {
-    return document.getElementById(fallbackId);
-  }
+  const primary = document.getElementById(fallbackId);
+  if (conversationId == null) return primary;
+  // The first host usually belongs to this chat. Only search across panes on a miss.
+  if (
+    primary?.hasAttribute(attribute) &&
+    primary.getAttribute("data-above-composer-conversation-id") === conversationId
+  )
+    return primary;
 
   let hasAttributedHost = false;
   const candidates = document.querySelectorAll<HTMLElement>(`[${attribute}]`);
@@ -25,8 +30,7 @@ function resolvePortalHost({
     }
   }
 
-  if (hasAttributedHost) return null;
-  return document.getElementById(fallbackId);
+  return hasAttributedHost ? null : primary;
 }
 
 function subscribeToPortalHost(target: PortalHostTarget, onStoreChange: () => void): () => void {
