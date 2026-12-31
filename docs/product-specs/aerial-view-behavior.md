@@ -158,8 +158,8 @@ now.
   chat. While the chat waits on its person the action reads **Answer in chat**.
 - **Open beside chat** (Enter or a double-click) opens a subagent beside its chat, as its row in
   the chat's Subagents tab does.
-- **Stop** (S) appears while a subagent is live and the reader may stop it. It asks once more
-  (S or Enter confirms, Escape cancels); there is no stop across several selections.
+- **Stop** (S) appears while a subagent is live, its Agent can end it alone and the reader may
+  stop its Run. S or Enter confirms and Escape cancels. To stop them all together, use Stop in the chat.
 - **Focus** (Z) glides to the selected formation at full detail and fades the rest; a minimap of
   the whole board appears, and a chat that needs its person off screen pins to the nearest edge.
   On the board, pinching, Command or Control with the wheel, or dragging looks closer freely;

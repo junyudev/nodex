@@ -1619,14 +1619,27 @@ export const layer: Layer.Layer<
           let continuedRetryRow: RunFailureItem | null | undefined;
           // The row this attempt's output resolved, until the Agent reports new trouble.
           let resolvedRetryRow: RunFailureItem | undefined;
-          /** The Agent's own retries report in the row an earlier attempt left open. */
-          const continueRetryRow = Effect.fnUntraced(function* (
+          const projectProviderRow = Effect.fnUntraced(function* (
             event: ProviderAdapter.ProviderAdapterV2Event,
           ) {
+            if (event.type !== "turn_item.updated") return event;
+            // Adapters report a live task before its row. Carry its Stop target with the row
+            // so a transcript page needs no second read of the subagent.
+            if (event.turnItem.type === "subagent") {
+              const item = event.turnItem;
+              const task = (yield* Ref.get(openRunOwnedSubagents)).subagents.get(item.subagentId);
+              if (
+                task?.stoppable === undefined ||
+                task.runId !== item.runId ||
+                task.threadId !== item.threadId
+              )
+                return event;
+              return { ...event, turnItem: { ...item, stoppable: task.stoppable } };
+            }
+            // The Agent's own retries report in the row an earlier attempt left open.
             if (
               input.recoveryControls === undefined ||
               input.attempt.reason !== "provider_recovery" ||
-              event.type !== "turn_item.updated" ||
               event.turnItem.type !== "error" ||
               event.turnItem.runId !== input.run.id ||
               event.turnItem.nodeId !== input.rootNode.id
@@ -1993,7 +2006,7 @@ export const layer: Layer.Layer<
               boundProviderTurnId = next.rootProviderTurnId;
               if (!accepted) return;
               const event = yield* retryObservation(
-                continueRetryRow(nodexProviderEvent(input.run.providerInstanceId, rawEvent)),
+                projectProviderRow(nodexProviderEvent(input.run.providerInstanceId, rawEvent)),
               );
               yield* Effect.gen(function* () {
                 let storedEventCount = 0;

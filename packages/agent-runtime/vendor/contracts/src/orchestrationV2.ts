@@ -299,7 +299,6 @@ export const OrchestrationV2SubagentCapabilities = Schema.Struct({
   exposesSubagentThreadIds: Schema.Boolean,
   emitsSubagentLifecycle: Schema.Boolean,
   canWaitForSubagents: Schema.Boolean,
-  canCloseSubagents: Schema.Boolean,
   canForkSubagentThread: Schema.Boolean,
 });
 export type OrchestrationV2SubagentCapabilities = typeof OrchestrationV2SubagentCapabilities.Type;
@@ -994,6 +993,7 @@ export const OrchestrationV2WorkflowRun = Schema.Struct({
   threadId: ThreadId,
   /** The Run that launched it, which a reader needs authority over to stop it. */
   runId: Schema.NullOr(RunId),
+  stoppable: Schema.optional(Schema.Boolean),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -1070,6 +1070,9 @@ export const OrchestrationV2Subagent = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   providerThreadId: Schema.NullOr(ProviderThreadId),
   childThreadId: Schema.NullOr(ThreadId),
+  /** True when the Agent can stop this native subagent alone. Absent means no.
+   * App-owned tasks always cancel through their child thread. */
+  stoppable: Schema.optional(Schema.Boolean),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -1214,7 +1217,7 @@ const PendingBackgroundTaskFields = {
   command: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2000))),
   startedAt: Schema.optional(Schema.DateTimeUtc),
   turnItemId: Schema.optional(TurnItemId),
-  /** False when the Agent can report the task but cannot stop it independently. */
+  /** Background tasks can be stopped alone unless the Agent explicitly says false. */
   stoppable: Schema.optional(Schema.Boolean),
 };
 
@@ -2314,7 +2317,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("subagent"),
     subagentId: NodeId,
-    origin: Schema.Literals(["provider_native", "app_owned"]),
+    origin: OrchestrationV2Subagent.fields.origin,
+    stoppable: OrchestrationV2Subagent.fields.stoppable,
     driver: ProviderDriverKind,
     providerInstanceId: ProviderInstanceId,
     childThreadId: Schema.NullOr(ThreadId),
@@ -3198,7 +3202,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("subagent"),
     subagentId: NodeId,
-    origin: Schema.Literals(["provider_native", "app_owned"]),
+    origin: OrchestrationV2Subagent.fields.origin,
+    stoppable: OrchestrationV2Subagent.fields.stoppable,
     driver: ProviderDriverKind,
     providerInstanceId: ProviderInstanceId,
     childThreadId: Schema.NullOr(ThreadId),

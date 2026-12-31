@@ -1,3 +1,4 @@
+import { canStopSubagent } from "../nodex/SubagentTurns.ts";
 import { MessageDeliveryTiming } from "./MessageDeliveryTiming.ts";
 import { isUsageLimitWaitOverdue } from "./RunRecoveryPolicy.ts";
 import { stopUnfinishedWorkflowSummary } from "@nodex/provider-core/server/workflowRunState";
@@ -12190,7 +12191,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         subagent === undefined ||
         subagent.runId !== command.runId ||
         subagent.origin !== "provider_native" ||
-        subagent.driver !== "claudeAgent" ||
+        !canStopSubagent(subagent) ||
         subagent.nativeTaskRef?.strength !== "strong" ||
         subagent.nativeTaskRef.nativeId === null
       ) {
@@ -12200,7 +12201,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The requested native subagent cannot be stopped on this run.",
         });
       }
-      if (!["pending", "running", "waiting"].includes(subagent.status)) return;
+      if (!isOrchestrationV2WorkActive(subagent.status)) return;
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run?.providerThreadId,
       );

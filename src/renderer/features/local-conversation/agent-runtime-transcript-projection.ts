@@ -995,6 +995,7 @@ export function projectAgentRuntimeItem(
         taskId: item.subagentId,
         ownerRunId: item.runId,
         origin: item.origin,
+        stoppable: item.stoppable,
         childThreadId: item.childThreadId,
         title: display.displayName || firstLine(item.prompt) || "Subagent",
         ...(display.agentPath ? { agentPath: display.agentPath } : {}),

@@ -306,9 +306,9 @@ streaming and native filesystem panels are not available through this route. Tex
 questions use the existing conversation interface. What the host does not take
 from a Member's Device stays out of the desktop: a hosted chat offers no retry of a
 failed worktree preparation, which says why instead. Whoever may stop a hosted
-chat's work (see below) stops its Run, its background work and its subagents one at a
-time or all at once; every Member reads a background task's output. For anyone else
-the lists offer no Stop, and the Composer's Stop stays in place, unavailable, saying
+chat's work (see below) can stop the whole chat or any task or subagent the Agent can end
+individually. Every Member can read a background task's output. For anyone who cannot stop
+the work, the lists offer no Stop and the Composer's Stop stays in place, unavailable, saying
 "Only the person who started this, or a Space Owner, can stop it." in its tooltip and
 to assistive technology. Typing `@` completes Pages, subagents and chats. A team
 window's chat pickers and command palette search through the host, as a local window
@@ -353,7 +353,8 @@ change what the chat shares, when the call is admitted, delivered and used:
   subagent and task answers for the Run that started it, whichever Run is current: a
   subagent of Bob's earlier Run stays Bob's to stop after Alice asks the chat for more,
   and Bob can no longer interrupt Alice's Run. Work whose Run is unknown stops only for
-  the chat owner and Space Owners. Each row offers Stop by its own answer.
+  the chat owner and Space Owners. A row offers Stop only when the Member has permission
+  and the Agent can end that work alone.
 
 Session reads tell each reader whether they may manage the chat and stop its current
 work, so a desktop and a phone offer only what Core allows. The rest is each Member's:

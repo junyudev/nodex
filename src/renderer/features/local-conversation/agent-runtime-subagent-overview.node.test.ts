@@ -221,19 +221,16 @@ describe("Runtime subagent overview", () => {
     expect(previous.active.items).toEqual([task]);
   });
 
-  it("stops any live subagent through its real owner and never a settled one", () => {
+  it("offers Stop only for a live task its owner can end alone", () => {
     expect(projectAgentRuntimeSubagent(task)).toMatchObject({ canOpen: true, canStop: true });
-    expect(
-      projectAgentRuntimeSubagent({ ...task, origin: "provider_native", childThreadId: null }),
-    ).toMatchObject({ canOpen: false, canStop: true });
-    expect(
-      projectAgentRuntimeSubagent({
-        ...task,
-        origin: "provider_native",
-        childThreadId: "workflow-member",
-        runId: null,
-      }),
-    ).toMatchObject({ canStop: false });
+    const native = { ...task, origin: "provider_native" as const };
+    expect(projectAgentRuntimeSubagent(native)).toMatchObject({ canOpen: true, canStop: false });
+    expect(projectAgentRuntimeSubagent({ ...native, stoppable: false }).canStop).toBe(false);
+    const stoppable = { ...native, stoppable: true, childThreadId: null };
+    expect(projectAgentRuntimeSubagent(stoppable)).toMatchObject({ canOpen: false, canStop: true });
+    expect(projectAgentRuntimeSubagent(stoppable, () => false).canStop).toBe(false);
+    expect(projectAgentRuntimeSubagent({ ...stoppable, runId: null }).canStop).toBe(false);
+    expect(projectAgentRuntimeSubagent({ ...stoppable, status: "completed" }).canStop).toBe(false);
     expect(projectAgentRuntimeSubagent({ ...task, status: "interrupted" })).toMatchObject({
       canStop: false,
       statusSummary: "Stopped",

@@ -48,7 +48,6 @@ describe("agent runtime delegated tasks", () => {
         taskId: "native",
         ownerRunId: "run",
         origin: "provider_native",
-        childThreadId: "workflow",
       });
       expect(wire.stopTask).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "root", runId: "run", taskId: "native" }),

@@ -1,3 +1,4 @@
+import { canStopSubagent } from "@nodex/agent-runtime/subagent-turns";
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import type { ConversationRecovery } from "../../../shared/conversation-recovery";
 import type {
@@ -152,9 +153,8 @@ export function delegatedTaskGroupStatusLabel(
   }).join(" · ")}`;
 }
 
-/** Only an open task can be stopped, and only through its exact owning Run. */
 export const canStopDelegatedTask = (task: CodexDelegatedTaskView): boolean =>
-  isDelegatedTaskLive(task.status) && task.ownerRunId !== null;
+  isDelegatedTaskLive(task.status) && canStopSubagent({ ...task, runId: task.ownerRunId });
 
 /** A recovering task's detail names its cause and progress, like the transcript's recovery row. */
 export function delegatedTaskRecoveryLabel(

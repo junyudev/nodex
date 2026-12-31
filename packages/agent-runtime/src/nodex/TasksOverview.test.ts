@@ -533,6 +533,8 @@ it.live("routes live and replayed task metadata to delegation ancestors only", (
       const launch = task(rootId, "workflow", workflowThread.id);
       const workflow = {
         ...launch.payload,
+        runId: RunId.make("workflow-owner"),
+        stoppable: true,
         driver: ProviderDriverKind.make("claudeAgent"),
         providerInstanceId: claudeInstanceId,
         nativeTaskRef: {
@@ -578,6 +580,7 @@ it.live("routes live and replayed task metadata to delegation ancestors only", (
       for (const event of running) {
         expect(event.event.overviewSubagent).toMatchObject({
           id: workflow.id,
+          stoppable: true,
           workflow: {
             phases: [
               { title: "Check", reached: true, agents: { running: 1 } },
@@ -587,6 +590,18 @@ it.live("routes live and replayed task metadata to delegation ancestors only", (
         });
         expect(JSON.stringify(event)).not.toContain("Private member prompt");
       }
+      const readWorkflow = (threadId: ThreadId) =>
+        runtime.handle({
+          id: "workflow-read",
+          method: "workflow-run.read",
+          input: { threadId },
+        });
+      expect(yield* readWorkflow(workflowThread.id)).toMatchObject({
+        taskId: workflow.id,
+        runId: workflow.runId,
+        stoppable: true,
+        status: "running",
+      });
       const overviewWithRun = yield* projections.getThreadSubagentOverview({ threadId: rootId });
       expect(overviewWithRun.active.totalCount + overviewWithRun.terminal.totalCount).toBe(5);
       const hiddenMember = yield* projections.getThreadSubagentOverview({
@@ -631,12 +646,6 @@ it.live("routes live and replayed task metadata to delegation ancestors only", (
         });
       }
 
-      const readWorkflow = (threadId: ThreadId) =>
-        runtime.handle({
-          id: "workflow-read",
-          method: "workflow-run.read",
-          input: { threadId },
-        });
       const absentReport = yield* readWorkflow(workflowThread.id);
       expect(absentReport).toMatchObject({
         taskId: workflow.id,

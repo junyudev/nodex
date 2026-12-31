@@ -476,7 +476,6 @@ describe("orchestration V2 contracts", () => {
         exposesSubagentThreadIds: false,
         emitsSubagentLifecycle: false,
         canWaitForSubagents: false,
-        canCloseSubagents: false,
         canForkSubagentThread: false,
       },
       context: {

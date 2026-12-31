@@ -639,6 +639,7 @@ export const SubagentOverviewItem = Schema.Struct({
   updatedAt: subagentFields.updatedAt,
   threadId: subagentFields.threadId,
   origin: subagentFields.origin,
+  stoppable: subagentFields.stoppable,
   childThreadId: subagentFields.childThreadId,
   parentTaskId: Schema.NullOr(NodeId),
   parentTaskChildThreadId: Schema.NullOr(ThreadId),
@@ -8111,11 +8112,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         WHERE run.run_id = node.run_id AND COALESCE(json_extract(run.payload_json, '$.delegatedTaskId'),
                           (SELECT json_extract(child.payload_json, '$.forkedFrom.nodeId')
                             FROM orchestration_v2_projection_threads AS child WHERE child.thread_id = task.child_thread_id)) = task.subagent_id)))))),
+            json_patch(json_object('stoppable', task.payload_json -> '$.stoppable'),
             CASE WHEN json_type(task.payload_json, '$.modelSelection') = 'object' THEN json_object('modelSelection', json_patch(json_object(
               'instanceId', json_extract(task.payload_json, '$.modelSelection.instanceId'),
               'model', substr(json_extract(task.payload_json, '$.modelSelection.model'), 1, 256)),
               CASE WHEN json_type(task.payload_json, '$.modelSelection.options') = 'array'
-                THEN json_object('options', json_extract(task.payload_json, '$.modelSelection.options')) ELSE '{}' END)) ELSE '{}' END) AS payload_json,
+                THEN json_object('options', json_extract(task.payload_json, '$.modelSelection.options')) ELSE '{}' END)) ELSE '{}' END)) AS payload_json,
             task.payload_json -> '$.workflow' AS workflow_json
             FROM json_each(${JSON.stringify(admitted)}) AS admitted
             CROSS JOIN orchestration_v2_projection_subagents AS task
@@ -11072,6 +11074,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                   threadId: identity.threadId,
                   runId: task.runId,
                   origin: identity.origin,
+                  stoppable: task.stoppable,
                   driver: task.driver,
                   providerInstanceId: task.providerInstanceId,
                   providerThreadId: task.providerThreadId,

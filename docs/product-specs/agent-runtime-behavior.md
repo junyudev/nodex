@@ -1275,8 +1275,10 @@ The map shows who leads and who runs what. The lead's card names its Agent as th
 the chat's title, its model and effort, and how many subagents have reported back. Each
 subagent's card names its Agent, its own name beside its avatar, its model and effort and its
 status, with its line changes when its execution owner reports them. A card opens its subagent
-as its list row does and offers Stop while the subagent is live and the reader may stop it. A
-subagent that delegated work has its own subagents beneath it, stepped in, on a line that runs
+as its list row does. Both offer Stop while the subagent is live, its Agent can end it alone
+and the reader may stop its Run. When the Agent can only stop its subagents together, use Stop
+in the chat.
+A subagent that delegated work has its own subagents beneath it, stepped in, on a line that runs
 down from its card.
 
 An edge takes the color of the harness the work went to: Claude Code, Codex, OpenCode and
@@ -1329,10 +1331,10 @@ waits for the chat to reply again. A subagent that another subagent started appe
 Claude Code tells only the subagent that started it. When Claude Code resumes a finished subagent on
 its own, an automatic Run of the chat takes it up; that Run ends with Claude's reply, or after two
 minutes without one while the subagent keeps reporting.
-Stop is available from the task's information surface when
-its owner permits it, shows Stopping immediately, and keeps that state until the subagent
-reports how it ended. A provider-native subagent is stopped through its owning parent Run. If it is
-no longer at work, Stop settles it at once: with its real outcome and output where the Agent's
+The task's details offer Stop when the Agent can end the subagent alone and the reader may stop
+its Run. The row shows Stopping immediately and keeps that state until the subagent reports how
+it ended. A provider-native subagent is stopped through its owning parent Run. If it is no
+longer at work, Stop settles it at once with its real outcome and output where the Agent's
 session still knows them, and as stopped otherwise, together with everything it had started.
 Stopping an application-owned subagent interrupts its executing turn, cancels its queued
 follow-ups and stops the work it delegated. Those turns send no result or wake to their
@@ -1350,14 +1352,15 @@ before a run starts keeps its tool error instead. The row shows the run's mark a
 phase it is working through and how long it has run, or once it ends how it ended and how long it
 took. Beneath them a rail has one segment per phase that fills as that phase's agents finish, red
 where they failed, beside how many of its agents are done and how many failed. Hovering the name
-shows the description, the Agent and, while the run works, Stop; clicking it opens the run beside
+shows the description, the Agent and, when available, Stop. Clicking the name opens the run beside
 the conversation.
 
 The Subagents overview shows the run as one subagent, on the map and in the list, with the same
 rail and agent count in place of a model or preview, and the lead counts it once. Its agents are
 not drawn there; the run lists them.
 
-The run's own view names the run, its Agent and, while it works, Stop. Beneath them come the
+The run's own view names the run and its Agent. Stop ends the workflow as a whole. Individual
+members cannot be stopped separately. Beneath the name come the
 description and one line saying how the run stands, how many of its agents are done and failed, how
 long it has run and the tokens and tool calls it used. The plan follows in order: every phase the
 script declares, listed from the moment it launches with its description, then any phase the run
@@ -1877,8 +1880,8 @@ Visual identity follows the shared [subagent identity contract](codex-subagent-b
 The durable child Thread ID supplies the avatar seed across activity, summary,
 overview, child navigation and mentions. A task with no child Thread shows the
 generic subagent glyph; its task ID remains a row/control key, never an avatar seed.
-The Subagents panel marks each subagent's Agent beside its model and can stop any live
-subagent the same way its transcript row does. Task metadata events from across the work tree
+The Subagents panel marks each subagent's Agent beside its model and offers the same Stop
+action as its transcript row. Task metadata events from across the work tree
 update the pages already loaded in place. A newer report wins over an older one, and
 later status changes preserve the pages the user loaded. When settling or reopening subagents
 leave a section with fewer rows than it showed and more remain unread, the panel reads its next page. A selected

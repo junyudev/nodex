@@ -934,7 +934,6 @@ export const AcpProviderCapabilitiesV2 = {
     exposesSubagentThreadIds: false,
     emitsSubagentLifecycle: false,
     canWaitForSubagents: false,
-    canCloseSubagents: false,
     canForkSubagentThread: false,
   },
   context: {
