@@ -3,10 +3,9 @@ import { useState } from "react";
 
 import { AppStatusNotice, AppStatusNoticeAction } from "@/components/app-status-notice";
 import { AlertTriangle } from "@/components/shared/icons/generic-icons";
-import { useToaster } from "@/components/ui/toast";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { useAgentRuntimeConnectionState } from "@/lib/agent-runtime-session-activity";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { toastFailure } from "@/lib/failure-toast";
 
 /**
  * Shown only when execution has stopped making progress, never merely because the computer is
@@ -16,7 +15,6 @@ import { readableIpcError } from "@/lib/ipc-error-message";
 export function AgentRuntimeStatusNotice() {
   const intl = useIntl();
   const connection = useAgentRuntimeConnectionState();
-  const toast = useToaster();
   const [restarting, setRestarting] = useState(false);
   if (connection.status !== "unresponsive") return null;
   const { generation } = connection;
@@ -26,14 +24,12 @@ export function AgentRuntimeStatusNotice() {
     void agentRuntimeRuntime
       .restart({ generation })
       .catch((cause: unknown) => {
-        toast.danger(
+        toastFailure(
           intl.formatMessage({
             id: "components.agentRuntimeStatusNotice.restartError",
             defaultMessage: "Agent execution could not restart",
           }),
-          {
-            description: readableIpcError(cause),
-          },
+          cause,
         );
       })
       .finally(() => setRestarting(false));

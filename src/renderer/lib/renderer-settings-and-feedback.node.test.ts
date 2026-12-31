@@ -9,7 +9,7 @@ import type { BackupJobStatus } from "../../shared/types";
 import { projectBackupJob } from "./backup-job-presentation";
 import { formatCompactRelativeTime } from "./compact-relative-time";
 import { formatElapsedSince, getNextElapsedTimeUpdateDelay } from "./elapsed-time";
-import { readableIpcError } from "./ipc-error-message";
+import { errorMessage } from "./error-message";
 import { normalizeReducedMotionPreference, resolveReducedMotionPreference } from "./reduced-motion";
 import { resolveSettingsHostPresentation } from "./settings-host-presentation";
 
@@ -135,27 +135,12 @@ describe("formatElapsedSince", () => {
   });
 });
 
-describe("readableIpcError", () => {
-  test("keeps only the reason after Electron's channel prefix", () => {
-    expect(
-      readableIpcError(
-        new Error(
-          "Error invoking remote method 'automations:create': Error: This Agent is turned off. Turn it on in Settings.",
-        ),
-      ),
-    ).toBe("This Agent is turned off. Turn it on in Settings.");
-    expect(readableIpcError("Error invoking remote method 'inbox:send': Core refused it")).toBe(
-      "Core refused it",
-    );
-  });
-
-  test("falls back when a rejection carries no readable reason", () => {
-    expect(
-      readableIpcError(new Error("Error invoking remote method 'x': Error: "), "Not saved"),
-    ).toBe("Not saved");
-    expect(readableIpcError({ code: 1 }, "Not saved")).toBe("Not saved");
-    expect(readableIpcError(undefined)).toBe("");
-  });
+test("uses a reason when available and falls back for empty or opaque failures", () => {
+  expect(errorMessage("  Not connected  ")).toBe("Not connected");
+  expect(errorMessage({ message: "Out of space" })).toBe("Out of space");
+  expect(errorMessage(new Error("  "), "Not saved")).toBe("Not saved");
+  expect(errorMessage({ code: 1 }, "Not saved")).toBe("Not saved");
+  expect(errorMessage(undefined, "")).toBe("");
 });
 
 describe("reduced motion preference", () => {

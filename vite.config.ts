@@ -313,6 +313,25 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: ["src/preload/**/*.ts"],
+        excludeFiles: ["src/preload/ipc-renderer.ts"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "electron",
+                  importNames: ["ipcRenderer"],
+                  message:
+                    "Use ./ipc-renderer so every rejection reaches the renderer with its original reason.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
         files: ["src/**/*.integration.ts", "tests/e2e/**/*.spec.ts", "scripts/scenarios/**/*.ts"],
         rules: {
           "no-restricted-imports": [

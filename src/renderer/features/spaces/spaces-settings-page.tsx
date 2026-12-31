@@ -12,7 +12,7 @@ import {
   NodexSettingsSection,
 } from "@/components/ui/settings";
 import { toast } from "@/components/ui/toast";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { toastFailure } from "@/lib/failure-toast";
 import { useLocalMember, useMembers } from "@/lib/members-runtime";
 import { spaceQueryKey } from "@/lib/renderer-space";
 import * as admin from "@/lib/space-administration";
@@ -48,8 +48,7 @@ const keys = {
   remoteAccess: () => spaceQueryKey(["space-admin", "remote-access"]),
 };
 
-const failed = (title: string) => (cause: unknown) =>
-  toast.danger(title, { description: readableIpcError(cause) });
+const failed = (title: string) => (cause: unknown) => toastFailure(title, cause);
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 

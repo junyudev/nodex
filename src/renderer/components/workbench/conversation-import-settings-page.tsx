@@ -9,7 +9,7 @@ import { settingsMessages } from "./workbench-settings-search-catalog";
 import { useIntl } from "@/lib/i18n";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { FolderPlacement } from "../../../shared/folder-placement";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import {
   useDeferredValue,
@@ -128,8 +128,6 @@ const defaultRuntime: ConversationImportRuntime = {
   pickDirectory: pickNativeConversationImportDirectory,
   pathContext: readNativeSessionPathContext,
 };
-
-const errorMessage = (cause: unknown) => readableIpcError(cause, String(cause));
 
 type ProjectNames = readonly Pick<Project, "id" | "name">[];
 

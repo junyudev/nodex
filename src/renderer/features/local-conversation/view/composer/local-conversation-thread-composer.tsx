@@ -129,7 +129,7 @@ import {
 import { showPageAnnotationView } from "../../page-annotation-views";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { toastFailure } from "@/lib/failure-toast";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import {
   outgoingMessageOwner,
   OutgoingMessageWithdrawnError,
@@ -2563,7 +2563,7 @@ function HydratedThreadComposer({
       );
     } catch (error) {
       toastUnsentMessage(
-        readableIpcError(
+        errorMessage(
           error,
           intl.formatMessage({
             id: "conversation.localConversationThreadComposer.readImageFailed",
@@ -2877,7 +2877,7 @@ function HydratedThreadComposer({
             return;
           if (instantFollowUp === "steer" && isCodexSteerStopped(error)) {
             outgoingMessageOwner.fail(outgoing.launchId, {
-              message: error instanceof Error ? error.message : openingFailure.message,
+              message: errorMessage(error, openingFailure.message),
               stage: "startingTurn",
             });
             return;
@@ -2895,7 +2895,7 @@ function HydratedThreadComposer({
               pageContext.include(reference.pageId);
           } else {
             outgoingMessageOwner.fail(outgoing.launchId, {
-              message: readableIpcError(
+              message: errorMessage(
                 error,
                 intl.formatMessage({
                   id: "conversation.localConversationThreadComposer.messageNotSent",
@@ -3215,7 +3215,7 @@ function HydratedThreadComposer({
   const { toggle: toggleMini } = useMiniSettings();
   const handleToggleMini = () =>
     toggleMini().catch((error: unknown) => {
-      if (error instanceof Error) toast.danger(error.message);
+      toast.danger(errorMessage(error));
     });
 
   const activateGoalMode = () => {
@@ -3281,16 +3281,16 @@ function HydratedThreadComposer({
             defaultMessage: "Unable to attach Appshot",
           }),
           {
-            description:
-              error instanceof Error
-                ? error.message
-                : getIntl().formatMessage(
-                    {
-                      id: "conversation.localConversationThreadComposer.captureAppshotFailed",
-                      defaultMessage: "Could not capture {appName}",
-                    },
-                    { appName: target.appName },
-                  ),
+            description: errorMessage(
+              error,
+              getIntl().formatMessage(
+                {
+                  id: "conversation.localConversationThreadComposer.captureAppshotFailed",
+                  defaultMessage: "Could not capture {appName}",
+                },
+                { appName: target.appName },
+              ),
+            ),
           },
         );
       }
@@ -3656,12 +3656,13 @@ function HydratedThreadComposer({
         statuses: mcpStatuses.data?.data,
         loading: mcpStatuses.isPending,
         error: mcpStatuses.error
-          ? mcpStatuses.error instanceof Error
-            ? mcpStatuses.error.message
-            : intl.formatMessage({
+          ? errorMessage(
+              mcpStatuses.error,
+              intl.formatMessage({
                 id: "conversation.slashCommandRegistry.loadMcpFailed",
                 defaultMessage: "Could not load MCP status",
-              })
+              }),
+            )
           : null,
       },
       ...(contextSupported

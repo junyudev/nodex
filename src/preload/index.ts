@@ -1,15 +1,12 @@
-import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import { contextBridge, webFrame, webUtils } from "electron";
+import { invokeMain, ipcRenderer } from "./ipc-renderer";
 import { isDeepLinkOpenChannel, isDeepLinkOpenPayload } from "../shared/nodex-deeplink";
 import { installStatePreservingWebviewMoves } from "./state-preserving-webview-moves";
 import {
   EXECUTE_FOCUSED_HISTORY_CHANNEL,
   type SurfaceHistoryDirection,
 } from "../shared/surface-history";
-import type {
-  AppInitializationStep,
-  RendererInitializationReport,
-  AppRendererBootstrap,
-} from "../shared/app-startup";
+import type { AppInitializationStep, RendererInitializationReport } from "../shared/app-startup";
 import {
   CORE_AUTHORITY_STATUS_CHANNEL,
   GET_CORE_AUTHORITY_STATUS_CHANNEL,
@@ -165,19 +162,16 @@ function memoizeSuccessfulRequest<T>(read: () => Promise<T>): () => Promise<T> {
 }
 
 // The reply names this document's Space, so every Space request waits for the same one read.
-const awaitInitialization = memoizeSuccessfulRequest(
-  () => ipcRenderer.invoke("app:await-initialization") as Promise<AppRendererBootstrap>,
-);
+const awaitInitialization = memoizeSuccessfulRequest(() => invokeMain("app:await-initialization"));
 
 const invokeBoundIpc = async <Channel extends keyof IpcApi>(
   channel: Channel,
   args: IpcApi[Channel]["args"],
 ): Promise<IpcApi[Channel]["result"]> => {
-  if (!isSpaceIpcChannel(channel))
-    return ipcRenderer.invoke(channel, ...args) as Promise<IpcApi[Channel]["result"]>;
+  if (!isSpaceIpcChannel(channel)) return invokeMain(channel, ...args);
   const { space } = await awaitInitialization();
   const request: SpaceRequest<IpcApi[Channel]["args"]> = { spaceId: space.spaceId, args };
-  return ipcRenderer.invoke(channel, request) as Promise<IpcApi[Channel]["result"]>;
+  return invokeMain(channel, request);
 };
 
 const invokeIpc = <Channel extends keyof IpcApi>(

@@ -1,3 +1,4 @@
+import { subagentStopErrorMessage } from "../local-conversation/delegated-task-presentation";
 import { useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type CSSProperties, type RefObject } from "react";
@@ -81,7 +82,7 @@ export function FleetCommandBar({
   const intl = useIntl();
   const [stopError, setStopError] = useState<string | null>(null);
   const stop = useAgentRuntimeSubagentStop(chat.sessionId, chat.subagents, (cause) =>
-    setStopError(cause instanceof Error ? cause.message : String(cause)),
+    setStopError(subagentStopErrorMessage(cause)),
   );
   const conversation = useQuery(conversationIdentityQueryOptions(chat.rootThreadId)).data ?? null;
   const chatAgent = chat.agent ?? conversation?.agent;

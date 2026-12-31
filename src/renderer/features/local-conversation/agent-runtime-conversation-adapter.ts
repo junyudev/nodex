@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import { LruCache } from "@/lib/lru-cache";
 import { componentReadinessLabel } from "../app-components/provider-component-setup";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
@@ -1433,7 +1434,7 @@ export function useAgentRuntimeConversationAdapter(input: {
         (cause: unknown) => ({
           providers: [],
           loading: false,
-          error: cause instanceof Error ? cause.message : String(cause),
+          error: errorMessage(cause),
         }),
       )
       .then((next) => {
@@ -2323,7 +2324,7 @@ export function useAgentRuntimeConversationAdapter(input: {
             else
               outgoingMessageOwner.fail(submission.launchId, {
                 stage: "startingThread",
-                message: cause instanceof Error ? cause.message : String(cause),
+                message: errorMessage(cause),
               });
             throw cause;
           },

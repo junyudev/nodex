@@ -50,7 +50,7 @@ import {
 import { CoreApiError } from "@/lib/core-api-error";
 import { commitReceipt, type IntentReceipt } from "@/lib/local-intents";
 import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { RendererCommandRejectedError } from "@/lib/renderer-command";
 import { inboxReceiptNeedsReview, type InboxDecision } from "./inbox-presentation";
 import { projectKnownOutsideGit } from "./inbox-chat-location";
@@ -298,7 +298,7 @@ export function useInboxActions(
       },
       {
         onError: (error) => {
-          toast.danger(readableIpcError(error, fallback));
+          toast.danger(errorMessage(error, fallback));
           return false;
         },
         cleanup: () => {
@@ -1219,7 +1219,7 @@ export function useInboxActions(
                 queryClient,
                 adviceId: advice.advice_id,
                 onSent: (result) => {
-                  if (!result.ok) toast.danger(readableIpcError(result.error, fallback));
+                  if (!result.ok) toast.danger(errorMessage(result.error, fallback));
                 },
               },
             ),
@@ -1259,7 +1259,7 @@ export function useInboxActions(
             handled += 1;
           } catch (error) {
             failed.push(move);
-            failures.push(readableIpcError(error, fallback));
+            failures.push(errorMessage(error, fallback));
           }
         }),
       );

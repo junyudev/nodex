@@ -219,7 +219,9 @@ action and product semantics.
   sibling/detail caches and let each projection owner decide canonical repair.
 - Use typed mutation outcomes for expected domain branches such as conflict,
   missing identity, or validation failure. Reserve thrown exceptions for
-  transport and programming failures.
+  transport and programming failures. The desktop preload passes typed results
+  through unchanged and exposes the reason for a rejected call as `Error.message`.
+  Main records the channel with the original failure for diagnostics.
 - Validate external data at transport, persistence, and protocol boundaries.
   Keep normalized renderer state strongly typed rather than repeatedly parsing
   it inside leaf components.

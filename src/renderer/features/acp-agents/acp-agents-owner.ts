@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import { newAgentInstanceId } from "../../../shared/agents/instance-id";
 import { repairLegacyAcpInstanceId } from "../../../shared/agents/legacy-identity";
@@ -18,7 +19,6 @@ import {
   acpInstanceInput,
   acpProviderDiscovered,
   acpProviderId,
-  describeAcpCause,
   settle,
   type AcpActivity,
   type AcpDistributionChoice,
@@ -292,7 +292,7 @@ export function createAcpAgentsOwner(input: {
           ...settings.instances.map((instance) => readInspection(instance.id)),
         ]);
       } catch (cause) {
-        if (!snapshot.settings) publish({ loadError: describeAcpCause(cause) });
+        if (!snapshot.settings) publish({ loadError: errorMessage(cause) });
       } finally {
         refreshing = false;
         if (refreshAgain) {
@@ -362,7 +362,7 @@ export function createAcpAgentsOwner(input: {
         };
       } catch (cause) {
         publish({ saving: false });
-        return { ok: false, message: describeAcpCause(cause) };
+        return { ok: false, message: errorMessage(cause) };
       }
     };
     const next = saveChain.then(run, run);
@@ -592,7 +592,7 @@ export function createAcpAgentsOwner(input: {
         try {
           stopChanges = input.subscribeChanges(refresh);
         } catch (cause) {
-          snapshot = { ...snapshot, loadError: describeAcpCause(cause) };
+          snapshot = { ...snapshot, loadError: errorMessage(cause) };
         }
         refresh();
         for (const entry of journalEntries)

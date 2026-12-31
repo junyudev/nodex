@@ -2,7 +2,7 @@ import { getIntl, useIntl } from "@/lib/i18n";
 import type { ReactNode } from "react";
 import type { DatabaseViewRenderRow } from "@/lib/database-view-render-model";
 import { toast } from "@/components/ui/toast";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { startPageWork, usePresentedPageTurn } from "@/lib/page-work-start";
 import { PageTurnView } from "./page-turn";
 export function usePageTurnCardChip({
@@ -18,7 +18,7 @@ export function usePageTurnCardChip({
   const start = () => {
     void startPageWork(turn, row.work?.assignee ?? null).catch((error: unknown) =>
       toast.danger(
-        readableIpcError(
+        errorMessage(
           error,
           getIntl().formatMessage({
             id: "workbench.pageTurnCard.startFailed",

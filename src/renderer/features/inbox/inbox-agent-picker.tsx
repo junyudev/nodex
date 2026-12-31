@@ -25,7 +25,7 @@ import {
 import { NodexSettingsDropdownTrigger } from "@/components/ui/dropdown";
 import { toast } from "@/components/ui/toast";
 import { agentSettingsTarget, useAgentSettingsNavigation } from "@/lib/agent-settings-navigation";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { useMountAction } from "@/lib/use-mount-action";
 import { useRefreshAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
@@ -90,7 +90,7 @@ export function useInboxAgents(): InboxAgents {
         () => true,
         (error: unknown) => {
           toast.danger(
-            readableIpcError(
+            errorMessage(
               error,
               intl.formatMessage({
                 id: "inbox.inboxAgentPicker.inboxSettingsWereNotSaved",

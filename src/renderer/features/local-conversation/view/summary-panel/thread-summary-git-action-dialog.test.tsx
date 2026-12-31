@@ -78,9 +78,7 @@ describe("ThreadSummaryGitActionDialog failures", () => {
   ] as const)(
     "reports a rejected %s operation after %s closes",
     async (operation, mode, action, title) => {
-      const cause = new Error(
-        "Error invoking remote method 'git:action': Error: Repository is read-only",
-      );
+      const cause = new Error("Repository is read-only");
       const run =
         operation === "generation"
           ? threadSummaryGitOperations.generateCommitMessage

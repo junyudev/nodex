@@ -1640,7 +1640,10 @@ export function LocalConversationThreadBodyOwner({
       />
       <div className="flex flex-col">
         {body.showThreadStartProgressPanel && threadStartProgress ? (
-          <div className="flex items-center justify-center py-10">
+          <div
+            data-thread-start-phase={threadStartProgress.phase}
+            className="flex items-center justify-center py-10"
+          >
             <ThreadStartProgressPanel
               progress={threadStartProgress}
               outputText={

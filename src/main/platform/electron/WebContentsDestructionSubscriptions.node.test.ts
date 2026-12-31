@@ -284,6 +284,16 @@ describe("Electron IPC error projection", () => {
     expect(projected.message.length).toBeLessThanOrEqual(1_000);
   });
 
+  test("preserves a supplied reason or its absence for the calling action", () => {
+    expect(toElectronIpcRendererError({ message: "Folder not found" }).message).toBe(
+      "Folder not found",
+    );
+    expect(toElectronIpcRendererError("Permission denied").message).toBe("Permission denied");
+    expect(toElectronIpcRendererError("").message).toBe("");
+    expect(toElectronIpcRendererError({ message: "  " }).message).toBe("");
+    expect(toElectronIpcRendererError(new Error()).message).toBe("");
+  });
+
   test("uses a stable fallback for opaque failures", () => {
     expect(toElectronIpcRendererError({ message: "CodexIpcError" }).message).toBe(
       "The requested operation could not be completed",

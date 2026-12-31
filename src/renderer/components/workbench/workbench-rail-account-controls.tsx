@@ -53,7 +53,7 @@ import {
   type WorkbenchRailBrowserActivityProps,
 } from "./workbench-rail-browser-activity";
 import { WorkbenchRailUpdateButton } from "./workbench-rail-update-button";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 
 type CodexLoginStartResult = IpcApi["codex:account:login:start"]["result"];
 
@@ -298,7 +298,7 @@ function UsageSignOutButton({
       {
         onError: (error) => {
           onErrorMessage?.(
-            readableIpcError(
+            errorMessage(
               error,
               getIntl().formatMessage({
                 id: "workbench.workbenchRailAccountControls.logoutFailed",
@@ -488,7 +488,7 @@ export function WorkbenchRailAccountControls({
       {
         onError: (error) => {
           onErrorMessage?.(
-            readableIpcError(
+            errorMessage(
               error,
               getIntl().formatMessage({
                 id: "workbench.workbenchRailAccountControls.loginFailed",
@@ -517,7 +517,7 @@ export function WorkbenchRailAccountControls({
       {
         onError: (error) => {
           onErrorMessage?.(
-            readableIpcError(
+            errorMessage(
               error,
               getIntl().formatMessage({
                 id: "workbench.workbenchRailAccountControls.loginFailed",
@@ -542,7 +542,7 @@ export function WorkbenchRailAccountControls({
       await onCancelLogin(loginId);
     } catch (error) {
       onErrorMessage?.(
-        readableIpcError(
+        errorMessage(
           error,
           getIntl().formatMessage({
             id: "workbench.workbenchRailAccountControls.cancelLoginFailed",

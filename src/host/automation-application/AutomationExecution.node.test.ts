@@ -592,10 +592,7 @@ it.effect("a disabled explicit model refuses save and Run now and prevents any w
     const rejection = toElectronIpcRendererError(
       new AutomationRunNowError(refused.message, refused.failure),
     );
-    assert.deepEqual(
-      readAutomationRunNowFailure(new Error("Error invoking remote method: " + rejection.message)),
-      failure,
-    );
+    assert.deepEqual(readAutomationRunNowFailure(rejection), failure);
     assert.equal(fixture.state.dispatches, 1);
     assert.deepEqual(
       (yield* Effect.flip(execution.executeClaimed(definition, context))).failure,

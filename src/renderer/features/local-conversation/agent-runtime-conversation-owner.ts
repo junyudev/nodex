@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import { getIntl } from "@/lib/i18n";
 import { rendererRuntimeWork } from "../../lib/runtime-work";
 import type { RuntimeWorkMetric } from "../../../shared/diagnostics/runtime-work";
@@ -1269,7 +1270,7 @@ export class AgentRuntimeConversationOwner {
         // A stored copy that cannot be resumed stays on screen while the chat reads afresh.
         if (restored && generation === this.#generation) return;
         if (generation === this.#generation && (!background || this.#releaseEvents === null)) {
-          this.#patch({ connection: "failed", error: messageOf(cause) });
+          this.#patch({ connection: "failed", error: errorMessage(cause) });
           runtimeConversationNavigation.failed(this.#target);
         }
       })
@@ -1582,7 +1583,7 @@ export class AgentRuntimeConversationOwner {
         if (generation !== this.#queueGeneration || !this.#transcriptActive) return;
         // Keep the last complete page. Its revision cannot prove absence from a failed read.
         this.#queueStatus = "error";
-        this.#queueError = messageOf(error);
+        this.#queueError = errorMessage(error);
         this.#publishView();
       })
       .finally(() => {
@@ -3135,7 +3136,6 @@ export function memberEditCapabilities(
     ),
   };
 }
-const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 /** Pending questions share one draft scope, so drafts survive while the Agent moves between Runs. */
 const AGENT_RUNTIME_QUESTION_SCOPE = "agent-runtime:pending-questions";
 

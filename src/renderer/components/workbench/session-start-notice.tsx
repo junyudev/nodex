@@ -5,7 +5,7 @@ import { NodexButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { toast } from "@/components/ui/toast";
 import { retryInboxDispatch } from "@/lib/inbox-runtime";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { queryKeys } from "@/lib/query-keys";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import type { ProjectSessionStart } from "../../../shared/types";
@@ -85,7 +85,7 @@ export function SessionStartNotice({
       {
         onError: (error) => {
           toast.danger(
-            readableIpcError(
+            errorMessage(
               error,
               getIntl().formatMessage({
                 id: "workbench.sessionStartNotice.retryFailed",

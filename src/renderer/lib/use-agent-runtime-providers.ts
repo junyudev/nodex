@@ -5,7 +5,8 @@ import { useEffect } from "react";
 import { toast } from "@/components/ui/toast";
 import { publishAgentCatalogRefresh, subscribeAgentCatalogRefresh } from "./agent-catalog-refresh";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
-import { readableIpcError } from "./ipc-error-message";
+import { toastFailure } from "./failure-toast";
+import { errorMessage } from "./error-message";
 import { queryKeys } from "./query-keys";
 import { resolveRendererTransport } from "./renderer-transport";
 
@@ -51,7 +52,7 @@ export function useRefreshAgentRuntimeProviders() {
       .then((providers) => client.setQueryData(queryKeys.agentRuntime.providers(), providers))
       .catch((error: unknown) =>
         toast.danger(
-          readableIpcError(
+          errorMessage(
             error,
             getIntl().formatMessage({
               id: "lib.useAgentRuntimeProviders.toast.checkFailed",
@@ -79,12 +80,12 @@ export function useRefreshAgentModels(instanceId: string) {
         throw new Error(provider?.status === "error" ? provider.message : "");
     },
     onError: (error) =>
-      toast.danger(
+      toastFailure(
         getIntl().formatMessage({
           id: "lib.useRefreshAgentModels.failed",
           defaultMessage: "Couldn’t refresh models. This list may be out of date.",
         }),
-        { description: readableIpcError(error, "") || undefined },
+        error,
       ),
     onSettled: publishAgentCatalogRefresh,
   });

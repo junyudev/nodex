@@ -10,10 +10,7 @@ describe("toastFailure", () => {
   });
 
   it("leads with what failed and explains with the readable reason", () => {
-    toastFailure(
-      "Message not sent",
-      new Error("Error invoking remote method 'agent:send': Error: The Agent is offline"),
-    );
+    toastFailure("Message not sent", new Error("The Agent is offline"));
 
     expect(toast.danger).toHaveBeenCalledWith("Message not sent", {
       description: "The Agent is offline",

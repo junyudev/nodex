@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import {
   AGENT_PROFILE_LIMIT,
   agentProfileInput,
@@ -79,8 +80,6 @@ const sameEnvironment = (
 
 const sameInstance = (left: EditableAgentProfile, right: EditableAgentProfile) =>
   JSON.stringify({ ...left, environment: [] }) === JSON.stringify({ ...right, environment: [] });
-
-const failureMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 type PersistOutcome = "saved" | "superseded" | { readonly failure: string };
 
@@ -289,7 +288,7 @@ function AgentProfiles({
       },
       {
         onError: (cause) => {
-          return { failure: failureMessage(cause) };
+          return { failure: errorMessage(cause) };
         },
         cleanup: () => {
           setBusy(null);

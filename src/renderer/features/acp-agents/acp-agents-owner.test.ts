@@ -226,9 +226,7 @@ describe("ACP Agents owner", () => {
     const { main, owner } = setup();
     await settleAll();
     main.runtime.updateSettings.mockRejectedValueOnce(
-      new Error(
-        "Error invoking remote method 'settings:acp-agents:update': Error: An existing Agent instance cannot change its identity.",
-      ),
+      new Error("An existing Agent instance cannot change its identity."),
     );
     const outcome = await owner.updateInstance("qoder-main", (saved) => ({
       ...saved,

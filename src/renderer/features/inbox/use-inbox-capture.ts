@@ -23,7 +23,7 @@ import {
   useScopedAtomValue,
   type PersistedAtomDefinition,
 } from "@/lib/maitai";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { inboxReceiptNeedsReview } from "./inbox-presentation";
 import {
   EMPTY_INBOX_CAPTURE_STATE,
@@ -206,7 +206,7 @@ export function useInboxCapture({
                     defaultMessage:
                       "Could not verify whether this capture was saved. Check the Inbox before recovering it.",
                   })
-                : readableIpcError(
+                : errorMessage(
                     error,
                     intl.formatMessage({
                       id: "inbox.useInboxCapture.messageNotSavedRetry",
