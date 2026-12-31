@@ -1048,6 +1048,10 @@ even when both use equivalent Profiles. The Electron notification API requires a
 correctly signed app bundle for delivery; a development permission or signing failure
 must not be diagnosed through browser permissions.
 
+Only an installed Nodex claims `nodex://` links. A development instance would take them away from
+it, and macOS knows that instance only as Electron, so it could then open the links in any other
+application that contains Electron. Links followed inside a development instance open in it as usual.
+
 macOS asks about the location only for an app whose bundle says what it uses it for. The
 development Electron app's does not, so a web page that asks for the location there is
 refused, and the log says why. Only a signed Nodex app can show macOS's question.

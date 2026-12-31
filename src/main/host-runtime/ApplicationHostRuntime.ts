@@ -2,16 +2,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { app, nativeImage } from "electron";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { MainConfig } from "../app/MainConfig";
 
 export interface ApplicationHostNativePort {
   readonly setDevelopmentDockIcon: (path: string) => void;
-  readonly setDefaultProtocolClient: (
-    scheme: string,
-    executablePath?: string,
-    args?: readonly string[],
-  ) => void;
+  readonly setDefaultProtocolClient: (scheme: string) => void;
 }
 
 export class ApplicationHostRuntimeError extends Schema.TaggedError<ApplicationHostRuntimeError>()(
@@ -24,11 +20,7 @@ const electronNative = (): ApplicationHostNativePort => ({
     const icon = nativeImage.createFromPath(path);
     if (!icon.isEmpty()) app.dock?.setIcon(icon);
   },
-  setDefaultProtocolClient: (scheme, executablePath, args) => {
-    if (executablePath) {
-      app.setAsDefaultProtocolClient(scheme, executablePath, [...(args ?? [])]);
-      return;
-    }
+  setDefaultProtocolClient: (scheme) => {
     app.setAsDefaultProtocolClient(scheme);
   },
 });
@@ -44,12 +36,11 @@ export const live = (
 
       yield* Effect.try({
         try: () => {
-          const entry = config.argv[1];
-          if (!config.isPackaged && config.isDefaultApp && entry) {
-            native.setDefaultProtocolClient("nodex", config.runtimeBinaryPath, [resolve(entry)]);
-          } else if (config.platform !== "win32" || !config.isPackaged) {
+          // Links go to the installed Nodex. A development or test instance would take them from it,
+          // and macOS knows that instance only as Electron, so links could even open another
+          // application that contains Electron. On Windows the installer claims the scheme.
+          if (config.isPackaged && config.platform !== "win32")
             native.setDefaultProtocolClient("nodex");
-          }
 
           if (config.platform === "darwin" && !config.isPackaged) {
             native.setDevelopmentDockIcon(join(config.projectRootPath, "resources/icon.png"));

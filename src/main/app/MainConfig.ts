@@ -26,7 +26,6 @@ export const MainConfigValue = Schema.Struct({
   homeDirectory: Schema.String,
   projectsDirectory: Schema.NullOr(Schema.String),
   isolatedRunId: Schema.NullOr(Schema.String),
-  isDefaultApp: Schema.Boolean,
   isPackaged: Schema.Boolean,
   headless: Schema.optionalKey(Schema.Literal(true)),
   /** The compiled Nodex Markdown module this process's bundle ships. */
@@ -81,7 +80,6 @@ export const testLayer = (overrides: Partial<MainConfigValue> = {}): Layer.Layer
       homeDirectory: "/tmp",
       projectsDirectory: null,
       isolatedRunId: null,
-      isDefaultApp: false,
       isPackaged: false,
       markdownModulePath: "/tmp/nodex-project/nodex_markdown_bg.wasm",
       nodexHome: "/tmp/nodex-test",
