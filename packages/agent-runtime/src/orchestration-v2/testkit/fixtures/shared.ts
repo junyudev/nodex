@@ -1240,6 +1240,24 @@ export function assertProviderNativeSubagentRootTurns(result: OrchestratorV2Scen
   }
 }
 
+/**
+ * A request can be answered as soon as it is stored, and the answer settles the card it finds.
+ * A card stored after it would stay open, or be dropped as belonging to a settled request.
+ */
+export function assertCardsPrecedeTheirRequests(result: OrchestratorV2ScenarioResult) {
+  const cards = new Set<string>();
+  for (const { type, payload } of result.domainEvents) {
+    if (
+      type === "turn-item.updated" &&
+      (payload.type === "approval_request" || payload.type === "user_input_request")
+    ) {
+      cards.add(payload.requestId);
+    } else if (type === "runtime-request.updated" && payload.status === "pending") {
+      assert.isTrue(cards.has(payload.id), `request ${payload.id} must follow its card`);
+    }
+  }
+}
+
 export function assertExecutionNodeKinds(
   projection: OrchestrationV2ThreadProjection,
   expectedKinds: ReadonlyArray<OrchestrationV2ExecutionNode["kind"]>,

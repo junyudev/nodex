@@ -173,6 +173,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("runtime_request.updated"),
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
+    /** Can be answered as soon as it is recorded, so a new request's node and card go first. */
     runtimeRequest: OrchestrationV2RuntimeRequest,
   }),
   Schema.Struct({
