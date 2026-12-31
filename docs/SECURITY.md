@@ -625,7 +625,7 @@ provides attribution, and removing it drops Agent authorship.
   directly against candidate paths and never composes it with a root. None of
   these callers passes `ignore`, their inputs are build directories, and no
   application bundle includes this copy. Every glob 9 or later resolves to the
-  patched 14.0.7 through the `glob@>=9` override. Upgrading would force the
+  patched 15.0.20 through the `glob@>=9` override. Upgrading would force the
   incompatible asar 4 and rimraf 4 APIs onto pinned packaging tools. Remove the
   exception when Electron Builder and `electron-winstaller` leave glob 7, and
   reassess it before any caller passes `ignore` to this copy.
