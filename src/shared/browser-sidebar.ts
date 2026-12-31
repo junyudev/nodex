@@ -250,6 +250,8 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
   url: string;
   /** Grows with every document the tab shows. A page that changes its own address stays the same. */
   documentVersion?: number;
+  /** This guest stopped before showing a page, even if it inherited a history entry. */
+  stoppedBeforeFirstPage?: boolean;
   pendingUrl?: string;
   title: string;
   faviconUrl?: string;

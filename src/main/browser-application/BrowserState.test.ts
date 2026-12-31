@@ -598,6 +598,42 @@ describe("BrowserState semantic capability", () => {
     );
   }
 
+  it.effect("retries the address of a stopped first load until a page takes its place", () =>
+    Effect.gen(function* () {
+      const { state, contents } = yield* makeFixture();
+      const url = "https://first.example/";
+      yield* registerTab(state, "browser:durable", url);
+      yield* attachGuest(state);
+      contents.url = "about:blank";
+      contents.emit("did-start-navigation", { url, isMainFrame: true });
+      yield* state.handleCommand({ ...identity, type: "reload" });
+      yield* Effect.yieldNow;
+      expect(contents.loadUrls).toEqual([url, url]);
+
+      contents.url = "";
+      contents.emit("did-start-navigation", { url, isMainFrame: true });
+      yield* state.handleCommand({ ...identity, type: "stop" });
+      contents.emit("did-fail-load", {}, -3, "ERR_ABORTED", url, true);
+      contents.emit("did-stop-loading");
+      expect(readTab(state)).toMatchObject({ url, stoppedBeforeFirstPage: true, isLoading: false });
+      assert.isUndefined(readTab(state).pendingUrl);
+      yield* state.handleCommand({ ...identity, type: "reload" });
+      yield* Effect.yieldNow;
+      expect(contents.loadUrls).toEqual([url, url, url]);
+
+      contents.emit("did-start-navigation", { url, isMainFrame: true });
+      contents.emit("did-navigate", {}, url);
+      contents.emit("did-start-navigation", { url: "https://second.example/", isMainFrame: true });
+      yield* state.handleCommand({ ...identity, type: "stop" });
+      contents.emit("did-stop-loading");
+      expect(readTab(state)).toMatchObject({ url, stoppedBeforeFirstPage: false });
+      const reloaded: string[] = [];
+      contents.reloadIgnoringCache = () => void reloaded.push(contents.url);
+      yield* state.handleCommand({ ...identity, type: "reload", ignoreCache: true });
+      expect(reloaded).toEqual([url]);
+    }),
+  );
+
   it.effect("keeps the current main frame through cancellation, redirects and late failures", () =>
     Effect.gen(function* () {
       const { state, contents } = yield* makeFixture();
@@ -617,6 +653,9 @@ describe("BrowserState semantic capability", () => {
       contents.emit("did-redirect-navigation", { url: c, isMainFrame: true });
       contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", c, true);
       expect(readTab(state).failure).toMatchObject({ kind: "dns", failedUrl: c });
+      yield* state.handleCommand({ ...identity, type: "reload" });
+      yield* Effect.yieldNow;
+      expect(contents.loadUrls.at(-1)).toBe(c);
       contents.emit("did-start-navigation", { url: c, isMainFrame: true });
       contents.emit("did-navigate", {}, c);
       contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", c, true);

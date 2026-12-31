@@ -203,6 +203,10 @@ interface BrowserNavigation {
 const sameDestination = (a: string, b: string) =>
   a === b || (URL.canParse(a) && URL.canParse(b) && new URL(a).href === new URL(b).href);
 
+/** The address left for Reload after a navigation settles, even if no page arrived. */
+const settledAddress = (tab: BrowserSidebarTabSnapshot, shown: string) =>
+  tab.failure?.failedUrl ?? (isBlankBrowserUrl(shown) ? tab.url : shown);
+
 const directBrowserUrl = (value: string | null | undefined): string => value || "about:blank";
 /** Done once a page has arrived. All that belongs to it can take much longer. */
 const arrivalOf = (contents: BrowserWebContentsLike): Effect.Effect<void> =>
@@ -248,6 +252,7 @@ const ARCHIVE_UNDO_WINDOW = "10 seconds";
 
 /** What a page does once nothing of it runs. */
 const PAGE_AT_REST = {
+  stoppedBeforeFirstPage: false,
   audible: false,
   devicesInUse: [],
   mediaActive: false,
@@ -2045,9 +2050,10 @@ export class BrowserState {
         }
 
         if (command.type === "reload") {
-          // A rejected load can leave Chromium on the previous document.
-          if (tab.failure && !sameDestination(contents.getURL(), tab.failure.failedUrl))
-            return yield* this.navigate(tab, tab.failure.failedUrl);
+          const shown = contents.getURL();
+          const destination = settledAddress(tab, shown);
+          if (!isBlankBrowserUrl(destination) && !sameDestination(shown, destination))
+            return yield* this.navigate(tab, destination);
           if (command.ignoreCache) contents.reloadIgnoringCache();
           else contents.reload();
           return { ok: true };
@@ -2058,6 +2064,7 @@ export class BrowserState {
           if (current && this.isPending(key, contents, current)) current.phase = "stopped";
           contents.stop();
           this.refreshSnapshotFromWebContents(key, contents, {
+            pendingUrl: undefined,
             isLoading: false,
             isWaitingForResponse: false,
           });
@@ -2184,9 +2191,7 @@ export class BrowserState {
           if (!isHttpUrl(url)) return;
           this.openNewTab({ ...identity, url, background: false, openInNewWindow: true });
         },
-        reload: () => {
-          if (!contents.isDestroyed()) contents.reload();
-        },
+        reload: () => this.reloadGuest(webContentsId, false),
       },
     });
 
@@ -2295,6 +2300,7 @@ export class BrowserState {
     const snapshot = this.updateTab(key, {
       url,
       pendingUrl: url,
+      stoppedBeforeFirstPage: false,
       isLoading: contents !== null,
       isWaitingForResponse: contents !== null,
       errorMessage: undefined,
@@ -2324,6 +2330,7 @@ export class BrowserState {
       url: "about:blank",
       pendingUrl: undefined,
       title: "New tab",
+      stoppedBeforeFirstPage: false,
       isLoading: false,
       isWaitingForResponse: false,
       canGoBack: false,
@@ -2885,8 +2892,8 @@ export class BrowserState {
     if (contents.isDestroyed()) return current;
 
     const pending = "pendingUrl" in patch ? patch.pendingUrl : current.pendingUrl;
-    const url =
-      patch.url ?? pending ?? current.failure?.failedUrl ?? (contents.getURL() || current.url);
+    const shown = contents.getURL();
+    const url = patch.url ?? pending ?? settledAddress(current, shown);
     const title =
       typeof patch.title === "string"
         ? patch.title
@@ -2895,6 +2902,9 @@ export class BrowserState {
     return this.updateTab(tabId, {
       url: directBrowserUrl(url),
       title,
+      stoppedBeforeFirstPage:
+        this.navigations.get(contents)?.phase === "stopped" &&
+        (this.initialLoads.has(contents.id) || isBlankBrowserUrl(shown)),
       isLoading: contents.isLoading(),
       canGoBack: contents.canGoBack(),
       canGoForward: contents.canGoForward(),

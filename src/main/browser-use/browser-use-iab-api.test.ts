@@ -1521,9 +1521,6 @@ describe("BrowserUseIabApi", () => {
   it.effect("reloads only the controlled page, never through the debugger", () =>
     withApi(async ({ api, service }) => {
       const tab = await openPage(api);
-      const reloads: string[] = [];
-      service.contents.reload = () => void reloads.push("reload");
-      service.contents.reloadIgnoringCache = () => void reloads.push("ignoring-cache");
 
       // A frame's debugger session reaches the same outermost page as the tab's own.
       for (const [target, commandParams] of [
@@ -1541,7 +1538,12 @@ describe("BrowserUseIabApi", () => {
           }),
         ).resolves.toEqual({});
       }
-      expect(reloads).toEqual(["reload", "ignoring-cache", "reload"]);
+      expect(service.commands.filter((command) => command.type === "reload")).toMatchObject(
+        [false, true, false].map((ignoreCache) => ({
+          browserTabId: tab.providerTabId,
+          ignoreCache,
+        })),
+      );
       // Sent as a debugger command, it would reload the app window that embeds the page.
       expect(service.contents.debugger.commands).not.toContainEqual(
         expect.objectContaining({ method: "Page.reload" }),
