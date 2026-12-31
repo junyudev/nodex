@@ -48,7 +48,8 @@ export function QueuedRunStatus({
     ]),
     queryFn: readWaitingAdmission,
     gcTime: 5_000,
-    refetchInterval: 1000,
+    // The Runtime records admission with Run creation. An admitted Run never queues again.
+    refetchInterval: (query) => (query.state.data === null ? false : 1000),
   });
   return result.data ? <QueuedRunLabel position={result.data.position} /> : null;
 }
