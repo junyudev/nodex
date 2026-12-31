@@ -1,5 +1,13 @@
 import { useIntl } from "@/lib/i18n";
-import { useState, type CSSProperties, type MouseEvent, type PointerEvent, type Ref } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent,
+  type Ref,
+} from "react";
 import { DeleteIcon, ImageCommentMarkerShape, UpArrowIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -17,7 +25,18 @@ type ActiveCommentDraft = ImagePoint &
     id?: string;
   };
 
+export interface ImageNote {
+  point: ActiveCommentDraft;
+  text: string;
+}
+
+export const ImageNotesContext = createContext<{
+  notes: ReadonlyMap<string, ImageNote> | null;
+  edit: (imageId: string, note: ImageNote | null) => void;
+} | null>(null);
+
 export interface ImageCommentSurfaceProps {
+  imageId?: string;
   alt: string;
   comments: readonly ImageComment[];
   imageRef?: Ref<HTMLButtonElement>;
@@ -139,6 +158,7 @@ function ImageCommentMarker({
 export function ImageCommentSurface({
   alt,
   comments,
+  imageId,
   imageRef,
   isDraftActive = true,
   layout = "panel",
@@ -149,10 +169,17 @@ export function ImageCommentSurface({
   onSubmitComment,
 }: ImageCommentSurfaceProps) {
   const intl = useIntl();
-  const [storedDraft, setStoredDraft] = useState<ActiveCommentDraft | null>(null);
+  const owner = useContext(ImageNotesContext);
+  const [local, setLocal] = useState<ImageNote | null>(null);
+  const note = owner && imageId ? owner.notes?.get(imageId) : local;
+  const [restoredPoint] = useState(note?.point);
+  const write = (next: ImageNote | null) => {
+    if (owner && imageId) owner.edit(imageId, next);
+    else setLocal(next);
+  };
   const [hoverPoint, setHoverPoint] = useState<ImagePoint | null>(null);
-  const [draftText, setDraftText] = useState("");
-  const activeDraft = isDraftActive ? storedDraft : null;
+  const draftText = note?.text ?? "";
+  const activeDraft = isDraftActive ? note?.point : null;
   const existingIndex =
     activeDraft?.id === undefined
       ? -1
@@ -160,8 +187,7 @@ export function ImageCommentSurface({
   const editingComment = existingIndex === -1 ? null : (comments[existingIndex] ?? null);
 
   const cancelDraft = () => {
-    setStoredDraft(null);
-    setDraftText("");
+    write(null);
     onDraftActiveChange?.(false);
   };
 
@@ -227,8 +253,7 @@ export function ImageCommentSurface({
             if (!point) return;
             setHoverPoint(null);
             onDraftActiveChange?.(true);
-            setStoredDraft(point);
-            setDraftText("");
+            write({ point, text: "" });
           }}
           onPointerMove={(event) => {
             if (activeDraft) return;
@@ -256,8 +281,7 @@ export function ImageCommentSurface({
                 const metrics = measureEditorMetrics(surface);
                 if (!metrics) return;
                 onDraftActiveChange?.(true);
-                setStoredDraft({ ...metrics, ...comment });
-                setDraftText(comment.text);
+                write({ point: { ...metrics, ...comment }, text: comment.text });
               }}
             />
           ),
@@ -284,7 +308,7 @@ export function ImageCommentSurface({
                   >
                     <div className="h-full min-h-0 translate-y-0.5">
                       <input
-                        autoFocus
+                        autoFocus={activeDraft !== restoredPoint}
                         name="image-comment-instruction"
                         placeholder={intl.formatMessage({
                           id: "imageEditor.imageCommentSurface.placeholder",
@@ -292,7 +316,9 @@ export function ImageCommentSurface({
                         })}
                         value={draftText}
                         className="h-full w-full border-0 bg-transparent text-base text-token-foreground outline-none placeholder:text-token-text-tertiary"
-                        onChange={(event) => setDraftText(event.target.value)}
+                        onChange={(event) =>
+                          write({ point: activeDraft, text: event.target.value })
+                        }
                         onKeyDown={(event) => {
                           if (event.key !== "Enter") return;
                           event.preventDefault();
@@ -320,11 +346,13 @@ export function ImageCommentSurface({
                   <div className="absolute top-2 right-4 bottom-[52px] left-4">
                     <div className="h-full min-h-0 translate-y-0.5">
                       <textarea
-                        autoFocus
+                        autoFocus={activeDraft !== restoredPoint}
                         name="image-comment-instruction"
                         value={draftText}
                         className="h-full w-full resize-none border-0 bg-transparent text-base text-token-foreground outline-none"
-                        onChange={(event) => setDraftText(event.target.value)}
+                        onChange={(event) =>
+                          write({ point: activeDraft, text: event.target.value })
+                        }
                         onKeyDown={(event) => {
                           if (event.key !== "Enter" || (!event.metaKey && !event.ctrlKey)) return;
                           event.preventDefault();

@@ -196,6 +196,7 @@ function GeneratedImagePlaygroundCard({
           )}
         >
           <ImageCommentSurface
+            imageId={image.id}
             alt={image.alt}
             comments={comments}
             imageRef={active ? focusedImageRef : undefined}

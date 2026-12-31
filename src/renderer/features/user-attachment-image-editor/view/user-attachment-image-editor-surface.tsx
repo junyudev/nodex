@@ -1,3 +1,6 @@
+import { makeWorkbenchSceneKey } from "../../../../shared/workbench-scene";
+import { tabDrafts, useWorkbenchTabDraft } from "@/lib/workbench-tab-draft";
+import { ImageNotesContext, type ImageNote } from "./image-comment-surface";
 import { useIntl } from "@/lib/i18n";
 import { createImageEditorComposerObservation } from "./image-editor-composer-observation";
 import { useGeneratedImageCollectionGroups } from "../adapters/use-generated-image-collection-groups";
@@ -65,7 +68,10 @@ import { ReadOnlyImageSurface } from "./read-only-image-surface";
 
 const CANVAS_COACHMARK_STORAGE_KEY = "has-dismissed-image-canvas-view-coachmark-v1";
 
+const imageNotes = tabDrafts<ReadonlyMap<string, ImageNote>>("image-notes");
+
 export interface UserAttachmentImageEditorSurfaceProps {
+  tab?: { sessionId: string; id: string };
   fullWidth?: boolean;
   options: NormalizedUserAttachmentImageEditorOptions;
   onStateChange?: (state: {
@@ -334,6 +340,7 @@ export function UserAttachmentImageEditorSurface({
 }
 
 function EditableImageSurface({
+  tab,
   fullWidth = false,
   options,
   onStateChange,
@@ -379,15 +386,43 @@ function EditableImageSurface({
     composerObservation.getSnapshot,
     composerObservation.getSnapshot,
   );
+  const [notes, clearNotes, updateNotes] = useWorkbenchTabDraft(
+    imageNotes,
+    JSON.stringify([tab?.sessionId, tab?.id]),
+    ({ ephemeralPanels, windowState }) => {
+      if (!tab) return false;
+      const { sessionId, id } = tab;
+      const scene =
+        windowState.scenesByOwnerKey[makeWorkbenchSceneKey({ kind: "session", sessionId })];
+      return (
+        scene?.panelSurfacesById[id]?.kind === "image_editor" ||
+        ephemeralPanels.imageEditorTabsBySession[sessionId]?.some(
+          (candidate) => candidate.id === id,
+        ) === true
+      );
+    },
+  );
+  const edit = (imageId: string, note: ImageNote | null) =>
+    updateNotes((current) => {
+      const next = new Map(current);
+      next.delete(imageId);
+      if (note) next.set(imageId, note);
+      return next.size ? next : null;
+    });
+  const restoredImage =
+    notes && [...notes.keys()].findLast((id) => editorImages.some((image) => image.id === id));
   const [activeImageId, setActiveImageId] = useState(options.initialImageId);
   const [view, setView] = useState<ImageEditorView>(
     canUsePlayground ? options.initialView : "single",
   );
   const [singleTool, setSingleTool] = useState<SingleImageTool>(() =>
-    composerDraft.mode === "comment" && options.initialView === "single" ? "comment" : "navigate",
+    (notes?.has(options.initialImageId) || composerDraft.mode === "comment") &&
+    options.initialView === "single"
+      ? "comment"
+      : "navigate",
   );
   const [playgroundTool, setPlaygroundTool] = useState<PlaygroundTool>(
-    composerDraft.mode === "comment" && options.initialView === "playground"
+    (restoredImage || composerDraft.mode === "comment") && options.initialView === "playground"
       ? "comment"
       : options.initialPlaygroundTool,
   );
@@ -402,7 +437,9 @@ function EditableImageSurface({
     Readonly<Record<string, readonly ImageComment[]>>
   >(() => restoreCommentsFromComposerDraft(composerDraft, editorImages));
   const [resolvedSources, setResolvedSources] = useState<Readonly<Record<string, string>>>({});
-  const [activeDraftImageId, setActiveDraftImageId] = useState<string | null>(null);
+  const [activeDraftImageId, setActiveDraftImageId] = useState<string | null>(
+    restoredImage ?? null,
+  );
   const [isViewTransitioning, setIsViewTransitioning] = useState(false);
   const [coachmarkReady, setCoachmarkReady] = useState(false);
   const [coachmarkDismissed, setCoachmarkDismissed] = useState(
@@ -747,6 +784,7 @@ function EditableImageSurface({
           submission.notifyImageInputUnsupported(tool === "comment" ? "comment" : "edit");
           return;
         }
+        if (singleTool === "comment" && tool !== "comment") edit(image.id, null);
         setSingleTool(tool);
         if (tool === "navigate") return;
         trackImageToolOpen({
@@ -818,6 +856,7 @@ function EditableImageSurface({
             if (!submitted) return;
             setCommentsByImageId({});
             setPlaygroundTool("navigate");
+            clearNotes(null);
             setActiveDraftImageId(null);
           });
         }}
@@ -829,6 +868,7 @@ function EditableImageSurface({
           const previousTool = playgroundTool;
           setPlaygroundTool(tool);
           if (previousTool === "comment" && tool !== "comment") {
+            clearNotes(null);
             setCommentsByImageId({});
           }
           if (tool !== "navigate") {
@@ -883,7 +923,7 @@ function EditableImageSurface({
           onViewChange={changeView}
         />
       ) : null}
-      {content}
+      <ImageNotesContext value={tab ? { notes, edit } : null}>{content}</ImageNotesContext>
     </div>
   );
 }
