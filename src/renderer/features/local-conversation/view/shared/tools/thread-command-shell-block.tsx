@@ -16,6 +16,7 @@ interface ThreadCommandShellBlockProps {
   embeddedAppearance?: "default" | "plain";
   command: string;
   output: string;
+  outputPlaceholder?: ReactNode;
   cwd?: string;
   isInProgress?: boolean;
   autoScrollToBottom?: boolean;
@@ -25,6 +26,7 @@ interface ThreadCommandShellBlockProps {
 interface ThreadExecShellContainerProps {
   command: string;
   output: string;
+  outputPlaceholder?: ReactNode;
   cwd?: string;
   isInProgress?: boolean;
   footer?: ReactNode;
@@ -213,6 +215,7 @@ export function ThreadCommandShellBlock({
   embeddedAppearance = "default",
   command,
   output,
+  outputPlaceholder,
   cwd,
   isInProgress = false,
   autoScrollToBottom = false,
@@ -327,39 +330,43 @@ export function ThreadCommandShellBlock({
           )}
         >
           <div className={cn("w-max min-w-full", isPlainEmbedded ? "p-3" : "p-2")}>
-            <TerminalAnsiText
-              className={cn(
-                variant === "embedded"
-                  ? isPlainEmbedded
-                    ? "text-token-foreground"
-                    : "text-token-description-foreground"
-                  : "text-token-input-placeholder-foreground opacity-80",
-              )}
-              value={renderedOutput}
-            />
+            {outputPlaceholder ?? (
+              <TerminalAnsiText
+                className={cn(
+                  variant === "embedded"
+                    ? isPlainEmbedded
+                      ? "text-token-foreground"
+                      : "text-token-description-foreground"
+                    : "text-token-input-placeholder-foreground opacity-80",
+                )}
+                value={renderedOutput}
+              />
+            )}
           </div>
         </div>
-        <CopyMessageActionButton
-          text={output}
-          label={intl.formatMessage({
-            id: "conversation.threadCommandShellBlock.copyOutput",
-            defaultMessage: "Copy output",
-          })}
-          copiedLabel={intl.formatMessage({
-            id: "conversation.threadCommandShellBlock.copied",
-            defaultMessage: "Copied",
-          })}
-          tooltipLabel={intl.formatMessage({
-            id: "conversation.threadCommandShellBlock.copyOutput",
-            defaultMessage: "Copy output",
-          })}
-          copiedTooltipLabel={intl.formatMessage({
-            id: "conversation.threadCommandShellBlock.copied",
-            defaultMessage: "Copied",
-          })}
-          iconClassName="icon-2xs"
-          className="absolute top-0 right-2.5 opacity-0 transition-opacity duration-basic group-hover/output:opacity-100"
-        />
+        {output && !outputPlaceholder ? (
+          <CopyMessageActionButton
+            text={output}
+            label={intl.formatMessage({
+              id: "conversation.threadCommandShellBlock.copyOutput",
+              defaultMessage: "Copy output",
+            })}
+            copiedLabel={intl.formatMessage({
+              id: "conversation.threadCommandShellBlock.copied",
+              defaultMessage: "Copied",
+            })}
+            tooltipLabel={intl.formatMessage({
+              id: "conversation.threadCommandShellBlock.copyOutput",
+              defaultMessage: "Copy output",
+            })}
+            copiedTooltipLabel={intl.formatMessage({
+              id: "conversation.threadCommandShellBlock.copied",
+              defaultMessage: "Copied",
+            })}
+            iconClassName="icon-2xs"
+            className="absolute top-0 right-2.5 opacity-0 transition-opacity duration-basic group-hover/output:opacity-100"
+          />
+        ) : null}
         {variant === "default" && scrollFadeState.top ? (
           <div
             className="pointer-events-none absolute inset-x-0 top-0 h-6"
@@ -468,6 +475,7 @@ export function ThreadCommandShellBlock({
 export function ThreadExecShellContainer({
   command,
   output,
+  outputPlaceholder,
   cwd,
   isInProgress = false,
   footer,
@@ -489,6 +497,7 @@ export function ThreadExecShellContainer({
         embeddedAppearance={surface}
         command={command}
         output={output}
+        outputPlaceholder={outputPlaceholder}
         cwd={cwd}
         isInProgress={isInProgress}
         autoScrollToBottom={autoScrollToBottom}

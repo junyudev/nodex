@@ -14,7 +14,7 @@ export function useToolCallOutputDetail(
   const [error, setError] = useState<{
     readonly version: string | CodexTranscriptEntry["updatedAt"];
   } | null>(null);
-  const itemId = item.rawItemId ?? item.itemId;
+  const itemId = item.commandExecutionItemId ?? item.rawItemId ?? item.itemId;
   const threadId = item.threadId;
   const version = item.outputVersion ?? item.updatedAt;
   const needsDetail = expanded && outputOmitted === true;
@@ -45,14 +45,25 @@ export function useToolCallOutputDetail(
       current = false;
     };
   }, [needsDetail, runtime, threadId, itemId, version]);
-  return {
-    error:
-      needsDetail && error?.version === version
+  const available = Boolean(runtime?.readItemDetail);
+  const loadError =
+    needsDetail && error?.version === version
+      ? intl.formatMessage({
+          id: "conversation.useToolCallOutputDetail.loadError",
+          defaultMessage: "Unable to load tool output",
+        })
+      : null;
+  const pendingOutput = !needsDetail
+    ? null
+    : (loadError ??
+      (available
         ? intl.formatMessage({
-            id: "conversation.useToolCallOutputDetail.loadError",
-            defaultMessage: "Unable to load tool output",
+            id: "conversation.toolCallInspector.loadingOutput",
+            defaultMessage: "Loading output…",
           })
-        : null,
-    available: Boolean(runtime?.readItemDetail),
-  };
+        : intl.formatMessage({
+            id: "conversation.toolCallInspector.unavailable",
+            defaultMessage: "Tool output unavailable",
+          })));
+  return { error: loadError, available, pendingOutput };
 }

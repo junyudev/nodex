@@ -641,6 +641,35 @@ describe("Agent Runtime stored conversations", () => {
     }
   });
 
+  test("output opened on a stored command reaches the same command after a fresh read", async () => {
+    const item = command(0);
+    const { store } = memoryStore(storedAt([item], 7));
+    const wire = transport(conversation([item]));
+    const owner = new AgentRuntimeConversationOwner(target, wire.port, store);
+    const release = owner.readOwner.subscribeStructure(() => {});
+    try {
+      await owner.resume();
+      const key = owner.readOwner.readStructure()!.turnEntityKeys[0]!;
+      const projected = () => owner.readOwner.readProjectedItem(key, item.id, item.id);
+      expect(projected()).toMatchObject({ outputOmitted: true, outputVersion: expect.any(String) });
+      let complete!: (value: AgentTurnItem) => void;
+      vi.mocked(wire.port.item).mockImplementationOnce(
+        () => new Promise((resolve) => (complete = resolve)),
+      );
+      const pending = owner.readItem(item.id);
+      wire.reset();
+      await owner.resume();
+      expect(owner.getSnapshot().connection).toBe("ready");
+      complete({ ...item, outputOmitted: false, output: "0" });
+      await pending;
+      expect(projected()).toMatchObject({ aggregatedOutput: "0" });
+      expect(projected()?.outputOmitted).not.toBe(true);
+    } finally {
+      release();
+      owner.dispose();
+    }
+  });
+
   test("a copy the Runtime cannot resume stays on screen while the chat reads afresh", async () => {
     const { store } = memoryStore(storedAt([assistant("Stored reply")], 7));
     const wire = transport(conversation([assistant("Fresh reply")]));

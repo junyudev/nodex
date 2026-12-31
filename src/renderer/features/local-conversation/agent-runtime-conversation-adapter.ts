@@ -421,7 +421,8 @@ export function createAgentRuntimeConversationRuntime(
     children: (id) => (matches(id) ? owner!.children() : emptyChildren),
     retain: () => owner?.retain() ?? (() => {}),
     readItemDetail: async (id, itemId) => {
-      if (matches(id)) await owner!.readItem(itemId);
+      if (!matches(id) || !(await owner!.readItem(itemId)))
+        throw new Error("Tool output unavailable");
     },
     loadHistory: async (id) => {
       if (matches(id)) await owner!.resume();

@@ -274,19 +274,7 @@ export function ToolCallInspector({
   const [open, setOpen] = useState(false);
   const dialogId = useId();
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const { error, available } = useToolCallOutputDetail(item, open, outputOmitted);
-  const pendingOutput = outputOmitted
-    ? (error ??
-      (available
-        ? intl.formatMessage({
-            id: "conversation.toolCallInspector.loadingOutput",
-            defaultMessage: "Loading output…",
-          })
-        : intl.formatMessage({
-            id: "conversation.toolCallInspector.unavailable",
-            defaultMessage: "Tool output unavailable",
-          })))
-    : null;
+  const { pendingOutput } = useToolCallOutputDetail(item, open, outputOmitted);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

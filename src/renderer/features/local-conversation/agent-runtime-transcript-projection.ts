@@ -921,6 +921,7 @@ export function projectAgentRuntimeItem(
           ? item.commandActions.map((action) => ({ ...action }))
           : emptyCommandActions,
         aggregatedOutput: item.output ?? null,
+        ...(item.outputOmitted ? { outputOmitted: true } : {}),
         exitCode: item.exitCode ?? null,
         durationMs,
       };

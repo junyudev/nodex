@@ -184,6 +184,9 @@ interface ResidentItem {
   readonly providerTurnId?: AgentTurnItem["providerTurnId"];
   readonly providerThreadId?: AgentTurnItem["providerThreadId"];
 }
+const sameItemSource = (left: ResidentItem, right: ResidentItem): boolean =>
+  left.sourceThreadId === right.sourceThreadId && left.sourceItemId === right.sourceItemId;
+
 interface ResidentTurn {
   readonly details: CodexTranscriptTurnDetails;
   readonly itemIds: readonly string[];
@@ -962,40 +965,43 @@ export class AgentRuntimeConversationOwner {
   readonly readItem = async (itemId: string): Promise<AgentTurnItem | null> => {
     const source = this.#items.get(itemId);
     if (!source) return null;
-    const generation = this.#generation;
     const item = await this.#transport.item({
       ...this.#target,
       sourceThreadId: source.sourceThreadId,
       itemId: source.sourceItemId,
     });
+    // A fresh snapshot can replace the stored rows mid-read. Detail belongs to the source
+    // item and revision, just like detail retained by #reset. Open rows read new revisions.
     const current = this.#items.get(itemId);
     if (
-      generation !== this.#generation ||
-      !this.#transcriptActive ||
+      !this.showsTranscript() ||
       !item ||
       !current ||
+      !sameItemSource(current, source) ||
+      item.id !== current.sourceItemId ||
+      item.threadId !== current.sourceThreadId ||
+      ("outputOmitted" in item && item.outputOmitted) ||
       current.version !== source.version
     )
-      return item;
-    this.#rememberItem(current, item);
+      return null;
     const value = projectAgentRuntimeItem(item, this.#thread()?.worktreePath ?? "", {
       sessionId: this.#target.sessionId,
       rootThreadId: this.#thread()?.lineage.rootThreadId ?? this.#target.threadId ?? "",
       parentThreadId: this.#thread()?.lineage.parentThreadId,
     });
-    if (value) {
-      this.#items.set(itemId, {
-        ...this.#items.get(itemId)!,
-        detailVersion: itemVersion(item),
-      });
-      this.#applyChanges([
-        {
-          type: "item",
-          key: { ...this.readOwner.key, entityKey: source.entityKey, itemId },
-          value,
-        },
-      ]);
-    }
+    if (!value) return null;
+    this.#rememberItem(current, item);
+    this.#items.set(itemId, {
+      ...this.#items.get(itemId)!,
+      detailVersion: itemVersion(item),
+    });
+    this.#applyChanges([
+      {
+        type: "item",
+        key: { ...this.readOwner.key, entityKey: current.entityKey, itemId },
+        value,
+      },
+    ]);
     return item;
   };
   dispose(): void {
@@ -1398,8 +1404,7 @@ export class AgentRuntimeConversationOwner {
         !retained ||
         !current ||
         retained.source.detailVersion !== current.version ||
-        retained.source.sourceThreadId !== current.sourceThreadId ||
-        retained.source.sourceItemId !== current.sourceItemId
+        !sameItemSource(retained.source, current)
       )
         return;
       this.#items.set(change.key.itemId, { ...current, detailVersion: current.version });

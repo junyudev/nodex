@@ -86,37 +86,71 @@ describe("CommandToolCall render state", () => {
     localStorage.removeItem(THREAD_SETTINGS_STORAGE_KEY);
   });
 
-  test("reads withheld output when a finished command is opened", async () => {
+  function commandRow(runtime: ConversationRuntime, overrides: Partial<CodexTranscriptEntry>) {
+    return (
+      <TooltipProvider>
+        <CodexThreadSettingsProvider>
+          <ConversationRuntimeContext.Provider value={runtime}>
+            <CommandToolCall item={buildCommandEntry(overrides)} />
+          </ConversationRuntimeContext.Provider>
+        </CodexThreadSettingsProvider>
+      </TooltipProvider>
+    );
+  }
+
+  test("opening a withheld command shows loading until its output arrives", async () => {
     const reads: Array<readonly [string | null, string]> = [];
     const runtime = {
       readItemDetail: async (threadId: string | null, itemId: string) => {
         reads.push([threadId, itemId]);
       },
     } as unknown as ConversationRuntime;
-    const renderCommand = (item: CodexTranscriptEntry) =>
-      render(
-        <TooltipProvider>
-          <CodexThreadSettingsProvider>
-            <ConversationRuntimeContext.Provider value={runtime}>
-              <CommandToolCall item={item} />
-            </ConversationRuntimeContext.Provider>
-          </CodexThreadSettingsProvider>
-        </TooltipProvider>,
-      );
-
-    const withheld = renderCommand(buildCommandEntry({ aggregatedOutput: null }));
+    const command = { itemId: "cmd-1:0", commandExecutionItemId: "cmd-1", aggregatedOutput: null };
+    const view = render(commandRow(runtime, { ...command, outputOmitted: true }));
     expect(reads).toEqual([]);
-    await act(async () => {
-      await expandCommandShell(withheld.container);
-    });
+    await expandCommandShell(view.container);
     expect(reads).toEqual([["thread-1", "cmd-1"]]);
-    withheld.unmount();
+    expect(view.getByText("Loading output…")).toBeTruthy();
+    expect(view.queryByText("No output")).toBeNull();
+    expect(view.queryByRole("button", { name: "Copy output" })).toBeNull();
+    expect(view.getByText("Success")).toBeTruthy();
 
-    const present = renderCommand(buildCommandEntry({ itemId: "cmd-2" }));
+    view.rerender(commandRow(runtime, { ...command, aggregatedOutput: "3 pass" }));
+    expect(view.getByText("3 pass")).toBeTruthy();
+    expect(view.getByRole("button", { name: "Copy output" })).toBeTruthy();
+    view.rerender(commandRow(runtime, command));
+    expect(view.getByText("No output")).toBeTruthy();
+    expect(reads).toHaveLength(1);
+  });
+
+  test("an open command reports a failed read and retries on new output evidence", async () => {
+    let attempts = 0;
+    const runtime = {
+      readItemDetail: async () => {
+        if (++attempts === 1) throw new Error("Read failed");
+      },
+    } as unknown as ConversationRuntime;
+    const item = { aggregatedOutput: null, outputOmitted: true };
+    const view = render(commandRow(runtime, { ...item, status: "inProgress", exitCode: null }));
+    await expandCommandShell(view.container);
+    expect(attempts).toBe(0);
+    expect(view.queryByText("No output")).toBeNull();
     await act(async () => {
-      await expandCommandShell(present.container);
+      view.rerender(
+        commandRow(runtime, {
+          ...item,
+          status: "interrupted",
+          exitCode: null,
+          outputVersion: "first",
+        }),
+      );
     });
-    expect(reads).toEqual([["thread-1", "cmd-1"]]);
+    expect(view.getByText("Stopped")).toBeTruthy();
+    expect(view.getByText("Unable to load tool output")).toBeTruthy();
+    expect(view.queryByText("No output")).toBeNull();
+    view.rerender(commandRow(runtime, { ...item, outputVersion: "next" }));
+    expect(view.getByText("Loading output…")).toBeTruthy();
+    expect(attempts).toBe(2);
   });
 
   test("renders a declined parsed read as an inspectable command with direct authorization explanation", async () => {
