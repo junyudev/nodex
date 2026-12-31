@@ -94,7 +94,7 @@ pub(super) fn read(connection: &Connection, operation_id: &str) -> Result<String
         payload.push_str(&chunk);
     }
     if payload.is_empty() {
-        return Err(corrupt("Available structural history payload is missing"));
+        return Err(corrupt("Structural history payload is missing"));
     }
     Ok(payload)
 }

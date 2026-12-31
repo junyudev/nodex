@@ -42,10 +42,7 @@ pub(super) fn apply(
                 generation,
                 patch,
             )?;
-            let recipe = StructuralHistoryRecipe {
-                version: RECIPE_VERSION,
-                action: applied.inverse.clone(),
-            };
+            let recipe = StructuralHistoryRecipe::new(applied.inverse.clone());
             let (history, recipe_payload) = history_token(operation_id, store_epoch, &recipe)?;
             let snapshots = transition_snapshot_refs(&applied);
             let result = structural_result(

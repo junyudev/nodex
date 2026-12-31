@@ -266,9 +266,10 @@ creates a new forward mutation. Deleted-content collection proves complete
 unreachability and permanently retires stable identities.
 
 Structural clipboard bundles, editor history recipes, and Block-transfer Undo
-recipes are explicit retention roots. Available cut claims retain their original
-identity closure; consumed, superseded, or surface-released recipes drop their
-normalized retention members.
+recipes are explicit retention roots. An available cut claim keeps its original
+identity closure through its clipboard bundle, also once the recipe that could
+undo the Cut has been released. Consumed, superseded, or surface-released recipes
+drop their normalized retention members.
 Their persisted bytes and hashes remain immutable across Document schema
 upgrades. Core authenticates the original capability first, then adapts its
 materialized Block forest and every dependent root coordinate in memory before

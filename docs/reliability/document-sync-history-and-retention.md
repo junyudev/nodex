@@ -101,10 +101,12 @@ across Host restart.
 Closed owner and surface markers are late-write fences, not content-retention
 roots. They remain until proven Host death or Store replacement; deleting them
 on an inactivity timer would allow a delayed request to register the same
-lifetime again. Closing immediately fences recipe execution and Cut move claims,
-then schedules physical release through durable, bounded cleanup slices. Unvisited
-roots may conservatively retain content until their slice commits. The reaper's
-indexed cursor discovers dead Hosts independently of pending cleanup, and each
+lifetime again. Closing immediately fences recipe execution, then schedules
+physical release through durable, bounded cleanup slices. A Cut's right to move
+belongs to its clipboard bundle, whose lease retains the same identities, so it
+outlives the owner that could have undone the Cut. Unvisited roots may
+conservatively retain content until their slice commits. The reaper's indexed
+cursor discovers dead Hosts independently of pending cleanup, and each
 maintenance writer admission releases only a bounded recipe/member/surface batch.
 Cancellation or restart repeats only the uncommitted slice. Interactive work can
 run between slices. Consumed and superseded recipes leave the live owner index in
