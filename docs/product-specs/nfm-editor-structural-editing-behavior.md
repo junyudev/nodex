@@ -147,7 +147,7 @@ must not remove the edit from local history or attribute it to another surface.
 Project and Library presentations use the same structural and text-history
 operations across the current Profile Library. History token lookup, Cut
 consumption, Undo and release validate physical Library and Store identity,
-token integrity, owner lifetime and captured resource revisions. Project
+token integrity, owner lifetime and the conditions of the saved action. Project
 routing never limits these operations. A receipt retains its original Project
 attribution, and affected resource lifecycles still publish their canonical
 invalidations. Retained local surfaces keep their exact Document and Store
@@ -165,10 +165,29 @@ Database Drop uses the target View's participant in that same content timeline. 
 may expose an older action while the transfer outcome is unknown.
 Dropping Data Source Pages into an editor uses the receiving editor's
 participant, for both Move and Copy. Admission precedes its destination fence;
-recovery retries the identical ownership-transfer request. After a receipt without a
-complete inverse the action can't be undone, and its unused single-direction history
-token is released. It is not a Document-to-Document Block selection edit and does not
-borrow the source View's inverse Adapter.
+recovery retries the identical ownership-transfer request.
+
+A Move of whole Pages between the Library, Pages and Data Sources reverses as
+one gesture. Each Page must still have the parent the move gave it. Moving a
+Page away and back is fine. Undo keeps the Pages' children and edits to their
+titles and bodies, along with unrelated typing in the receiving Page. Each
+successful replay captures the opposite move from the state it just left.
+
+Undo restores each run of adjacent Pages before its surviving next sibling or
+after its previous one. If a run loses all its saved neighbors or its parent,
+or someone edits the replacement paragraph, the whole replay stops. In a Data
+Source, each surviving View gets its own manual order back. An order reset
+blocks replay. A deleted View is skipped and a new one places returning rows as
+usual. Renaming a View or changing its sort, filters, layout or visible
+Properties does not block Undo.
+
+The returning rows must still have the same types and values for the Properties
+they had when they left. Adding a Property or an option is fine. Edits to values
+or order in the destination stay there and come back with Redo. A move that
+would remove a Task Parent link in either direction cannot be reversed, even
+if the link was added after the move. Whole-Page copies also have no complete
+inverse. Undo says so once and leaves the entire gesture in place.
+
 The Page editor Adapter supplies native captures, semantic inverse evidence and typed
 request preparation; it does not keep a second command queue or history stack.
 
@@ -290,7 +309,7 @@ capability into its timeline; an incomplete batch can't be undone
 and releases its unused single-direction token. Promotion Undo and Redo share
 the ordinary structural replay, reconciliation and release path.
 
-A new local branch clears both kinds of redo entry together. Structural tokens that leave the reachable lane are explicitly released, including when the editor surface ends, so retention does not keep deleted closure state indefinitely. Releasing a cut history token also gives up its move claim; the immutable clipboard snapshot may still be pasted as a copy.
+A new local branch clears both kinds of redo entry together. Structural tokens that leave the reachable lane are explicitly released, including when the editor surface ends, so retention does not keep deleted closure state indefinitely. Releasing the token of a Cut leaves its move claim with the clipboard.
 
 Promoting a restored ordinary Block again is a new command, not Redo. It keeps
 the Block identity but creates a new Page Document lifetime; a retained dormant

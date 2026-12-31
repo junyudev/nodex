@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 pub(super) mod history;
 mod promotion_history;
+mod relocation_history;
+use relocation_history::{Delivery, Placement, Recipe};
 
 use nodex_core_contracts::database::DatabaseViewPreferencesOverrideInput;
 use nodex_core_contracts::library::{
@@ -141,9 +143,9 @@ enum PageOwnershipTransferContext<'a> {
 
 enum PageOwnershipHistory {
     None,
-    RecordRelocation,
+    RecordRelocation(Delivery),
     UndoRelocation {
-        recipe: Box<PageRelocationUndoRecipeV3>,
+        recipe: Box<Recipe>,
         token: LibraryBlockTransferUndoToken,
     },
 }
@@ -211,7 +213,6 @@ pub(super) struct PreparedPageParentTransfer {
 }
 
 const BLOCK_TRANSFER_UNDO_RECIPE_VERSION: u32 = 4;
-const PAGE_RELOCATION_UNDO_RECIPE_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -261,62 +262,6 @@ struct BlockTransferUndoSchemaRestoreV1 {
     property_id: String,
     pre_config_json: String,
     created_option_ids: Vec<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct PageRelocationUndoRecipeV3 {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    requires_attached_scope: bool,
-    version: u32,
-    project_id: Option<String>,
-    library_id: String,
-    store_epoch: String,
-    page_id: String,
-    result_parent: PageRelocationUndoParentV2,
-    result_location_revision: i64,
-    source: PageRelocationUndoSourceV3,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct PageRelocationUndoPositionV3 {
-    view_id: String,
-    anchors: crate::database::PageOrderAnchors,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum PageRelocationUndoParentV2 {
-    Library { library_id: String },
-    Page { page_id: String },
-    DataSource { data_source_id: String },
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum PageRelocationUndoSourceV3 {
-    Library {
-        previous_sibling_id: Option<String>,
-        next_sibling_id: Option<String>,
-    },
-    Page {
-        page_id: String,
-        document_id: String,
-        parent_block_id: Option<String>,
-        previous_sibling_id: Option<String>,
-        next_sibling_id: Option<String>,
-    },
-    DataSource {
-        data_source_id: String,
-        default_view_id: String,
-        positions: Vec<PageRelocationUndoPositionV3>,
-    },
-}
-
-struct PreparedPageRelocationUndoV3 {
-    page_id: String,
-    source: PageRelocationUndoSourceV3,
 }
 
 struct PageParentApplyCommand<'a> {
@@ -426,6 +371,7 @@ struct PreparedPageOwnershipRoot {
 }
 
 struct PreparedPageOwnershipDocument {
+    placeholder_block_id: Option<String>,
     authority: DocumentAuthorityRow,
     engine: YrsDocumentEngine,
     full_state: Vec<u8>,
@@ -784,7 +730,7 @@ pub(super) fn prepare_for_agent_page_move(
         operation_id,
         intent,
         PageOwnershipTransferContext::Agent(authority),
-        true,
+        PagePlacement::Durable,
         cache,
     )
     .map(Box::new)
@@ -830,7 +776,7 @@ pub(super) fn prepare_for_semantic_page_move(
         operation_id,
         intent,
         transfer_authority,
-        true,
+        PagePlacement::Durable,
         cache,
     )
     .map(Box::new)
@@ -895,7 +841,7 @@ pub(super) fn prepare_for_apply(
             operation_id,
             intent,
             PageOwnershipTransferContext::ProductRoute { project_id },
-            false,
+            PagePlacement::Presented,
             cache,
         )
         .map(Box::new)
@@ -1173,7 +1119,7 @@ pub(super) fn apply(
         intent,
         assets_root,
         PageOwnershipTransferContext::ProductRoute { project_id },
-        PageOwnershipHistory::None,
+        PageOwnershipHistory::RecordRelocation(Delivery::Timeline),
         None,
         prepared,
     )
@@ -1239,7 +1185,11 @@ pub(super) fn apply_semantic_page_move_in_scope(
         intent,
         assets_root,
         transfer_authority,
-        PageOwnershipHistory::RecordRelocation,
+        PageOwnershipHistory::RecordRelocation(if attached_scope.is_some() {
+            Delivery::Decision
+        } else {
+            Delivery::MovePage
+        }),
         attached_scope,
         prepared,
     )
@@ -1743,13 +1693,7 @@ fn prepare_block_transfer_update_with_editable_remainder(
         document_id,
     );
     operations.push(DocumentBlockOperation::InsertBlock {
-        block: MaterializedBlockNode {
-            id: placeholder_block_id.clone(),
-            block_type: "paragraph".to_owned(),
-            props: BTreeMap::new(),
-            content: Some(Value::Array(Vec::new())),
-            children: Vec::new(),
-        },
+        block: empty_paragraph(&placeholder_block_id),
         parent_block_id: None,
         before_block_id: None,
     });
@@ -1894,6 +1838,7 @@ fn prepare_page_ownership_document_update(
     )
     .map_err(|error| invalid(format!("Page parent update is invalid: {error}")))?;
     Ok(PreparedPageOwnershipDocument {
+        placeholder_block_id: None,
         authority: base.authority,
         engine: base.engine,
         full_state: base.full_state,
@@ -1915,15 +1860,15 @@ fn prepare_page_ownership_source_document_update(
         &base.authority.head.state_vector,
         root_block_ids,
         operation_id,
-    )?
-    .update;
+    )?;
     Ok(PreparedPageOwnershipDocument {
+        placeholder_block_id: update.placeholder_block_id,
         authority: base.authority,
         engine: base.engine,
         full_state: base.full_state,
         base_materialization: base.base_materialization,
         schema: base.schema,
-        update,
+        update: update.update,
     })
 }
 
@@ -1945,6 +1890,16 @@ fn recompile_page_ownership_document_update(
     Ok(())
 }
 
+fn empty_paragraph(id: &str) -> MaterializedBlockNode {
+    MaterializedBlockNode {
+        id: id.to_owned(),
+        block_type: "paragraph".to_owned(),
+        props: BTreeMap::new(),
+        content: Some(Value::Array(Vec::new())),
+        children: Vec::new(),
+    }
+}
+
 fn embedded_page_shell(page_id: &str) -> MaterializedBlockNode {
     MaterializedBlockNode {
         id: page_id.to_owned(),
@@ -1955,13 +1910,19 @@ fn embedded_page_shell(page_id: &str) -> MaterializedBlockNode {
     }
 }
 
+enum PagePlacement<'a> {
+    Presented,
+    Durable,
+    Restore(&'a Placement),
+}
+
 fn prepare_page_ownership_transfer(
     connection: &Connection,
     library_id: &str,
     operation_id: &str,
     intent: &LibraryBlockTransferLogicalIntent,
     authority: PageOwnershipTransferContext<'_>,
-    durable_placement: bool,
+    placement_mode: PagePlacement<'_>,
     cache: Option<&Arc<Mutex<crate::document::DocumentRuntimeCache>>>,
 ) -> Result<PreparedPageOwnershipTransfer, StoreError> {
     check_request_interruption()?;
@@ -2075,7 +2036,7 @@ fn prepare_page_ownership_transfer(
             data_source_id,
             placement,
         } => {
-            let destination = if durable_placement {
+            let mut destination = if !matches!(placement_mode, PagePlacement::Presented) {
                 let LibraryBlockTransferDataSourcePlacement::Direct {
                     view_id,
                     preferences_override: _,
@@ -2112,6 +2073,11 @@ fn prepare_page_ownership_transfer(
                     placement,
                 )?
             };
+            // Replay restores all View runs after reactivating every membership.
+            // Do not position individual rows at the end of an arbitrary View first.
+            if matches!(placement_mode, PagePlacement::Restore(_)) {
+                destination.view = None;
+            }
             PreparedPageOwnershipTarget::DataSource { destination }
         }
         LibraryBlockTransferTarget::Page {
@@ -2359,6 +2325,10 @@ fn prepare_page_ownership_transfer(
                 else {
                     return Err(corrupt("Target Document preparation lost its target"));
                 };
+                if let PagePlacement::Restore(placement) = placement_mode {
+                    let operations = placement.document_operations(&base)?;
+                    return prepare_page_ownership_document_update(base, &operations);
+                }
                 let operations = roots
                     .iter()
                     .map(|root| DocumentBlockOperation::InsertBlock {
@@ -2587,14 +2557,8 @@ fn apply_page_ownership_transfer(
             .iter()
             .map(|root| root.page_id.clone())
             .collect::<Vec<_>>();
-        let prepared_relocation_undo = if matches!(history, PageOwnershipHistory::RecordRelocation)
-        {
-            Some(capture_page_relocation_undo_source(
-                connection, library_id, &prepared,
-            )?)
-        } else {
-            None
-        };
+        let prepared_relocation_undo = history.capture(connection, library_id, &prepared)?;
+        let library_anchors = history.library_anchors(connection, library_id)?;
         // Remove Page shells from their old Document before changing the typed
         // parent. The Page invariant forbids a Library/Data Source root from
         // simultaneously remaining in a Document index.
@@ -2679,20 +2643,28 @@ fn apply_page_ownership_transfer(
                     transfer_page(ExistingPageTransferTarget::Page { page_id })?
                 }
             };
-            if let PreparedPageOwnershipTarget::Library { before_block_id } = &prepared.target {
+            if let PreparedPageOwnershipTarget::Library { before_block_id } = &prepared.target
+                && let Some(before) = library_anchors
+                    .get(&root.page_id)
+                    .unwrap_or(before_block_id)
+            {
                 connection.execute(
                     "DELETE FROM library_block_placements WHERE block_id = ?1 AND library_id = ?2",
                     params![root.page_id, library_id],
                 )?;
-                let anchor = before_block_id
-                    .as_deref()
-                    .map(|block_id| read_library_anchor(connection, library_id, block_id))
-                    .transpose()?;
+                let anchor = read_library_anchor(connection, library_id, before)?;
                 insert_library_placement(
                     connection,
                     library_id,
                     &root.page_id,
-                    LibraryRootPosition::placed(anchor.as_ref()),
+                    LibraryRootPosition::Before(&anchor),
+                    &now,
+                )?;
+                crate::database::refresh_copied_page_projection(
+                    connection,
+                    &root.page_id,
+                    None,
+                    None,
                     &now,
                 )?;
             }
@@ -2780,7 +2752,7 @@ fn apply_page_ownership_transfer(
         }
         if let PageOwnershipHistory::UndoRelocation { recipe, token } = &history {
             let (restored_view_ids, restored_revisions) =
-                restore_page_relocation_positions(connection, recipe, &now)?;
+                recipe.restore_positions(connection, &now)?;
             affected_view_ids.extend(restored_view_ids);
             committed_revisions.extend(restored_revisions);
             history::consume(
@@ -2805,20 +2777,16 @@ fn apply_page_ownership_transfer(
             read_final_locations(connection, &result_block_ids)?
         };
         let pending_relocation_undo = prepared_relocation_undo
-            .map(|prepared_undo| {
-                let result_location_revision = final_location_revisions
-                    .get(&prepared_undo.page_id)
-                    .copied()
-                    .ok_or_else(|| corrupt("Page relocation lost its final location revision"))?;
-                seal_page_relocation_undo_recipe(
+            .map(|(delivery, source)| {
+                Recipe::seal(
                     operation_id,
                     store_epoch,
                     library_id,
                     requesting_project_id,
                     &prepared.target,
-                    result_location_revision,
-                    prepared_undo,
-                    attached_scope.is_some(),
+                    &result_block_ids,
+                    delivery,
+                    source,
                 )
             })
             .transpose()?;
@@ -2892,18 +2860,23 @@ fn apply_page_ownership_transfer(
         // meaningful after a move to Library or another Page.
         let page_keys = read_current_page_keys(connection, library_id, &result_block_ids)?;
         let relocation_undo_result = match &history {
-            PageOwnershipHistory::UndoRelocation { recipe, token } => {
+            PageOwnershipHistory::UndoRelocation { recipe, token }
+                if recipe.delivery != Delivery::Timeline =>
+            {
+                let [page_id] = result_block_ids.as_slice() else {
+                    return Err(corrupt("Page relocation Undo requires one Page"));
+                };
                 let final_location = final_locations
-                    .get(&recipe.page_id)
+                    .get(page_id)
                     .cloned()
                     .ok_or_else(|| corrupt("Relocation Undo lost the restored Page location"))?;
                 let final_location_revision = final_location_revisions
-                    .get(&recipe.page_id)
+                    .get(page_id)
                     .copied()
                     .ok_or_else(|| corrupt("Relocation Undo lost the restored Page revision"))?;
                 Some(LibraryPageRelocationUndoResult {
                     transfer_operation_id: token.transfer_operation_id.clone(),
-                    page_id: recipe.page_id.clone(),
+                    page_id: page_id.clone(),
                     final_location,
                     final_location_revision,
                     document_commits: document_commits
@@ -2911,13 +2884,16 @@ fn apply_page_ownership_transfer(
                         .map(|commit| commit.public.clone())
                         .collect(),
                     affected_database_ids: affected_database_ids.clone(),
-                    page_key: page_keys.get(&recipe.page_id).cloned().flatten(),
+                    page_key: page_keys.get(page_id).cloned().flatten(),
                 })
             }
-            PageOwnershipHistory::None | PageOwnershipHistory::RecordRelocation => None,
+            _ => None,
         };
         let mut page_statuses = BTreeMap::new();
-        if matches!(history, PageOwnershipHistory::RecordRelocation) {
+        if matches!(
+            history,
+            PageOwnershipHistory::RecordRelocation(Delivery::MovePage | Delivery::Decision)
+        ) {
             for page_id in &result_block_ids {
                 if let Some(status) =
                     super::page_lifecycle::read_page_workflow_status(connection, page_id)?
@@ -2946,8 +2922,12 @@ fn apply_page_ownership_transfer(
             page_view_placements,
             undo_token: pending_relocation_undo
                 .as_ref()
+                .filter(|pending| !pending.symmetric)
                 .map(|pending| pending.token.clone()),
-            history: None,
+            history: pending_relocation_undo
+                .as_ref()
+                .filter(|pending| pending.symmetric)
+                .map(|pending| history::token(&pending.token)),
         };
         committed_revisions.extend(
             final_location_revisions
@@ -2995,6 +2975,7 @@ fn apply_page_ownership_transfer(
             .iter()
             .map(|commit| commit.public.document_id.clone())
             .collect::<Vec<_>>();
+        let structural_edit = history.structural_result(&result, &affected_page_ids);
         seal_mutation_with(
             scope,
             context,
@@ -3004,7 +2985,9 @@ fn apply_page_ownership_transfer(
                 file_revisions: BTreeMap::new(),
                 file_mutation: Default::default(),
                 project_id: requesting_project_id.map(str::to_owned),
-                operation_kind: if relocation_undo_result.is_some() {
+                operation_kind: if structural_edit.is_some() {
+                    "reverse_structural_edit"
+                } else if relocation_undo_result.is_some() {
                     "undo_page_relocation"
                 } else {
                     "transfer_blocks"
@@ -3022,10 +3005,11 @@ fn apply_page_ownership_transfer(
                 page_create: None,
                 page_copy: None,
                 canvas_mutation: None,
-                block_transfer: relocation_undo_result.is_none().then(|| result.clone()),
+                block_transfer: (relocation_undo_result.is_none() && structural_edit.is_none())
+                    .then(|| result.clone()),
                 block_transfer_undo: None,
                 page_relocation_undo: relocation_undo_result,
-                structural_edit: None,
+                structural_edit,
                 page_lifecycle: None,
                 block_property_mutation: None,
                 agent_page_copy: None,
@@ -3973,163 +3957,6 @@ fn build_page_parent_undo_recipe(
     history::prepare_promotion(operation_id, &recipe)
 }
 
-fn capture_page_relocation_undo_source(
-    connection: &Connection,
-    library_id: &str,
-    prepared: &PreparedPageOwnershipTransfer,
-) -> Result<PreparedPageRelocationUndoV3, StoreError> {
-    let [root] = prepared.roots.as_slice() else {
-        return Err(invalid(
-            "Reversible Page relocation requires exactly one Page root",
-        ));
-    };
-
-    let source = match &prepared.source {
-        PreparedPageOwnershipSource::Library => {
-            let (previous_sibling_id, next_sibling_id) =
-                library_sibling_anchors(connection, library_id, &root.page_id)?;
-            PageRelocationUndoSourceV3::Library {
-                previous_sibling_id,
-                next_sibling_id,
-            }
-        }
-        PreparedPageOwnershipSource::Document {
-            document_id,
-            page_id,
-        } => {
-            let document = prepared
-                .source_document
-                .as_ref()
-                .ok_or_else(|| corrupt("Page relocation source Document was not prepared"))?;
-            let placement = materialized_sibling_placement(
-                &document.base_materialization.block_tree,
-                &root.page_id,
-                None,
-            )
-            .ok_or_else(|| corrupt("Page relocation source shell has no Document placement"))?;
-            PageRelocationUndoSourceV3::Page {
-                page_id: page_id.clone(),
-                document_id: document_id.clone(),
-                parent_block_id: placement.parent_block_id,
-                previous_sibling_id: placement.previous_sibling_id,
-                next_sibling_id: placement.next_sibling_id,
-            }
-        }
-        PreparedPageOwnershipSource::DataSource { data_source_id } => {
-            let default_view_id = connection
-                .query_row(
-                    "SELECT container.default_view_id FROM data_sources source \
-                     JOIN database_containers container \
-                       ON container.block_id = source.home_database_block_id \
-                     JOIN database_views view ON view.id = container.default_view_id \
-                     WHERE source.id = ?1 AND source.library_id = ?2 \
-                       AND source.lifecycle = 'active' AND container.lifecycle = 'active' \
-                       AND view.lifecycle = 'active' AND view.data_source_id = source.id",
-                    params![data_source_id, library_id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .ok_or_else(|| conflict("Source Database no longer has an active default View"))?;
-            let view_ids = connection
-                .prepare(
-                    "SELECT id FROM database_views WHERE data_source_id = ?1 \
-                       AND lifecycle = 'active' ORDER BY id",
-                )?
-                .query_map([data_source_id], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let positions = view_ids
-                .into_iter()
-                .map(|view_id| {
-                    let anchors = crate::database::capture_page_order_anchors(
-                        connection,
-                        &view_id,
-                        &root.page_id,
-                    )?;
-                    Ok(PageRelocationUndoPositionV3 { view_id, anchors })
-                })
-                .collect::<Result<Vec<_>, StoreError>>()?;
-            PageRelocationUndoSourceV3::DataSource {
-                data_source_id: data_source_id.clone(),
-                default_view_id,
-                positions,
-            }
-        }
-    };
-    Ok(PreparedPageRelocationUndoV3 {
-        page_id: root.page_id.clone(),
-        source,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn seal_page_relocation_undo_recipe(
-    operation_id: &str,
-    store_epoch: &str,
-    library_id: &str,
-    project_id: Option<&str>,
-    target: &PreparedPageOwnershipTarget,
-    result_location_revision: i64,
-    prepared: PreparedPageRelocationUndoV3,
-    requires_attached_scope: bool,
-) -> Result<history::Prepared, StoreError> {
-    let result_parent = match target {
-        PreparedPageOwnershipTarget::Library { .. } => PageRelocationUndoParentV2::Library {
-            library_id: library_id.to_owned(),
-        },
-        PreparedPageOwnershipTarget::Document { page_id, .. } => PageRelocationUndoParentV2::Page {
-            page_id: page_id.clone(),
-        },
-        PreparedPageOwnershipTarget::DataSource { destination } => {
-            PageRelocationUndoParentV2::DataSource {
-                data_source_id: destination.data_source_id.clone(),
-            }
-        }
-    };
-    let recipe = PageRelocationUndoRecipeV3 {
-        requires_attached_scope,
-        version: PAGE_RELOCATION_UNDO_RECIPE_VERSION,
-        project_id: project_id.map(str::to_owned),
-        library_id: library_id.to_owned(),
-        store_epoch: store_epoch.to_owned(),
-        page_id: prepared.page_id,
-        result_parent,
-        result_location_revision,
-        source: prepared.source,
-    };
-    history::prepare_relocation(operation_id, &recipe)
-}
-
-struct PageRelocationSiblingPlacement {
-    parent_block_id: Option<String>,
-    previous_sibling_id: Option<String>,
-    next_sibling_id: Option<String>,
-}
-
-fn materialized_sibling_placement(
-    blocks: &[MaterializedBlockNode],
-    target_block_id: &str,
-    parent_block_id: Option<&str>,
-) -> Option<PageRelocationSiblingPlacement> {
-    for (index, block) in blocks.iter().enumerate() {
-        if block.id == target_block_id {
-            return Some(PageRelocationSiblingPlacement {
-                parent_block_id: parent_block_id.map(str::to_owned),
-                previous_sibling_id: index
-                    .checked_sub(1)
-                    .and_then(|previous| blocks.get(previous))
-                    .map(|sibling| sibling.id.clone()),
-                next_sibling_id: blocks.get(index + 1).map(|sibling| sibling.id.clone()),
-            });
-        }
-        if let Some(placement) =
-            materialized_sibling_placement(&block.children, target_block_id, Some(&block.id))
-        {
-            return Some(placement);
-        }
-    }
-    None
-}
-
 fn library_sibling_anchors(
     connection: &Connection,
     library_id: &str,
@@ -4163,69 +3990,6 @@ fn library_sibling_anchors(
         )
         .optional()?;
     Ok((previous, next))
-}
-
-fn restore_page_relocation_positions(
-    connection: &Connection,
-    recipe: &PageRelocationUndoRecipeV3,
-    now: &str,
-) -> Result<(Vec<String>, BTreeMap<String, i64>), StoreError> {
-    let PageRelocationUndoSourceV3::DataSource {
-        data_source_id,
-        positions,
-        ..
-    } = &recipe.source
-    else {
-        return Ok((Vec::new(), BTreeMap::new()));
-    };
-    let membership_id = connection
-        .query_row(
-            "SELECT id FROM data_source_page_memberships \
-             WHERE data_source_id = ?1 AND page_block_id = ?2 AND removed_at IS NULL",
-            params![data_source_id, recipe.page_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-        .ok_or_else(|| corrupt("Restored Page lost its source Database membership"))?;
-    for position in positions {
-        let still_active = connection
-            .query_row(
-                "SELECT 1 FROM database_views \
-                 WHERE id = ?1 AND data_source_id = ?2 AND lifecycle = 'active'",
-                params![position.view_id, data_source_id],
-                |_| Ok(()),
-            )
-            .optional()?;
-        if still_active.is_none() {
-            return Err(conflict(
-                "Source Database Views changed after the Page moved",
-            ));
-        }
-    }
-    let mut revisions = BTreeMap::new();
-    let mut view_ids = Vec::with_capacity(positions.len());
-    for position in positions {
-        let committed = crate::database::restore_page_order_anchors(
-            connection,
-            &position.view_id,
-            &recipe.page_id,
-            &position.anchors,
-            now,
-        )?;
-        revisions.insert(
-            format!("viewPosition:{}:{}", position.view_id, recipe.page_id),
-            committed.revision,
-        );
-        view_ids.push(position.view_id.clone());
-    }
-    crate::database::refresh_copied_page_projection(
-        connection,
-        &recipe.page_id,
-        Some(&membership_id),
-        Some(data_source_id),
-        now,
-    )?;
-    Ok((view_ids, revisions))
 }
 
 fn apply_page_parent_transfer(
@@ -6238,37 +6002,6 @@ fn authorize_promotion_inverse(
     Ok(())
 }
 
-fn read_page_relocation_undo_recipe(
-    connection: &Connection,
-    context: &BoundModuleContext,
-    library_id: &str,
-    token: &LibraryBlockTransferUndoToken,
-) -> Result<PageRelocationUndoRecipeV3, StoreError> {
-    let (json, project_id) = history::read(connection, library_id, token)?;
-    if context.library_id.0 != library_id {
-        return Err(unauthorized(
-            "Page relocation Undo token belongs to another Library",
-        ));
-    }
-    let version = serde_json::from_str::<serde_json::Value>(&json)
-        .ok()
-        .and_then(|value| value.get("version").and_then(serde_json::Value::as_u64));
-    if version != Some(u64::from(PAGE_RELOCATION_UNDO_RECIPE_VERSION)) {
-        return Err(conflict("Page relocation Undo is no longer available"));
-    }
-    let recipe = serde_json::from_str::<PageRelocationUndoRecipeV3>(&json)
-        .map_err(|_| corrupt("Stored Page relocation Undo recipe is invalid"))?;
-    if recipe.project_id != project_id
-        || recipe.library_id != library_id
-        || recipe.store_epoch != token.store_epoch
-    {
-        return Err(corrupt(
-            "Stored Page relocation Undo recipe identity changed",
-        ));
-    }
-    Ok(recipe)
-}
-
 fn validate_undo_created_tags_are_private(
     connection: &Connection,
     recipe: &BlockTransferUndoRecipeV4,
@@ -6459,27 +6192,6 @@ fn restore_undo_schema(
     ]))
 }
 
-fn page_relocation_result_parent_matches(
-    expected: &PageRelocationUndoParentV2,
-    library_id: &str,
-    parent_kind: &str,
-    parent_id: &str,
-) -> bool {
-    match expected {
-        PageRelocationUndoParentV2::Library {
-            library_id: expected_library_id,
-        } => {
-            parent_kind == "library" && parent_id == expected_library_id && parent_id == library_id
-        }
-        PageRelocationUndoParentV2::Page { page_id } => {
-            parent_kind == "page" && parent_id == page_id
-        }
-        PageRelocationUndoParentV2::DataSource { data_source_id } => {
-            parent_kind == "data_source" && parent_id == data_source_id
-        }
-    }
-}
-
 fn resolve_page_relocation_sibling_anchor(
     sibling_ids: &[String],
     previous_sibling_id: Option<&str>,
@@ -6522,59 +6234,6 @@ fn resolve_library_page_relocation_anchor(
         .query_map([library_id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     resolve_page_relocation_sibling_anchor(&sibling_ids, previous_sibling_id, next_sibling_id)
-}
-
-fn resolve_document_page_relocation_anchor(
-    connection: &Connection,
-    library_id: &str,
-    page_id: &str,
-    document_id: &str,
-    parent_block_id: Option<&str>,
-    previous_sibling_id: Option<&str>,
-    next_sibling_id: Option<&str>,
-) -> Result<Option<String>, StoreError> {
-    let current_document_id = resolve_page_document(connection, library_id, page_id)?;
-    if current_document_id != document_id {
-        return Err(conflict(
-            "Page relocation source Document is no longer available for Undo",
-        ));
-    }
-    let document =
-        load_page_ownership_document_prevalidated(connection, library_id, document_id, None)?;
-    let sibling_ids = match parent_block_id {
-        Some(parent_block_id) => {
-            materialized_child_ids(&document.base_materialization.block_tree, parent_block_id)
-                .ok_or_else(|| conflict("Page relocation source parent changed before Undo"))?
-        }
-        None => document
-            .base_materialization
-            .block_tree
-            .iter()
-            .map(|sibling| sibling.id.clone())
-            .collect(),
-    };
-    resolve_page_relocation_sibling_anchor(&sibling_ids, previous_sibling_id, next_sibling_id)
-}
-
-fn materialized_child_ids(
-    blocks: &[MaterializedBlockNode],
-    parent_block_id: &str,
-) -> Option<Vec<String>> {
-    for block in blocks {
-        if block.id == parent_block_id {
-            return Some(
-                block
-                    .children
-                    .iter()
-                    .map(|child| child.id.clone())
-                    .collect(),
-            );
-        }
-        if let Some(children) = materialized_child_ids(&block.children, parent_block_id) {
-            return Some(children);
-        }
-    }
-    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6620,143 +6279,29 @@ pub(crate) fn undo_page_relocation_in_scope(
             true,
         ));
     }
-    let authority =
-        super::mutation::resolve_library_mutation_authority(connection, context, library_id)?;
-    let recipe = read_page_relocation_undo_recipe(connection, context, library_id, token)?;
-    if recipe.requires_attached_scope && attached_scope.is_none() {
+    let (json, project_id) = history::read(connection, library_id, token)?;
+    let recipe = serde_json::from_str::<Recipe>(&json)
+        .map_err(|_| conflict("Page relocation Undo is no longer available"))?;
+    if recipe.delivery == Delivery::Decision && attached_scope.is_none() {
         return Err(conflict(
             "Undo this relocation through its complete decision",
         ));
     }
-    let (parent_kind, parent_id, location_revision) = connection
-        .query_row(
-            "SELECT page.parent_kind, page.parent_id, block.placement_revision FROM pages page \
-             JOIN blocks block ON block.id = page.block_id \
-               AND block.library_id = page.library_id \
-             JOIN documents document ON document.id = page.document_id \
-               AND document.library_id = page.library_id \
-             WHERE page.block_id = ?1 AND page.library_id = ?2 \
-               AND block.type = 'page' AND block.lifecycle = 'active' \
-               AND document.readiness = 'ready'",
-            params![recipe.page_id, library_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or_else(|| conflict("Moved Page is no longer available for Undo"))?;
-    if location_revision != recipe.result_location_revision
-        || !page_relocation_result_parent_matches(
-            &recipe.result_parent,
-            library_id,
-            &parent_kind,
-            &parent_id,
-        )
-    {
-        return Err(conflict("Page moved again after this relocation"));
+    if recipe.delivery == Delivery::Timeline {
+        return Err(conflict("Undo this move through structural history"));
     }
-    let source = match parent_kind.as_str() {
-        "library" if parent_id == library_id => LibraryBlockTransferSource::Library {
-            library_id: library_id.to_owned(),
-        },
-        "page" => LibraryBlockTransferSource::Page { page_id: parent_id },
-        "data_source" => LibraryBlockTransferSource::DataSource {
-            data_source_id: parent_id,
-        },
-        _ => return Err(corrupt("Moved Page has inconsistent parent authority")),
-    };
-    let target = match &recipe.source {
-        PageRelocationUndoSourceV3::Library {
-            previous_sibling_id,
-            next_sibling_id,
-        } => LibraryBlockTransferTarget::Library {
-            library_id: library_id.to_owned(),
-            before_block_id: resolve_library_page_relocation_anchor(
-                connection,
-                library_id,
-                previous_sibling_id.as_deref(),
-                next_sibling_id.as_deref(),
-            )?,
-        },
-        PageRelocationUndoSourceV3::Page {
-            page_id,
-            document_id,
-            parent_block_id,
-            previous_sibling_id,
-            next_sibling_id,
-        } => LibraryBlockTransferTarget::Page {
-            page_id: page_id.clone(),
-            parent_block_id: parent_block_id.clone(),
-            before_block_id: resolve_document_page_relocation_anchor(
-                connection,
-                library_id,
-                page_id,
-                document_id,
-                parent_block_id.as_deref(),
-                previous_sibling_id.as_deref(),
-                next_sibling_id.as_deref(),
-            )?,
-        },
-        PageRelocationUndoSourceV3::DataSource {
-            data_source_id,
-            default_view_id,
-            ..
-        } => LibraryBlockTransferTarget::DataSource {
-            data_source_id: data_source_id.clone(),
-            placement: Box::new(LibraryBlockTransferDataSourcePlacement::Direct {
-                view_id: default_view_id.clone(),
-                preferences_override: DatabaseViewPreferencesOverrideInput::default(),
-                group_key: None,
-                before_page_id: None,
-                sorted_property_values: Vec::new(),
-            }),
-        },
-    };
-    let intent = LibraryBlockTransferLogicalIntent {
-        actor: serde_json::json!({ "kind": "electron_host", "command": "undo_page_relocation" }),
-        mode: LibraryBlockTransferMode::Move,
-        root_block_ids: vec![recipe.page_id.clone()],
-        causal_dependencies: Vec::new(),
-        source,
-        target,
-        promotion_policy: LibraryPagePromotionPolicy::Literal,
-    };
-    let prepared = prepare_for_semantic_page_move(
-        connection,
-        None,
-        context,
-        library_id,
-        operation_id,
-        store_epoch,
-        &intent,
-        &authority,
-    )?;
-    let transfer_authority = match authority.requesting_project_id.as_deref() {
-        Some(project_id) => PageOwnershipTransferContext::ProductRoute {
-            project_id: Some(project_id),
-        },
-        None => PageOwnershipTransferContext::HostRoute(&authority),
-    };
-    apply_with_authority(
+    relocation_history::reverse(
         connection,
         context,
         library_id,
         operation_id,
         store_epoch,
         request_hash,
-        &intent,
+        token,
+        project_id.as_deref(),
+        recipe,
         assets_root,
-        transfer_authority,
-        PageOwnershipHistory::UndoRelocation {
-            recipe: Box::new(recipe),
-            token: token.clone(),
-        },
         attached_scope,
-        prepared,
     )
 }
 
@@ -6771,7 +6316,32 @@ pub(super) fn reverse_history_payload(
     token: &nodex_core_contracts::library::LibraryStructuralHistoryToken,
     project_id: Option<&str>,
     json: &str,
+    assets_root: &Path,
 ) -> Result<Option<LibraryApplyOutcome>, StoreError> {
+    if let Ok(recipe) = serde_json::from_str::<Recipe>(json) {
+        if recipe.delivery != Delivery::Timeline {
+            return Err(conflict("This move has no structural inverse"));
+        }
+        return relocation_history::reverse(
+            connection,
+            context,
+            library_id,
+            operation_id,
+            store_epoch,
+            request_hash,
+            &LibraryBlockTransferUndoToken {
+                transfer_operation_id: token.recipe_operation_id.clone(),
+                recipe_hash: token.recipe_hash.clone(),
+                store_epoch: token.store_epoch.clone(),
+            },
+            project_id,
+            recipe,
+            assets_root,
+            None,
+        )
+        .map_err(relocation_history::replay_error)
+        .map(Some);
+    }
     if let Ok(state) = serde_json::from_str::<promotion_history::PromotionRestore>(json) {
         if state.undo.project_id.as_deref() != project_id {
             return Err(corrupt("Promotion history Project changed"));
@@ -7114,13 +6684,9 @@ fn undo_promotion(
                     block_transfer_undo: (!structural_delivery).then(|| result.clone()),
                     page_relocation_undo: None,
                     structural_edit: structural_delivery.then(|| {
-                        promotion_history::structural_result(
-                            &recipe,
-                            recipe
-                                .roots
-                                .iter()
-                                .map(|root| root.result_page_id.clone())
-                                .collect(),
+                        history::structural_result(
+                            result.removed_page_ids.clone(),
+                            result.removed_page_ids.clone(),
                             result.restored_source_root_ids.clone(),
                             result.document_commits.clone(),
                             result.history.clone(),

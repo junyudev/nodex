@@ -3,7 +3,59 @@
 
 use super::*;
 use crate::library::structural_edit::{self, history_owner, history_payload};
-use nodex_core_contracts::library::LibraryStructuralHistoryToken;
+use nodex_core_contracts::library::{LibraryStructuralEditResult, LibraryStructuralHistoryToken};
+
+// Earlier relocation payloads remain importable for retention.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PageRelocationUndoRecipeV3 {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    requires_attached_scope: bool,
+    version: u32,
+    project_id: Option<String>,
+    library_id: String,
+    store_epoch: String,
+    page_id: String,
+    result_parent: PageRelocationUndoParentV2,
+    result_location_revision: i64,
+    source: PageRelocationUndoSourceV3,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PageRelocationUndoPositionV3 {
+    view_id: String,
+    anchors: crate::database::PageOrderAnchors,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum PageRelocationUndoParentV2 {
+    Library { library_id: String },
+    Page { page_id: String },
+    DataSource { data_source_id: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum PageRelocationUndoSourceV3 {
+    Library {
+        previous_sibling_id: Option<String>,
+        next_sibling_id: Option<String>,
+    },
+    Page {
+        page_id: String,
+        document_id: String,
+        parent_block_id: Option<String>,
+        previous_sibling_id: Option<String>,
+        next_sibling_id: Option<String>,
+    },
+    DataSource {
+        data_source_id: String,
+        default_view_id: String,
+        positions: Vec<PageRelocationUndoPositionV3>,
+    },
+}
 
 // These source-format coordinates are private to capability import. Current
 // transfers cannot construct or execute an inverse with physical View ranks.
@@ -68,6 +120,30 @@ pub(in crate::library) fn token(
         recipe_operation_id: value.transfer_operation_id.clone(),
         recipe_hash: value.recipe_hash.clone(),
         store_epoch: value.store_epoch.clone(),
+    }
+}
+
+pub(super) fn structural_result(
+    affected_page_ids: Vec<String>,
+    source_root_block_ids: Vec<String>,
+    result_root_block_ids: Vec<String>,
+    document_commits: Vec<LibraryBlockTransferDocumentCommit>,
+    history: Option<LibraryStructuralHistoryToken>,
+    affected_database_ids: Vec<String>,
+) -> LibraryStructuralEditResult {
+    LibraryStructuralEditResult {
+        operation_kind: "reverse_structural_edit".to_owned(),
+        source_root_block_ids,
+        result_root_block_ids,
+        copied_block_ids: BTreeMap::new(),
+        copied_document_ids: BTreeMap::new(),
+        document_commits,
+        affected_page_ids,
+        affected_database_ids,
+        clipboard: None,
+        history,
+        superseded_history_recipe_operation_ids: Vec::new(),
+        resume: None,
     }
 }
 
@@ -188,16 +264,45 @@ pub(super) fn prepare_promotion(
 
 pub(super) fn prepare_relocation(
     operation_id: &str,
-    recipe: &PageRelocationUndoRecipeV3,
+    recipe: &Recipe,
 ) -> Result<Prepared, StoreError> {
-    prepare(
+    let mut roots = Retention::default();
+    roots.blocks.extend(recipe.page_ids.iter().cloned());
+    match &recipe.source {
+        Placement::Page {
+            page_id,
+            document_id,
+            placeholder_block_id,
+            ..
+        } => {
+            roots.blocks.insert(page_id.clone());
+            roots.blocks.extend(placeholder_block_id.iter().cloned());
+            roots.documents.insert(document_id.clone());
+        }
+        Placement::DataSource { data_source_id, .. } => {
+            roots.data_sources.insert(data_source_id.clone());
+        }
+        Placement::Library { .. } => {}
+    }
+    match &recipe.current {
+        LibraryBlockTransferSource::Page { page_id } => {
+            roots.blocks.insert(page_id.clone());
+        }
+        LibraryBlockTransferSource::DataSource { data_source_id } => {
+            roots.data_sources.insert(data_source_id.clone());
+        }
+        _ => {}
+    }
+    let mut prepared = prepare(
         operation_id,
         recipe,
         recipe.project_id.as_deref(),
         &recipe.library_id,
         &recipe.store_epoch,
-        relocation_retention(recipe),
-    )
+        roots,
+    )?;
+    prepared.symmetric = recipe.delivery == Delivery::Timeline;
+    Ok(prepared)
 }
 
 fn prepare(
@@ -243,7 +348,7 @@ fn retention(
         return Ok(promotion_retention(&recipe));
     }
     if let Ok(recipe) = serde_json::from_str::<PageRelocationUndoRecipeV3>(json)
-        && recipe.version == PAGE_RELOCATION_UNDO_RECIPE_VERSION
+        && recipe.version == 3
     {
         if recipe.project_id.as_deref() != project
             || recipe.library_id != library
@@ -686,7 +791,7 @@ mod tests {
         };
         let relocation = PageRelocationUndoRecipeV3 {
             requires_attached_scope: false,
-            version: PAGE_RELOCATION_UNDO_RECIPE_VERSION,
+            version: 3,
             project_id: Some("project".into()),
             library_id: "library".into(),
             store_epoch: "epoch".into(),

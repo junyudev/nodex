@@ -2821,6 +2821,13 @@ pub(super) fn seal_mutation_with_import(
         .or_else(|| {
             committed
                 .value
+                .block_transfer
+                .as_ref()
+                .and_then(|edit| edit.history.as_ref())
+        })
+        .or_else(|| {
+            committed
+                .value
                 .block_transfer_undo
                 .as_ref()
                 .and_then(|edit| edit.history.as_ref())
@@ -2832,8 +2839,7 @@ pub(super) fn seal_mutation_with_import(
             scope.store_epoch(),
             history,
         )?;
-    }
-    if let Some(token) = committed
+    } else if let Some(token) = committed
         .value
         .block_transfer
         .as_ref()

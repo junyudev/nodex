@@ -756,7 +756,7 @@ pub(super) fn reverse(
     store_epoch: &str,
     request_hash: &str,
     token: &LibraryStructuralHistoryToken,
-    _assets_root: &Path,
+    assets_root: &Path,
 ) -> Result<LibraryApplyOutcome, StoreError> {
     let actor_project_id = structural_actor_project_id(connection, context)?;
     let project_id = actor_project_id.as_deref();
@@ -772,6 +772,7 @@ pub(super) fn reverse(
         token,
         consumed_project_id.as_deref(),
         &recipe_json,
+        assets_root,
     )? {
         return Ok(outcome);
     }
