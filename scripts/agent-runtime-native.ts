@@ -22,6 +22,8 @@ import { agentRuntimeNativeDigest } from "./agent-runtime-native-inventory.mjs";
 import { desktopBuildTarget } from "./desktop-build-target";
 
 export const AGENT_RUNTIME_NODE_PTY_VERSION = "1.1.0";
+/** Detects a hung compiler. A busy Windows ARM64 machine needs more than two minutes for one build. */
+export const AGENT_RUNTIME_NATIVE_BUILD_TIMEOUT_MS = 300_000;
 export interface AgentRuntimeNode {
   readonly executable: string;
   readonly sha256: string;
@@ -66,7 +68,14 @@ export function resolveAgentRuntimeNode(root: string): AgentRuntimeNode {
   return { ...identity, executable, sha256: sha256(readFileSync(executable)) };
 }
 
-const ignoredSourceDirectories = new Set(["build", "prebuilds", "node_modules", ".git"]);
+// The first build leaves Python's bytecode beside node-gyp's own sources.
+const ignoredSourceDirectories = new Set([
+  "build",
+  "prebuilds",
+  "node_modules",
+  ".git",
+  "__pycache__",
+]);
 const isSource = (root: string, file: string): boolean =>
   !relative(root, file)
     .split(/[\\/]/u)
@@ -163,11 +172,7 @@ export function materializeAgentRuntimeNative(root: string): AgentRuntimeNative 
     nodeGyp: sourceDigest(dirname(dirname(nodeGyp))),
     lock: sha256(readFileSync(join(root, "pnpm-lock.yaml"))),
     node,
-    toolchain: node.platform === "win32" ? "node-pty-napi-prebuild" : toolchainIdentity(),
-    prebuild:
-      node.platform === "win32"
-        ? agentRuntimeNativeDigest(join(packageRoot, `prebuilds/win32-${node.architecture}`))
-        : null,
+    toolchain: toolchainIdentity(),
   };
   const identity = sha256(JSON.stringify(provenance));
   const target = join(
@@ -203,72 +208,60 @@ export function materializeAgentRuntimeNative(root: string): AgentRuntimeNative 
   const builtPackage = join(output, "node_modules/node-pty");
   const previous = join(temporary, "previous");
   // node-gyp compiles from a space-free copy, so the checkout path never reaches its Makefile.
-  const compileScratch =
-    node.platform === "win32"
-      ? null
-      : mkdtempSync(join(nativeBuildScratchDirectory(root), "agent-runtime-"));
-  const source = compileScratch ? join(compileScratch, "source") : join(temporary, "source");
+  const compileScratch = mkdtempSync(join(nativeBuildScratchDirectory(root), "agent-runtime-"));
+  const source = join(compileScratch, "source");
   try {
+    cpSync(packageRoot, source, {
+      recursive: true,
+      filter: (file) => isSource(packageRoot, file),
+    });
+    cpSync(addonRoot, join(source, "node_modules/node-addon-api"), { recursive: true });
+    const buildOptions = {
+      cwd: source,
+      stdio: "pipe",
+      timeout: AGENT_RUNTIME_NATIVE_BUILD_TIMEOUT_MS,
+      env: agentRuntimeNativeBuildEnvironment(node, process.env),
+    } as const;
+    execFileSync(
+      node.executable,
+      [
+        nodeGyp,
+        "rebuild",
+        "--dist-url=https://nodejs.org/download/release",
+        `--target=${node.version}`,
+        `--arch=${node.architecture}`,
+        `--devdir=${join(nativeBuildScratchDirectory(root), "node-gyp-headers")}`,
+      ],
+      buildOptions,
+    );
+    mkdirSync(builtPackage, { recursive: true });
+    for (const name of ["package.json", "LICENSE", "lib"]) {
+      if (!existsSync(join(source, name))) continue;
+      cpSync(join(source, name), join(builtPackage, name), {
+        recursive: true,
+        filter: (file) => !/\.(?:test\.js(?:\.map)?|map)$/u.test(file),
+      });
+    }
+    // The Windows postinstall stages the matching ConPTY DLL and OpenConsole next to the addon.
+    if (node.platform === "win32")
+      execFileSync(node.executable, ["scripts/post-install.js"], buildOptions);
+    const release = join(source, "build/Release");
+    mkdirSync(join(builtPackage, "build/Release"), { recursive: true });
+    for (const name of readdirSync(release)) {
+      if (!/\.node$|\.dll$|\.exe$|^spawn-helper$/u.test(name)) continue;
+      cpSync(join(release, name), join(builtPackage, "build/Release", name));
+    }
+    if (node.platform === "darwin")
+      chmodSync(join(builtPackage, "build/Release/spawn-helper"), 0o755);
     if (node.platform === "win32") {
-      mkdirSync(builtPackage, { recursive: true });
-      for (const name of ["package.json", "LICENSE", "lib"])
-        cpSync(join(packageRoot, name), join(builtPackage, name), {
-          recursive: true,
-          filter: (file) => !/\.(?:test\.js(?:\.map)?|map)$/u.test(file),
-        });
-      // N-API builds are independent of Electron's ABI; retain only this CPU's closure.
-      cpSync(
-        join(packageRoot, `prebuilds/win32-${node.architecture}`),
-        join(builtPackage, "build/Release"),
-        {
-          recursive: true,
-          filter: (file) => !file.endsWith(".pdb"),
-        },
-      );
+      cpSync(join(release, "conpty"), join(builtPackage, "build/Release/conpty"), {
+        recursive: true,
+      });
       if (node.architecture !== "x64" && node.architecture !== "arm64")
         throw new Error("Unsupported Windows Node architecture");
       verifyWindowsArchitectureClosure(builtPackage, node.architecture, {
         nodeHost: node.executable,
       });
-    } else {
-      cpSync(packageRoot, source, {
-        recursive: true,
-        filter: (file) => isSource(packageRoot, file),
-      });
-      cpSync(addonRoot, join(source, "node_modules/node-addon-api"), { recursive: true });
-      execFileSync(
-        node.executable,
-        [
-          nodeGyp,
-          "rebuild",
-          "--dist-url=https://nodejs.org/download/release",
-          `--target=${node.version}`,
-          `--arch=${node.architecture}`,
-          `--devdir=${join(nativeBuildScratchDirectory(root), "node-gyp-headers")}`,
-        ],
-        {
-          cwd: source,
-          stdio: "pipe",
-          timeout: 180_000,
-          env: agentRuntimeNativeBuildEnvironment(node, process.env),
-        },
-      );
-      mkdirSync(builtPackage, { recursive: true });
-      for (const name of ["package.json", "LICENSE", "lib"]) {
-        if (!existsSync(join(source, name))) continue;
-        cpSync(join(source, name), join(builtPackage, name), {
-          recursive: true,
-          filter: (file) => !/\.(?:test\.js(?:\.map)?|map)$/u.test(file),
-        });
-      }
-      const release = join(source, "build/Release");
-      mkdirSync(join(builtPackage, "build/Release"), { recursive: true });
-      for (const name of readdirSync(release)) {
-        if (!/\.node$|\.dll$|\.exe$|^spawn-helper$/u.test(name)) continue;
-        cpSync(join(release, name), join(builtPackage, "build/Release", name));
-      }
-      if (node.platform === "darwin")
-        chmodSync(join(builtPackage, "build/Release/spawn-helper"), 0o755);
     }
     execFileSync(
       node.executable,
@@ -296,6 +289,6 @@ export function materializeAgentRuntimeNative(root: string): AgentRuntimeNative 
     return { packageRoot: outputPackage, manifestPath, identity, artifactDigest, node };
   } finally {
     rmSync(temporary, { recursive: true, force: true });
-    if (compileScratch) rmSync(compileScratch, { recursive: true, force: true });
+    rmSync(compileScratch, { recursive: true, force: true });
   }
 }

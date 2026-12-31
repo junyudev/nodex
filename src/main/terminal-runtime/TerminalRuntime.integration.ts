@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { ASYNC_WAIT_TIMEOUT_MS } from "../../../config/test-timeouts";
 import { testLayer } from "../app/MainConfig";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -151,5 +153,42 @@ it.live.skipIf(process.platform === "win32")(
       assert.strictEqual(snapshot?.exitCode, 0);
       assert.isTrue(snapshot?.exited);
       assert.isNull(snapshot?.osPid);
+    }),
+);
+
+// A worker tears down its Node environment on exit. Hold its event loop until waitpid has
+// reaped the shell so the native exit callback is queued when cleanup starts.
+it.live.skipIf(process.platform === "win32")(
+  "exits cleanly with native PTY callbacks pending during environment cleanup",
+  () =>
+    Effect.sync(() => {
+      const worker = `
+        const shell = require("node-pty").spawn("/bin/sh", ["-c", "exit 0"], { env: { PATH: "/usr/bin:/bin" } });
+        shell.onExit(() => {});
+        require("node:child_process").execFileSync("/bin/sh", [
+          "-c", 'while kill -0 "$1" 2>/dev/null; do :; done', "wait", String(shell.pid)
+        ], { timeout: ${ASYNC_WAIT_TIMEOUT_MS} });
+        process.exit(0);
+      `;
+      const child = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          `
+          const { Worker } = require("node:worker_threads");
+          for (let i = 0; i < 3; i++) {
+            new Worker(${JSON.stringify(worker)}, { eval: true }).on("exit", code => {
+              if (code !== 0) process.exitCode = code;
+            });
+          }
+        `,
+        ],
+        {
+          encoding: "utf8",
+          timeout: ASYNC_WAIT_TIMEOUT_MS,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        },
+      );
+      assert.equal(child.status, 0, child.error?.message ?? child.signal ?? child.stderr);
     }),
 );
