@@ -268,6 +268,25 @@ const names = (sql: SqlClient.SqlClient) =>
     (rows) => rows.map((row) => row.name),
   );
 
+it.effect("opens nothing again for a read that comes after the store was closed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-sqlite-closed-" });
+    const filename = path.join(directory, "state.sqlite");
+    const sql = yield* Effect.gen(function* () {
+      const open = yield* SqlClient.SqlClient;
+      yield* open`PRAGMA journal_mode = WAL`;
+      yield* open`CREATE TABLE entries(name TEXT NOT NULL UNIQUE)`;
+      return open;
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, workerConnections: true })));
+    const files = yield* fs.readDirectory(directory);
+    const late = yield* SqliteClient.readOnly(names(sql)).pipe(Effect.flip);
+    assert.equal(late._tag, "SqlError");
+    assert.deepEqual(yield* fs.readDirectory(directory), files);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("gives a waiting writer its turn while another keeps writing", () =>
   withWriterThread((sql) =>
     Effect.gen(function* () {
