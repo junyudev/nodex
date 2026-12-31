@@ -220,6 +220,24 @@ it.effect(
     }),
 );
 
+it.effect("combines chat changes without losing a reset or observing unrelated chats", () =>
+  Effect.gen(function* () {
+    const f = fixture([observer("first"), observer("second"), observer("quiet")]);
+    const monitor = yield* f.owner;
+    yield* monitor.refresh([
+      { type: "remove", sessionId: "first", sequence: 1 },
+      { kind: "sessions", sessionIds: ["second", "first"] },
+    ]);
+    assert.deepEqual(f.reads.toSorted(), ["first", "second"]);
+    f.reads.length = 0;
+    yield* monitor.refresh([
+      { type: "reset", sequence: 3 },
+      { kind: "sessions", sessionIds: ["first"] },
+    ]);
+    assert.deepEqual(f.reads.toSorted(), ["first", "quiet", "second"]);
+  }),
+);
+
 it.effect("visits every observation target in bounded identity windows", () =>
   Effect.gen(function* () {
     const f = fixture(

@@ -7,6 +7,8 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type { components } from "@nodex/core-protocol";
+import type { AgentRuntimeSessionActivityChange } from "../../shared/agent-runtime-api";
+import type { ProjectSessionDetailInvalidation } from "../../shared/ipc-api";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import { CodexApplicationEventHub } from "../../main/codex-application/CodexApplicationEventHub";
 import { notificationSession } from "./notification-session";
@@ -18,6 +20,7 @@ import { ManagedChatFacts, live as factsLive } from "./ManagedChatFacts";
 import { observeManagedChat, unavailableManagedChatFacts } from "./managed-chat-observation";
 
 type Observer = components["schemas"]["SessionExecutionObserver"];
+type Change = ProjectSessionDetailInvalidation | AgentRuntimeSessionActivityChange;
 const BATCH_SIZE = 50;
 export const make = Effect.gen(function* () {
   const core = yield* CoreModules;
@@ -101,26 +104,44 @@ export const make = Effect.gen(function* () {
       Effect.catchCause(() => Effect.sync(() => logger.warn("Chat execution sweep awaits retry"))),
     ),
   );
-  const wake = Effect.fn("ChatExecutionMonitor.wake")(function* (sessionId: string) {
-    yield* lane.withPermits(1)(
-      Effect.gen(function* () {
-        const snapshot = yield* core.workspace.read(
-          { kind: "session_execution_observer", session_id: sessionId },
-          undefined,
-          null,
-        );
-        if (snapshot.value.kind === "session_execution_observer" && snapshot.value.observer)
-          yield* attempt(snapshot.value.observer);
-      }),
+  const captureSession = Effect.fn("ChatExecutionMonitor.captureSession")(function* (
+    sessionId: string,
+  ) {
+    const { value } = yield* core.workspace.read(
+      { kind: "session_execution_observer", session_id: sessionId },
+      undefined,
+      null,
     );
+    if (value.kind !== "session_execution_observer") return;
+    if (value.observer) return yield* attempt(value.observer);
+    observed.delete(sessionId);
   }, Effect.ignoreCause());
-  return { sweep, wake };
+  const wake = (sessionId: string) => lane.withPermits(1)(captureSession(sessionId));
+
+  // A Session change carries its own observation targets. Keep every identity in a burst,
+  // including a reset that may have arrived before a more specific change.
+  const refresh = (changes: readonly Change[]) => {
+    const ids = new Set<string>();
+    for (const change of changes) {
+      if ("type" in change) {
+        if (change.type === "reset") return sweep;
+        ids.add(change.type === "upsert" ? change.activity.sessionId : change.sessionId);
+        continue;
+      }
+      if (change.kind === "all" || change.sessionIds.length === 0) return sweep;
+      for (const id of change.sessionIds) ids.add(id);
+    }
+    return lane.withPermits(1)(
+      Effect.forEach(ids, captureSession, { concurrency: 4, discard: true }),
+    );
+  };
+  return { sweep, wake, refresh };
 });
 
 /** Scope-owned occurrences are wakeups; Core snapshots and dedupe keys survive dropped wakeups. */
 export const live = Layer.effectDiscard(
   Effect.gen(function* () {
-    const { sweep, wake } = yield* make;
+    const { sweep, wake, refresh } = yield* make;
     const core = yield* CoreModules;
     const notifier = yield* DatabaseNotifierRuntime;
     const hub = yield* CodexApplicationEventHub;
@@ -136,17 +157,18 @@ export const live = Layer.effectDiscard(
       }),
       Effect.forkScoped({ startImmediately: true }),
     );
-    yield* Stream.mergeAll(
+    const all: ProjectSessionDetailInvalidation = { kind: "all" };
+    yield* Stream.mergeAll<Change, never, never>(
       [
-        runtimeActivity.activityChanges.pipe(Stream.map(() => undefined)),
-        runtimeActivity.connectionChanges.pipe(Stream.map(() => undefined)),
-        notifier.projectSessionInvalidations.pipe(Stream.map(() => undefined)),
-        Stream.fromSchedule(Schedule.spaced("120 seconds")).pipe(Stream.map(() => undefined)),
+        runtimeActivity.activityChanges,
+        runtimeActivity.connectionChanges.pipe(Stream.map(() => all)),
+        notifier.projectSessionInvalidations.pipe(Stream.map((event) => event.detailInvalidation)),
+        Stream.fromSchedule(Schedule.spaced("120 seconds")).pipe(Stream.map(() => all)),
       ],
       { concurrency: "unbounded" },
     ).pipe(
-      Stream.debounce("250 millis"),
-      Stream.runForEach(() => sweep),
+      Stream.groupedWithin(1_024, "250 millis"),
+      Stream.runForEach(refresh),
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* sweep.pipe(Effect.forkScoped);
