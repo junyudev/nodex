@@ -57,9 +57,9 @@ export const make = Effect.gen(function* () {
   const logger = getLogger({ component: "automation-assessments" });
   const tick = lane.withPermits(1)(
     Effect.gen(function* () {
-      if (yield* spaceHeld(core)) return;
       const pending = yield* delivery.read({ kind: "pending", limit: ASSESSMENT_CAPACITY });
-      if (pending.kind !== "pending") return;
+      if (pending.kind !== "pending" || pending.requests.length === 0) return;
+      if (yield* spaceHeld(core)) return;
       for (const picked of pending.requests) {
         yield* Effect.gen(function* () {
           let r = picked;
