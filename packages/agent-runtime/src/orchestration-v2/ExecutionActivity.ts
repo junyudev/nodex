@@ -7,6 +7,7 @@ import type { ThreadActiveFlag } from "@nodex/codex-app-server-protocol/v2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
 
 import {
   usageLimitWaitRunSql,
@@ -501,4 +502,4 @@ export const readRootActivity = Effect.fn("ExecutionActivity.readRootActivity")(
       } satisfies RootActivityPage;
     }),
   );
-});
+}, NodeSqliteClient.readOnly);
