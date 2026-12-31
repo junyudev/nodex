@@ -18,6 +18,7 @@ import {
   parseViewDeepLink,
   type NodexDeepLinkTarget,
   type QualifiedSpaceDeepLink,
+  type UnavailableDeepLink,
 } from "../../shared/nodex-deeplink";
 import type { IpcEvents } from "../../shared/ipc-api";
 import { rendererSpaceParameter } from "../../shared/space-ipc-policy";
@@ -38,7 +39,15 @@ interface SpaceLinkResolver {
   readonly personalSpaceId: string;
   readonly resolve: (
     target: NodexDeepLinkTarget & { readonly spaceId: string },
-  ) => Effect.Effect<QualifiedSpaceDeepLink | null, DeepLinkRuntimeError>;
+  ) => Effect.Effect<QualifiedSpaceDeepLink | "missing" | "unknown-space", DeepLinkRuntimeError>;
+}
+
+/** What a window is told about a followed link: where it leads, or why it leads nowhere. */
+interface LinkDelivery {
+  readonly kind: NodexDeepLinkTarget["kind"];
+  readonly spaceId: string | null;
+  readonly channel: `deeplink:open-${NodexDeepLinkTarget["kind"]}` | "deeplink:unavailable";
+  readonly payload: Omit<QualifiedSpaceDeepLink, "kind"> | UnavailableDeepLink;
 }
 
 export class DeepLinkRuntime extends Context.Service<
@@ -47,13 +56,12 @@ export class DeepLinkRuntime extends Context.Service<
     readonly configureSpaces: (
       resolver: SpaceLinkResolver,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    readonly extractFromArgv: (
-      argv: readonly string[],
-    ) => Effect.Effect<string | null, DeepLinkRuntimeError>;
+    readonly extractFromArgv: (argv: readonly string[]) => Effect.Effect<string | null>;
     readonly flush: Effect.Effect<void>;
-    readonly handle: (value: string) => Effect.Effect<boolean, DeepLinkRuntimeError>;
+    /** Follows a link, or lets a window say why it can't. False when the value is no such link. */
+    readonly handle: (value: string) => Effect.Effect<boolean>;
     readonly openMiniTarget: (target: MiniOpenTarget) => Effect.Effect<void, DeepLinkRuntimeError>;
-    readonly markReady: Effect.Effect<void, DeepLinkRuntimeError>;
+    readonly markReady: Effect.Effect<void>;
   }
 >()("nodex/main/host-runtime/DeepLinkRuntime") {}
 
@@ -65,7 +73,7 @@ export const live = (options: DeepLinkRuntimeOptions) =>
       const state = yield* Ref.make({
         ready: false,
         pending: [] as NodexDeepLinkTarget[],
-        resolved: [] as QualifiedSpaceDeepLink[],
+        deliveries: [] as LinkDelivery[],
       });
       // A Workbench command Mini asked for, waiting for the personal window to be ready.
       let pendingCommand: WorkbenchCommandInvocation | null = null;
@@ -74,15 +82,38 @@ export const live = (options: DeepLinkRuntimeOptions) =>
         new DeepLinkRuntimeError({ operation: "resolve-link", cause });
       const resolve = (
         target: NodexDeepLinkTarget,
-      ): Effect.Effect<QualifiedSpaceDeepLink | null, DeepLinkRuntimeError> => {
-        if (!target.spaceId)
-          return Effect.fail(fail(new Error("A Space-qualified link is required")));
+      ): Effect.Effect<
+        QualifiedSpaceDeepLink | UnavailableDeepLink["reason"],
+        DeepLinkRuntimeError
+      > => {
+        if (!target.spaceId) return Effect.succeed("unqualified");
         if (!spaces) return Effect.fail(fail(new Error("Space routing is not ready")));
         return spaces.resolve({ ...target, spaceId: target.spaceId });
       };
+      const follow = (target: NodexDeepLinkTarget): Effect.Effect<LinkDelivery> =>
+        resolve(target).pipe(
+          Effect.provideService(CoreRequestClass, "interactive"),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not follow a link", error).pipe(
+              Effect.as("unreachable" as const),
+            ),
+          ),
+          Effect.map((outcome): LinkDelivery => {
+            const spaceId = target.spaceId ?? null;
+            if (typeof outcome === "string")
+              return {
+                kind: target.kind,
+                spaceId,
+                channel: "deeplink:unavailable",
+                payload: { kind: target.kind, reason: outcome },
+              };
+            const { kind, ...payload } = outcome;
+            return { kind, spaceId, channel: `deeplink:open-${kind}`, payload };
+          }),
+        );
       const flush = Effect.gen(function* () {
         const snapshot = yield* Ref.get(state);
-        const readyWindow = (spaceId: string, allowOtherSpace: boolean) => {
+        const readyWindow = (spaceId: string | null, allowOtherSpace: boolean) => {
           const focused = options.windows.getLastFocused();
           const matches = (window: NonNullable<typeof focused>) =>
             (rendererSpaceParameter(window.webContents.getURL?.() ?? "") ??
@@ -106,15 +137,14 @@ export const live = (options: DeepLinkRuntimeOptions) =>
           if (safeSendToWindow(window, EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL, [pendingCommand]))
             pendingCommand = null;
         }
-        for (const target of snapshot.resolved) {
-          const window = readyWindow(target.spaceId, true);
+        for (const delivery of snapshot.deliveries) {
+          const window = readyWindow(delivery.spaceId, true);
           if (!window) continue;
-          const { kind, ...payload } = target;
-          const channel = `deeplink:open-${kind}` satisfies keyof IpcEvents;
-          if (!safeSendToWindow(window, channel, [payload])) continue;
+          const channel = delivery.channel satisfies keyof IpcEvents;
+          if (!safeSendToWindow(window, channel, [delivery.payload])) continue;
           yield* Ref.update(state, (current) => ({
             ...current,
-            resolved: current.resolved.filter((entry) => entry !== target),
+            deliveries: current.deliveries.filter((entry) => entry !== delivery),
           }));
         }
       });
@@ -126,14 +156,13 @@ export const live = (options: DeepLinkRuntimeOptions) =>
             ...current,
             pending: current.pending.filter((entry) => entry !== target),
           }));
-          const resolved = yield* resolve(target).pipe(
-            Effect.provideService(CoreRequestClass, "interactive"),
-          );
+          const delivery = yield* follow(target);
           yield* Ref.update(state, (current) => ({
             ...current,
-            resolved: resolved
-              ? [...current.resolved.filter((entry) => entry.kind !== target.kind), resolved]
-              : current.resolved,
+            deliveries: [
+              ...current.deliveries.filter((entry) => entry.kind !== target.kind),
+              delivery,
+            ],
           }));
         }
         yield* flush;
@@ -149,7 +178,7 @@ export const live = (options: DeepLinkRuntimeOptions) =>
             : view
               ? { ...view, kind: "view" }
               : null;
-        if (!target?.spaceId) return Effect.succeed(false);
+        if (!target) return Effect.succeed(false);
         return Ref.update(state, (current) => ({
           ...current,
           pending: [...current.pending.filter((entry) => entry.kind !== target.kind), target],

@@ -30,7 +30,7 @@ it.effect("keeps the newest queued targets behind readiness and flushes resolved
       personalSpaceId: "personal",
       resolve: (target) => Effect.succeed({ ...target, projectId: "project-1" }),
     });
-    assert.isFalse(yield* runtime.handle("nodex://sessions/chat"));
+    assert.isFalse(yield* runtime.handle("https://example.com/sessions/chat"));
     const trayLink = buildSessionDeepLink({ sessionId: "chat", spaceId: "personal" });
     assert.isTrue(yield* runtime.handle(trayLink));
     assert.isTrue(yield* runtime.handle("nodex://pages/old?spaceId=personal"));
@@ -85,15 +85,7 @@ it.effect("delivers projectless links with their coordinates to the addressed Sp
     const links = Context.get(context, DeepLinkRuntime);
     yield* links.configureSpaces({
       personalSpaceId: "personal",
-      resolve: (target) =>
-        target.spaceId === "team"
-          ? Effect.succeed({ ...target, projectId: null })
-          : Effect.fail(
-              new DeepLinkRuntimeError({
-                operation: "unknown-space",
-                cause: new Error("Unknown Space"),
-              }),
-            ),
+      resolve: (target) => Effect.succeed({ ...target, projectId: null }),
     });
     yield* links.markReady;
     const pageLink = "nodex://pages/same-page?spaceId=team#block%2Fone";
@@ -105,16 +97,70 @@ it.effect("delivers projectless links with their coordinates to the addressed Sp
         payload: { spaceId: "team", pageId: "same-page", projectId: null, blockId: "block/one" },
       },
     ]);
-    assert.strictEqual(
-      (yield* Effect.result(links.handle("nodex://views/same-view?spaceId=unknown")))._tag,
-      "Failure",
-    );
-    assert.strictEqual(sent.length, 1);
     yield* links.handle("nodex://views/same-view?spaceId=team");
     assert.deepStrictEqual(sent[1], {
       window: "team",
       channel: "deeplink:open-view",
       payload: { spaceId: "team", viewId: "same-view", projectId: null },
     });
+  }),
+);
+
+it.effect("says in the window at hand why a link leads nowhere, and goes on", () =>
+  Effect.gen(function* () {
+    const sent: Array<{ channel: string; payload: unknown }> = [];
+    const window = {
+      isDestroyed: () => false,
+      webContents: {
+        id: 1,
+        isDestroyed: () => false,
+        isLoadingMainFrame: () => false,
+        send: (channel: string, payload: unknown) => sent.push({ channel, payload }),
+      },
+    } as unknown as BrowserWindow;
+    const context = yield* Layer.build(
+      live({
+        focusWindow: () => undefined,
+        windows: {
+          getLastFocused: () => window,
+          all: () => [window],
+          isRendererInitialized: () => true,
+        } as unknown as WindowRuntimeService,
+      }),
+    );
+    const links = Context.get(context, DeepLinkRuntime);
+    yield* links.configureSpaces({
+      personalSpaceId: "personal",
+      resolve: (target) => {
+        if (target.spaceId === "elsewhere") return Effect.succeed("unknown-space");
+        if (target.spaceId === "offline")
+          return Effect.fail(
+            new DeepLinkRuntimeError({ operation: "resolve", cause: new Error("No connection") }),
+          );
+        if (target.kind === "page" && target.pageId === "gone") return Effect.succeed("missing");
+        return Effect.succeed({ ...target, projectId: null });
+      },
+    });
+    // The link that started the app waits with the others until a window can say it.
+    yield* links.extractFromArgv(["nodex://sessions/chat"]);
+    assert.deepStrictEqual(sent, []);
+    yield* links.markReady;
+    for (const link of [
+      "nodex://pages/page?spaceId=elsewhere",
+      "nodex://pages/gone?spaceId=personal",
+      "nodex://views/view?spaceId=offline",
+      "nodex://pages/page?spaceId=personal",
+    ])
+      assert.isTrue(yield* links.handle(link));
+    assert.deepStrictEqual(sent, [
+      { channel: "deeplink:unavailable", payload: { kind: "session", reason: "unqualified" } },
+      { channel: "deeplink:unavailable", payload: { kind: "page", reason: "unknown-space" } },
+      { channel: "deeplink:unavailable", payload: { kind: "page", reason: "missing" } },
+      { channel: "deeplink:unavailable", payload: { kind: "view", reason: "unreachable" } },
+      {
+        channel: "deeplink:open-page",
+        payload: { spaceId: "personal", pageId: "page", projectId: null },
+      },
+    ]);
   }),
 );

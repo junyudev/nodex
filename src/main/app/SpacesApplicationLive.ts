@@ -97,6 +97,8 @@ export const live = Layer.effectDiscard(
       personalSpaceId: spaces.personalSpaceId,
       resolve: (target) =>
         Effect.gen(function* () {
+          const known = yield* SubscriptionRef.get(spaces.summaries);
+          if (!known.some((space) => space.spaceId === target.spaceId)) return "unknown-space";
           const remote =
             target.spaceId === spaces.personalSpaceId
               ? null
@@ -108,14 +110,14 @@ export const live = Layer.effectDiscard(
           const projects = remote?.projects ?? personalProjects;
           if (target.kind === "page") {
             const location = yield* library.findPageLocation(target.pageId);
-            return location ? { ...target, projectId: location.projectId } : null;
+            return location ? { ...target, projectId: location.projectId } : "missing";
           }
           if (target.kind === "view") {
             const location = yield* library.findViewLocation(target.viewId);
-            return location ? { ...target, projectId: location.projectId } : null;
+            return location ? { ...target, projectId: location.projectId } : "missing";
           }
           const session = yield* projects.getProjectSession(target.sessionId);
-          return session ? { ...target, projectId: session.projectId } : null;
+          return session ? { ...target, projectId: session.projectId } : "missing";
         }).pipe(
           Effect.mapError(
             (cause) => new DeepLinkRuntimeError({ operation: "space.resolve-link", cause }),

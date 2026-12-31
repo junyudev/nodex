@@ -156,9 +156,6 @@ const hostProcessServices = TerminalRuntimeLive.live.pipe(
     ),
   ),
 );
-// A failed external navigation must not tear down the desktop's other Spaces.
-const reportSpaceLinkFailure = (cause: unknown) =>
-  Effect.sync(() => applicationLogger.warn("Could not open Space link", { cause }));
 const appComponents = AppComponents.live.pipe(
   Layer.provide(Layer.merge(AppComponentActivation.live, AppComponentFetch.live)),
   Layer.provideMerge(codexPlatform),
@@ -405,9 +402,7 @@ export const live: Layer.Layer<
           Effect.forkIn(runtimeScope),
           Effect.asVoid,
         );
-        yield* deepLinks
-          .extractFromArgv(config.argv)
-          .pipe(Effect.catch((cause) => reportSpaceLinkFailure(cause).pipe(Effect.as(null))));
+        yield* deepLinks.extractFromArgv(config.argv);
         yield* threadHandoffRuntime.recover().pipe(
           Effect.catch((cause) =>
             Effect.sync(() => applicationLogger.error("Task handoff recovery failed", { cause })),
@@ -470,7 +465,7 @@ export const live: Layer.Layer<
             Effect.forkIn(runtimeScope),
             Effect.asVoid,
           );
-          yield* deepLinks.markReady.pipe(Effect.catch(reportSpaceLinkFailure));
+          yield* deepLinks.markReady;
           yield* hostKernel.synchronize.pipe(
             Effect.mapError((cause) => runtimeError("synchronize-automations", cause)),
           );
@@ -517,13 +512,10 @@ export const live: Layer.Layer<
           confirmQuit: trayIntegration.confirmQuit,
           handleBootstrapEvent: (event) => {
             if (event.type === "open-url") {
-              return deepLinks
-                .handle(event.url)
-                .pipe(Effect.catch(reportSpaceLinkFailure), Effect.asVoid);
+              return deepLinks.handle(event.url).pipe(Effect.asVoid);
             }
             if (isWindowsStartupActivation(config.platform, event.argv)) return Effect.void;
             return deepLinks.extractFromArgv(event.argv).pipe(
-              Effect.catch((cause) => reportSpaceLinkFailure(cause).pipe(Effect.as(null))),
               Effect.tap((handled) =>
                 handled
                   ? Effect.void

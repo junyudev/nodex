@@ -199,7 +199,8 @@ mismatched Space is rejected in Main; it never falls back to personal content.
 Copied Page, View and Session links include their Space, and so do the links `nodex open`
 follows or prints. External unqualified links are refused; relative mentions stay within their
 Document’s Space. Main resolves a qualified link against that connection before navigating,
-switching the renderer when needed.
+switching the renderer when needed. A link that leads nowhere brings Nodex to the front and says why:
+it names no Space or one you have not joined, its target is gone, or its Space can’t be reached.
 Pages and Views can resolve directly in the Space's Library without a Project.
 A Page link can also identify a Block with a `#<block-id>` fragment after the Space qualifier.
 
