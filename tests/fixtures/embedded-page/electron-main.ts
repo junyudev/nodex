@@ -14,7 +14,7 @@ import {
   keyboardArrival,
   settleKeyboard,
 } from "../../../src/main/guests/guest-keyboard";
-import { reportGuestPresses } from "../../../src/main/guests/guest-press";
+import { hearOut, reportGuestPresses } from "../../../src/main/guests/guest-press";
 
 /** Searches the first page. */
 export interface PageSearchFixture {
@@ -29,7 +29,7 @@ declare global {
   var pageSearch: PageSearchFixture;
   /** Answers once Main has dealt with whatever the window has told it of the keyboard. */
   var hearOfKeyboard: () => Promise<void>;
-  /** Answers which document gets what is typed, once a page is also where it is being taken. */
+  /** Answers which document gets what is typed, once Main knows and a page is where it is taken. */
   var findKeyboard: () => Promise<string | undefined>;
   /** Has the mouse do something in the first page, at its field. */
   var useMouse: (type: "mouseDown" | "mouseMove" | "mouseUp") => void;
@@ -121,6 +121,8 @@ const program = Effect.gen(function* () {
       new Promise((resolve) => fork(Effect.andThen(Fiber.await(work), Effect.sync(resolve)))),
   };
   globalThis.findKeyboard = async () => {
+    // The window tells Main of it once it has heard of it itself.
+    await hearOut(window);
     await globalThis.hearOfKeyboard();
     await keyboardArrival(focused() ?? window.webContents);
     return window.webContents.focusedFrame?.url.split("/")[3];

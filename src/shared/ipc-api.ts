@@ -3444,6 +3444,8 @@ export interface IpcEvents extends DeepLinkOpenEvents {
    * the last one it has heard of, so Main knows which came first.
    */
   "embedded-page:pressed": number;
+  /** Chromium has lost the keyboard that the page with this id had. */
+  "embedded-page:keyboard-lost": number;
   /** Someone pressed a shortcut in an embedded page that has no use for it. */
   "guest-shortcut-unused": { webContentsId: number; shortcut: string };
   "electron-window:fullscreen-changed": { fullscreen: boolean };

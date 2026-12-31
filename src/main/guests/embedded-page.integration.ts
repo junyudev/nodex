@@ -43,9 +43,8 @@ const withPages = (run: (app: EmbeddedPages<Place>) => Promise<void>) =>
           <webview id="other" src="${own}/other"></webview>
           <script>
             const typed = () => field.value;
-            var clicked = "", focused = [], before;
+            var clicked = "", before;
             addEventListener("click", () => (clicked = document.activeElement.id), true);
-            addEventListener("focusin", ({ target }) => focused.push(target.id), true);
             // As a menu does when it opens, and when it closes.
             const take = () => {
               for (before = document.activeElement; before.shadowRoot?.activeElement; )
@@ -78,8 +77,28 @@ const withPages = (run: (app: EmbeddedPages<Place>) => Promise<void>) =>
     run,
   );
 
+/** Does something while the mouse goes on moving over the page. */
+async function whileMoving<T>(
+  { application }: EmbeddedPages<Place>,
+  run: () => Promise<T>,
+): Promise<T> {
+  await application.evaluate(() => {
+    const move = () => {
+      if (!Reflect.get(globalThis, "isMoving")) return;
+      globalThis.useMouse("mouseMove");
+      setTimeout(move, 2);
+    };
+    Reflect.set(globalThis, "isMoving", true);
+    move();
+  });
+  const done = await run();
+  // This can interrupt Main just as it is about to run the timer. Clearing that would crash it.
+  await application.evaluate(() => Reflect.set(globalThis, "isMoving", false));
+  return done;
+}
+
 /** What a person does in the window and the pages. */
-const person = ({ application, evaluate, pointAt, window }: EmbeddedPages<Place>) => ({
+const person = (app: EmbeddedPages<Place>, { application, evaluate, pointAt, window } = app) => ({
   click: async (place: Place, { tap = false } = {}) => {
     await pointAt(place, 200, FIELDS[place]);
     await evaluate("window", "clicked = ''");
@@ -96,21 +115,7 @@ const person = ({ application, evaluate, pointAt, window }: EmbeddedPages<Place>
     await expect.poll(() => evaluate(place, "typed()"), { message: place }).toBe(reads);
     await application.evaluate(() => globalThis.useKeyboard());
   },
-  /** Presses a key while the mouse goes on moving over the page. */
-  press: async (key: string) => {
-    await application.evaluate(() => {
-      const move = () => {
-        if (!Reflect.get(globalThis, "isMoving")) return;
-        globalThis.useMouse("mouseMove");
-        setTimeout(move, 2);
-      };
-      Reflect.set(globalThis, "isMoving", true);
-      move();
-    });
-    await window.keyboard.press(key);
-    // This can interrupt Main just as it is about to run the timer. Clearing that would crash it.
-    await application.evaluate(() => Reflect.set(globalThis, "isMoving", false));
-  },
+  press: (key: string) => whileMoving(app, () => window.keyboard.press(key)),
   /** Waits until a document gets what is typed. */
   isIn: (place: Place) =>
     expect
@@ -232,12 +237,17 @@ test("gives an embedded page the keyboard back where it had it", () =>
       await type(place, "-", "a---b");
     }
 
-    // What a menu's command opens asks for the keyboard after the page got it back.
-    await click("window");
-    await run("focused = []; other.focus(); field.focus()");
-    // Chromium's confirmation that the page has it takes it away once more.
-    await expect.poll(() => run("focused.join()")).toBe("other,field,field");
-    await type("window", "word", "word");
+    // What a menu's command opens asks for the keyboard after the page got it back, at once or a
+    // moment later. Someone may be typing already.
+    const askLater = "new Promise((resolve) => setTimeout(() => resolve(field.focus()), 5))";
+    for (const [ask, reads] of [
+      ["field.focus()", "word"],
+      [askLater, "wordword"],
+    ] as const) {
+      await click("window");
+      await run(`other.focus(); ${ask}`);
+      await type("window", "word", reads);
+    }
   }));
 
 test("goes on in a page that was searched where someone was in it, or at the match", () =>
@@ -426,4 +436,85 @@ test("goes on in a page that was searched where someone was in it, or at the mat
     await evaluate("near", "clearInterval(busy)");
     await settle();
     await isIn("far");
+  }));
+
+/** The fixture also sends Shift while the window hands a page the keyboard. */
+const HEAR_LETTERS = `var keys = "";
+  addEventListener("keydown", ({ key }) => {
+    if (key.length === 1) keys += key;
+  })`;
+
+test("keeps the keyboard on a page that reloads with a frame in focus", () =>
+  withPages(async (app) => {
+    const { click, type, isIn } = person(app);
+    const reload = (leave = false) =>
+      app.evaluate(
+        "window",
+        `new Promise(resolve => {
+          page.addEventListener("did-finish-load", () => resolve(true), { once: true });
+          page.reload();
+          ${leave ? "take()" : ""}
+        })`,
+      );
+
+    await click("near");
+    await isIn("near");
+    await reload();
+    await app.evaluate("page", "field.focus()");
+    await type("page", "ab", "ab");
+
+    await click("far");
+    await isIn("far");
+    await whileMoving(app, () => reload());
+    await app.evaluate("page", HEAR_LETTERS);
+    await app.window.keyboard.type("cd");
+    expect(await app.evaluate("page", "keys")).toBe("cd");
+
+    await click("far");
+    await reload(true);
+    await type("window", "ef", "ef");
+  }));
+
+test("keeps the keyboard where it is when a page removes a frame", () =>
+  withPages(async (app) => {
+    const { click, isIn, type } = person(app);
+    await app.evaluate("page", HEAR_LETTERS);
+    // The keyboard moved from one frame straight to another.
+    await click("near");
+    await click("far");
+    await isIn("far");
+    await app.evaluate("page", "document.activeElement.remove()");
+    await isIn("page");
+    await app.window.keyboard.type("ab");
+    expect(await app.evaluate("page", "keys")).toBe("ab");
+
+    // It was in a frame within another one, of which the page doesn't hear. The next key tells.
+    await app.evaluate(
+      "near",
+      `const inner = document.createElement("iframe");
+      inner.src = location.href;
+      inner.style = "position: absolute; top: 0";
+      document.body.append(inner);
+      new Promise((resolve) => (inner.onload = () => resolve(true)))`,
+    );
+    await app.window.mouse.click(200, FIELDS.near);
+    await expect
+      .poll(() => app.evaluate("near", "document.activeElement.localName"))
+      .toBe("iframe");
+    await app.evaluate("near", "document.activeElement.remove()");
+    await app.application.evaluate(({ BrowserWindow }) =>
+      globalThis.useKeyboard(BrowserWindow.getAllWindows()[0]!.webContents),
+    );
+    await isIn("page");
+    await app.window.keyboard.type("cd");
+    expect(await app.evaluate("page", "keys")).toBe("abcd");
+
+    // It has already moved to another page when the first one takes the frame out.
+    await click("near");
+    await isIn("near");
+    await click("other");
+    await isIn("other");
+    await type("other", "c", "c");
+    await app.evaluate("page", "document.querySelector('iframe').remove()");
+    await type("other", "d", "cd");
   }));

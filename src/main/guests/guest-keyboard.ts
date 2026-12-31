@@ -73,8 +73,31 @@ export function followKeyboard(window: BrowserWindow): void {
       page.press = ++presses;
       safeSendToWindow(window, channel, [presses]);
     });
+    keepKeyboardOnPage(page);
     readyFramesForFirstPress(page);
   });
+}
+
+/** Keeps the keyboard in a page when the frame that has it goes away, alone or with the document. */
+function keepKeyboardOnPage(page: EmbeddedPage): void {
+  const { contents } = page;
+  contents.on("did-navigate", () => {
+    page.place = undefined;
+    void contents.mainFrame.executeJavaScript(KEEP_KEYBOARD_ON_REMOVAL).catch(() => undefined);
+    handOverAgain(page);
+  });
+}
+
+/**
+ * Has a page get the keyboard once more if Chromium has lost it. Chromium forgets which frame had it
+ * once that is gone, and sends the keys to the window then. But the page and the window both still
+ * believe that the page has it, so neither asks for it. Only the window can hand it over again, if
+ * nothing else there has taken it meanwhile.
+ */
+function handOverAgain({ contents, window }: EmbeddedPage): void {
+  if (window.isDestroyed() || window.webContents.focusedFrame) return;
+  const channel = "embedded-page:keyboard-lost" satisfies keyof IpcEvents;
+  safeSendToWindow(window, channel, [contents.id]);
 }
 
 /**
@@ -190,6 +213,9 @@ async function goToPlace(page: EmbeddedPage, handover?: Promise<unknown>): Promi
 
 function look(window: BrowserWindow, typedIn?: EmbeddedPage): void {
   const { frame, page } = locate(window);
+  const holder = holders.get(window);
+  // That it is nowhere does not mean that someone has left the page.
+  if (!frame && holder && !holder.contents.isDestroyed()) return handOverAgain(holder);
   hold(window, page);
   // A page that is being taken somewhere is not there yet.
   if (!page || !frame || page.move) return;
@@ -243,6 +269,26 @@ export const FOCUSED_ELEMENT = `(function focusedIn({ activeElement }) {
     ? focusedIn(activeElement.shadowRoot)
     : activeElement;
 })(document)`;
+
+/**
+ * While a frame has the focus, the page can remove it, also after moving on to another frame
+ * without the main document hearing of it. That leaves no focused document. A focus() within
+ * the page then sets its own frame again, without asking the window for the keyboard.
+ */
+const KEEP_KEYBOARD_ON_REMOVAL = `(() => {
+  const watch = new MutationObserver(() => {
+    if (document.activeElement !== document.body || document.hasFocus()) return;
+    watch.disconnect();
+    focus();
+  });
+  addEventListener("focus", () => watch.disconnect());
+  addEventListener("blur", () => {
+    const frame = ${FOCUSED_ELEMENT};
+    if (!frame?.contentWindow || !document.hasFocus()) return;
+    for (let root = frame.getRootNode(); root; root = root instanceof ShadowRoot ? root.host.getRootNode() : null)
+      watch.observe(root, { childList: true, subtree: true });
+  });
+})()`;
 
 const secret = randomUUID();
 const keptBy = (keeper: Keeper) => `globalThis[Symbol.for("${secret} ${keeper}")]`;
