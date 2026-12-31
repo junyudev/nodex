@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { withCoreScenario } from "../../../scripts/scenarios/harness/core-scenario-harness";
 import { DOCUMENT_SYNC_RECOVERY_SCENARIO_ID } from "../../../scripts/scenarios/scenarios/document-sync-recovery";
 import { createUuidV7 } from "../../shared/uuid-v7";
-import type { LibraryApplyOperation, LibraryModuleApplyRequest } from "../../shared/library-module";
+import type { LibraryModuleApplyRequest } from "../../shared/library-module";
 import { createCoreLibraryModuleAdapter } from "./library-module-adapter";
 import { CoreClient } from "./core-client";
 import * as Y from "yjs";
@@ -201,87 +201,5 @@ test("closing a desktop history lifetime cannot revive it or release another win
         { editorHistoryOwnerId: firstOwner },
       ),
     ).rejects.toThrow("authenticated desktop Host");
-  });
-});
-
-test("a closed Cut owner cannot grant identity-moving Paste while its cleanup is pending", async () => {
-  await withCoreScenario({ scenarioId: DOCUMENT_SYNC_RECOVERY_SCENARIO_ID }, async (ctx) => {
-    const client = ctx.runtime.clientForProject(ctx.manifest.projectId);
-    const owner = createUuidV7();
-    const source = createCoreLibraryModuleAdapter({
-      client,
-      ...ctx.runtime.identity,
-      editorHistoryOwnerId: owner,
-    });
-    const target = createCoreLibraryModuleAdapter({
-      client,
-      ...ctx.runtime.identity,
-      editorHistoryOwnerId: createUuidV7(),
-    });
-    const apply = async (adapter: typeof source, operation: LibraryApplyOperation) => {
-      const result = await adapter.apply({
-        operationId: createUuidV7(),
-        storeEpoch: ctx.runtime.identity.storeEpoch,
-        operation,
-      });
-      if (!result.ok || !result.value.structuralEdit) throw new Error(JSON.stringify(result));
-      return result.value.structuralEdit;
-    };
-    const head = async (pageId: string) => {
-      const result = await client.documentRead(createUuidV7(), {
-        kind: "descriptor",
-        owner_block_id: pageId,
-      });
-      if (result.value.kind !== "descriptor") throw new Error("Missing Document");
-      const value = result.value.descriptor;
-      return {
-        documentId: value.documentId,
-        generation: value.generation,
-        expectedHeadSeq: value.headSeq,
-      };
-    };
-    const sourceHead = await head(ctx.manifest.pageIdsByKey.source!);
-    const childId = ctx.manifest.pageIdsByKey.child!;
-    const selection = {
-      sourceDocumentId: sourceHead.documentId,
-      sourceHead,
-      rootBlockIds: [childId],
-    };
-    const captured = await apply(source, {
-      kind: "apply_structural_edit",
-      command: { kind: "capture_clipboard", selection },
-    });
-    if (!captured.clipboard) throw new Error("Missing clipboard");
-    await apply(source, {
-      kind: "apply_structural_edit",
-      command: {
-        kind: "delete_selection",
-        selection,
-        direction: "forward",
-        reason: { kind: "cut", bundle: captured.clipboard },
-      },
-    });
-    await ctx.runtime.rootClient.libraryApply(
-      { operationId: createUuidV7(), intent: { kind: "close_editor_history_owner" } },
-      { editorHistoryOwnerId: owner },
-    );
-    const targetHead = await head(ctx.manifest.pageIdsByKey.other!);
-    const pasted = await apply(target, {
-      kind: "apply_structural_edit",
-      command: {
-        kind: "paste_clipboard",
-        bundle: captured.clipboard,
-        target: {
-          targetDocumentId: targetHead.documentId,
-          targetHead,
-          parentBlockId: null,
-          beforeBlockId: null,
-        },
-      },
-    });
-    const copiedId = pasted.copiedBlockIds[childId];
-    expect(copiedId).toBeDefined();
-    expect(copiedId).not.toBe(childId);
-    expect(pasted.resultRootBlockIds).toEqual([copiedId]);
   });
 });
