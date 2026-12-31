@@ -780,6 +780,7 @@ export function useWorkbenchPanelProjection({
           if (isImageEditorPanelTab(tab)) {
             return (
               <UserAttachmentImageEditorSurface
+                tab={{ sessionId: session.id, id: tab.id }}
                 key={`${session.id}:${tab.id}:${tab.stateKey}`}
                 fullWidth={model.rightPanelFullWidth}
                 options={tab.options}
@@ -839,6 +840,7 @@ export function useWorkbenchPanelProjection({
           if (durableImageEditorTab) {
             return (
               <UserAttachmentImageEditorSurface
+                tab={{ sessionId: session.id, id: tab.id }}
                 key={`${session.id}:${tab.id}:${tab.stateKey}`}
                 fullWidth={model.rightPanelFullWidth}
                 options={restoreNormalizedImageEditorOptions(tab.config, tab.title)}

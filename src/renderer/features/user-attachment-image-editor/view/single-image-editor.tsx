@@ -599,6 +599,7 @@ export function SingleImageEditor({
             />
           </div>
           <ImageCommentSurface
+            imageId={image.id}
             alt={image.alt}
             comments={comments}
             referrerPolicy={image.referrerPolicy}
