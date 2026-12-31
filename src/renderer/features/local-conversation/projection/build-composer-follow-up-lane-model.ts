@@ -1,4 +1,5 @@
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
+import { projectCodexMarkdownLabel } from "../../../../shared/codex-markdown-text";
 import { RUNTIME_QUEUE_HOLD_MESSAGES } from "../queue-hold-copy";
 import type { CodexPromptInput, CodexQueuedFollowUpProjection } from "../../../lib/types";
 import type { OutgoingMessage } from "../../conversation-launch/outgoing-message-owner";
@@ -55,12 +56,16 @@ function summarizeAttachment(
   return count > 0 ? intl.formatMessage(message, { count }) : null;
 }
 
+/** More than the one line a waiting message has. */
+const DISPLAY_TEXT_SOURCE = 2048;
+
+/** The words a waiting message will show in its bubble, or what it carries when it has none. */
 function resolveComposerFollowUpDisplayText(
   prompt: string,
   input: CodexPromptInput,
   intl: IntlShape,
 ): string {
-  const text = prompt.trim();
+  const text = projectCodexMarkdownLabel(prompt.slice(0, DISPLAY_TEXT_SOURCE));
   if (text) return text;
 
   const summaries = [

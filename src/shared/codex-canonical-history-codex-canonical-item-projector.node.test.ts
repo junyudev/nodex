@@ -737,7 +737,7 @@ describe("codex canonical item projector", () => {
         expect(views).toHaveLength(1);
         expect(views[0]).toMatchObject({
           itemId: `${TURN_ID}:input`,
-          markdownText: "**What name?**\nRelease checklist",
+          markdownText: "> What name?\n\nRelease checklist",
           questionReplies: replies,
         });
         expect(views[0]?.userAttachments?.length ?? 0).toBe(withImage ? 1 : 0);

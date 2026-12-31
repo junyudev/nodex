@@ -369,7 +369,7 @@ it.effect("sends the same Run and message once when its missing directory is res
         assert.equal(started[0]?.runId, run.id);
         assert.notEqual(started[0]?.attemptId, run.activeAttemptId);
         assert.equal(started[0]?.message.messageId, message.id);
-        assert.equal(started[0]?.message.text, message.providerText ?? message.text);
+        assert.equal(started[0]?.message.text, message.text);
         assert.deepEqual(started[0]?.message.attachments, message.attachments);
         assert.equal(started[0]?.runtimePolicy.cwd, cwd);
 

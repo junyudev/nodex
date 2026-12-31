@@ -783,14 +783,16 @@ export function projectAgentRuntimeItem(
       : null;
   switch (item.type) {
     case "user_message": {
-      const isQuestionAnswer = item.messageId.startsWith("async-answer:");
+      const questionReplies = item.questionReplies?.replies.map(
+        ({ questionId, question, answer }) => ({ questionItemId: questionId, question, answer }),
+      );
       const responder =
         item.respondedBy ??
-        (isQuestionAnswer && item.createdBy === "agent" && item.senderThreadId
+        (questionReplies && item.createdBy === "agent" && item.senderThreadId
           ? { kind: "agent" as const, senderThreadId: item.senderThreadId }
           : undefined);
       const respondedBy = projectQuestionResponder(responder, context);
-      const origin = isQuestionAnswer ? undefined : userMessageOrigin(item);
+      const origin = questionReplies ? undefined : userMessageOrigin(item);
       const sentAt = origin?.kind === "automation" ? agentRuntimeTime(item.startedAt) : null;
       const inputIntent = INPUT_INTENT[item.inputIntent];
       const missing = unavailableImages(item);
@@ -839,6 +841,7 @@ export function projectAgentRuntimeItem(
         ...(origin ? { origin } : {}),
         ...(sentAt === null ? {} : { startedAtMs: sentAt }),
         ...(respondedBy ? { respondedBy } : {}),
+        ...(questionReplies ? { questionReplies } : {}),
         ...(inputIntent ? { inputIntent } : {}),
         ...(missing.length ? { unavailableImages: missing } : {}),
         ...(originals.length ? { imageOriginals: Object.fromEntries(originals) } : {}),

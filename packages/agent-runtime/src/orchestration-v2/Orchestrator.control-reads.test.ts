@@ -38,7 +38,6 @@ import { taskHistorySource } from "../mcp/TaskHistoryRead.ts";
 import { readHistory } from "../nodex/HistoryRead.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { readUserQuestion } from "../nodex/PendingUserQuestions.ts";
-import { decodeCodexAsyncQuestionReplies } from "../nodex/CodexConventions.ts";
 import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -516,7 +515,7 @@ it.effect(
         assert.equal(response.node?.status, mode === "message" ? "cancelled" : "completed");
         assert.equal(response.item?.status, mode === "message" ? "cancelled" : "completed");
         if (mode === "reply") {
-          // Codex reads replies to its own questions from its reply envelope.
+          // An answer names its question, for people and Agents alike.
           const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
             turnItemTypes: ["user_message"],
           });
@@ -530,19 +529,23 @@ it.effect(
           const reply = turnItems.find(
             (item) => item.type === "user_message" && item.messageId === answerId,
           );
-          assert.equal(reply?.type === "user_message" ? reply.text : null, "/repo/target");
-          assert.deepEqual(
-            decodeCodexAsyncQuestionReplies(
-              messages.find((message) => message.id === answerId)?.providerText ?? "",
-            ),
-            [
+          assert.ok(reply?.type === "user_message");
+          assert.equal(
+            reply.text,
+            "> Which working directory should the task use?\n\n/repo/target",
+          );
+          const answers = messages.find((message) => message.id === answerId)?.questionReplies;
+          assert.deepEqual(answers, {
+            replyFormat: "codex_question_reply",
+            replies: [
               {
-                questionItemId: "workspace",
+                questionId: "workspace",
                 question: "Which working directory should the task use?",
                 answer: "/repo/target",
               },
             ],
-          );
+          });
+          assert.deepEqual(reply.questionReplies, answers);
         }
       }
       yield* orchestrator.dispatch({

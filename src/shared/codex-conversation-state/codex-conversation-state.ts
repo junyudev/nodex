@@ -510,6 +510,8 @@ export type CodexUserMessageInputIntent = "queued" | "pendingSteer" | "steer" | 
 export type CodexCanonicalUserMessageItem = Extract<ThreadItem, { type: "userMessage" }> & {
   readonly origin?: CodexUserMessageOrigin;
   readonly respondedBy?: CodexQuestionResponder;
+  /** The questions its words answer, when the Agent Runtime names them. */
+  readonly questionReplies?: readonly import("../codex-async-user-input").CodexAsyncQuestionReply[];
   readonly runtimeDelivery?: "pending" | "unknown" | "accepted" | "not_sent";
   readonly inputIntent?: CodexUserMessageInputIntent;
   readonly textSelections?: import("../thread-text-selection").ThreadTextSelectionContext;

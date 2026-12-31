@@ -27,6 +27,7 @@ import { readWaiting } from "./RunAdmission.ts";
 import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { providerMessageText } from "./MessageDelivery.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -299,15 +300,25 @@ it.effect("keeps unanswered siblings pending and records each answer batch exact
     assert.equal(projection.messages.length, 2);
     assert.deepEqual(
       projection.messages.map((message) => message.text),
-      ["Use the screenshot", "main"],
+      ["> Which screenshot?\n\nUse the screenshot", "> Which branch?\n\nmain"],
     );
+    // Codex reads answers to its questions from its reply envelope, another Agent the words.
+    const [answer] = projection.messages;
     assert.deepEqual(
-      projection.messages.map((message) =>
-        decodeCodexAsyncQuestionReplies(message.providerText ?? "")?.map(
-          (reply) => reply.questionItemId,
-        ),
+      decodeCodexAsyncQuestionReplies(
+        providerMessageText(answer!, ProviderDriverKind.make("codex")),
       ),
-      [["first"], ["second"]],
+      [
+        {
+          questionItemId: "first",
+          question: "Which screenshot?",
+          answer: "Use the screenshot",
+        },
+      ],
+    );
+    assert.equal(
+      providerMessageText(answer!, ProviderDriverKind.make("claudeAgent")),
+      "> Which screenshot?\n\nUse the screenshot",
     );
   }).pipe(Effect.provide(layerTest)),
 );
@@ -343,7 +354,7 @@ it.effect("cannot project an answer or its Run before the Host admits the submis
       threadId: f.threadId,
       requestId: f.requestId,
       answers: { first: "Use the screenshot", second: "main" },
-      inboundMessage: { id: submission, text: "Use the screenshot, main" },
+      messageId: submission,
     };
     const dispatch = f.orchestrator.dispatch(command);
     assert.match((yield* Effect.flip(dispatch)).message, /Retry the send/);
@@ -511,9 +522,7 @@ it.effect("accepts newer answer edits after an earlier batch completes", () =>
     const data = yield* fixture.projections.getThreadRecords(fixture.threadId, ["messages"]);
     assert.equal(data.messages.length, 2);
     assert.deepEqual(
-      decodeCodexAsyncQuestionReplies(data.messages[1]!.providerText ?? "")?.map(
-        (reply) => reply.answer,
-      ),
+      data.messages[1]?.questionReplies?.replies.map((reply) => reply.answer),
       ["edited while submitting"],
     );
     yield* fixture.orchestrator.dispatch({
@@ -524,6 +533,50 @@ it.effect("accepts newer answer edits after an earlier batch completes", () =>
       (yield* fixture.projections.getThreadRecords(fixture.threadId, ["messages"])).messages.length,
       2,
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends the Agent a waiting answer the way its author rewrote it", () =>
+  Effect.gen(function* () {
+    const fixture = yield* seedQuestion("rewritten", true);
+    yield* fixture.orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("answer:rewritten"),
+      threadId: fixture.threadId,
+      requestId: fixture.requestId,
+      answers: { first: "Use the screenshot" },
+      queueAnswer: true,
+    });
+    const waiting = Effect.gen(function* () {
+      const { runs, messages } = yield* fixture.projections.getThreadRecords(fixture.threadId, [
+        "runs",
+        "messages",
+      ]);
+      const run = runs.find((candidate) => candidate.status === "queued");
+      const message = messages.find((candidate) => candidate.id === run?.userMessageId);
+      assert.ok(run && message);
+      return { run, message };
+    });
+    const { run, message } = yield* waiting;
+    const edit = (text: string) =>
+      fixture.orchestrator
+        .dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make(`edit:${text}`),
+          threadId: fixture.threadId,
+          runId: run.id,
+          text,
+        })
+        .pipe(
+          Effect.andThen(waiting),
+          Effect.map((edited) => edited.message),
+        );
+    assert.lengthOf(message.questionReplies?.replies ?? [], 1);
+    assert.deepEqual((yield* edit(message.text)).questionReplies, message.questionReplies);
+
+    const rewritten = yield* edit("Use both screenshots");
+    assert.isUndefined(rewritten.questionReplies);
+    assert.equal(providerMessageText(rewritten, adapter.driver), "Use both screenshots");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -573,9 +626,7 @@ it.effect(
       const messages = (yield* fixture.projections.getThreadRecords(fixture.threadId, ["messages"]))
         .messages;
       assert.deepEqual(
-        messages.map(
-          (message) => decodeCodexAsyncQuestionReplies(message.providerText ?? "")?.[0]?.answer,
-        ),
+        messages.map((message) => message.questionReplies?.replies[0]?.answer),
         ["", "  exact text  "],
       );
     }).pipe(Effect.provide(layerTest)),

@@ -1,3 +1,4 @@
+import { questionRepliesText } from "@nodex/agent-runtime/orchestration/AsyncQuestionReplyBatch";
 import {
   codexAnswerModerationNotice,
   codexAnswerModerationWithholdsText,
@@ -21,7 +22,6 @@ import { trimMarkdownBlankLines } from "./markdown-text-boundaries";
 import {
   expandCodexAsyncQuestions,
   decodeCodexAsyncQuestionReplies,
-  formatCodexAsyncQuestionReplies,
 } from "./codex-async-user-input";
 import type { TurnStatus } from "@nodex/codex-app-server-protocol/v2/TurnStatus";
 import {
@@ -492,6 +492,7 @@ export function isReviewDiffCommentAttachment(
   return true;
 }
 
+/** Codex's own messages carry their answers only in its reply envelope. */
 function questionRepliesFromUserInput(input: readonly { readonly type: string }[], text: string) {
   if (input.filter((entry) => entry.type === "text").length !== 1) return undefined;
   return decodeCodexAsyncQuestionReplies(text) ?? undefined;
@@ -559,11 +560,14 @@ function projectTurnParamsUserView(input: {
   ).rawText;
   const automation = projectUserAutomation(rawMarkdownText, input.opening?.origin);
   const delegation = parseCodexDelegationText(rawMarkdownText);
-  const questionReplies = questionRepliesFromUserInput(input.params.input, rawMarkdownText);
+  const questionReplies =
+    input.opening?.questionReplies ??
+    questionRepliesFromUserInput(input.params.input, rawMarkdownText);
+  const respondedBy = input.params.questionResponse?.respondedBy ?? input.opening?.respondedBy;
   const markdownText =
     input.goalProjection?.message ??
     delegation?.input ??
-    (questionReplies ? formatCodexAsyncQuestionReplies(questionReplies) : automation.text);
+    (questionReplies ? questionRepliesText(questionReplies) : automation.text);
   const userAttachments = [
     ...buildCodexUserAttachmentsFromInput(
       input.params.input,
@@ -601,9 +605,7 @@ function projectTurnParamsUserView(input: {
     status: !input.blocked && deliveryStatus === "not-sent" ? "failed" : "completed",
     markdownText,
     questionReplies,
-    ...(input.params.questionResponse
-      ? { respondedBy: input.params.questionResponse.respondedBy }
-      : {}),
+    ...(respondedBy ? { respondedBy } : {}),
     ...(input.goalProjection ? { goal: true } : {}),
     ...automation.fields,
     ...(automation.fields.heartbeatPrompt && input.opening?.startedAtMs != null
@@ -641,9 +643,7 @@ function projectSteeringUserMessage(
   const rawText = projectUserMessageText(input);
   const automation = projectUserAutomation(rawText);
   const questionReplies = questionRepliesFromUserInput(item.input, rawText);
-  const markdownText = questionReplies
-    ? formatCodexAsyncQuestionReplies(questionReplies)
-    : automation.text;
+  const markdownText = questionReplies ? questionRepliesText(questionReplies) : automation.text;
   const contentAttachments = [
     ...buildCodexUserAttachmentsFromContent(item.input, item.id),
     ...pastedTexts,
@@ -1429,10 +1429,9 @@ function projectCanonicalItemViews(
         ),
       );
       const automation = projectUserAutomation(rawText, item.origin);
-      const questionReplies = questionRepliesFromUserInput(item.content, rawText);
-      const markdownText = questionReplies
-        ? formatCodexAsyncQuestionReplies(questionReplies)
-        : automation.text;
+      const questionReplies =
+        item.questionReplies ?? questionRepliesFromUserInput(item.content, rawText);
+      const markdownText = questionReplies ? questionRepliesText(questionReplies) : automation.text;
       const userAttachments = [
         ...buildCodexUserAttachmentsFromContent(item.content, item.id, item.imageOriginals),
         ...pastedTexts,

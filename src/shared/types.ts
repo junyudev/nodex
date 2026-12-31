@@ -3733,7 +3733,7 @@ export interface CodexItemView extends CodexCommandExecutionAttachmentFields {
   additionalDetails?: string | null;
   recovery?: import("./conversation-recovery").ConversationRecovery;
   asyncQuestion?: import("./codex-async-user-input").CodexAsyncQuestion;
-  questionReplies?: import("./codex-async-user-input").CodexAsyncQuestionReply[];
+  questionReplies?: readonly import("./codex-async-user-input").CodexAsyncQuestionReply[];
   userInputQuestions?: CodexUserInputQuestion[];
   userInputAnswers?: Record<string, string[]>;
   /** The Agent conversation that answered this question or question reply. */
@@ -3807,7 +3807,7 @@ export interface CodexTranscriptEntry extends CodexCommandExecutionAttachmentFie
   additionalDetails?: string | null;
   recovery?: import("./conversation-recovery").ConversationRecovery;
   asyncQuestion?: import("./codex-async-user-input").CodexAsyncQuestion;
-  questionReplies?: import("./codex-async-user-input").CodexAsyncQuestionReply[];
+  questionReplies?: readonly import("./codex-async-user-input").CodexAsyncQuestionReply[];
   userInputQuestions?: CodexUserInputQuestion[];
   userInputAnswers?: Record<string, string[]>;
   /** The Agent conversation that answered this question or question reply. */

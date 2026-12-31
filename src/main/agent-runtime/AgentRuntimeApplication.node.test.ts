@@ -91,6 +91,7 @@ import {
   type AgentRuntimeApplicationOptions,
 } from "./AgentRuntimeApplication";
 import { make as makeProviderCatalog } from "./AgentRuntimeProviderCatalog";
+import { inboundTextHash } from "./ChatMessageDelivery";
 import {
   DEFAULT_MODEL_POLICY,
   projectModelPolicyCatalog,
@@ -4339,29 +4340,44 @@ it.effect("user input replies require an exact pending request owned by the sele
 );
 
 it.effect(
-  "gives each optional-answer batch a stable distinct receipt even after request completion",
+  "gives each optional-answer batch a stable distinct receipt and records the words it sends",
   () =>
     Effect.gen(function* () {
       const fixture = setup();
       const owner = yield* fixture.owner;
       const result = yield* owner.launch(launch);
       const current = fixture.snapshots.get(result.threadId)!;
-      fixture.snapshots.set(result.threadId, {
-        ...current,
-        projection: {
-          ...current.projection,
-          nodes: [{ id: "question-node", threadId: result.threadId, runId: "source-run" }] as never,
-          runtimeRequests: [
-            {
-              id: "optional-question",
-              kind: "user_input",
-              nodeId: "question-node",
-              status: "resolved",
-              responseCapability: { type: "message", replyFormat: "codex_question_reply" },
-            },
-          ] as never,
-        },
-      });
+      const showQuestion = (answers?: Record<string, string>) =>
+        fixture.snapshots.set(result.threadId, {
+          ...current,
+          projection: {
+            ...current.projection,
+            nodes: [
+              { id: "question-node", threadId: result.threadId, runId: "source-run" },
+            ] as never,
+            turnItems: [
+              {
+                type: "user_input_request",
+                requestId: "optional-question",
+                questions: [
+                  { id: "first", question: "Which scope?", required: false },
+                  { id: "second", question: "Which channel?", required: false },
+                ],
+                ...(answers ? { questionAnswer: { answers, attachmentsByQuestionId: {} } } : {}),
+              },
+            ] as never,
+            runtimeRequests: [
+              {
+                id: "optional-question",
+                kind: "user_input",
+                nodeId: "question-node",
+                status: "resolved",
+                responseCapability: { type: "message", replyFormat: "codex_question_reply" },
+              },
+            ] as never,
+          },
+        });
+      showQuestion();
       const input = {
         sessionId: result.sessionId,
         runId: "source-run",
@@ -4370,6 +4386,8 @@ it.effect(
         answers: { first: "Project" },
       };
       yield* owner.respond(input);
+      // An answer the chat already has is sent again without another record of it.
+      showQuestion(input.answers);
       yield* owner.respond(input);
       yield* owner.respond({
         ...input,
@@ -4381,6 +4399,21 @@ it.effect(
       );
       assert.strictEqual(responses.length, 2);
       assert.notStrictEqual(responses[0]?.commandId, responses[1]?.commandId);
+      assert.deepEqual(
+        responses.map((command) => command.messageId),
+        ["batch-first", "batch-second"],
+      );
+      assert.deepEqual(
+        fixture.applied.flatMap(({ intent }) =>
+          intent.kind === "record_chat_delivery" && intent.question_answer_run_id === "source-run"
+            ? [[intent.delivery_id, intent.body_hash]]
+            : [],
+        ),
+        [
+          ["batch-first", inboundTextHash("> Which scope?\n\nProject")],
+          ["batch-second", inboundTextHash("> Which channel?\n\nRelease")],
+        ],
+      );
       const addressed = fixture.calls.filter((call) => call.method === "thread.control").at(-1);
       assert.deepInclude(addressed?.input, { requestId: "optional-question", runId: "source-run" });
     }),

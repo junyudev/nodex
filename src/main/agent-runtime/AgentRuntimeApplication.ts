@@ -58,6 +58,10 @@ import { isExecutionWorkspacePathWithinRoot } from "../../shared/execution-works
 import type { CodexThreadExecutionLocation } from "../codex/codex-thread-handoff-journal";
 import { nativeSelectionFromState } from "../agent-backend/NativeSessionState";
 import type { components } from "@nodex/core-protocol";
+import {
+  questionRepliesText,
+  selectAsyncQuestionReplyBatch,
+} from "@nodex/agent-runtime/orchestration/AsyncQuestionReplyBatch";
 import type {
   AgentCommand,
   AgentHistoryPage,
@@ -578,6 +582,26 @@ const nativeImportBinding = (input: NativeImportRequest, runtimeId: string) => (
   runtime_thread_id: agentExecutionThreadId(hash({ import: nativeImportIdentity(input) })),
   launch_request_id: `${NATIVE_IMPORT_LAUNCH_PREFIX}${input.requestId}`,
 });
+/**
+ * The words of the message that will carry these answers, as the Runtime derives them from the
+ * same question. Null when they add nothing, so the Runtime sends no message for them.
+ */
+const answerMessageText = (
+  items: readonly AgentTurnItem[],
+  input: Pick<AgentRuntimeResponseInput, "requestId" | "answers" | "attachmentsByQuestionId">,
+) => {
+  const question = items.find(
+    (item) => item.type === "user_input_request" && item.requestId === input.requestId,
+  );
+  if (question?.type !== "user_input_request") return null;
+  const batch = selectAsyncQuestionReplyBatch({
+    questions: question.questions,
+    answers: input.answers,
+    attachmentsByQuestionId: input.attachmentsByQuestionId,
+    previous: question.questionAnswer,
+  });
+  return batch.type === "answers" ? questionRepliesText(batch.replies) : null;
+};
 const messageAgentConfigs = (message: AgentRuntimeMessage) =>
   message.agentConfigs ?? splitCodexPromptAgentConfigLines(message.text).agentConfigs;
 const hasImageInputs = (message: AgentRuntimeMessage) =>
@@ -4337,30 +4361,28 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     }
     const respondedBy = responder;
     const { decision, feedback, answers, attachmentsByQuestionId } = input;
-    const answerValues = Object.values(answers ?? {});
-    const inboundMessage =
+    const answerId =
       !approval && answers
-        ? {
-            id:
-              input.submissionId ??
-              commandId("response", { threadId: loaded.threadId, requestId: input.requestId }),
-            text:
-              answerValues.length === 1 && typeof answerValues[0] === "string"
-                ? answerValues[0]
-                : stableStringifyBlockPropertyJson(answers),
-          }
+        ? (input.submissionId ??
+          commandId("response", { threadId: loaded.threadId, requestId: input.requestId }))
         : undefined;
-    if (inboundMessage && input.runId)
-      yield* recordDelivery(
-        input.sessionId,
-        { messageId: inboundMessage.id, text: inboundMessage.text },
-        { question: { runId: input.runId, requestId: input.requestId } },
-      );
+    if (answerId !== undefined && answers && input.runId) {
+      const text =
+        capability.type === "message"
+          ? answerMessageText(snapshot.projection.turnItems, input)
+          : stableStringifyBlockPropertyJson(answers);
+      if (text !== null)
+        yield* recordDelivery(
+          input.sessionId,
+          { messageId: answerId, text },
+          { question: { runId: input.runId, requestId: input.requestId } },
+        );
+    }
     return yield* dispatch(
       connection,
       {
         type: "runtime-request.respond",
-        ...(inboundMessage ? { inboundMessage } : {}),
+        ...(answerId === undefined ? {} : { messageId: answerId }),
         ...(input.queueAnswer ? { queueAnswer: true } : {}),
         commandId: commandId("response", {
           threadId: loaded.threadId,

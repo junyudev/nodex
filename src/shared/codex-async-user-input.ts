@@ -13,7 +13,6 @@ import type {
   CodexCanonicalTurnState,
 } from "./codex-conversation-state/codex-conversation-state";
 import type { CodexCollaborationModeKind, CodexServiceTier } from "./types";
-import { projectCodexMarkdownToPlainText } from "./codex-markdown-text";
 
 /** A display identity is stable even when one tool call asks several questions. */
 export interface CodexAsyncQuestion {
@@ -172,14 +171,6 @@ function collectCodexAsyncQuestionAnswerItems(items: readonly CodexCanonicalItem
     }
   }
   return answers;
-}
-
-export function formatCodexAsyncQuestionReplies(
-  replies: readonly CodexAsyncQuestionReply[],
-): string {
-  return replies
-    .map((reply) => `**${projectCodexMarkdownToPlainText(reply.question)}**\n${reply.answer}`)
-    .join("\n\n");
 }
 
 export interface CodexAsyncQuestionAnswerRecord {

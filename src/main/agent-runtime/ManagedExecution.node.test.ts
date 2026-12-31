@@ -569,7 +569,7 @@ it.live(
 );
 
 it.live(
-  "hands an asynchronous question reply back with the person's exact words and delivery identity",
+  "hands an asynchronous question reply back with its question, the person's exact words and delivery identity",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -660,7 +660,7 @@ it.live(
         const returned = inbox.items.find(
           (item) => item.handback?.reason === "The other card owns this request.",
         );
-        expect(returned?.body).toBe(reply);
+        expect(returned?.body).toBe(`> ${question.questions[0]!.question}\n\n${reply}`);
         const inbound = yield* Effect.promise(() =>
           scenario.client.workspaceRead({
             kind: "chat_message_inbound",

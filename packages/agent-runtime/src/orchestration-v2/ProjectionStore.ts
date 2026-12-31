@@ -5217,7 +5217,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ? sql<PayloadRow>`
                 SELECT ${
                   filter?.taskLifecycleInputs === true
-                    ? sql`json_set(json_remove(payload_json, '$.providerText', '$.context', '$.delegatedCompletion.inlinedResults'), '$.text', '', '$.attachments', json('[]'))`
+                    ? sql`json_set(json_remove(payload_json, '$.questionReplies', '$.context', '$.delegatedCompletion.inlinedResults'), '$.text', '', '$.attachments', json('[]'))`
                     : sql`payload_json`
                 } AS payload_json
                 FROM orchestration_v2_projection_messages
