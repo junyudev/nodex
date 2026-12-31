@@ -331,14 +331,17 @@ describe("CodexAdapterV2 assistant message streaming", () => {
     }),
   );
 
-  it.effect("retains buffered text until completion updates are emitted", () =>
+  it.effect("retries only the buffered completions that were not emitted", () =>
     Effect.gen(function* () {
       const updates = yield* Ref.make<ReadonlyArray<ProviderTextDeltaUpdate>>([]);
       const failNext = yield* Ref.make(true);
       const coalescer = yield* makeProviderTextDeltaCoalescer({
         flushIntervalMs: 50,
         emit: (update) =>
-          Ref.getAndSet(failNext, false).pipe(
+          (update.itemId === "emitted"
+            ? Effect.succeed(false)
+            : Ref.getAndSet(failNext, false)
+          ).pipe(
             Effect.flatMap((shouldFail) =>
               shouldFail
                 ? Effect.die("projection unavailable")
@@ -347,6 +350,7 @@ describe("CodexAdapterV2 assistant message streaming", () => {
           ),
       });
 
+      yield* coalescer.append({ turnId: "turn-1", itemId: "emitted", delta: "first" });
       yield* coalescer.append({ turnId: "turn-1", itemId: "message-1", delta: "turn final" });
       const failedFlush = yield* coalescer.flushTurn("turn-1").pipe(Effect.exit);
       assert.equal(failedFlush._tag, "Failure");
@@ -365,6 +369,7 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 
       assert.equal(completedText, "item final");
       assert.deepEqual(yield* Ref.get(updates), [
+        { turnId: "turn-1", itemId: "emitted", text: "first", completed: true },
         { turnId: "turn-1", itemId: "message-1", text: "turn final", completed: true },
         { turnId: "turn-1", itemId: "message-2", text: "item final", completed: true },
       ]);
@@ -7368,7 +7373,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       readonly text: string;
       readonly phase?: "commentary" | "partial_answer" | "final_answer" | null;
       readonly omitPhase?: boolean;
-      readonly streamed?: boolean;
+      readonly deltas?: readonly string[];
       readonly completionDelayMs?: number;
     }>,
   ) => {
@@ -7406,7 +7411,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             };
-            if (!answer.streamed) {
+            if (!answer.deltas) {
               return [completed];
             }
             return [
@@ -7429,19 +7434,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                 },
               },
-              {
+              ...answer.deltas.map((delta, part): CodexReplay.CodexAppServerReplayEntry => ({
                 type: "emit_inbound",
-                label: `item/agentMessage/delta/${answer.id}`,
+                label: `item/agentMessage/delta/${answer.id}/${part}`,
+                ...(part === 0 ? {} : { afterMs: 75 }),
                 frame: {
                   method: "item/agentMessage/delta",
                   params: {
                     threadId: nativeThreadId,
                     turnId: nativeTurnId,
                     itemId: answer.id,
-                    delta: answer.text,
+                    delta,
                   },
                 },
-              },
+              })),
               completed,
             ];
           },
@@ -7498,7 +7504,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const transcript = finalAnswerTranscript("codex-streamed-message-once", [
-          { id: "answer", text: "CODEX_RECOVERY_OK", streamed: true, completionDelayMs: 100 },
+          {
+            id: "answer",
+            text: "CODEX_RECOVERY_OK",
+            deltas: ["CODEX_", "RECOVERY_OK"],
+            completionDelayMs: 75,
+          },
         ]);
         const harness = yield* makeCodexReplayHarness(transcript);
         const now = yield* DateTime.now;
@@ -7520,12 +7531,27 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
         assert.deepEqual(
           assistantTurnItems(harness.events).map(({ text, streaming }) => ({ text, streaming })),
-          [{ text: "CODEX_RECOVERY_OK", streaming: true }],
+          [{ text: "CODEX_", streaming: true }],
         );
         assert.deepEqual(assistantMessages(harness.events), []);
 
-        yield* TestClock.adjust("50 millis");
+        yield* TestClock.adjust("75 millis");
+        yield* awaitUntil(
+          () => assistantTurnItems(harness.events).length === 2,
+          "second text update",
+        );
+        assert.equal(assistantTurnItems(harness.events).at(-1)?.text, "CODEX_RECOVERY_OK");
+
+        yield* TestClock.adjust("25 millis");
         yield* awaitUntil(() => harness.terminalEvents().length === 1, "root turn terminal");
+        assert.deepEqual(
+          harness.events.flatMap((event) =>
+            event.type === "node.updated" && event.node.kind === "assistant_message"
+              ? [event.node.status]
+              : [],
+          ),
+          ["running", "completed"],
+        );
         assert.deepEqual(
           assistantMessages(harness.events).map(({ message }) => ({
             text: message.text,
@@ -7549,7 +7575,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           {
             id: "answer-duplicate",
             text: "CODEX_RECOVERY_OK",
-            streamed: true,
+            deltas: ["CODEX_RECOVERY_OK"],
             completionDelayMs: 100,
           },
         ]);

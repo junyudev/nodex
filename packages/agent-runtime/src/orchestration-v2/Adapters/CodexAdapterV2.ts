@@ -10,7 +10,10 @@ import type { CodexErrorInfo } from "../../../../codex-app-server-protocol/src/v
 import * as PubSub from "effect/PubSub";
 import { revertCodexThread, revertCodexThreadTurns } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@nodex/provider-core/server/handoffBudget";
-import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import {
+  makeProviderTextDeltaCoalescer,
+  type ProviderTextDeltaUpdate,
+} from "./ProviderTextDeltaCoalescer.ts";
 import { NativeThreadTables } from "./NativeThreadTables.ts";
 import { UnrecordedReports, type UnrecordedItem } from "./UnrecordedReports.ts";
 import {
@@ -275,6 +278,12 @@ export function codexProviderTurnTokenUsage(
 }
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const CODEX_ASSISTANT_DELTA_FLUSH_INTERVAL_MS = 50;
+
+// Only the item carries the growing text. Emit the node on first sight for routing and
+// on settlement, including completions with no previous delta.
+const textNodeChanged = ({ completed, textAppend }: ProviderTextDeltaUpdate) =>
+  completed || textAppend?.offset === 0;
+
 const CODEX_COMMAND_OUTPUT_TAIL_BYTES = 8 * 1024;
 
 /**
@@ -3097,9 +3106,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         // Call only for new model-output activity. A local item/completed can
         // arrive while the upstream response stream is still retrying.
-        const completeProviderRetry = Effect.fn("CodexAdapterV2.completeProviderRetry")(function* (
+        const completeProviderRetry = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
-          updatedAt: DateTime.Utc,
         ) {
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
@@ -3128,7 +3136,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               retry: providerRetry.retry,
               status: "completed",
               startedAt: providerRetry.startedAt,
-              updatedAt,
+              updatedAt: yield* DateTime.now,
             }),
           });
         });
@@ -3807,7 +3815,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) {
           const updatedAt = yield* DateTime.now;
           const times = context.itemTimes.get(nativeItemId);
-          const position = yield* resolveItemPosition(context, nativeItemId, times?.startedAt);
+          const position = yield* resolveItemPosition(
+            context,
+            nativeItemId,
+            times?.startedAt ?? updatedAt,
+          );
           return {
             ...position,
             completedAt: ended ? (times?.completedAt ?? updatedAt) : null,
@@ -4909,16 +4921,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const interrupted = context.cutShort === true;
               const { messageId: _messageId, ...item } = artifacts.turnItem;
               const nativeItemRef = codexNativeItemRef(part.nativeItemId);
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: {
-                  ...artifacts.node,
-                  kind: "reasoning",
-                  nativeItemRef,
-                  ...(interrupted ? { status: "interrupted" as const } : {}),
-                },
-              });
+              if (interrupted || textNodeChanged(update))
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: {
+                    ...artifacts.node,
+                    kind: "reasoning",
+                    nativeItemRef,
+                    ...(interrupted ? { status: "interrupted" as const } : {}),
+                  },
+                });
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
@@ -4949,7 +4962,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) {
           const context = yield* awaitActiveTurn(payload.turnId);
           if (context === undefined || payload.delta.length === 0) return;
-          yield* completeProviderRetry(context, yield* DateTime.now);
+          yield* completeProviderRetry(context);
           const itemId = reasoningPartKey(payload.turnId, payload.itemId, stream, index);
           // Reserve the position before the delayed flush, ahead of later tool items.
           yield* resolveItemOrdinal(context, itemId);
@@ -5036,11 +5049,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
                 update.completed,
               );
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
+              if (textNodeChanged(update))
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: artifacts.node,
+                });
               // Clients render streaming text from the turn item, so the
               // message only carries the final text. flushTurn completes every
               // buffered item when a turn ends, interrupted or not.
@@ -6326,7 +6340,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           Effect.gen(function* () {
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
             if (context !== undefined) {
-              yield* completeProviderRetry(context, yield* DateTime.now);
+              yield* completeProviderRetry(context);
             }
             yield* agentMessageDeltas.append({
               turnId: payload.turnId,
@@ -6349,7 +6363,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (context === undefined) {
               return;
             }
-            yield* completeProviderRetry(context, yield* DateTime.now);
+            yield* completeProviderRetry(context);
             // Reserve the position before the delayed flush, ahead of later items.
             yield* resolveItemOrdinal(context, payload.itemId);
             yield* planDeltas.append(payload);
@@ -6362,7 +6376,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (context === undefined) {
               return;
             }
-            yield* completeProviderRetry(context, yield* DateTime.now);
+            yield* completeProviderRetry(context);
             const steps = payload.plan.map((step, index) => ({
               id: `step-${index + 1}`,
               text: nonEmptyText(step.step, `Step ${index + 1}`),
@@ -6832,7 +6846,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
-            yield* completeProviderRetry(context, yield* DateTime.now);
+            yield* completeProviderRetry(context);
             // Reasoning streams per part, so its parts take their own first-seen times.
             if (payload.item.type !== "reasoning") {
               yield* resolveItemPosition(
