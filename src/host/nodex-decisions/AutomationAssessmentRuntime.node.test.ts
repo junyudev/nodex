@@ -127,7 +127,12 @@ it.effect("opens one assessment and recovers admission before following up in th
     const failures: string[] = [];
     let current: Request = { ...request, decision_session_id: null };
     let opened = 0;
+    let pending = false;
     let held = false;
+    const readHolds = () => {
+      assert.isTrue(pending, "An empty queue must not read execution holds");
+      return held ? [{ scope: { kind: "space" } }] : [];
+    };
     const sends: {
       sessionId: string;
       origin: string;
@@ -142,14 +147,14 @@ it.effect("opens one assessment and recovers admission before following up in th
               read.kind === "execution_holds"
                 ? {
                     kind: "execution_holds",
-                    holds: held ? [{ scope: { kind: "space" } }] : [],
+                    holds: readHolds(),
                     next_key: null,
                   }
                 : {
                     kind: "automation_assessments",
                     value:
                       read.kind === "automation_assessments" && read.read.kind === "pending"
-                        ? { kind: "pending", requests: [current] }
+                        ? { kind: "pending", requests: pending ? [current] : [] }
                         : { kind: "request", request: current },
                   },
           })),
@@ -227,6 +232,8 @@ it.effect("opens one assessment and recovers admission before following up in th
           }),
       } as never),
     );
+    yield* (yield* owner).tick;
+    pending = true;
     yield* (yield* owner).tick;
     yield* (yield* owner).tick;
     assert.lengthOf(sends, 1);
