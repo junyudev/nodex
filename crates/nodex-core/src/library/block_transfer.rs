@@ -1096,6 +1096,13 @@ fn semantic_request_hash_with_authority(
     Ok(sha256(&fingerprint))
 }
 
+/// Names the Document updates of one execution. The same request can recur, for instance after an
+/// Undo, and a Document takes each update name only once. The durable mutation ledger answers a
+/// replay of the same operation before anything is named.
+fn execution_hash(operation_id: &str, request_hash: &str) -> String {
+    sha256(format!("{operation_id}\0{request_hash}").as_bytes())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     connection: &Connection,
@@ -1311,6 +1318,7 @@ fn apply_with_authority(
         |scope| {
             let moves_between_documents = intent.mode == LibraryBlockTransferMode::Move
                 && prepared.source_authority.head.id != prepared.target_authority.head.id;
+            let execution_hash = execution_hash(operation_id, request_hash);
             let source_update = prepared.prepared.source.take();
             let target_update = prepared.prepared.target.clone();
             let mut document_commits = Vec::new();
@@ -1319,7 +1327,7 @@ fn apply_with_authority(
                     &prepared.source_materialization,
                     &source_update.materialization,
                 );
-                let update_id = format!("relocation:{request_hash}:source");
+                let update_id = format!("relocation:{execution_hash}:source");
                 let commit = persist_prepared_update(
                     connection,
                     routing_project_id(context),
@@ -1340,9 +1348,9 @@ fn apply_with_authority(
                 document_commits.push(commit);
             }
             let target_update_id = if moves_between_documents {
-                format!("relocation:{request_hash}:target")
+                format!("relocation:{execution_hash}:target")
             } else {
-                format!("block-transfer:{request_hash}:target")
+                format!("block-transfer:{execution_hash}:target")
             };
             let target_commit = persist_prepared_update(
                 connection,
@@ -1477,7 +1485,7 @@ fn apply_with_authority(
                             operation_id,
                             routing_project_id(context),
                             store_epoch,
-                            request_hash,
+                            &execution_hash,
                             intent,
                             &prepared,
                             &result,
@@ -2565,7 +2573,7 @@ fn apply_page_ownership_transfer(
         if let Some(mut document) = prepared.source_document.take() {
             let update_id = format!(
                 "block-transfer-page-parent-source:{}",
-                sha256(request_hash.as_bytes())
+                execution_hash(operation_id, request_hash)
             );
             let update = document.update;
             document_commits.push(persist_prepared_update(
@@ -2732,7 +2740,7 @@ fn apply_page_ownership_transfer(
         if let Some(mut document) = prepared.target_document.take() {
             let update_id = format!(
                 "block-transfer-page-parent-target:{}",
-                sha256(request_hash.as_bytes())
+                execution_hash(operation_id, request_hash)
             );
             let update = document.update;
             document_commits.push(persist_prepared_update(
@@ -3145,7 +3153,7 @@ fn apply_page_ownership_copy(
     if let Some(mut document) = prepared.target_document.take() {
         let update_id = format!(
             "block-transfer-page-copy-target:{}",
-            sha256(request_hash.as_bytes())
+            execution_hash(operation_id, request_hash)
         );
         let update = document.update;
         let commit = persist_prepared_update(
@@ -4063,13 +4071,9 @@ fn apply_page_parent_transfer(
                     .iter()
                     .flat_map(|root| root.source_block_ids.iter().cloned())
                     .collect::<Vec<_>>();
-                // The intent hash can recur after a completed transfer is undone. Keep the
-                // Document receipt tied to the durable operation identity so a later, valid
-                // transfer does not collide with the earlier receipt; replay of the same
-                // operation is still handled by the durable mutation ledger above this seam.
                 let update_id = format!(
-                    "block-transfer:{}:{request_hash}:source",
-                    sha256(operation_id.as_bytes())
+                    "block-transfer:{}:source",
+                    execution_hash(operation_id, request_hash)
                 );
                 document_commits.push(persist_prepared_update(
                     connection,
@@ -5736,7 +5740,8 @@ fn persist_relocation_ledger(
     operation_id: &str,
     project_id: Option<&str>,
     store_epoch: &str,
-    request_hash: &str,
+    // The ledger derives the names of both updates from this hash.
+    execution_hash: &str,
     intent: &LibraryBlockTransferLogicalIntent,
     prepared: &PreparedTransfer,
     result: &LibraryBlockTransferResult,
@@ -5795,7 +5800,7 @@ fn persist_relocation_ledger(
             project_id,
             prepared.source_authority.head.library_id,
             store_epoch,
-            request_hash,
+            execution_hash,
             request_json,
             prepared.source_authority.head.id,
             prepared.source_authority.head.generation,
@@ -6554,7 +6559,10 @@ fn undo_promotion(
                     base,
                     engine,
                     update.clone(),
-                    &format!("block-transfer-undo:{request_hash}:source"),
+                    &format!(
+                        "block-transfer-undo:{}:source",
+                        execution_hash(operation_id, request_hash)
+                    ),
                     operation_id,
                     store_epoch,
                     TransferDocumentPlacement::Derived {
