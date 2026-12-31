@@ -969,7 +969,7 @@ describe("Agent Runtime reply phases", () => {
     },
   );
 
-  test("a streamed body update costs the same however long its Turn is", async () => {
+  test("streamed bodies and appends read only the changed items however long their Turn is", async () => {
     const readsPerUpdate = async (length: number) => {
       const earlier = Array.from({ length }, (_, index) => message(`earlier-${index}`, index + 1));
       const live = { ...message("live", length + 1), status: "running" as const, streaming: true };
@@ -982,6 +982,9 @@ describe("Agent Runtime reply phases", () => {
         expect(owner.readOwner.readItem(entityKey, "live")).toMatchObject({
           text: `${live.text} ${"more ".repeat(4)}`,
         });
+        wire.emit(event(command(length + 2), 6));
+        wire.emit(event(message("next", length + 3), 7));
+        expect(phases(owner, ["live", "next"])).toEqual(["commentary", "commentary"]);
         return reads.mock.calls.length;
       } finally {
         release();
