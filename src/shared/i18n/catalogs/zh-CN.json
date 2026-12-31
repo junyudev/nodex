@@ -6996,6 +6996,8 @@
   "lib.documentRecoveryReview.tooDifferent": "这些编辑与页面差异过大，无法比较。",
   "lib.documentRecoveryReview.unavailablePreview": "这些编辑已安全保留，但无法在此处显示。",
   "lib.documentRecoveryReview.untitled": "无标题页面",
+  "lib.documentWait.cancelled": "已取消此次结构编辑。",
+  "lib.documentWait.timeout": "更改仍在等待保存。请重新连接，然后重试此次结构编辑。",
   "lib.elapsedTime.days": "{count} 天",
   "lib.elapsedTime.hours": "{count} 小时",
   "lib.elapsedTime.justNow": "刚刚",

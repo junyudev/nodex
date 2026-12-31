@@ -1,11 +1,12 @@
 # Page Editor Structural Editing Behavior
 
 Status: Active
-Last updated: 2026-10-15
+Last updated: 2026-12-31
 
 Structural preparation has one absolute 10-second deadline, including native
 drag/IME cleanup and durable fencing. After 700 ms the document status offers
-Cancel; Escape, view deactivation, or disposal cancels pending preparation.
+Cancel, and Escape in that Page does the same. Leaving or closing the Page cancels
+nothing: its edits go on in their order, and a refusal is still told.
 Cancellation removes only that operation's waiter and cannot discard pending
 text edits. A cancelled or expired command cannot execute when an earlier save
 later completes. Once submitted, the original operation identity and receipt
@@ -76,7 +77,7 @@ observation through exact recovery. Temporary view detachment preserves the
 retained editor's presentation; authority loss or editor disposal revokes it.
 Source and target rendering settle independently of each other and of Cut-ready.
 
-The structural participant has the same lifetime as its retained BlockNote editor and joins the window's shared content command queue and history. Page Stage may detach and remount a tab's React view while retaining that editor; each active view rebinds its current Document participant to the retained structural controller before input is accepted. Rebinding cannot change Library, presentation route, Document, generation, or Store epoch; those changes require a new owner. External commands use the same admission, preparation lifetime, and focus-resume rules, never a late result-adoption path. Consecutive copy or cut commands therefore remain ordered while a prior commit updates the surface or the user switches tabs. Every pending capture reaches a terminal result; an unavailable or stalled session leaves the source unchanged and never silently degrades an owner to title-only clipboard content.
+The structural participant has the same lifetime as its retained BlockNote editor and joins the window's shared content command queue and history. Page Stage may detach and remount a tab's React view while retaining that editor; each active view rebinds its current Document participant to the retained structural controller before input is accepted. Rebinding cannot change Library, presentation route, Document, generation, or Store epoch; those changes require a new owner. External commands use the same admission, preparation lifetime, and focus-resume rules, never a late result-adoption path. Consecutive copy or cut commands therefore remain ordered while a prior commit updates the surface, or the user switches tabs or closes the Page: a retained editor is disposed only after everything asked for in it has been answered. Every pending capture reaches a terminal result; an unavailable or stalled session leaves the source unchanged and never silently degrades an owner to title-only clipboard content.
 
 Copy never changes the source. Cut follows the fixed order `capture → native clipboard claim verification → source delete and durable cut claim → source LocalCommit admission`. Main exposes a Cut as structurally ready only after the final step. A failure before source deletion leaves the complete source unchanged; if the claimed portable presentation is still valid, Paste inserts that safe copy instead. The first valid paste of an available Core cut claim moves the original identities, whether it inserts at a caret or replaces a selected forest. The claim belongs to the clipboard, not to the history of the Page: closing the Page or its window, clearing the undo history, and restarting Nodex leave it available. The first paste, undoing the Cut, and the next copy or cut of complete Blocks end it; redoing the Cut while the clipboard still holds it brings it back. Later pastes clone the immutable snapshot with fresh Block, Document, Canvas, Database, Data Source, View, and row identities.
 

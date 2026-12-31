@@ -345,6 +345,24 @@ describe("local structural transaction presentation", () => {
     expect(store.hiddenDatabasePageIds(scope)).toEqual(new Set());
   });
 
+  test("once the receiving Page has gone, only a committed move stays hidden at its source", () => {
+    const store = new LocalStructuralTransactionPresentationStore();
+    const scope = { storeEpoch: "epoch", dataSourceId: "source" };
+    store.beginDatabasePageMove({ operationId: "committed", ...scope, pageIds: ["moved"] });
+    store.beginDatabasePageMove({ operationId: "open", ...scope, pageIds: ["kept"] });
+    store.acknowledge({
+      operationId: "committed",
+      storeEpoch: "epoch",
+      commitSeq: 10,
+      resultPageIds: ["moved"],
+    });
+    store.releaseTarget("committed");
+    store.releaseTarget("open");
+    expect(store.hiddenDatabasePageIds(scope)).toEqual(new Set(["moved"]));
+    store.observeDatabaseProjection({ ...scope, commitSeq: 10, pageIds: new Set(["kept"]) });
+    expect(store.hiddenDatabasePageIds(scope)).toEqual(new Set());
+  });
+
   test("deterministic rejection removes the predicted source projection", () => {
     const store = new LocalStructuralTransactionPresentationStore();
     const scope = { storeEpoch: "epoch", dataSourceId: "source" };

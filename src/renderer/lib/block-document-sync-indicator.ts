@@ -1,4 +1,5 @@
 import { getIntl } from "@/lib/i18n";
+import { DOCUMENT_WAIT_NOTICE_MS } from "./document-wait";
 import type { NodexYProviderPhase, NodexYProviderStatus } from "./nodex-y-provider";
 
 export interface BlockDocumentSyncIndicatorThresholds {
@@ -13,7 +14,7 @@ export interface BlockDocumentSyncIndicatorThresholds {
 }
 
 export const DEFAULT_BLOCK_DOCUMENT_SYNC_INDICATOR_THRESHOLDS = {
-  savingDelayMs: 700,
+  savingDelayMs: DOCUMENT_WAIT_NOTICE_MS,
   longPendingMs: 8_000,
   offlineDelayMs: 1_000,
   reconnectDelayMs: 1_500,

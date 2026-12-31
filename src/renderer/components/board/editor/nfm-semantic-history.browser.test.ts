@@ -2,7 +2,7 @@ import { BlockNoteEditor } from "@blocknote/core";
 import type { YUndoExtension } from "@blocknote/core/yjs";
 import { TextSelection } from "@tiptap/pm/state";
 import { act } from "@testing-library/react";
-import { expect, test, describe } from "vite-plus/test";
+import { expect, test, describe, vi } from "vite-plus/test";
 import * as Y from "yjs";
 import {
   createPageDocumentGenesis,
@@ -16,6 +16,7 @@ import type {
 } from "../../../../shared/library-module";
 import type { applyLibraryModule } from "../../../lib/api";
 import { publishDocumentHistoryFence } from "../../../lib/document-history-fence";
+import { DOCUMENT_WAIT_NOTICE_MS, DocumentWaitError } from "../../../lib/document-wait";
 import { createNfmEditorModeOptions } from "./nfm-editor-source";
 import {
   prepareNfmEditorForMutation,
@@ -34,6 +35,7 @@ import {
   readFocusedHistory,
   registerFocusedHistory,
 } from "../../../lib/focused-history";
+import { nfmClipboardPastePendingExtension } from "./nfm-clipboard-paste-pending-extension";
 import { nfmSchema } from "./nfm-schema";
 import { ownsNfmEditorEvent } from "./nfm-editor-event-owner";
 
@@ -258,7 +260,17 @@ describe("nfm content interaction history", () => {
     },
   });
 
-  function surface(history: InteractionHistory, name: string, apply?: typeof applyLibraryModule) {
+  function surface(
+    history: InteractionHistory,
+    name: string,
+    {
+      apply,
+      save,
+    }: {
+      readonly apply?: typeof applyLibraryModule;
+      readonly save?: () => Promise<void>;
+    } = {},
+  ) {
     const { document: doc } = createDetachedPageDocumentFromBlockTree({
       documentId: `document:realm-${name}`,
       blockTree: [{ ...createCanonicalEmptyParagraphBlock("edited"), content: content("Seed") }],
@@ -304,6 +316,7 @@ describe("nfm content interaction history", () => {
               {
                 flushAndFence: async () => {
                   fences++;
+                  await save?.();
                   return {
                     documentId: doc.guid,
                     storeEpoch: "epoch:realm",
@@ -395,42 +408,44 @@ describe("nfm content interaction history", () => {
   test("shared Undo replays a hidden retained Page through its semantic Document fence", async () => {
     const history = createInteractionHistory();
     let semanticReplays = 0;
-    const a = surface(history, "hidden", async (_scope, request) => {
-      const operation = request.operation;
-      if (
-        operation.kind !== "apply_structural_edit" ||
-        operation.command.kind !== "restore_editor_history"
-      )
-        return receipt(request);
-      semanticReplays++;
-      expect(operation.command.patch.changes).toHaveLength(1);
-      const group = a.doc.getXmlFragment("body").get(0) as Y.XmlElement;
-      const text = ((group.get(0) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
-      a.doc.transact(
-        () => {
-          text.delete(0, text.length);
-          text.insert(0, "Seed");
-        },
-        { core: true },
-      );
-      return receipt(request, {
-        operationKind: "reverse_structural_edit",
-        sourceRootBlockIds: [],
-        resultRootBlockIds: [],
-        copiedBlockIds: {},
-        copiedDocumentIds: {},
-        documentCommits: [],
-        affectedPageIds: [],
-        affectedDatabaseIds: [],
-        clipboard: null,
-        history: {
-          recipeOperationId: "redo-hidden",
-          recipeHash: "a".repeat(64),
-          storeEpoch: "epoch:realm",
-        },
-        supersededHistoryRecipeOperationIds: [],
-        resume: null,
-      });
+    const a = surface(history, "hidden", {
+      apply: async (_scope, request) => {
+        const operation = request.operation;
+        if (
+          operation.kind !== "apply_structural_edit" ||
+          operation.command.kind !== "restore_editor_history"
+        )
+          return receipt(request);
+        semanticReplays++;
+        expect(operation.command.patch.changes).toHaveLength(1);
+        const group = a.doc.getXmlFragment("body").get(0) as Y.XmlElement;
+        const text = ((group.get(0) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+        a.doc.transact(
+          () => {
+            text.delete(0, text.length);
+            text.insert(0, "Seed");
+          },
+          { core: true },
+        );
+        return receipt(request, {
+          operationKind: "reverse_structural_edit",
+          sourceRootBlockIds: [],
+          resultRootBlockIds: [],
+          copiedBlockIds: {},
+          copiedDocumentIds: {},
+          documentCommits: [],
+          affectedPageIds: [],
+          affectedDatabaseIds: [],
+          clipboard: null,
+          history: {
+            recipeOperationId: "redo-hidden",
+            recipeHash: "a".repeat(64),
+            storeEpoch: "epoch:realm",
+          },
+          supersededHistoryRecipeOperationIds: [],
+          resume: null,
+        });
+      },
     });
     const b = surface(history, "visible");
     try {
@@ -735,6 +750,62 @@ describe("nfm content interaction history", () => {
       }
     },
   );
+
+  test("Escape gives up a waiting edit only in its own Page, and only once the wait is shown", async () => {
+    const history = createInteractionHistory();
+    let save: () => void = () => undefined;
+    const saved = new Promise<void>((resolve) => {
+      save = resolve;
+    });
+    const page = surface(history, "waiting", { save: () => saved });
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    // Only the clock stands still; Chromium and the wait's own timer go on.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const escape = async () =>
+      await act(async () => {
+        await userEvent.keyboard("{Escape}");
+        await settle();
+      });
+    try {
+      await act(async () => {
+        page.editor.mount(page.host);
+        await settle();
+        page.editor.focus();
+        expect(
+          page.session.moveBlocksToDocument(["edited"], async () => ({
+            documentId: "document:target",
+            storeEpoch: "epoch:realm",
+            generation: 1,
+            headSeq: 1,
+          })),
+        ).toBe(true);
+        await settle();
+      });
+      expect(page.fences).toBe(1);
+      // Saving takes the keyboard out of the editor, so it is nowhere now.
+      expect(document.activeElement).toBe(document.body);
+      await escape();
+      expect(page.errors).toEqual([]);
+
+      vi.setSystemTime(Date.now() + DOCUMENT_WAIT_NOTICE_MS);
+      elsewhere.focus();
+      await escape();
+      expect(page.errors).toEqual([]);
+
+      elsewhere.blur();
+      await escape();
+      expect(page.errors).toEqual([new DocumentWaitError("cancelled").message]);
+    } finally {
+      save();
+      vi.useRealTimers();
+      await act(async () => {
+        await page.close();
+      });
+      history.close();
+      elsewhere.remove();
+    }
+  });
 });
 
 describe("nfm surface history", () => {
@@ -1209,18 +1280,22 @@ describe("nfm surface history", () => {
       allocateBlockId: () => "paragraph",
     });
     const editor = BlockNoteEditor.create(
-      createNfmEditorModeOptions({
-        kind: "collaborative-document",
-        documentId: doc.guid,
-        storeEpoch: "epoch:history",
-        generation: 1,
-        clientSessionId: "surface:portable",
-        fragment: doc.getXmlFragment("body"),
-        user: { name: "History", color: "#2563eb" },
-      }),
+      createNfmEditorModeOptions(
+        {
+          kind: "collaborative-document",
+          documentId: doc.guid,
+          storeEpoch: "epoch:history",
+          generation: 1,
+          clientSessionId: "surface:portable",
+          fragment: doc.getXmlFragment("body"),
+          user: { name: "History", color: "#2563eb" },
+        },
+        { extensions: [nfmClipboardPastePendingExtension()] },
+      ),
     );
     const host = document.createElement("div");
     document.body.append(host);
+    const pasting = () => host.querySelector("[data-nfm-clipboard-paste-pending]");
     let ready!: () => void;
     const readiness = new Promise<void>((resolve) => {
       ready = resolve;
@@ -1285,10 +1360,12 @@ describe("nfm surface history", () => {
           ),
         ).toBe(true);
         expect(editor.undo()).toBe(true);
+        await expect.poll(pasting).not.toBeNull();
         ready();
         await session.whenIdle();
         await settle();
       });
+      expect(pasting()).toBeNull();
       expect(editor.document).toHaveLength(1);
       expect(editor.getBlock("paragraph")?.content).toEqual([
         { type: "text", text: "Earlier", styles: {} },

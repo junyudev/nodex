@@ -1,4 +1,8 @@
+import { getIntl } from "./i18n";
+
 export const DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS = 10_000;
+/** From here on a wait is shown, and can be cancelled. Most saves are done long before. */
+export const DOCUMENT_WAIT_NOTICE_MS = 700;
 
 /** A caller's waiting budget; cancelling it never discards a durable update. */
 export interface DocumentWaitOptions {
@@ -10,8 +14,15 @@ export class DocumentWaitError extends Error {
   constructor(readonly reason: "cancelled" | "timeout") {
     super(
       reason === "cancelled"
-        ? "The structural edit was cancelled."
-        : "Changes are still waiting to save. Reconnect and try the structural edit again.",
+        ? getIntl().formatMessage({
+            id: "lib.documentWait.cancelled",
+            defaultMessage: "The structural edit was cancelled.",
+          })
+        : getIntl().formatMessage({
+            id: "lib.documentWait.timeout",
+            defaultMessage:
+              "Changes are still waiting to save. Reconnect and try the structural edit again.",
+          }),
     );
     this.name = "DocumentWaitError";
   }

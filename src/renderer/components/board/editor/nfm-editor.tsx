@@ -1305,7 +1305,7 @@ function NfmEditorInstance({
     structuralMutationParticipant,
   ]);
 
-  // Updating callbacks/props preserves a pending save wait; only leaving this view cancels it.
+  // Edits that still wait take up new callbacks and props, and go on when this view is left.
   useLayoutEffect(
     () => () => structuralEditingController.deactivate(structuralEditingSession),
     [structuralEditingController, structuralEditingSession],

@@ -178,6 +178,12 @@ export class LocalStructuralTransactionPresentationStore {
     this.changed();
   };
 
+  /** The Page that was to show the result has gone. What is committed no longer waits for it. */
+  releaseTarget = (operationId: string): void => {
+    if (this.operations.get(operationId)?.receipt) this.markTargetMaterialized(operationId);
+    else this.release(operationId);
+  };
+
   observeDatabaseProjection = (input: {
     readonly storeEpoch: string;
     readonly dataSourceId: string;

@@ -50,20 +50,27 @@ Store replacement continues to require the application relaunch boundary.
 
 ## Waiting for a structural edit
 
-Reorder, owner deletion, structural paste, and structural history must finish
-native drag and input-method state and obtain a committed document head. One
-absolute 10-second preparation deadline covers this work, beginning when the
-operation is queued. After 700 ms, the document status shows `Waiting for save…`
-and offers Cancel. Escape also cancels the active editor preparation.
+Reorder, owner deletion, structural copy, cut and paste, and structural history
+must finish native drag and input-method state and obtain a committed document
+head. One absolute 10-second preparation deadline covers this work, beginning when
+the operation is queued. After 700 ms, the document status shows `Waiting for save…`
+and offers Cancel. From then on, Escape does the same while the keyboard is in that
+Page or nowhere. Before that, Escape leaves the edit alone: nobody can mean an edit
+they have only just made.
 
-Cancel, timeout, deactivation, or disposal removes only the operation's wait.
-Pending content continues saving. A cancelled operation cannot submit when the
-old save later completes, and the next operation can proceed. Once a Core
-mutation may have been submitted, its exact identity and receipt determine the
-outcome; cancellation does not claim to undo a possible commit. A later user
-focus choice wins over focus restoration. Refreshing callbacks or props for the
-same Document and routing context preserves queued and active waits. Actual view
-deactivation, authority change or explicit Cancel ends those waits.
+Cancel or the deadline removes only the operation's wait. Pending content continues
+saving. A cancelled operation cannot submit when the old save later completes, and
+the next operation can proceed. Once a Core mutation may have been submitted, its
+exact identity and receipt determine the outcome; cancellation does not claim to
+undo a possible commit. A later user focus choice wins over focus restoration.
+
+A structural edit belongs to the order in which things were done, not to the view
+it was made in. Showing another tab, closing the Page, or releasing its retained
+editor cancels nothing: queued and active edits go on in their order and within
+their deadline. The editor stays until every edit, Undo and Redo asked for in it has
+an answer, and a refusal is still told. Only a paste that has to fall back to
+portable content needs the view and is refused without it. A Document that has lost
+its authority ends its waits.
 
 ## Local protection and recovery
 

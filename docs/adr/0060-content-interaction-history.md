@@ -31,6 +31,9 @@ a Block dropped from one onto the other would lie beyond the reach of both.
   the screen. The inverse of typing lives in its editor. Disposing an editor ends
   what was typed in its Document and whatever was done there before, which could
   only be reached through that typing. Actions in other Documents keep their place.
+- An action belongs to this order and not to the view it was made in. A Page can be
+  left or closed at any moment, so its editor is disposed only once every action
+  asked for in it has an answer.
 - An Undo or Redo that can't be done says why, changes nothing and gives that one
   action up. The next goes on with what was done before it. This covers an action
   without a complete inverse, one whose outcome nobody can confirm any more, and an

@@ -142,12 +142,14 @@ export type HistoryCommandObservation<Receipt> =
   | HistoryCommandResolution<Receipt>
   | { readonly status: "admitted" | "preparing" | "submitted" | "revoked" };
 
+const isTerminal = ({ status }: HistoryCommandObservation<unknown>): boolean =>
+  !["admitted", "preparing", "submitted", "recovering"].includes(status);
+
 /** A subscription belongs to the admitted action, including exact-attempt recovery. */
 const commandObservation = <Receipt>(initial: HistoryCommandObservation<Receipt>) => {
   let current = initial;
   const listeners = new Set<(state: HistoryCommandObservation<Receipt>) => void>();
-  const terminal = () =>
-    !["admitted", "preparing", "submitted", "recovering"].includes(current.status);
+  const terminal = () => isTerminal(current);
   const notify = (listener: (state: HistoryCommandObservation<Receipt>) => void) => {
     try {
       listener(current);
@@ -179,6 +181,19 @@ export interface HistoryCommandHandle<Receipt> {
   readonly result: Promise<HistoryCommandResolution<Receipt>>;
   readonly observe: (listener: (state: HistoryCommandObservation<Receipt>) => void) => () => void;
 }
+
+/** How an action ended, also when its first answer had left that open. */
+export const finalOutcome = async <Receipt>(
+  handle: HistoryCommandHandle<Receipt>,
+): Promise<HistoryCommandObservation<Receipt>["status"]> => {
+  const answer = await handle.result;
+  if (isTerminal(answer)) return answer.status;
+  return new Promise((resolve) => {
+    handle.observe((state) => {
+      if (isTerminal(state)) resolve(state.status);
+    });
+  });
+};
 
 export interface HistoryContentAdapter<Intent, Request, Receipt, Inverse> {
   describe(intent: Intent): string;
