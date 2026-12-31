@@ -1,6 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import { withEmbeddedPages, type EmbeddedPages } from "../../../scripts/testing/embedded-pages";
 import type { PageSearchFixture } from "../../../tests/fixtures/embedded-page/electron-main";
+import { BrowserUseInput, readPageInput, type InputPage } from "../browser-use/browser-use-input";
+import { evaluatePageScript } from "../browser-use/browser-use-page-clipboard";
 
 const HEAD = `<style>
     * { box-sizing: border-box; margin: 0; border: 0; padding: 0; outline: 0 }
@@ -517,4 +519,69 @@ test("keeps the keyboard where it is when a page removes a frame", () =>
     await type("other", "c", "c");
     await app.evaluate("page", "document.querySelector('iframe').remove()");
     await type("other", "d", "cd");
+  }));
+
+test("types a whole string in a frame of another site without exposing it to the page", () =>
+  withPages(async (app) => {
+    const { click, isIn } = person(app);
+    await click("far");
+    await isIn("far");
+    const id = await app.evaluate<number>("window", "page.getWebContentsId()");
+    const contextId: number = await app.application.evaluate(async ({ webContents }, page) => {
+      const port = webContents.fromId(page)!.debugger;
+      port.attach();
+      const { frameTree } = await port.sendCommand("Page.getFrameTree");
+      const world = await port.sendCommand("Page.createIsolatedWorld", {
+        frameId: frameTree.frame.id,
+        worldName: "browser-use-input-guard",
+      });
+      return world.executionContextId;
+    }, id);
+    const send: InputPage["send"] = (method, params, sessionId) =>
+      app.application.evaluate(
+        ({ webContents }, command) =>
+          webContents
+            .fromId(command.id)!
+            .debugger.sendCommand(command.method, command.params, command.sessionId),
+        { id, method, params, sessionId },
+      );
+    const input = new BrowserUseInput({
+      send,
+      openFrame: async (targetId) => {
+        const { sessionId } = (await send("Target.attachToTarget", {
+          targetId,
+          flatten: true,
+        })) as { sessionId: string };
+        return sessionId;
+      },
+    });
+    // The client's paste lands on the outer iframe if its script cannot follow the focus.
+    await app.evaluate(
+      "page",
+      "var pasted = false; addEventListener('paste', () => pasted = true)",
+    );
+    const args = {
+      action: "paste",
+      typedText: true,
+      clipboardItems: [{ entries: [{ mime_type: "text/plain", text: "robot" }] }],
+      documentOnly: false,
+      requireDocumentFocus: false,
+    };
+    const expression = `(async () => {
+      const pageFunction = () => document.activeElement.dispatchEvent(new Event("paste", { bubbles: true }));
+      const data = await pageFunction(${JSON.stringify(args)});
+      return { ok: true, data };
+    })()`;
+    await evaluatePageScript(
+      { expression, contextId, awaitPromise: true, returnByValue: true },
+      (params) => send("Runtime.evaluate", params),
+      (text) =>
+        input.perform(
+          readPageInput("Input.insertText", { text }),
+          undefined,
+          new AbortController().signal,
+        ),
+    );
+    expect(await app.evaluate("far", "typed()")).toBe("robot");
+    expect(await app.evaluate("page", "pasted")).toBe(false);
   }));

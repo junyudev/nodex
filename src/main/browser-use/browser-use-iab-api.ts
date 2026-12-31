@@ -28,7 +28,7 @@ import type { NativeImage } from "../platform/electron/ElectronPictures";
 import { alignFrameBox } from "./browser-use-frame-box";
 import { BrowserUseFrameSessions } from "./browser-use-frame-sessions";
 import { BrowserUseInput, readPageInput } from "./browser-use-input";
-import { returnPageClipboard } from "./browser-use-page-clipboard";
+import { evaluatePageScript, returnPageClipboard } from "./browser-use-page-clipboard";
 import { readBrowserPage, type BrowserPageReading } from "./browser-use-page-reading";
 import { captureScreenshot, takeFirstFrame, type PicturedPage } from "./browser-use-pictures";
 import type { BrowserUsePolicyReader } from "./browser-use-policy-store";
@@ -821,14 +821,17 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       this.assertPolicyAllows("upload", contents.getURL());
     }
     const notePress = () => this.browser.notePress(toIdentity(this.route, tab.browserTabId));
-    if (params.method.startsWith("Input.")) {
-      const wanted = readPageInput(params.method, params.commandParams);
+    const perform = (method: string, args: unknown) => {
+      const wanted = readPageInput(method, args);
       if (wanted.kind === "press" || wanted.kind === "keydown") notePress();
-      await this.asyncRuntime.deadline(
+      return this.asyncRuntime.deadline(
         (signal) => input.perform(wanted, targetSessionId, signal),
         this.cdpCommandTimeoutMs,
-        `The page did not take ${params.method} in time`,
+        `The page did not take ${method} in time`,
       );
+    };
+    if (params.method.startsWith("Input.")) {
+      await perform(params.method, params.commandParams);
       return {};
     }
     if (pictureDeadline !== null && !targetSessionId) {
@@ -852,6 +855,13 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
         this.cdpCommandTimeoutMs,
         `Timed out executing Browser Use CDP command ${method}`,
       );
+    if (command.method === "Runtime.evaluate" && command.commandParams && !targetSessionId) {
+      return await evaluatePageScript(
+        command.commandParams,
+        (params) => send(command.method, params),
+        (text) => perform("Input.insertText", { text }),
+      );
+    }
     const answer = await send(command.method, command.commandParams);
     if (command.method === "DOM.getBoxModel") {
       const sessionOf = (frameId: string) => frames.sessionOf(frameId);

@@ -160,7 +160,7 @@ If setup or selection fails, read \`await agent.documentation.get("bootstrap-tro
 
 When you chose the browser yourself and navigation shows it lacks the sign-in the task needs, you may select another available browser in the same session before asking the user to sign in. Keep bindings that are still useful; existing tabs stay with the browser that created them.
 
-To type into a field in a frame from another origin, such as an embedded checkout or editor, use the field's locator through \`tab.playwright.frameLocator(...)\`, or click the field and send keys with \`tab.cua.keypress\`. \`tab.cua.type\` reaches only the page itself and frames of its own origin; in any other frame it types nothing and reports no error.
+To type into a field in a frame from another origin, such as an embedded checkout or editor, use the field's locator through \`tab.playwright.frameLocator(...)\`, or click the field and send keys with \`tab.cua.keypress\`. In the in-app Browser, \`tab.cua.type\` works there too. In the user's own browser it reaches only the page itself and frames of its own origin; in any other frame it types nothing and reports no error.
 
 The opened list of a select box never shows for you, so choose an option with the locator's \`selectOption\`.
 
