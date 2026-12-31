@@ -1147,23 +1147,26 @@ describe("RemoteSpaceProjection", () => {
           live(Effect.void).pipe(Layer.provide(Layer.succeed(DatabaseNotifierRuntime, notifier))),
         );
         const projection = Context.get(context, CoreApplicationProjectionRuntime);
-        const packet = createCoreLocalCommitFixture({
-          commitSeq: 9,
-          storeEpoch: "epoch:test",
-          payload: {
-            module: "project_workspace",
-            library_id: "team",
-            event: {
-              kind: "workspace_changed",
-              project_ids: ["project:host"],
-              session_ids: ["session:host"],
-              thread_ids: [],
-              session_summary_scopes: [{ kind: "project", project_id: "project:host" }],
-              session_detail_ids: ["session:host"],
-              inbox_changed: false,
+        const workspaceChange = (commitSeq: number, operationKind: string) =>
+          createCoreLocalCommitFixture({
+            commitSeq,
+            storeEpoch: "epoch:test",
+            payload: {
+              module: "project_workspace",
+              library_id: "team",
+              event: {
+                kind: "workspace_changed",
+                operation_kind: operationKind,
+                project_ids: ["project:host"],
+                session_ids: ["session:host"],
+                thread_ids: [],
+                session_summary_scopes: [{ kind: "project", project_id: "project:host" }],
+                session_detail_ids: ["session:host"],
+                inbox_changed: false,
+              },
             },
-          },
-        });
+          });
+        const packet = workspaceChange(9, "move_session");
         for (let index = 0; index < 100; index++)
           yield* projection.publish({ transport_version: 4, packet }, packet.atoms[0]!, "team");
         assert.deepEqual(changes, []);
@@ -1178,16 +1181,23 @@ describe("RemoteSpaceProjection", () => {
         ]);
         assert.equal(projectRefreshes, 0);
         assert.deepEqual(inboxChanges, [{ reason: "content" }]);
+        const deletion = workspaceChange(10, "delete_session");
+        yield* projection.publish(
+          { transport_version: 4, packet: deletion },
+          deletion.atoms[0]!,
+          "team",
+        );
         yield* projection.publishResync({
-          commitSeq: 9,
+          commitSeq: 11,
           libraryId: "team",
           storeEpoch: "epoch:test",
         });
         assert.equal(projectRefreshes, 1);
         yield* TestClock.adjust("1 second");
         assert.deepEqual(changes[1], {
-          catalog: { kind: "structure", revision: 9, pageIds: [], threadIds: [] },
+          catalog: { kind: "structure", revision: 11, pageIds: [], threadIds: [] },
           summaryScopes: [{ kind: "all" }],
+          deletedSessionIds: ["session:host"],
           detailInvalidation: { kind: "all" },
           changeType: "update",
         });

@@ -3,12 +3,12 @@ import { isNativeCodexThreadId } from "../../../../shared/agent-runtime-api";
 import type { CodexConversationResumeState } from "../../../../shared/types";
 import type { LocalConversationAttachmentState } from "../conversation-attachment-state";
 import { subscribeCodexAppServerMessage } from "../app-server-message-bus";
-import { subscribeCodexEvents } from "../local-conversation-deps";
+import { subscribeCodexEvents, subscribeProjectSessionChanges } from "../local-conversation-deps";
 import { useCodexAppServerRegistry } from "../local-conversation-store";
 import type { InlineVisualizationFrameOwner } from "../../../lib/inline-visualization/inline-visualization-frame-owner";
 import { useInlineVisualizationFrameOwner } from "./inline-visualization-window";
 
-/** Only accepted Thread lifecycle metadata participates in retained guest eviction. */
+/** Follow the owning chat even after its responses leave the visible transcript. */
 export function InlineVisualizationWindowLifecycle() {
   const owner = useInlineVisualizationFrameOwner();
   if (!owner) return null;
@@ -32,10 +32,17 @@ function Lifecycle({ owner }: { readonly owner: InlineVisualizationFrameOwner })
       ),
     [owner],
   );
+  useEffect(
+    () =>
+      subscribeProjectSessionChanges(({ deletedSessionIds }) => {
+        if (deletedSessionIds) owner.releaseSessions(deletedSessionIds);
+      }),
+    [owner],
+  );
   const threads = new Map<string, { hostId: string; threadId: string }>();
   for (const id of ids) {
     const identity = owner.readFrame(id)?.identity;
-    if (!identity) continue;
+    if (!identity || !isNativeCodexThreadId(identity.threadId)) continue;
     threads.set(JSON.stringify([identity.hostId, identity.threadId]), identity);
   }
   return [...threads].map(([key, { hostId, threadId }]) => (
@@ -54,11 +61,8 @@ function ThreadLifetime({
 }) {
   const registry = useCodexAppServerRegistry();
   const manager = registry.getForHostId(hostId);
-  // Agent execution keeps an Agent chat's history itself; it never needs a native resume.
-  const native = isNativeCodexThreadId(threadId);
   const current = useSyncExternalStore(
     (listener) => {
-      if (!native) return () => {};
       const stopConversation = manager.addConversationCallback(threadId, listener);
       const stopAttachment = manager.subscribeConversationAttachment(threadId, listener);
       return () => {
@@ -67,7 +71,6 @@ function ThreadLifetime({
       };
     },
     () =>
-      !native ||
       isNativeHistoryCurrent(
         manager.readConversation(threadId)?.resumeState ?? null,
         manager.readConversationAttachmentState(threadId),

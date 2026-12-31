@@ -457,10 +457,6 @@
   "tests/e2e/codex-transcript-performance.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
   },
-  "tests/e2e/codex-visualization-retention.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 3,
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "tests/e2e/conversation-import-browse.spec.ts": {
     "nodex(no-explicit-test-timeout)": 3
   },
@@ -547,9 +543,6 @@
   "tests/e2e/inbox-triage.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1,
     "nodex(no-real-time-wait-in-tests)": 1
-  },
-  "tests/e2e/inline-visualization-window-close.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1
   },
   "tests/e2e/insights.spec.ts": {
     "nodex(no-explicit-test-timeout)": 3,
