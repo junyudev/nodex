@@ -1,5 +1,16 @@
 import type { OrchestrationV2Subagent } from "@nodex/runtime-contracts";
 
+/** The target of an individual Stop, independent of liveness and the reader's permission. */
+export function canStopSubagent(
+  task: Pick<OrchestrationV2Subagent, "origin" | "stoppable"> & {
+    readonly runId: string | null;
+    readonly childThreadId: string | null;
+  },
+): boolean {
+  if (task.origin === "app_owned") return task.childThreadId !== null;
+  return task.stoppable === true && task.runId !== null;
+}
+
 export type SubagentTurnCandidate = {
   readonly id: string;
   readonly status: OrchestrationV2Subagent["status"];

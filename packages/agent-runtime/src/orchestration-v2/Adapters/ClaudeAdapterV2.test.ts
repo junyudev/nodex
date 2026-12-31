@@ -12230,6 +12230,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           "nested work while the root is idle",
         );
         // The run that follows its owner follows it too.
+        assert.isTrue(nestedUpdates()[0]?.subagent.stoppable);
         assert.deepEqual(
           nestedUpdates().map((event) => [event.subagent.status, event.subagent.runId]),
           [["running", launch.runId]],
@@ -13426,7 +13427,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             yield* harness.offerAndWait(
               makeSubagentTaskStartedFrame({ taskId: taskId!, toolUseId: toolUseId!, uuid: uuid! }),
             );
-            yield* Queue.take(harness.subagentReceipts);
+            assert.isTrue((yield* Queue.take(harness.subagentReceipts)).subagent.stoppable);
           }
           if (ownerSettled) {
             yield* harness.offerAndWait(
@@ -16029,6 +16030,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           const published = workflowCoordinatorEvents(harness.events).at(-1)?.subagent;
           const childThreadId = published?.childThreadId;
           assert(childThreadId != null);
+          assert.isTrue(published?.stoppable);
           assert.equal(published?.prompt, workflowScript);
           assert.equal(published?.workflow?.description, "Run a probe");
           assert.equal(published?.workflow?.runHandles?.transcriptDir, harness.transcriptDir);
@@ -16344,6 +16346,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         while (!member.subagent.nativeTaskRef?.nativeId?.endsWith(":agent:2")) {
           member = yield* Queue.take(harness.subagentReceipts);
         }
+        assert.notStrictEqual(member.subagent.stoppable, true);
         const stopSubagent = harness.runtime.stopSubagent!;
         const wrongThread = {
           ...harness.providerThread,
@@ -16906,6 +16909,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* Queue.take(harness.terminalReceipts);
         const member = workflowMemberEvents(harness.events, 1).at(-1)?.subagent;
         const coordinator = workflowCoordinatorEvents(harness.events).at(-1)?.subagent;
+        assert.isTrue(coordinator?.stoppable);
         assert.isDefined(member);
         assert.equal(member?.status, "running");
         assert.isTrue(

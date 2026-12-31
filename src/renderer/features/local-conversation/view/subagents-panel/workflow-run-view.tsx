@@ -1,3 +1,4 @@
+import { canStopSubagent } from "@nodex/agent-runtime/subagent-turns";
 import { FormattedMessage, defineMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronRightIcon, RetryIcon, StopIcon, WorkflowRunIcon } from "@/components/shared/icons";
@@ -182,7 +183,14 @@ function WorkflowRunBody({
   }, [live, sessionId, run.taskId]);
   const [stopError, setStopError] = useState<string | null>(null);
   const stop =
-    live && run.runId !== null && canStopRun(run.runId) ? (
+    live &&
+    canStopSubagent({
+      origin: "provider_native",
+      runId: run.runId,
+      childThreadId: run.threadId,
+      stoppable: run.stoppable,
+    }) &&
+    canStopRun(run.runId) ? (
       stopping ? (
         <span role="status" className="shrink-0 px-1 text-xs text-token-text-tertiary">
           <FormattedMessage id="conversation.workflowRun.stopping" defaultMessage="Stopping…" />

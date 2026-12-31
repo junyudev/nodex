@@ -1746,6 +1746,7 @@ it.effect.each(storageCases)(
           }),
           task("claude-nested", appChild, {
             driver: ProviderDriverKind.make("claudeAgent"),
+            stoppable: true,
             parentNodeId: NodeId.make("claude"),
             runId: reusedRun,
           }),
@@ -1797,6 +1798,10 @@ it.effect.each(storageCases)(
           ["codex", null, null],
           ["claude-nested", "claude", null],
         ],
+      );
+      assert.deepEqual(
+        first.active.items.filter((task) => task.stoppable).map((task) => task.id),
+        ["claude-nested"],
       );
       // A task's options travel with it, so a reader can say what effort it was given.
       assert.deepEqual(first.active.items.find((task) => task.id === "codex")?.modelSelection, {

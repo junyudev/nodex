@@ -1430,6 +1430,7 @@ function delegatedTaskEntry(
     delegatedTask: {
       taskId: id,
       childThreadId: `child-${id}`,
+      origin: "app_owned",
       ownerRunId: "turn_1",
       providerInstanceId: "codex",
       agentKind: "codex",

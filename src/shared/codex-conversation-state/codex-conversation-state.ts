@@ -475,7 +475,8 @@ export interface CodexCanonicalDelegatedTaskItem {
   readonly taskId: string;
   /** The parent Run that owns the task; stopping addresses this exact owner. */
   readonly ownerRunId: string | null;
-  readonly origin?: "app_owned" | "provider_native";
+  readonly origin: "app_owned" | "provider_native";
+  readonly stoppable?: boolean;
   /** The task's own conversation, when the runtime can open it. */
   readonly childThreadId: string | null;
   readonly title: string;

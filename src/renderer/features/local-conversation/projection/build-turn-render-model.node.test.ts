@@ -1314,6 +1314,7 @@ describe("buildTurnRenderModel", () => {
         updatedAt: 6,
         delegatedTask: {
           taskId: "task_1",
+          origin: "app_owned",
           ownerRunId: "turn_1",
           childThreadId: "child_1",
           title: "Inspect workspace",
@@ -1485,6 +1486,7 @@ test("a working sibling keeps a delegated group active after its first task fini
     updatedAt: index,
     delegatedTask: {
       taskId: `task-${index}`,
+      origin: "app_owned",
       ownerRunId: "turn_1",
       childThreadId: `child-${index}`,
       title: `Task ${index}`,

@@ -313,6 +313,7 @@ it("stops a nested native task through its owning Thread and Run", async () => {
     threadId: "delegated-conversation",
     parentTaskId: "inline-parent",
     origin: "provider_native" as const,
+    stoppable: true,
     childThreadId: null,
   };
   vi.spyOn(agentRuntimeRuntime, "overview").mockResolvedValue({

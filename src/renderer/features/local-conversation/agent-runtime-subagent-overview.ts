@@ -3,7 +3,7 @@ import type {
   AgentSubagentOverview,
   AgentSubagentOverviewItem,
 } from "@nodex/agent-runtime/contracts";
-import { currentSubagentTurn } from "@nodex/agent-runtime/subagent-turns";
+import { canStopSubagent, currentSubagentTurn } from "@nodex/agent-runtime/subagent-turns";
 import type { CodexSubagentOverviewRow, CodexSubagentOverviewWindow } from "../../../shared/types";
 import {
   agentRuntimeSubagentAgent,
@@ -207,14 +207,7 @@ export const projectAgentRuntimeSubagent = (
     recencyAtMs: agentRuntimeTime(subagent.updatedAt) ?? 0,
     diffStats: null,
     canOpen: subagent.childThreadId !== null,
-    // An application-owned child stops through its own conversation; a native one through its Run.
-    // Either answers for the Run that owns its current turn.
-    canStop:
-      isLive(subagent.status) &&
-      (subagent.origin === "app_owned"
-        ? subagent.childThreadId !== null
-        : subagent.runId !== null) &&
-      canStopRun(subagent.runId),
+    canStop: isLive(subagent.status) && canStopSubagent(subagent) && canStopRun(subagent.runId),
     canInteract: subagent.origin === "app_owned" && subagent.childThreadId !== null,
     showInlineActivity:
       subagent.childThreadId !== null &&

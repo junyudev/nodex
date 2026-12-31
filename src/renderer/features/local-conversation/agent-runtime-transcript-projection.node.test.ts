@@ -1170,11 +1170,13 @@ describe("Runtime delegated task rows", () => {
     const native = task("running", {
       driver: "codex",
       origin: "provider_native",
+      stoppable: true,
       title: "/root/reference_bundle",
     });
     expect(projectAgentRuntimeItem(native)).toMatchObject({
       title: "Reference bundle",
       agentPath: "/root/reference_bundle",
+      stoppable: true,
       taskId: "task",
       childThreadId: "child",
     });

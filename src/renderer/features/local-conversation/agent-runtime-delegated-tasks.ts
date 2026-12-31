@@ -155,16 +155,10 @@ export function createAgentRuntimeDelegatedTaskPort(
     subscribe: store.subscribe,
     isStopping: (taskId) => store.isStopping(sessionId, taskId),
     settle: (taskId) => store.settle(sessionId, taskId),
-    stop: (parentThreadId, { taskId, ownerRunId, origin, childThreadId }) =>
+    stop: (parentThreadId, { taskId, ownerRunId, origin }) =>
       requestAgentRuntimeTaskStop(
         sessionId,
-        {
-          taskId,
-          ownerRunId,
-          parentThreadId,
-          // Older delegated-task rows inferred ownership from the child conversation.
-          origin: origin ?? (childThreadId === null ? "provider_native" : "app_owned"),
-        },
+        { taskId, ownerRunId, parentThreadId, origin },
         transport,
         store,
       ),

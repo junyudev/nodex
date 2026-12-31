@@ -173,7 +173,6 @@ const OpenCode2ProviderCapabilities = {
     exposesSubagentThreadIds: true,
     emitsSubagentLifecycle: true,
     canWaitForSubagents: true,
-    canCloseSubagents: false,
     canForkSubagentThread: false,
   },
   context: {

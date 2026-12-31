@@ -1429,6 +1429,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           parentThreadId,
           threadId: thread.id,
           runId: task.runId,
+          stoppable: task.stoppable,
           driver: task.driver,
           providerInstanceId: task.providerInstanceId,
           model: task.model,

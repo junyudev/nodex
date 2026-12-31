@@ -76,6 +76,7 @@ describe("delegated task read query", () => {
     id,
     taskId: `task-${id}`,
     title: `Task ${id}`,
+    origin: "app_owned",
     ownerRunId: "one",
     childThreadId: `child-${id}`,
     providerInstanceId: "codex",

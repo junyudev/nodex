@@ -1156,9 +1156,9 @@ it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "a native child stop persists only its targeted effect and leaves its owner's queue and watch alone",
-  () =>
+it.effect.each([adapter.driver, CLAUDE_PROVIDER])(
+  "%s only stops an opted-in native child and leaves its owner's queue and watch alone",
+  (driver) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1173,11 +1173,11 @@ it.effect(
       const subagent = {
         ...before.subagents[0]!,
         origin: "provider_native" as const,
-        driver: CLAUDE_PROVIDER,
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        driver,
+        providerInstanceId: ProviderInstanceId.make(driver),
         nativeTaskRef: {
-          driver: CLAUDE_PROVIDER,
-          nativeId: "claude-task",
+          driver,
+          nativeId: "native-task",
           strength: "strong" as const,
         },
         status: "running" as const,
@@ -1202,8 +1202,8 @@ it.effect(
         occurredAt: now,
         payload: {
           ...providerThread,
-          driver: CLAUDE_PROVIDER,
-          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          driver,
+          providerInstanceId: subagent.providerInstanceId,
           providerSessionId: ProviderSessionId.make("session:native-child-stop"),
         },
       });
@@ -1236,14 +1236,27 @@ it.effect(
       });
       yield* send(threadId, "queued", "queue_after_active");
       const stateBefore = yield* threadState(threadId);
-      const commandId = CommandId.make("stop-native-child");
-      yield* orchestrator.dispatch({
-        type: "subagent.stop",
-        commandId,
+      const stop = {
+        type: "subagent.stop" as const,
         threadId,
         runId: run.id,
         subagentId: subagent.id,
+      };
+      const refused = yield* Effect.exit(
+        orchestrator.dispatch({ ...stop, commandId: CommandId.make("stop-unsupported-child") }),
+      );
+      assert.isTrue(Exit.isFailure(refused));
+      yield* projections.apply({
+        id: EventId.make("event:native-child-stop:stoppable"),
+        type: "subagent.updated",
+        threadId,
+        runId: run.id,
+        nodeId: subagent.id,
+        occurredAt: now,
+        payload: { ...subagent, stoppable: true },
       });
+      const commandId = CommandId.make("stop-native-child");
+      yield* orchestrator.dispatch({ ...stop, commandId });
       assert.deepEqual(yield* threadState(threadId), stateBefore);
       const effects = yield* sql<{ payload_json: string }>`
       SELECT payload_json FROM orchestration_v2_effect_outbox WHERE command_id = ${commandId}
@@ -1254,7 +1267,7 @@ it.effect(
         providerSessionId: "session:native-child-stop",
         providerThreadId: providerThread.id,
         providerTurnId,
-        subagent: { id: subagent.id, nativeTaskId: "claude-task" },
+        subagent: { id: subagent.id, nativeTaskId: "native-task" },
       });
       assert.equal(
         (yield* orchestrator.getThreadProjection(threadId)).subagents[0]?.status,
@@ -1294,6 +1307,7 @@ it.effect.each(["stop finds it ended", "no session is left to stop it"] as const
         ...before.subagents[0]!,
         ...claude,
         origin: "provider_native" as const,
+        stoppable: true,
         nativeTaskRef: { driver: CLAUDE_PROVIDER, nativeId: "wf", strength: "strong" as const },
         status: "running" as const,
         startedAt: now,
@@ -1320,6 +1334,7 @@ it.effect.each(["stop finds it ended", "no session is left to stop it"] as const
         yield* record({
           ...coordinator,
           id: NodeId.make(`member:${status}`),
+          stoppable: false,
           threadId: childThreadId,
           runId: null,
           childThreadId: null,

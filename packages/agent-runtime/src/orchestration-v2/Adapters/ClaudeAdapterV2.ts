@@ -356,7 +356,6 @@ export const ClaudeProviderCapabilitiesV2 = {
     exposesSubagentThreadIds: false,
     emitsSubagentLifecycle: true,
     canWaitForSubagents: false,
-    canCloseSubagents: false,
     canForkSubagentThread: false,
   },
   context: {
@@ -6492,6 +6491,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               runId: resume.context.input.runId,
               parentNodeId: resume.context.input.rootNodeId,
               origin: "provider_native",
+              stoppable: true,
               createdBy: "agent",
               driver: CLAUDE_PROVIDER,
               providerInstanceId: resume.context.input.modelSelection.instanceId,
@@ -6925,6 +6925,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               runId,
               parentNodeId: input.owner?.task.id ?? input.context.input.rootNodeId,
               origin: "provider_native" as const,
+              stoppable: true,
               createdBy: "agent" as const,
               driver: CLAUDE_PROVIDER,
               providerInstanceId: input.context.input.modelSelection.instanceId,

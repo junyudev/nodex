@@ -1204,6 +1204,7 @@ it.effect.each(["known", "unknown"] as const)(
             providerThreadId: null,
             childThreadId: null,
             nativeTaskRef: { driver: claude, nativeId: "workflow", strength: "strong" },
+            stoppable: true,
             prompt: "Review the site",
             title: null,
             model: null,
@@ -1251,7 +1252,10 @@ it.effect.each(["known", "unknown"] as const)(
             creationSource: "web",
           });
           const shown = yield* sink.stream({ afterSequence: yield* sink.latestSequence() }).pipe(
-            Stream.filter(({ event }) => event.type === "subagent.updated"),
+            Stream.filter(
+              ({ event }) =>
+                event.type === "turn-item.updated" && event.payload.type === "subagent",
+            ),
             Stream.take(1),
             Stream.runDrain,
             Effect.forkScoped,
@@ -1268,8 +1272,42 @@ it.effect.each(["known", "unknown"] as const)(
             creationSource: "web",
           });
           yield* worker.drain();
-          yield* Queue.offer(events, workflow(started[0]!, "running"));
+          const run = started[0]!;
+          yield* Queue.offer(events, workflow(run, "running"));
+          // The adapter declares Stop on the task alone. Its transcript item must inherit it.
+          yield* Queue.offer(events, {
+            type: "turn_item.updated",
+            driver: claude,
+            turnItem: {
+              type: "subagent",
+              id: TurnItemId.make("item:workflow"),
+              threadId,
+              runId: run.runId,
+              nodeId: subagentId,
+              providerThreadId: run.providerThread.id,
+              providerTurnId: ProviderTurnId.make(`provider-turn:${run.attemptId}`),
+              nativeItemRef: { driver: claude, nativeId: "workflow", strength: "strong" },
+              parentItemId: null,
+              ordinal: 2,
+              status: "running",
+              title: null,
+              startedAt: DateTime.makeUnsafe(0),
+              completedAt: null,
+              updatedAt: DateTime.makeUnsafe(1),
+              subagentId,
+              origin: "provider_native",
+              driver: claude,
+              providerInstanceId: claudeInstance,
+              childThreadId: null,
+              prompt: "",
+              result: null,
+            },
+          });
           yield* Fiber.join(shown);
+          const row = (yield* orchestrator.getThreadProjection(threadId)).turnItems.find(
+            (item) => item.type === "subagent",
+          );
+          assert.isTrue(row?.stoppable);
 
           yield* orchestrator.dispatch({
             type: "subagent.stop",

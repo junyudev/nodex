@@ -15,6 +15,7 @@ import { DelegatedTaskGroup, RuntimeNoticeRow } from "./delegated-task-row";
 
 const task: CodexDelegatedTaskView = {
   taskId: "task",
+  origin: "app_owned",
   ownerRunId: "parent-run",
   childThreadId: "child",
   title: "Audit auth",
@@ -216,12 +217,36 @@ describe("Delegated task row", () => {
     );
   });
 
+  test("opening a native child does not imply it can be stopped alone", async () => {
+    const { wrap } = setup();
+    const native = { ...task, origin: "provider_native" as const };
+    const row = (current: CodexDelegatedTaskView) =>
+      wrap(<DelegatedTaskGroup tasks={[current]} parentThreadId="root" onOpenThread={vi.fn()} />);
+    const view = render(row(native));
+    await act(async () => {
+      screen.getByRole("button", { name: "Audit auth" }).focus();
+      await Promise.resolve();
+    });
+    const details = await screen.findByRole("dialog", { name: "Audit auth details" });
+    expect(within(details).queryByRole("button", { name: "Stop Audit auth" })).toBeNull();
+    view.rerender(row({ ...native, stoppable: true }));
+    expect(await screen.findByRole("button", { name: "Stop Audit auth" })).toBeTruthy();
+  });
+
   test("an observation keeps its instructions reachable and stops through the owning parent Run", async () => {
     const { transport, wrap } = setup();
     render(
       wrap(
         <DelegatedTaskGroup
-          tasks={[{ ...task, childThreadId: null, summary: "Checking access boundaries" }]}
+          tasks={[
+            {
+              ...task,
+              origin: "provider_native",
+              stoppable: true,
+              childThreadId: null,
+              summary: "Checking access boundaries",
+            },
+          ]}
           parentThreadId="root"
         />,
       ),

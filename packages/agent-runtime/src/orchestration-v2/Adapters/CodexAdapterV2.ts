@@ -428,7 +428,6 @@ export const CodexProviderCapabilitiesV2 = {
     exposesSubagentThreadIds: true,
     emitsSubagentLifecycle: true,
     canWaitForSubagents: true,
-    canCloseSubagents: true,
     canForkSubagentThread: true,
   },
   context: {

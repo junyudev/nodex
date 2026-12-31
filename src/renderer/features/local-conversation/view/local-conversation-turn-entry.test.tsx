@@ -573,6 +573,7 @@ describe("LocalConversationTurnEntry", () => {
           updatedAt: 4,
           delegatedTask: {
             taskId: "task_inspect",
+            origin: "app_owned",
             ownerRunId: turnId,
             childThreadId: "child_inspect",
             title: "Inspect workspace",
