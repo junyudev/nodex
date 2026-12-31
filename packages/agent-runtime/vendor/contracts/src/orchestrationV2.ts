@@ -1462,6 +1462,9 @@ export function latestProviderTurnForAttempt<
   return latest;
 }
 
+/** Codex reads replies to its asynchronous questions from its own reply envelope. */
+export const OrchestrationV2QuestionReplyFormat = Schema.Literal("codex_question_reply");
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
@@ -1489,8 +1492,7 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
     }),
     Schema.Struct({
       type: Schema.Literal("message"),
-      /** Codex reads replies to its asynchronous questions from its own reply envelope. */
-      replyFormat: Schema.optional(Schema.Literal("codex_question_reply")),
+      replyFormat: Schema.optional(OrchestrationV2QuestionReplyFormat),
     }),
     Schema.Struct({ type: Schema.Literal("not_resumable"), reason: Schema.String }),
   ]),
@@ -1604,6 +1606,15 @@ const SkillInvocations = Schema.optional(Schema.Array(Schema.Struct({
   cwd: TrimmedNonEmptyString,
 })).check(Schema.isMaxLength(3)));
 
+/** The questions a message answers, each with its answer, in the order they were asked. */
+export const OrchestrationV2QuestionReplies = Schema.Struct({
+  replyFormat: Schema.optional(OrchestrationV2QuestionReplyFormat),
+  replies: Schema.Array(
+    Schema.Struct({ questionId: Schema.String, question: Schema.String, answer: Schema.String }),
+  ),
+});
+export type OrchestrationV2QuestionReplies = typeof OrchestrationV2QuestionReplies.Type;
+
 export const requiresRuntimeMessageAdmission = (message: {
   readonly createdBy?: string | undefined;
   readonly creationSource?: string | undefined;
@@ -1631,9 +1642,9 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   runId: Schema.NullOr(RunId),
   nodeId: Schema.NullOr(NodeId),
   role: Schema.Literals(["user", "assistant", "system"]),
+  /** The words people and Agents read. For answers these name each question. */
   text: Schema.String,
-  /** Native delivery encoding; conversation reads retain the original message text. */
-  providerText: Schema.optional(Schema.String),
+  questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
   streaming: Schema.Boolean,
@@ -2093,6 +2104,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     respondedBy: Schema.optional(UserInputResponder),
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
   }),
@@ -2986,6 +2998,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     respondedBy: Schema.optional(UserInputResponder),
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
   }),
@@ -3745,7 +3758,7 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
     text: Schema.String,
-    providerText: Schema.optional(Schema.String),
+    questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
     skillInvocations: SkillInvocations,
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
@@ -3938,7 +3951,8 @@ export const OrchestrationV2Command = Schema.Union([
     respondedBy: Schema.optional(UserInputResponder),
     /** Agent question tools cannot revise a resolved asynchronous request. */
     requirePending: Schema.optional(Schema.Boolean),
-    inboundMessage: Schema.optional(Schema.Struct({ id: MessageId, text: Schema.String })),
+    /** The identity of the message that carries the answers, when the Host records it. */
+    messageId: Schema.optional(MessageId),
     /** The Inbox keeps an asynchronous answer out of any unrelated active Run. */
     queueAnswer: Schema.optional(Schema.Boolean),
     responseFingerprint: Schema.optional(Schema.String),

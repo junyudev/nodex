@@ -258,9 +258,35 @@ function boundFileChangeDiffs(changes: FileChanges) {
   });
 }
 
+/** A message's words; the questions and answers that repeat them in parts keep the same bound. */
+function boundUserMessage(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+  maxBytes: number,
+) {
+  const answers = item.questionReplies;
+  const bound = (text: string) => truncateDetail(text, maxBytes) ?? "";
+  return {
+    ...item,
+    text: bound(item.text),
+    ...(answers === undefined
+      ? {}
+      : {
+          questionReplies: {
+            ...answers,
+            replies: answers.replies.map((reply) => ({
+              ...reply,
+              question: bound(reply.question),
+              answer: bound(reply.answer),
+            })),
+          },
+        }),
+  };
+}
+
 export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "user_message":
+      return boundUserMessage(item, MAX_TIMELINE_TEXT_BYTES);
     case "assistant_message":
     case "reasoning":
       return { ...item, text: truncateDetail(item.text, MAX_TIMELINE_TEXT_BYTES) ?? "" };
@@ -389,6 +415,7 @@ function boundToolOutput(output: unknown): unknown {
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "user_message":
+      return boundUserMessage(item, MAX_ON_DEMAND_BYTES);
     case "assistant_message":
     case "reasoning":
       return { ...item, text: truncateDetail(item.text, MAX_ON_DEMAND_BYTES) ?? "" };

@@ -29,6 +29,7 @@ import { delegatedResultReceipts } from "./DelegatedResultReceipt.ts";
 import { summarizeDelegatedTaskBackgroundWork } from "./DelegatedTaskState.ts";
 import { capturedSideChatForHandoff, SIDE_CHAT_BOUNDARY_TEXT } from "../nodex/SideChat.ts";
 import {
+  questionRepliesText,
   selectAsyncQuestionReplyBatch,
   type AsyncQuestionReply,
 } from "./AsyncQuestionReplyBatch.ts";
@@ -40,7 +41,6 @@ import type {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
 } from "@nodex/runtime-contracts";
-import { encodeCodexAsyncQuestionReplies } from "../nodex/CodexConventions.ts";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -2365,6 +2365,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(queuedMessage.respondedBy === undefined
             ? {}
             : { respondedBy: queuedMessage.respondedBy }),
+          ...(queuedMessage.questionReplies === undefined
+            ? {}
+            : { questionReplies: queuedMessage.questionReplies }),
         }),
         runId: queuedRun.id,
         nodeId: rootNodeId,
@@ -5385,7 +5388,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly targetRunId: OrchestrationV2Run["id"];
     readonly messageId: OrchestrationV2ConversationMessage["id"];
     readonly text: string;
-    readonly providerText?: string | undefined;
+    readonly questionReplies?: OrchestrationV2ConversationMessage["questionReplies"];
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly context?: import("@nodex/runtime-contracts").OrchestrationMessageContext | undefined;
     readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
@@ -5522,7 +5525,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             nodeId: messageInput.nodeId,
             role: "user",
             text: input.text,
-            ...(input.providerText === undefined ? {} : { providerText: input.providerText }),
+            ...(input.questionReplies === undefined
+              ? {}
+              : { questionReplies: input.questionReplies }),
             ...(input.skillInvocations === undefined
               ? {}
               : { skillInvocations: input.skillInvocations }),
@@ -5562,6 +5567,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? "promoted_queued_to_steer"
                 : "steer",
             text: input.text,
+            ...(input.questionReplies === undefined
+              ? {}
+              : { questionReplies: input.questionReplies }),
             attachments: input.attachments,
             ...(input.context ? { context: input.context } : {}),
           };
@@ -6794,7 +6802,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.skillInvocations === undefined
             ? {}
             : { skillInvocations: command.skillInvocations }),
-          ...(command.providerText === undefined ? {} : { providerText: command.providerText }),
+          ...(command.questionReplies === undefined
+            ? {}
+            : { questionReplies: command.questionReplies }),
           ...(command.context ? { context: command.context } : {}),
           attachments: command.attachments,
           createdBy: command.createdBy,
@@ -7047,7 +7057,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.skillInvocations === undefined
             ? {}
             : { skillInvocations: command.skillInvocations }),
-          ...(command.providerText === undefined ? {} : { providerText: command.providerText }),
+          ...(command.questionReplies === undefined
+            ? {}
+            : { questionReplies: command.questionReplies }),
           ...(command.context ? { context: command.context } : {}),
           attachments: command.attachments,
           streaming: false,
@@ -7181,6 +7193,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? {}
                 : { senderThreadId: message.senderThreadId }),
               ...(message.respondedBy === undefined ? {} : { respondedBy: message.respondedBy }),
+              ...(message.questionReplies === undefined
+                ? {}
+                : { questionReplies: message.questionReplies }),
               inputIntent: "pending_steer",
               delivery: "pending",
               startedAt: existingItem?.startedAt ?? now,
@@ -7507,7 +7522,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.skillInvocations === undefined
             ? {}
             : { skillInvocations: command.skillInvocations }),
-          ...(command.providerText === undefined ? {} : { providerText: command.providerText }),
+          ...(command.questionReplies === undefined
+            ? {}
+            : { questionReplies: command.questionReplies }),
           ...(command.context ? { context: command.context } : {}),
           attachments: command.attachments,
           streaming: false,
@@ -7548,6 +7565,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(delivery === undefined ? {} : { delivery }),
           inputIntent: "turn_start",
           text: dispatchText,
+          ...(command.questionReplies === undefined
+            ? {}
+            : { questionReplies: command.questionReplies }),
           ...(command.context ? { context: command.context } : {}),
           attachments: command.attachments,
         };
@@ -8229,7 +8249,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.skillInvocations === undefined
           ? {}
           : { skillInvocations: command.skillInvocations }),
-        ...(command.providerText === undefined ? {} : { providerText: command.providerText }),
+        ...(command.questionReplies === undefined
+          ? {}
+          : { questionReplies: command.questionReplies }),
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
         streaming: false,
@@ -8268,6 +8290,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(delivery === undefined ? {} : { delivery }),
         inputIntent: "turn_start",
         text: dispatchText,
+        ...(command.questionReplies === undefined
+          ? {}
+          : { questionReplies: command.questionReplies }),
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
       };
@@ -9765,7 +9790,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const answers = messageResponse
         ? {
             ...previousAnswer?.answers,
-            ...Object.fromEntries(replies.map(({ question, answer }) => [question.id, answer])),
+            ...Object.fromEntries(replies.map(({ questionId, answer }) => [questionId, answer])),
           }
         : command.answers;
       const fullyAnswered =
@@ -9774,7 +9799,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (approvalTurnItem?.type === "user_input_request" &&
           approvalTurnItem.questions.every((question) => answers?.[question.id] !== undefined));
       const messageId =
-        command.inboundMessage?.id ??
+        command.messageId ??
         idAllocator.derive.questionAnswerMessage({
           requestId: command.requestId,
           commandId: command.commandId,
@@ -9782,9 +9807,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attachmentsByQuestionId = {
         ...previousAnswer?.attachmentsByQuestionId,
         ...Object.fromEntries(
-          replies.map(({ question }) => [
-            question.id,
-            command.attachmentsByQuestionId?.[question.id] ?? [],
+          replies.map(({ questionId }) => [
+            questionId,
+            command.attachmentsByQuestionId?.[questionId] ?? [],
           ]),
         ),
       };
@@ -9967,29 +9992,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           messageId,
-          text:
-            command.inboundMessage?.text ??
-            (replies.length === 1
-              ? replies[0]!.answer
-              : JSON.stringify(
-                  Object.fromEntries(replies.map(({ question, answer }) => [question.id, answer])),
-                )),
-          providerText:
-            runtimeRequest.responseCapability.replyFormat === "codex_question_reply"
-              ? encodeCodexAsyncQuestionReplies(
-                  replies.map(({ question, answer }) => ({
-                    questionItemId: question.id,
-                    question: question.question,
-                    answer,
-                  })),
-                )
-              : replies
-                  .map(({ question, answer }) => `${question.question}\n${answer}`)
-                  .join("\n\n"),
+          text: questionRepliesText(replies),
+          questionReplies: {
+            ...(runtimeRequest.responseCapability.replyFormat === undefined
+              ? {}
+              : { replyFormat: runtimeRequest.responseCapability.replyFormat }),
+            replies,
+          },
           attachments: [
             ...new Map(
-              replies.flatMap(({ question }) =>
-                (command.attachmentsByQuestionId?.[question.id] ?? []).map(
+              replies.flatMap(({ questionId }) =>
+                (command.attachmentsByQuestionId?.[questionId] ?? []).map(
                   (attachment) => [attachment.id, attachment] as const,
                 ),
               ),
@@ -10357,9 +10370,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { delegatedQuestion: queuedMessage.delegatedQuestion }),
         text: queuedMessage.text,
-        ...(queuedMessage.providerText === undefined
+        ...(queuedMessage.questionReplies === undefined
           ? {}
-          : { providerText: queuedMessage.providerText }),
+          : { questionReplies: queuedMessage.questionReplies }),
         ...(queuedMessage.skillInvocations === undefined
           ? {}
           : { skillInvocations: queuedMessage.skillInvocations }),
@@ -10682,6 +10695,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       const editedAttachments =
         command.attachments === undefined ? {} : { attachments: command.attachments };
+      // Rewritten words are what the Agent gets, no longer the answers that were given.
+      const editedReplies =
+        command.text === queuedMessage.text ? {} : { questionReplies: undefined };
       yield* emitEvent({
         type: "message.updated",
         threadId: command.threadId,
@@ -10692,6 +10708,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...queuedMessage,
           text: command.text,
+          ...editedReplies,
           ...(command.skillInvocations ? { skillInvocations: command.skillInvocations } : {}),
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),
@@ -10709,6 +10726,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: {
             ...queuedTurnItem,
             text: command.text,
+            ...editedReplies,
             ...editedAttachments,
             ...(command.context ? { context: command.context } : {}),
             updatedAt: now,

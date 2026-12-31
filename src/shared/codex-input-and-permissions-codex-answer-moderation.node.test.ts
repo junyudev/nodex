@@ -258,7 +258,7 @@ describe("codex async user input", () => {
         ],
       });
       expect(views[0]?.questionReplies).toEqual(replies);
-      expect(views[0]?.markdownText).toBe("**Name this?**\nNodex");
+      expect(views[0]?.markdownText).toBe("> **Name** [this](https://example.com)?\n\nNodex");
       expect(views[0]?.rawItem).toMatchObject({ content: [{ type: "text", text }] });
     });
   });

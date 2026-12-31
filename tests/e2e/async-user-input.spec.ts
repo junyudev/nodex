@@ -49,6 +49,27 @@ async function startQuestionScenario(harness: ElectronScenarioHarness) {
   return page;
 }
 
+interface CodexRequest {
+  readonly method: string;
+  readonly params: {
+    readonly expectedTurnId?: string;
+    readonly input?: { readonly type: string; readonly text?: string }[];
+    readonly result?: { readonly answers?: Record<string, { readonly answers: string[] }> };
+  };
+}
+
+/** What Codex was asked under `method` so far, oldest first. */
+const codexRequests = (harness: ElectronScenarioHarness, method: string): readonly CodexRequest[] =>
+  fs
+    .readFileSync(path.join(harness.profile.runRoot, ".fake-codex/requests.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as CodexRequest)
+    .filter((entry) => entry.method === method);
+
+const repliesIn = (request: CodexRequest | undefined) =>
+  decodeCodexAsyncQuestionReplies(request?.params.input?.[0]?.text ?? "");
+
 test("answers optional questions while the Agent continues and keeps the ordinary Composer usable", async ({}, testInfo) => {
   const harness = await createQuestionHarness();
   try {
@@ -62,8 +83,11 @@ test("answers optional questions while the Agent continues and keeps the ordinar
     );
     await expect(normalComposer).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    // A window out of sight also reads the reply out in a card of its own.
     await expect(
-      page.getByText("I am checking the available files while you answer.", { exact: true }),
+      page
+        .getByTestId("session-thread-page")
+        .getByText("I am checking the available files while you answer.", { exact: true }),
     ).toBeVisible();
     await panel.screenshot({ path: testInfo.outputPath("question-choice.png") });
     await panel.locator("[data-async-question-reply-row]").hover();
@@ -87,31 +111,18 @@ test("answers optional questions while the Agent continues and keeps the ordinar
     await panel.getByRole("button", { name: "Send", exact: true }).click();
     await expect(panel).not.toBeVisible();
     await expect(normalComposer).toHaveText("Keep this independent draft");
-    const logPath = path.join(harness.profile.runRoot, ".fake-codex/requests.jsonl");
-    const requests = () =>
-      fs
-        .readFileSync(logPath, "utf8")
-        .trim()
-        .split("\n")
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              method: string;
-              params: { expectedTurnId?: string; input?: { type: string; text?: string }[] };
-            },
-        );
-    await expect
-      .poll(() => requests().filter((entry) => entry.method === "turn/steer").length)
-      .toBe(1);
-    const steer = requests().find((entry) => entry.method === "turn/steer")!;
-    expect(steer.params.expectedTurnId).toBeTruthy();
-    expect(decodeCodexAsyncQuestionReplies(steer.params.input?.[0]?.text ?? "")).toMatchObject([
+    await expect.poll(() => codexRequests(harness, "turn/steer").length).toBe(1);
+    const [steer] = codexRequests(harness, "turn/steer");
+    expect(steer?.params.expectedTurnId).toBeTruthy();
+    expect(repliesIn(steer)).toMatchObject([
       { question: "What should I call it?", answer: "Release checklist" },
     ]);
-    expect(requests().filter((entry) => entry.method === "turn/start")).toHaveLength(1);
-    await expect(
-      page.locator('[data-user-message-bubble="true"]').filter({ hasText: "Release checklist" }),
-    ).toBeVisible();
+    expect(codexRequests(harness, "turn/start")).toHaveLength(1);
+    const steered = page
+      .locator('[data-user-message-bubble="true"]')
+      .filter({ hasText: "Release checklist" });
+    await expect(steered).toBeVisible();
+    await expect(steered).toContainText("What should I call it?");
     await page.screenshot({ path: testInfo.outputPath("question-answered.png") });
     await normalComposer.fill("");
     await page.getByRole("button", { name: "Stop", exact: true }).click();
@@ -120,12 +131,9 @@ test("answers optional questions while the Agent continues and keeps the ordinar
     await page.screenshot({ path: testInfo.outputPath("question-completed.png") });
     await page.getByRole("button", { name: "Answer question", exact: true }).click();
     await panel.getByRole("radio", { name: "Project", exact: true }).click();
-    await expect
-      .poll(() => requests().filter((entry) => entry.method === "turn/start").length)
-      .toBe(2);
-    const nextTurn = requests().filter((entry) => entry.method === "turn/start")[1]!;
-    expect(decodeCodexAsyncQuestionReplies(nextTurn.params.input?.[0]?.text ?? "")).toEqual([
-      expect.objectContaining({ question: "Which scope should I use?", answer: "Project" }),
+    await expect.poll(() => codexRequests(harness, "turn/start").length).toBe(2);
+    expect(repliesIn(codexRequests(harness, "turn/start")[1])).toMatchObject([
+      { question: "Which scope should I use?", answer: "Project" },
     ]);
     const answer = page
       .locator('[data-user-message-bubble="true"]')
@@ -236,24 +244,8 @@ test("preserves private questions and custom-answer restrictions through Agent e
     const question = page.locator("[data-request-question-key]");
     await expect(question.locator('input,textarea,[contenteditable="true"]')).toHaveCount(0);
     await page.getByRole("radio", { name: "Project", exact: true }).click();
-    const requests = () =>
-      fs
-        .readFileSync(path.join(harness.profile.runRoot, ".fake-codex/requests.jsonl"), "utf8")
-        .trim()
-        .split("\n")
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              method: string;
-              params: { result?: { answers?: Record<string, { answers: string[] }> } };
-            },
-        );
-    await expect
-      .poll(() => requests().filter((entry) => entry.method === "question-response").length)
-      .toBe(1);
-    expect(
-      requests().find((entry) => entry.method === "question-response")?.params.result?.answers,
-    ).toEqual({
+    await expect.poll(() => codexRequests(harness, "question-response").length).toBe(1);
+    expect(codexRequests(harness, "question-response")[0]?.params.result?.answers).toEqual({
       private: { answers: ["synthetic-private-token"] },
       scope: { answers: ["Project"] },
     });
@@ -278,46 +270,43 @@ test("preserves private questions and custom-answer restrictions through Agent e
   }
 });
 
-for (const failure of ["inactive", "mismatch"] as const) {
-  test(`keeps an answer the running Turn refused (${failure}) as the next message`, async ({}, testInfo) => {
-    const harness = await createQuestionHarness({ NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE: failure });
-    try {
-      const page = await startQuestionScenario(harness);
-      const panel = page.getByRole("group", { name: "Agent question" });
-      await expect(panel).toBeVisible({ timeout: 30_000 });
-      await panel.getByRole("radio", { name: "Project", exact: true }).click();
-      await panel.getByLabel("Reply…").fill("Keep this answer on its question");
-      await panel.getByRole("button", { name: "Send", exact: true }).click();
-      await expect(panel).not.toBeVisible();
-      // Agent execution owns the answer once sent: it waits for the Turn instead of being lost.
-      await expect(
-        page
-          .locator("[data-queued-follow-up-row]")
-          .filter({ hasText: "Keep this answer on its question" }),
-      ).toBeVisible({ timeout: 30_000 });
-      const entries = () =>
-        fs
-          .readFileSync(path.join(harness.profile.runRoot, ".fake-codex/requests.jsonl"), "utf8")
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line) as { method: string });
-      // A mismatch is corrected and retried once; the refusal never starts new work mid-Turn.
-      expect(entries().filter((entry) => entry.method === "turn/steer")).toHaveLength(
-        failure === "mismatch" ? 2 : 1,
-      );
-      expect(entries().filter((entry) => entry.method === "turn/start")).toHaveLength(1);
-      await page.screenshot({ path: testInfo.outputPath(`question-${failure}.png`) });
-    } catch (error) {
-      fs.writeFileSync(
-        testInfo.outputPath("runtime-logs.txt"),
-        await readBoundedElectronRuntimeLogs(harness.profile, 500_000),
-      );
-      throw error;
-    } finally {
-      await harness.close();
-    }
+test("opens the next reply with answers that missed the running one, each beneath its question", async ({}, testInfo) => {
+  const harness = await createQuestionHarness({
+    NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE: "inactive",
   });
-}
+  try {
+    const page = await startQuestionScenario(harness);
+    const panel = page.getByRole("group", { name: "Agent question" });
+    await expect(panel).toBeVisible({ timeout: 30_000 });
+    await panel.getByRole("radio", { name: "Project", exact: true }).click();
+    await panel.getByLabel("Reply…").fill("Keep this answer on its question");
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(panel).not.toBeVisible();
+    // Codex says its Turn is over, so the answers open the next one instead of being lost.
+    await expect.poll(() => codexRequests(harness, "turn/start").length).toBe(2);
+    expect(codexRequests(harness, "turn/steer")).toHaveLength(1);
+    expect(repliesIn(codexRequests(harness, "turn/start")[1])).toMatchObject([
+      { question: "Which scope should I use?", answer: "Project" },
+      { question: "What should I call it?", answer: "Keep this answer on its question" },
+    ]);
+    const answers = page
+      .locator('[data-user-message-bubble="true"]')
+      .filter({ hasText: "Keep this answer on its question" });
+    await expect(answers).toHaveCount(1);
+    await expect(answers).toHaveText(
+      /Which scope should I use\?\s*Project\s*What should I call it\?\s*Keep this answer on its question/u,
+    );
+    await page.screenshot({ path: testInfo.outputPath("answers-open-the-next-reply.png") });
+  } catch (error) {
+    fs.writeFileSync(
+      testInfo.outputPath("runtime-logs.txt"),
+      await readBoundedElectronRuntimeLogs(harness.profile, 500_000),
+    );
+    throw error;
+  } finally {
+    await harness.close();
+  }
+});
 
 test("corrects the active Turn identity and accepts answers before their server echo", async () => {
   const harness = await createQuestionHarness({
@@ -335,22 +324,12 @@ test("corrects the active Turn identity and accepts answers before their server 
     await expect(
       page.locator('[data-user-message-bubble="true"]').filter({ hasText: "Accepted before echo" }),
     ).toBeVisible();
-    const entries = fs
-      .readFileSync(path.join(harness.profile.runRoot, ".fake-codex/requests.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .map(
-        (line) =>
-          JSON.parse(line) as {
-            method: string;
-            params: { expectedTurnId?: string; input?: unknown };
-          },
-      );
-    const steers = entries.filter((entry) => entry.method === "turn/steer");
-    expect(steers).toHaveLength(2);
+    // The chat shows a sent answer at once, before Codex has been asked.
+    await expect.poll(() => codexRequests(harness, "turn/steer").length).toBe(2);
+    const steers = codexRequests(harness, "turn/steer");
     expect(steers[1]?.params.expectedTurnId).toBe("replacement-turn");
     expect(steers[1]?.params.input).toEqual(steers[0]?.params.input);
-    expect(entries.filter((entry) => entry.method === "turn/start")).toHaveLength(1);
+    expect(codexRequests(harness, "turn/start")).toHaveLength(1);
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).not.toBeVisible();
   } finally {

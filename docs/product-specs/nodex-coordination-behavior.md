@@ -485,7 +485,7 @@ separate from a Page work report. After returning it, the chat stops working on
 that message. A unique receipt supports retries, and the original message can be
 returned at most twice. Answering a question prevents returning the earlier inbound.
 If the answer starts a continuation, the reply can be returned as its own message,
-with the person’s original words and delivery identity.
+with the question quoted above the person’s original words, and its delivery identity.
 
 For Nodex, a returned message is a new routing decision, never new start consent.
 It carries the previous chat and reason. Nodex sets `explicit_request: false` and

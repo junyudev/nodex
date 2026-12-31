@@ -413,7 +413,7 @@
     "nodex(no-explicit-test-timeout)": 1
   },
   "tests/e2e/async-user-input.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 7
+    "nodex(no-explicit-test-timeout)": 6
   },
   "tests/e2e/automation-project-target.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1

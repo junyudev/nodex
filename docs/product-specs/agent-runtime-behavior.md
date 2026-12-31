@@ -1456,7 +1456,13 @@ them, open the question panel above the ordinary Composer without replacing it, 
 answerable across completion, Stop, provider loss and restart until answered, dismissed or
 superseded by the person's own message in that chat. When the chat accepts that message,
 including a steer or a message from the queue, it dismisses only questions asked before the
-person wrote it. Answering or revising one question leaves its siblings open. Non-secret authored drafts survive view release, reconnect and restart; private text remains memory-only. Answers and their attachments reach Codex in its question-reply envelope, steered into the running Turn or kept as the next message, and read as question/answer content even when they open a later Run.
+person wrote it. Answering or revising one question leaves its siblings open. Non-secret authored drafts survive view release, reconnect and restart; private text remains memory-only. Answers and their attachments are steered into the running Turn or kept as the next message, and read as question/answer content even when they open a later Run.
+
+The message that carries answers keeps each question beside its answer. Its words quote the question
+and put the answer beneath it, so previews, search, the phone, the Inbox and an Agent that takes the
+chat over show what was answered and which words are the author's own. Codex alone gets the answers
+to its own questions in its question-reply envelope, formed when the message is delivered. Rewriting
+an answer that still waits makes it an ordinary message with the new words.
 
 Answer admission records cumulative per-question answers and a separate message identity for each submission batch. Delivery distinguishes pending, unknown and accepted. An uncertain transport result never blindly queues another copy. Exact native client-message receipts, including bounded resumed history evidence after process recovery, settle the original message without appending another row. Accepted delivery cannot be downgraded by a late unknown receipt. Missing evidence remains unconfirmed rather than guessed. Pending input in a failed or interrupted reply shows Not sent; it never remains Sending after settlement. An unknown native delivery remains unconfirmed.
 

@@ -463,23 +463,33 @@ describe("buildComposerShellModel", () => {
     expect(model.showComposer).toBe(false);
   });
 
+  const imageSource = "data:image/png;base64,AA==";
+  const entry = {
+    deliveryOwner: "server",
+    threadId: "thread_1",
+    followUpId: "run-queued",
+    clientUserMessageId: "image-only",
+    prompt: "",
+    promptInput: { text: "", images: [{ source: imageSource }] },
+    createdAtMs: 100,
+    collaborationMode: null,
+    serviceTier: null,
+    summary: null,
+    pause: null,
+  } satisfies import("../../../../shared/codex-queued-follow-up-state").CodexQueuedFollowUp;
+  const queue = { ...buildConversationSnapshot().queuedFollowUps, entries: [entry] };
+
+  test("a waiting message shows its words on one line", () => {
+    const shown = (prompt: string) =>
+      buildComposerQueuedFollowUpRows({ ...queue, entries: [{ ...entry, prompt }] })[0]
+        ?.displayText;
+    expect(shown("> Which scope should I use?\n\nThe **whole** Project")).toBe(
+      "Which scope should I use? The whole Project",
+    );
+    expect(shown("***")).toBe("***");
+  });
+
   test("both saved and pending queue rows observe the same submission visibility floor", () => {
-    const ready = buildConversationSnapshot().queuedFollowUps;
-    const imageSource = "data:image/png;base64,AA==";
-    const entry = {
-      deliveryOwner: "server",
-      threadId: "thread_1",
-      followUpId: "run-queued",
-      clientUserMessageId: "image-only",
-      prompt: "",
-      promptInput: { text: "", images: [{ source: imageSource }] },
-      createdAtMs: 100,
-      collaborationMode: null,
-      serviceTier: null,
-      summary: null,
-      pause: null,
-    } satisfies import("../../../../shared/codex-queued-follow-up-state").CodexQueuedFollowUp;
-    const queue = { ...ready, entries: [entry] };
     expect(buildComposerQueuedFollowUpRows(queue, undefined, [], 99)).toMatchObject([
       { preloading: true, imagePreviewSource: imageSource },
     ]);

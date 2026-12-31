@@ -1,7 +1,6 @@
 import { parseAgentRuntimeToolName } from "../../../shared/agent-runtime-tool";
 import { buildAutomationHeartbeatPrompt } from "../../../shared/automation-heartbeat";
 import { buildTurnRenderModel } from "./projection/build-turn-render-model";
-import { encodeCodexAsyncQuestionReplies } from "@nodex/agent-runtime/codex-conventions";
 import { resolveCodexWebMcpActivities } from "../../../shared/codex-webmcp-tool-call";
 import { prepareAgentMessage } from "../../../shared/agent-prompt";
 import { describe, expect, test } from "vite-plus/test";
@@ -782,6 +781,42 @@ describe("Runtime imported images", () => {
         unavailableImages: [unavailable],
       });
       expect(turns[0]?.items[0]?.userAttachments ?? []).toEqual([]);
+    },
+  );
+
+  test.each(["steer", "turn_start"] as const)(
+    "shows an answer that arrives as %s beneath its question, with the Agent that gave it",
+    (inputIntent) => {
+      const replies = [
+        { questionId: "color", question: "Which color?", answer: "Blue" },
+        { questionId: "size", question: "Which size?", answer: "Small" },
+      ];
+      const respondedBy = {
+        kind: "agent" as const,
+        senderThreadId: "other-thread",
+        senderSessionId: "other-session",
+      };
+      const opening = message({});
+      const answer = message({
+        id: "answer",
+        messageId: "answer-message",
+        inputIntent,
+        text: "> Which color?\n\nBlue\n\n> Which size?\n\nSmall",
+        questionReplies: { replyFormat: "codex_question_reply", replies },
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: "other-thread",
+        respondedBy,
+      });
+      const [turn] = exportHistory(inputIntent === "steer" ? [opening, answer] : [answer]);
+      const entry = turn?.items.at(-1);
+      expect(entry?.questionReplies).toEqual([
+        { questionItemId: "color", question: "Which color?", answer: "Blue" },
+        { questionItemId: "size", question: "Which size?", answer: "Small" },
+      ]);
+      expect(entry?.respondedBy).toEqual(respondedBy);
+      expect(entry?.userMessageOrigin).toBeUndefined();
+      expect(entry?.markdownText).toBe(answer.text);
     },
   );
 
@@ -1836,41 +1871,12 @@ test("Page reference-only messages project their chips without internal context 
   expect(entry.pageReferences).toEqual(pageReferences);
 });
 
-test("Agent asynchronous answers retain their Q/A presentation and answering conversation", () => {
-  const replies = [{ questionItemId: "choice", question: "Which color?", answer: "Blue" }];
-  const respondedBy = {
-    kind: "agent" as const,
-    senderThreadId: "other-thread",
-    senderSessionId: "other-session",
-  };
-  const canonical = projectAgentRuntimeItem(
-    message({
-      messageId: "async-answer:request:operation",
-      text: encodeCodexAsyncQuestionReplies(replies),
-      createdBy: "agent",
-      creationSource: "mcp",
-      senderThreadId: "other-thread",
-      respondedBy,
-    }),
-  )!;
-  const [view] = projectCodexCanonicalTurnItemViews({
-    threadId: "parent",
-    turnId: "parent-run",
-    items: [canonical],
-    observedAtMs: 1,
-    turnStatus: "completed",
-  });
-  const entry = projectCodexItemViewToTranscriptEntry(view!, "replay", 1);
-  expect(entry.questionReplies).toEqual(replies);
-  expect(entry.respondedBy).toEqual(respondedBy);
-  expect(entry.userMessageOrigin).toBeUndefined();
-  expect(entry.markdownText).not.toContain("send_user_message_question_reply");
-});
-
 test("a delegated asynchronous answer resolves its parent conversation within the Session", () => {
   const canonical = projectAgentRuntimeItem(
     message({
-      messageId: "async-answer:request:operation",
+      questionReplies: {
+        replies: [{ questionId: "color", question: "Which color?", answer: "Blue" }],
+      },
       createdBy: "agent",
       creationSource: "mcp",
       senderThreadId: "parent-child",

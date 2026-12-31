@@ -9,7 +9,7 @@ import {
   withoutRunRecovery,
 } from "./RunRecovery.ts";
 import { modelSelectionsEqual } from "@nodex/runtime-shared/model";
-import { projectMessageForProvider } from "@nodex/runtime-shared/messageContextProjection";
+import { providerMessageText } from "./MessageDelivery.ts";
 import { providerTurnNotice } from "./RuntimeNotice.ts";
 import { readExecutionHandoff } from "./ExecutionHandoff.ts";
 import { isNativeCompactCommand } from "./nativeMaintenanceCommand.ts";
@@ -566,7 +566,7 @@ export const layer: Layer.Layer<
           : yield* Effect.result(
               providerAuth.tryHandlePromptCommand({
                 instanceId: authInstanceId,
-                text: projectMessageForProvider(message),
+                text: providerMessageText(message, providerThread.driver),
                 hasAttachments: false,
               }),
             );
@@ -1423,10 +1423,7 @@ export const layer: Layer.Layer<
         ? continuation === "empty"
           ? ""
           : CONTINUE_PROMPT
-        : projectMessageForProvider({
-            text: inputMessage.providerText ?? inputMessage.text,
-            context: inputMessage.context,
-          });
+        : providerMessageText(inputMessage, runningProviderThread.driver);
       // Delivered once: this run's provider turn marks the work as told. A
       // restart continuation is prompted by its own text or resumes natively.
       const noteContinuation = projection.restartNoteState.continuation;

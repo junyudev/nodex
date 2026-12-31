@@ -500,9 +500,9 @@ export const layerExecutor: Layer.Layer<
                         threadId: effect.threadId,
                         messageId: message.id,
                         text: message.text,
-                        ...(message.providerText === undefined
+                        ...(message.questionReplies === undefined
                           ? {}
-                          : { providerText: message.providerText }),
+                          : { questionReplies: message.questionReplies }),
                         ...(message.skillInvocations === undefined
                           ? {}
                           : { skillInvocations: message.skillInvocations }),

@@ -504,7 +504,7 @@ export const layer: Layer.Layer<
               providerThread: loaded.providerThread,
               providerTurnId: loaded.providerTurn.id,
               message: {
-                ...providerMessageDelivery(message),
+                ...providerMessageDelivery(message, loaded.providerThread.driver),
                 ...(message.skillInvocations === undefined
                   ? {}
                   : { skillInvocations: message.skillInvocations }),

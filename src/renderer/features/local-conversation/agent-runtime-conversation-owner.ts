@@ -138,9 +138,7 @@ import { createAsyncQuestionRuntime } from "./async-question-runtime";
 import { questionDraftStore } from "./question-draft-store";
 import type { CodexCanonicalHookRun } from "../../../shared/codex-conversation-state/codex-conversation-state";
 import {
-  decodeCodexAsyncQuestionReplies,
   expandCodexAsyncQuestions,
-  formatCodexAsyncQuestionReplies,
   type CodexAsyncQuestionReply,
 } from "../../../shared/codex-async-user-input";
 
@@ -1542,16 +1540,12 @@ export class AgentRuntimeConversationOwner {
                 );
             }
           }
-          // Answers to the Agent's questions read as question and answer, not their envelope.
-          const replies = prompt === undefined ? null : decodeCodexAsyncQuestionReplies(prompt);
           const preview = (
-            replies
-              ? formatCodexAsyncQuestionReplies(replies)
-              : (prompt ??
-                getIntl().formatMessage({
-                  id: "conversation.agentRuntimeConversationOwner.queuedMessage",
-                  defaultMessage: "Queued message",
-                }))
+            prompt ??
+            getIntl().formatMessage({
+              id: "conversation.agentRuntimeConversationOwner.queuedMessage",
+              defaultMessage: "Queued message",
+            })
           ).slice(0, 2048);
           entries.push({
             deliveryOwner: "server",

@@ -2605,7 +2605,7 @@ export const layerWithOptions = (
                           runtime.resumeThread({
                             ...input,
                             pendingDeliveries: messages.map((message) =>
-                              providerMessageDelivery(message),
+                              providerMessageDelivery(message, runtime.driver),
                             ),
                           }),
                         ),
