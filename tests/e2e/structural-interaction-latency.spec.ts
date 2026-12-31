@@ -15,6 +15,7 @@ import {
   STRUCTURAL_INTERACTIONS_PRESSURE_SCENARIO_ID,
   requireStructuralInteractionsFacts,
 } from "../../scripts/scenarios/scenarios/structural-interactions";
+import { placeCaretAtLineEnd } from "./support/caret";
 import { dragBlockFromEditorWithMouse } from "./support/drag-block-with-mouse";
 import { openBoardPageFromCard } from "./support/open-board-page";
 import { selectEditorBlockRange } from "./support/select-editor-block-range";
@@ -340,8 +341,7 @@ test("structural gestures preserve Files and hand off source and target independ
             const targetEditor = targetWindow
               .getByRole("tabpanel", { name: /Paste target$/ })
               .locator('.ProseMirror[contenteditable="true"]');
-            await targetEditor.getByText("Paste here", { exact: true }).click();
-            await targetWindow.keyboard.press("Meta+ArrowRight");
+            await placeCaretAtLineEnd(targetEditor.getByText("Paste here", { exact: true }));
             await targetWindow.keyboard.press("Meta+V");
             const pasted = targetEditor.locator(`.bn-block[data-id="${fixture.paragraphRootId}"]`);
             await expect(pasted).toBeVisible();

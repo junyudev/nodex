@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openProjectBoard } from "../../scripts/scenarios/harness/project-board-ui";
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { placeCaretAtLineEnd } from "./support/caret";
 import { dragBlockFromEditorWithMouse } from "./support/drag-block-with-mouse";
 import {
   createConvergenceBoardPage,
@@ -77,8 +78,7 @@ test("undoes later typing before a native Subpage cut and restores the same owne
     const survivor = block(seeded.blockIds[2]).locator(
       ":scope > .bn-block-content .bn-inline-content",
     );
-    await survivor.click();
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+    await placeCaretAtLineEnd(survivor);
     await page.keyboard.type(" B-later");
     await expect(survivor).toHaveText("survivor B-later");
     await expect.poll(() => menuLabel("undo")).toBe("Undo Edit Text");
@@ -163,8 +163,7 @@ test("undoes a Block dropped on a Board at once and in the order of the edits ar
       await expect(dropped).toHaveCount(0);
     };
     const append = async (text: string) => {
-      await independentText.click();
-      await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+      await placeCaretAtLineEnd(independentText);
       await page.keyboard.type(text);
     };
     const undo = () => page.keyboard.press(`${mod}+Z`);
