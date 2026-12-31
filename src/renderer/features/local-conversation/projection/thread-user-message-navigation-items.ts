@@ -270,11 +270,14 @@ function addMcpOutputs(
   }
 }
 
-function addGitOutputs(
-  outputs: Map<string, ThreadUserMessageNavigationOutput>,
-  entry: CodexConversationItem,
-  intl: IntlShape,
-) {
+const gitEvidence = new WeakMap<
+  CodexConversationItem,
+  { updatedAt: number; commit: boolean; pullRequest: boolean }
+>();
+
+function readGitEvidence(entry: CodexConversationItem) {
+  const cached = gitEvidence.get(entry);
+  if (cached?.updatedAt === entry.updatedAt) return cached;
   const text = [
     entry.markdownText ?? "",
     entry.additionalDetails ?? "",
@@ -282,8 +285,25 @@ function addGitOutputs(
     stringifyValue(entry.rawItem),
     stringifyValue(entry.toolCall?.result),
   ].join("\n");
+  const evidence = {
+    updatedAt: entry.updatedAt,
+    commit: text.includes("::git-commit") || /\bcreated commit\b/i.test(text),
+    pullRequest:
+      text.includes("::git-create-pr") ||
+      /\bpull request\b/i.test(text) ||
+      /\bPR #?\d+\b/.test(text),
+  };
+  gitEvidence.set(entry, evidence);
+  return evidence;
+}
 
-  if (text.includes("::git-commit") || /\bcreated commit\b/i.test(text)) {
+function addGitOutputs(
+  outputs: Map<string, ThreadUserMessageNavigationOutput>,
+  entry: CodexConversationItem,
+  intl: IntlShape,
+) {
+  const evidence = readGitEvidence(entry);
+  if (evidence.commit) {
     addOutput(
       outputs,
       { type: "commit", label: "Commit" },
@@ -293,11 +313,7 @@ function addGitOutputs(
       }),
     );
   }
-  if (
-    text.includes("::git-create-pr") ||
-    /\bpull request\b/i.test(text) ||
-    /\bPR #?\d+\b/.test(text)
-  ) {
+  if (evidence.pullRequest) {
     addOutput(
       outputs,
       { type: "pull-request", label: "Pull request" },

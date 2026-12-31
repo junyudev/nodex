@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type Ref,
   type RefCallback,
@@ -36,7 +37,10 @@ import { StepImageStrip } from "./shared/step-images";
 import { collectThreadBlockStepImages } from "../projection/agent-activity-group";
 import { ThreadBlockRenderer } from "./blocks/local-conversation-block-renderer";
 import { ThreadMcpAppsProvider } from "./shared/tools/mcp-apps-context";
-import { ActivityOpeningLabelProvider } from "./shared/tools/activity-group-header-label";
+import {
+  ActivityOpeningLabelProvider,
+  type ActivityOpeningLabel,
+} from "./shared/tools/activity-group-header-label";
 import {
   isDeniedAgentBodyUnit,
   projectAgentBodyCollapsePresentation,
@@ -338,6 +342,61 @@ export function resolveThreadBlockRenderKey(block: { id: string; renderKey?: unk
   return typeof renderKey === "string" && renderKey.length > 0 ? renderKey : block.id;
 }
 
+/** Keep each keyed motion subtree independent of changes to its siblings. */
+function AgentBodySlot({
+  unit,
+  hidden,
+  leadingGap,
+  reducedMotion,
+  followContentRef,
+  openingLabel,
+  compactUserMessageActions,
+  onExpanded,
+  blockProps,
+}: {
+  unit: ThreadAgentRenderUnit;
+  hidden: boolean;
+  leadingGap: "toggle" | "item" | null;
+  reducedMotion: boolean;
+  followContentRef?: RefCallback<HTMLDivElement>;
+  openingLabel: ActivityOpeningLabel | null;
+  compactUserMessageActions: boolean;
+  onExpanded?: (unit: ThreadAgentRenderUnit) => void;
+  blockProps: Omit<ComponentProps<typeof ThreadBlockRenderer>, "block">;
+}) {
+  const agentBodyMotion = resolveCodexThreadAgentBodyMotion(reducedMotion);
+  return (
+    <AnimatePresence initial={false}>
+      {hidden ? null : (
+        <motion.div
+          key="agent-body-unit"
+          className="-ms-2 ps-2"
+          initial={agentBodyMotion.initial}
+          animate={agentBodyMotion.animate}
+          exit={agentBodyMotion.exit}
+          transition={agentBodyMotion.transition}
+          onAnimationComplete={() => onExpanded?.(unit)}
+        >
+          <AgentBodyUnitFrame
+            unit={unit}
+            leadingGap={leadingGap}
+            animateGap={!reducedMotion}
+            followContentRef={followContentRef}
+          >
+            <ActivityOpeningLabelProvider value={openingLabel}>
+              <ThreadBlockRenderer
+                {...blockProps}
+                block={unit.block}
+                compactUserMessageActions={compactUserMessageActions}
+              />
+            </ActivityOpeningLabelProvider>
+          </AgentBodyUnitFrame>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 function ThreadTurnBody({
   hostId = "local",
   agentBodyUnits,
@@ -503,64 +562,36 @@ function ThreadTurnBody({
       <CodexFirstResponseVisibilityMarker clientUserMessageId={clientUserMessageId} />
     );
 
+  const blockProps = {
+    hostId,
+    isLatestTurn: turn.isLatestTurn,
+    isStreamingTurn: turn.isStreamingTurn,
+    projectWorkspacePath,
+    projectlessOutputDirectory,
+    childMemberships,
+    parentModel,
+    threadCwd,
+    onEditUserTurn,
+    onForkFromTurn,
+    onOpenTurnDiffReview,
+    onOpenTurnDiffFileInSidePanel,
+    onOpenSideChat,
+    onOpenThread,
+    onOpenSubagentsPanel,
+    onOpenSummaryAutomation,
+    onOpenMcpAppSidePanel,
+    onOpenPlanInSidePanel,
+    onClosePlanSidePanel,
+    planSidePanelState,
+    turnDiffHoverPreviewDisabled,
+  };
   const renderBlock = (block: ThreadBlockModel) => (
     <div
       ref={block.type === "userMessage" ? undefined : latestTurnFollowContentRef}
       className="flex flex-col"
     >
-      <ThreadBlockRenderer
-        block={block}
-        hostId={hostId}
-        isLatestTurn={turn.isLatestTurn}
-        isStreamingTurn={turn.isStreamingTurn}
-        projectWorkspacePath={projectWorkspacePath}
-        projectlessOutputDirectory={projectlessOutputDirectory}
-        childMemberships={childMemberships}
-        parentModel={parentModel}
-        threadCwd={threadCwd}
-        onEditUserTurn={onEditUserTurn}
-        onForkFromTurn={onForkFromTurn}
-        onOpenTurnDiffReview={onOpenTurnDiffReview}
-        onOpenTurnDiffFileInSidePanel={onOpenTurnDiffFileInSidePanel}
-        onOpenSideChat={onOpenSideChat}
-        onOpenThread={onOpenThread}
-        onOpenSubagentsPanel={onOpenSubagentsPanel}
-        onOpenSummaryAutomation={onOpenSummaryAutomation}
-        onOpenMcpAppSidePanel={onOpenMcpAppSidePanel}
-        onOpenPlanInSidePanel={onOpenPlanInSidePanel}
-        onClosePlanSidePanel={onClosePlanSidePanel}
-        planSidePanelState={planSidePanelState}
-        turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
-      />
+      <ThreadBlockRenderer {...blockProps} block={block} />
     </div>
-  );
-
-  const renderAgentUnit = (unit: ThreadAgentRenderUnit, compactUserMessageActions = false) => (
-    <ThreadBlockRenderer
-      block={unit.block}
-      hostId={hostId}
-      isLatestTurn={turn.isLatestTurn}
-      isStreamingTurn={turn.isStreamingTurn}
-      projectWorkspacePath={projectWorkspacePath}
-      projectlessOutputDirectory={projectlessOutputDirectory}
-      childMemberships={childMemberships}
-      parentModel={parentModel}
-      threadCwd={threadCwd}
-      onEditUserTurn={onEditUserTurn}
-      onForkFromTurn={onForkFromTurn}
-      onOpenTurnDiffReview={onOpenTurnDiffReview}
-      onOpenTurnDiffFileInSidePanel={onOpenTurnDiffFileInSidePanel}
-      onOpenSideChat={onOpenSideChat}
-      onOpenThread={onOpenThread}
-      onOpenSubagentsPanel={onOpenSubagentsPanel}
-      onOpenSummaryAutomation={onOpenSummaryAutomation}
-      onOpenMcpAppSidePanel={onOpenMcpAppSidePanel}
-      onOpenPlanInSidePanel={onOpenPlanInSidePanel}
-      onClosePlanSidePanel={onClosePlanSidePanel}
-      planSidePanelState={planSidePanelState}
-      turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
-      compactUserMessageActions={compactUserMessageActions}
-    />
   );
 
   return (
@@ -589,47 +620,28 @@ function ThreadTurnBody({
               {renderSteps("body", "pt-[var(--conversation-tool-assistant-gap,8px)]")}
               <div ref={agentBodyRef} className="flex flex-col">
                 {bodyUnits.map(({ unit, persistent }, index) => (
-                  // A keyed slot per unit: work folds in place, and what stays visible never moves.
-                  <AnimatePresence key={resolveThreadBlockRenderKey(unit.block)} initial={false}>
-                    {effectiveAgentBodyCollapsed && !persistent ? null : (
-                      <motion.div
-                        key="agent-body-unit"
-                        className="-ms-2 ps-2"
-                        initial={agentBodyMotion.initial}
-                        animate={agentBodyMotion.animate}
-                        exit={agentBodyMotion.exit}
-                        transition={agentBodyMotion.transition}
-                        onAnimationComplete={() => revealDeniedActionAfterExpansion(unit)}
-                      >
-                        <AgentBodyUnitFrame
-                          unit={unit}
-                          leadingGap={
-                            index !== firstVisibleBodyUnitIndex
-                              ? "item"
-                              : hasFoldRow
-                                ? "toggle"
-                                : null
-                          }
-                          animateGap={!reducedMotion}
-                          followContentRef={
-                            unit === latestFollowBodyUnit ? latestTurnFollowContentRef : undefined
-                          }
-                        >
-                          {/* Always provided, so starting or ending a handoff never remounts the unit. */}
-                          <ActivityOpeningLabelProvider
-                            value={
-                              thinkingLineHandoff?.groupKey ===
-                              resolveThreadBlockRenderKey(unit.block)
-                                ? thinkingLineHandoff
-                                : null
-                            }
-                          >
-                            {renderAgentUnit(unit, persistent && effectiveAgentBodyCollapsed)}
-                          </ActivityOpeningLabelProvider>
-                        </AgentBodyUnitFrame>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  <AgentBodySlot
+                    key={resolveThreadBlockRenderKey(unit.block)}
+                    unit={unit}
+                    hidden={effectiveAgentBodyCollapsed && !persistent}
+                    leadingGap={
+                      index !== firstVisibleBodyUnitIndex ? "item" : hasFoldRow ? "toggle" : null
+                    }
+                    reducedMotion={reducedMotion}
+                    followContentRef={
+                      unit === latestFollowBodyUnit ? latestTurnFollowContentRef : undefined
+                    }
+                    openingLabel={
+                      thinkingLineHandoff?.groupKey === resolveThreadBlockRenderKey(unit.block)
+                        ? thinkingLineHandoff
+                        : null
+                    }
+                    compactUserMessageActions={persistent && effectiveAgentBodyCollapsed}
+                    onExpanded={
+                      isDeniedAgentBodyUnit(unit) ? revealDeniedActionAfterExpansion : undefined
+                    }
+                    blockProps={blockProps}
+                  />
                 ))}
               </div>
             </div>

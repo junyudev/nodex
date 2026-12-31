@@ -150,6 +150,8 @@ function collectSearchableText(blocks: ThreadBlockModel[]): string {
     .join("\n");
 }
 
+const searchBlocks = new WeakMap<ThreadTranscriptBlockModel, ThreadTranscriptBlockModel>();
+
 function withSearchUnitKey<TBlock extends ThreadBlockModel | null>(
   block: TBlock,
   searchUnitKey: string,
@@ -158,11 +160,14 @@ function withSearchUnitKey<TBlock extends ThreadBlockModel | null>(
   if (block.type === "agentActivityGroup" || block.type === "assistantActions") return block;
   if (block.type !== "userMessage" && block.type !== "assistantMessage") return block;
 
+  const cached = searchBlocks.get(block);
+  if (cached?.searchUnitKey === searchUnitKey) return cached as TBlock;
   const nextBlock = {
     ...block,
     searchUnitKey,
   } satisfies ThreadTranscriptBlockModel;
 
+  searchBlocks.set(block, nextBlock);
   return nextBlock as TBlock;
 }
 
@@ -844,7 +849,9 @@ export function buildTurnViewModel(input: BuildTurnViewModelInput): ThreadTurnMo
     isStreamingTurn: input.isStreamingTurn,
     isBlocked: input.isBlocked,
     liveActivity,
-    searchableText: collectSearchableText(resolvedBlocks),
+    get searchableText() {
+      return collectSearchableText(resolvedBlocks);
+    },
     get searchUnits() {
       return readSearchUnits();
     },

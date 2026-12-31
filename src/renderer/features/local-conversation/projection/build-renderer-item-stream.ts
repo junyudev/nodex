@@ -478,7 +478,27 @@ function resolveRendererType(
   return semanticType;
 }
 
+/** The same immutable entry feeds the prompt rail, search and the visible Turn. */
+const blocksByEntry = new WeakMap<CodexConversationItem, ThreadTranscriptBlockModel>();
+
 function buildTranscriptBlock(
+  entry: CodexConversationItem,
+  turnStatus: BuildRendererItemStreamInput["turnStatus"],
+): ThreadTranscriptBlockModel | null {
+  const cached = blocksByEntry.get(entry);
+  if (
+    cached &&
+    cached.updatedAt === entry.updatedAt &&
+    cached.status === entry.status &&
+    cached.isTurnCancelled === (turnStatus === "interrupted")
+  )
+    return cached;
+  const block = projectTranscriptBlock(entry, turnStatus);
+  if (block) blocksByEntry.set(entry, block);
+  return block;
+}
+
+function projectTranscriptBlock(
   entry: CodexConversationItem,
   turnStatus: BuildRendererItemStreamInput["turnStatus"],
 ): ThreadTranscriptBlockModel | null {
