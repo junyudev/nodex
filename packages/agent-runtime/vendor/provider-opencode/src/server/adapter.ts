@@ -39,6 +39,12 @@ import {
   type RuntimeRequestId,
   type ThreadId,
 } from "@nodex/runtime-contracts";
+import {
+  childProviderThread,
+  recordedChild,
+  endedSubagent,
+  subagentEvents,
+} from "./OpenCodeSubagent.ts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -379,6 +385,11 @@ export const reconcileOpenCodePromptAdmissionStatus = Effect.fn(
 });
 
 interface OpenCodeSubagentContext {
+  readonly ordinal: number;
+  background?: boolean;
+  launched?: boolean;
+  stopping?: boolean;
+  end?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
   readonly nativeItemId: string;
   readonly nodeId: OrchestrationV2Subagent["id"];
   readonly parentState: OpenCodeThreadState;
@@ -1191,7 +1202,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ),
           );
 
-        const abortDescendants = (rootId: string) =>
+        const abortTree = (rootId: string, includeRoot = false) =>
           Effect.gen(function* () {
             const visited = new Set([rootId]);
             const semaphore = Semaphore.makeUnsafe(8);
@@ -1232,7 +1243,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 });
                 return firstFailure ?? failures.find((failure) => failure !== undefined);
               });
-            const failure = yield* visit(rootId, false);
+            const failure = yield* visit(rootId, includeRoot);
             if (failure) return yield* Effect.fail(failure);
           }).pipe(Effect.timeout("15 seconds"));
 
@@ -1453,45 +1464,77 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           part: ToolPart,
         ) {
           const now = yield* DateTime.now;
-          const nativeItemRef = providerRef(part.id);
+          turn.usage.hasSubagents = true;
+          const args = toolInput(part);
+          const childSessionId = taskSessionId(part);
+          // A pending part has no input yet. A resumed task names its actual session
+          // only after OpenCode accepts task_id (an unknown id creates a new child).
+          if (
+            part.state.status === "pending" ||
+            (part.state.status === "running" && !childSessionId && recordString(args, "task_id"))
+          )
+            return;
+          const existing = subagentsByNativeItemId.get(part.id);
+          if (existing?.end) return;
+          const previous = childSessionId ? threads.get(childSessionId) : undefined;
+          const childId =
+            childSessionId === null
+              ? null
+              : idAllocator.derive.threadFromProviderThread({
+                  driver: OPENCODE_PROVIDER,
+                  nativeThreadId: childSessionId,
+                });
+          const prior =
+            !existing &&
+            !previous &&
+            childSessionId &&
+            childId &&
+            recordString(args, "task_id") === childSessionId
+              ? yield* recordedChild(input, state.providerThread, childId, childSessionId)
+              : undefined;
+          const earlier = previous?.parentSubagent;
+          const nativeItemId =
+            existing?.nativeItemId ?? earlier?.nativeItemId ?? prior?.nativeItemId ?? part.id;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: OPENCODE_PROVIDER,
-            nativeItemId: part.id,
+            nativeItemId,
           });
-          const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-            driver: OPENCODE_PROVIDER,
-            nativeItemId: part.id,
-          });
-          turn.usage.hasSubagents = true;
-          const input = toolInput(part);
-          const prompt = recordString(input, "prompt") ?? "";
-          const title = toolTitle(part) ?? recordString(input, "description") ?? null;
-          let context = subagentsByNativeItemId.get(part.id);
-          if (context === undefined) {
-            context = {
-              nativeItemId: part.id,
-              nodeId,
-              parentState: state,
-              parentTurn: turn,
-              prompt,
-              title,
-              startedAt: toolStartedAt(part, now),
-              childSessionId: null,
-              childThreadId: null,
-              childProviderThreadId: null,
-              model: null,
-              result: null,
-            };
-            subagentsByNativeItemId.set(part.id, context);
-          }
+          const ordinal =
+            existing?.ordinal ??
+            earlier?.ordinal ??
+            prior?.turnItemOrdinal ??
+            itemOrdinal(turn, part.id);
+          const prompt = recordString(args, "prompt") ?? "";
+          const title = toolTitle(part) ?? recordString(args, "description") ?? null;
+          const context: OpenCodeSubagentContext = existing ?? {
+            nativeItemId,
+            ordinal,
+            nodeId,
+            parentState: state,
+            parentTurn: turn,
+            prompt,
+            title,
+            startedAt: toolStartedAt(part, now),
+            childSessionId: null,
+            childThreadId: null,
+            childProviderThreadId: null,
+            model: earlier?.model ?? prior?.task.model ?? null,
+            result: null,
+          };
+          subagentsByNativeItemId.set(part.id, context);
           context.model = toolModel(part) ?? context.model;
-          const childSessionId = taskSessionId(part);
-          if (childSessionId !== null && context.childSessionId === null) {
+          if (childSessionId !== null && childId !== null && context.childSessionId === null) {
+            const childSessionResponse = yield* sdkCall(
+              "session.get",
+              { sessionID: childSessionId },
+              () => client.session.get({ sessionID: childSessionId }),
+            );
+            const nativeChildSession = unwrapData("session.get", childSessionResponse);
+            // OpenCode 1 accepts any existing session as task_id, including its
+            // caller. Never reparent another chat or take control of it.
+            if (nativeChildSession.parentID !== state.nativeSessionId) return;
             context.childSessionId = childSessionId;
-            context.childThreadId = idAllocator.derive.threadFromProviderThread({
-              driver: OPENCODE_PROVIDER,
-              nativeThreadId: childSessionId,
-            });
+            context.childThreadId = childId;
             context.childProviderThreadId = idAllocator.derive.providerThread({
               driver: OPENCODE_PROVIDER,
               nativeThreadId: childSessionId,
@@ -1503,50 +1546,40 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               instanceId: options.instanceId,
               model: context.model ?? turn.modelSelection.model,
             };
-            const childThread = makeSubagentChildThread({
-              parentThread: turn.appThread,
-              childThreadId: context.childThreadId,
-              parentNodeId: nodeId,
-              activeProviderThreadId: context.childProviderThreadId,
-              providerInstanceId: options.instanceId,
-              modelSelection: childModelSelection,
-              title: subagentThreadTitle({
-                parentTitle: turn.appThread.title,
-                title,
-                prompt,
-                ordinal: itemOrdinal(turn, part.id),
-              }),
+            const childThread =
+              previous?.appThread ??
+              prior?.childThread ??
+              makeSubagentChildThread({
+                parentThread: turn.appThread,
+                childThreadId: context.childThreadId,
+                parentNodeId: nodeId,
+                activeProviderThreadId: context.childProviderThreadId,
+                providerInstanceId: options.instanceId,
+                modelSelection: childModelSelection,
+                title: subagentThreadTitle({
+                  parentTitle: turn.appThread.title,
+                  title,
+                  prompt,
+                  ordinal,
+                }),
+                now,
+                createdBy: "agent",
+                creationSource: "provider",
+              });
+            const saved = previous?.providerThread ?? prior?.providerThread;
+            const providerThread = childProviderThread(
+              saved,
+              state.providerThread,
+              context.childProviderThreadId,
+              childId,
+              nodeId,
+              childSessionId,
               now,
-              createdBy: "agent",
-              creationSource: "provider",
-            });
-            const childProviderThread: OrchestrationV2ProviderThread = {
-              id: context.childProviderThreadId,
-              driver: OPENCODE_PROVIDER,
-              providerInstanceId: options.instanceId,
-              providerSessionId: inputProviderSessionId,
-              appThreadId: context.childThreadId,
-              ownerNodeId: nodeId,
-              nativeThreadRef: providerRef(childSessionId),
-              nativeConversationHeadRef: null,
-              status: "active",
-              firstRunOrdinal: null,
-              lastRunOrdinal: null,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            };
-            const childSessionResponse = yield* sdkCall(
-              "session.get",
-              { sessionID: childSessionId },
-              () => client.session.get({ sessionID: childSessionId }),
             );
-            const nativeChildSession = unwrapData("session.get", childSessionResponse);
             const childPermission = openCodeChildPermissionRules(
               turn.runtimePolicy,
               nativeChildSession.permission ?? [],
-              [],
+              previous?.inheritedPermission ?? [],
               hasDesktopTools(),
             );
             yield* sdkCall(
@@ -1558,45 +1591,60 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   permission: childPermission,
                 }),
             );
-            threads.set(childSessionId, {
+            const child = previous ?? {
               nativeSessionId: childSessionId,
-              providerThread: childProviderThread,
               appThread: childThread,
               activeTurn: null,
               providerTurns: new Map(),
               runtimeRequests: new Map(),
               messageRoles: new Map(),
               userMessageIds: [],
-              parentSubagent: context,
-              nextChildTurnOrdinal: 1,
+              nextChildTurnOrdinal: (prior?.lastTurnOrdinal ?? 0) + 1,
               nextAdmissionGeneration: 1,
-              permission: childPermission,
-              inheritedPermission: permissionRules(turn.runtimePolicy),
-            });
-            yield* emitProviderEvent({
-              type: "app_thread.created",
-              driver: OPENCODE_PROVIDER,
-              appThread: childThread,
-            });
+            };
+            threads.set(
+              childSessionId,
+              Object.assign(child, {
+                providerThread,
+                parentSubagent: context,
+                permission: childPermission,
+                inheritedPermission: permissionRules(turn.runtimePolicy),
+              }),
+            );
+            if (!saved)
+              yield* emitProviderEvent({
+                type: "app_thread.created",
+                driver: OPENCODE_PROVIDER,
+                appThread: childThread,
+              });
             yield* emitProviderEvent({
               type: "provider_thread.updated",
               driver: OPENCODE_PROVIDER,
-              providerThread: childProviderThread,
+              providerThread,
             });
           }
-          const output = toolOutput(part);
-          if (part.state.status === "completed" && output !== undefined) context.result = output;
-          const status = toolStatus(part);
-          const completedAt = toolCompletedAt(part, now);
-          const subagentStatus: OrchestrationV2Subagent["status"] =
-            status.item === "failed"
-              ? "failed"
-              : status.item === "completed"
-                ? "completed"
-                : status.item === "pending"
-                  ? "pending"
-                  : "running";
-          const subagent: OrchestrationV2Subagent = {
+          if (part.state.metadata?.["background"] === true) context.background = true;
+          // Background task tools return at launch. The child's idle/error event
+          // ends the task even when the parent turn has already finished.
+          if (context.background && part.state.status === "completed") {
+            context.launched = true;
+            return yield* publishSubagent(context, "running", null);
+          }
+          if (context.stopping) return;
+          if (part.state.status === "completed") context.result = part.state.output;
+          const status = part.state.status === "error" ? "failed" : part.state.status;
+          yield* publishSubagent(context, status, toolCompletedAt(part, now));
+        });
+
+        const publishSubagent = Effect.fnUntraced(function* (
+          context: OpenCodeSubagentContext,
+          status: OrchestrationV2Subagent["status"],
+          completedAt: DateTime.Utc | null,
+        ) {
+          if (context.end) return;
+          const now = yield* DateTime.now;
+          const { parentTurn: turn, nodeId, title, prompt } = context;
+          const subagent = {
             id: nodeId,
             threadId: turn.threadId,
             runId: turn.runId,
@@ -1607,70 +1655,26 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             providerInstanceId: options.instanceId,
             providerThreadId: context.childProviderThreadId,
             childThreadId: context.childThreadId,
-            nativeTaskRef: nativeItemRef,
+            nativeTaskRef: providerRef(context.nativeItemId),
+            stoppable: context.childSessionId !== null && context.launched === true,
             prompt,
             title,
             model: context.model,
-            status: subagentStatus,
+            status,
             result: context.result,
             startedAt: context.startedAt,
             completedAt,
             updatedAt: now,
-          };
-          yield* emitProviderEvent({
-            type: "node.updated",
-            driver: OPENCODE_PROVIDER,
-            node: {
-              id: nodeId,
-              threadId: turn.threadId,
-              runId: turn.runId,
-              parentNodeId: turn.rootNodeId,
-              rootNodeId: turn.rootNodeId,
-              kind: "subagent",
-              status: status.node,
-              countsForRun: false,
-              providerThreadId: context.childProviderThreadId ?? state.providerThread.id,
-              providerTurnId: turn.providerTurnId,
-              nativeItemRef,
-              runtimeRequestId: null,
-              checkpointScopeId: null,
-              startedAt: context.startedAt,
-              completedAt,
-            },
-          });
-          yield* emitProviderEvent({
-            type: "subagent.updated",
-            driver: OPENCODE_PROVIDER,
+          } satisfies OrchestrationV2Subagent;
+          const events = subagentEvents(
+            idAllocator,
             subagent,
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver: OPENCODE_PROVIDER,
-            turnItem: {
-              id: turnItemId,
-              threadId: turn.threadId,
-              runId: turn.runId,
-              nodeId,
-              providerThreadId: state.providerThread.id,
-              providerTurnId: turn.providerTurnId,
-              nativeItemRef,
-              parentItemId: null,
-              ordinal: itemOrdinal(turn, part.id),
-              status: status.item,
-              title,
-              startedAt: context.startedAt,
-              completedAt,
-              updatedAt: now,
-              type: "subagent",
-              subagentId: nodeId,
-              origin: "provider_native",
-              driver: OPENCODE_PROVIDER,
-              providerInstanceId: options.instanceId,
-              childThreadId: context.childThreadId,
-              prompt,
-              result: context.result,
-            },
-          });
+            context.parentState.providerThread,
+            turn.providerTurnId,
+            context.ordinal,
+          );
+          if (completedAt !== null) context.end = events;
+          for (const event of events) yield* emitProviderEvent(event);
         });
 
         const emitToolPart = Effect.fnUntraced(function* (
@@ -2260,6 +2264,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           });
           state.activeTurn = null;
           if (!turn.isRoot) {
+            const task = state.parentSubagent;
+            if (task && (task.background || task.stopping || status === "interrupted")) {
+              yield* publishSubagent(task, task.stopping ? "interrupted" : status, completedAt);
+            }
             yield* emitProviderEvent({
               type: "node.updated",
               driver: OPENCODE_PROVIDER,
@@ -2467,6 +2475,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             admissionAbortController: null,
           };
           state.activeTurn = turn;
+          // Metadata names the child before OpenCode registers its job. Only
+          // offer Stop once the prompt (or background receipt) proves it began.
+          if (!state.parentSubagent.launched) {
+            state.parentSubagent.launched = true;
+            yield* publishSubagent(state.parentSubagent, "running", null);
+          }
           state.providerTurns.set(String(providerTurnId), providerTurn);
           yield* emitProviderEvent({
             type: "node.updated",
@@ -3012,7 +3026,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     Effect.timeout("1 second"),
                     Effect.ignore({ log: true }),
                     Effect.andThen(
-                      abortDescendants(state.nativeSessionId).pipe(
+                      abortTree(state.nativeSessionId).pipe(
                         Effect.timeout("1 second"),
                         Effect.ignore({ log: true }),
                       ),
@@ -3297,13 +3311,60 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           );
         });
 
+        const belongsTo = (child: OpenCodeThreadState, parent: OpenCodeThreadState) => {
+          for (
+            let current: OpenCodeThreadState | undefined = child;
+            current;
+            current = current.parentSubagent?.parentState
+          )
+            if (current === parent) return true;
+          return false;
+        };
+
+        // Abort can close the task tool before the HTTP reply. Mark the whole
+        // subtree first so even a tool error or partial last answer is interrupted.
+        const stopBranch = Effect.fnUntraced(function* (
+          child: OpenCodeThreadState,
+          includeSelf: boolean,
+        ) {
+          const branch = [...threads.values()].filter(
+            (state) => (includeSelf || state !== child) && belongsTo(state, child),
+          );
+          const tasks = branch.flatMap((state) =>
+            state.parentSubagent && !state.parentSubagent.end ? [state.parentSubagent] : [],
+          );
+          const running = branch.flatMap((state) =>
+            state.activeTurn ? [{ state, turn: state.activeTurn }] : [],
+          );
+          for (const task of tasks) task.stopping = true;
+          for (const { turn } of running) turn.interrupted = true;
+          yield* abortTree(child.nativeSessionId, includeSelf).pipe(
+            Effect.onError(() =>
+              Effect.sync(() => {
+                for (const task of tasks) task.stopping = false;
+                for (const { turn } of running) if (!turn.finalized) turn.interrupted = false;
+              }),
+            ),
+          );
+          for (const state of branch) busySessionIds.delete(state.nativeSessionId);
+          for (const { state, turn } of running) yield* finalizeTurn(state, turn, "interrupted");
+          for (const task of tasks)
+            yield* publishSubagent(task, "interrupted", yield* DateTime.now);
+        });
+
         const runtimeSession: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: options.instanceId,
           driver: OPENCODE_PROVIDER,
           providerSessionId: input.providerSessionId,
           providerSession: sessionEntity,
           events: Stream.fromEffectRepeat(BoundedQueue.take(events)),
-          hasPendingBackgroundWork: Effect.sync(() => busySessionIds.size > 0),
+          hasPendingBackgroundWork: Effect.sync(
+            () =>
+              busySessionIds.size > 0 ||
+              [...threads.values()].some(
+                (state) => state.parentSubagent !== null && state.activeTurn !== null,
+              ),
+          ),
           ensureThread: (threadInput) =>
             Effect.gen(function* () {
               // Only a row that already carries a native session can be
@@ -3717,30 +3778,57 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   }),
               ),
             ),
+          stopSubagent: ({ providerThread, nativeTaskId }) =>
+            Effect.gen(function* () {
+              const id = providerThread.nativeThreadRef?.nativeId;
+              const root = id ? threads.get(id) : undefined;
+              if (!root) return endedSubagent();
+              const task = [...subagentsByChildSessionId.values()].find(
+                (candidate) =>
+                  candidate.nativeItemId === nativeTaskId && belongsTo(candidate.parentState, root),
+              );
+              if (!task || task.end) return endedSubagent(task?.end);
+              const child = task.childSessionId ? threads.get(task.childSessionId) : undefined;
+              if (!child) return endedSubagent();
+              if (!task.launched)
+                return yield* protocolError("OpenCode has not started the subagent yet.");
+              yield* stopBranch(child, true);
+              return { type: "stopping" as const };
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: OPENCODE_PROVIDER,
+                    detail: "Could not stop the OpenCode subagent.",
+                    cause,
+                  }),
+              ),
+            ),
           interruptTurn: (interruptInput) =>
             Effect.gen(function* () {
               const sessionId = nativeThreadId(interruptInput.providerThread);
               const state = threads.get(sessionId);
               const turn = state?.activeTurn;
-              // Stop on a settled turn: a background task child can outlive
-              // it (busySessionIds), and aborting the descendants ends it.
-              if (
-                (turn === undefined || turn === null) &&
-                interruptInput.requestRuntimeRestart === true
-              ) {
+              const strict = interruptInput.requireTerminalAcknowledgement === true;
+              const whole =
+                interruptInput.expectedRunAttemptId === undefined &&
+                (strict || interruptInput.requestRuntimeRestart === true);
+              // A background task child can outlive the turn that launched it.
+              if (!turn && whole) {
                 for (const pending of Array.from(pendingRequests.values())) {
                   if (pending.state.nativeSessionId === sessionId)
                     yield* resolveRuntimeRequest(pending.nativeRequestId, "cancelled");
                 }
                 for (const controller of commandControllers.get(sessionId) ?? [])
                   controller.abort();
-                yield* abortDescendants(sessionId);
+                if (state) yield* stopBranch(state, false);
+                else yield* abortTree(sessionId);
                 return;
               }
               if (
                 turn === undefined ||
                 turn === null ||
-                turn.providerTurnId !== interruptInput.providerTurnId
+                (turn.providerTurnId !== interruptInput.providerTurnId && !(whole && strict))
               ) {
                 return yield* protocolError(
                   `OpenCode turn ${interruptInput.providerTurnId} is not active`,
@@ -3748,10 +3836,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               }
               turn.interrupted = true;
               for (const pending of Array.from(pendingRequests.values())) {
-                if (
-                  pending.turn === turn ||
-                  (interruptInput.requestRuntimeRestart === true && pending.state === state)
-                )
+                if (pending.turn === turn || (whole && pending.state === state))
                   yield* resolveRuntimeRequest(pending.nativeRequestId, "cancelled");
               }
               for (const controller of commandControllers.get(sessionId) ?? []) controller.abort();
@@ -3784,9 +3869,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                       }),
                 ),
               );
-              // Root abort does not stop child sessions. Report incomplete cleanup
-              // even if the root has already emitted its terminal event.
-              yield* abortDescendants(sessionId);
+              // OpenCode may also have sessions already idle but still holding
+              // child work. Confirm their abort even after the root terminal.
+              if (whole && state) yield* stopBranch(state, false);
+              else yield* abortTree(sessionId);
             }).pipe(
               Effect.mapError(
                 (cause) =>

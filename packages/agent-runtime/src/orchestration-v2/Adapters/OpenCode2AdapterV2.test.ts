@@ -47,6 +47,7 @@ import { buildRuntimeInstructions } from "@nodex/provider-core/server/runtimeIns
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@nodex/provider-core/server/ProviderContinuationRequests";
 import {
+  recordedOpenCodeChild,
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
   nodexAppMcpServerName,
@@ -337,6 +338,8 @@ const resumed = (
     readonly external?: boolean;
     readonly replaceConnectionOnReconnect?: boolean;
     readonly replayGate?: ProviderReplayGate;
+    readonly version?: string;
+    readonly recordedSubagent?: ProviderAdapter.ProviderAdapterV2OpenSessionInput["recordedSubagent"];
     readonly runtimeMode?: "approval-required" | "full-access";
   },
 ) =>
@@ -361,6 +364,8 @@ const resumed = (
         ...entries,
       ]),
       {
+        ...(options?.version && { version: options.version }),
+        ...(options?.recordedSubagent && { recordedSubagent: options.recordedSubagent }),
         ...(options?.external === undefined ? {} : { external: options.external }),
         ...(options?.replaceConnectionOnReconnect === undefined
           ? {}
@@ -792,20 +797,24 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect("ends a turn locally when a stuck server never answers Stop", () =>
+  it.effect.each(["2.0.18", "2.6.6"])("ends a turn locally when %s never answers Stop", (version) =>
     Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-        promptAccepted,
-        out("session.interrupt", { sessionID: SESSION }),
-        reply("session.interrupt", "<hang>"),
-      ]);
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          out("session.interrupt", { sessionID: SESSION }),
+          reply("session.interrupt", "<hang>"),
+        ],
+        { version },
+      );
       const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
       yield* runtime.startTurn(turnInput(thread));
       const interrupt = yield* runtime
         .interruptTurn({
           providerThread: thread,
           providerTurnId: yield* providerTurnId,
+          requestRuntimeRestart: true,
         })
         .pipe(Effect.forkScoped);
       yield* TestClock.adjust("11 seconds");
@@ -1474,6 +1483,182 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     returnedRunning("call-background"),
     event("session.execution.started", { sessionID: CHILD }),
   ];
+
+  it.effect("continues the recorded subagent and its turn numbers after a restart", () =>
+    Effect.gen(function* () {
+      const run = (prior?: ProviderAdapter.ProviderAdapterV2RecordedSubagent) =>
+        Effect.gen(function* () {
+          const { runtime, thread } = yield* resumed(
+            [
+              ...(prior === undefined
+                ? launchedAndRunning
+                : [
+                    out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+                    promptAccepted,
+                    event("session.execution.started", { sessionID: SESSION }),
+                    ...callAgain({}),
+                    event("session.execution.started", { sessionID: CHILD }),
+                  ]),
+              event("session.execution.succeeded", { sessionID: CHILD }),
+              childReport("msg_report", "Done"),
+              event("session.execution.succeeded", { sessionID: SESSION }),
+            ],
+            {
+              recordedSubagent: (id) =>
+                Effect.succeed(id === prior?.childThread.id ? prior : undefined),
+            },
+          );
+          yield* runtime.startTurn({
+            ...withLineage(thread),
+            runId: RunId.make(prior ? "later" : "initial"),
+          });
+          return yield* runtime.events.pipe(
+            Stream.takeUntil((e) => e.type === "turn.terminal"),
+            Stream.runCollect,
+          );
+        }).pipe(Effect.scoped);
+      const prior = recordedOpenCodeChild(yield* run());
+      const events = yield* run({ ...prior, turnItemOrdinal: 7 });
+      assert.isFalse(events.some((e) => e.type === "app_thread.created"));
+      const tasks = events.filter((e) => e.type === "subagent.updated").map((e) => e.subagent);
+      assert.deepEqual([...new Set(tasks.map((task) => task.id))], [prior.task.id]);
+      assert.isFalse(
+        tasks.some((task) => task.stoppable),
+        "2.0.18 cannot cancel a child's background jobs",
+      );
+      assert.deepInclude(tasks.at(-1), {
+        runId: RunId.make("later"),
+        childThreadId: prior.childThread.id,
+        status: "completed",
+        result: "Done",
+      });
+      const rows = events.filter((e) => e.type === "turn_item.updated").map((e) => e.turnItem);
+      assert.equal(rows.find((row) => row.nodeId === prior.task.id)?.ordinal, 7);
+      assert.isTrue(
+        rows.some(
+          (row) =>
+            row.threadId === prior.childThread.id &&
+            row.type === "user_message" &&
+            row.text === "also this",
+        ),
+      );
+      const child = events
+        .filter((e) => e.type === "provider_turn.updated")
+        .find((e) => e.threadId === prior.childThread.id);
+      assert.equal(child?.providerTurn.nativeTurnRef?.nativeId, `${CHILD}:turn:2`);
+    }),
+  );
+
+  const childJob = {
+    id: "shell123",
+    kind: "shell",
+    sessionID: CHILD,
+    shellID: "shell123",
+    command: "sleep 20",
+    time: { started: 1 },
+    status: "running",
+  };
+  const stopJobs = (sessionID: string) => [
+    out("job.list", { sessionID, descendants: "true", status: "running" }),
+    replyData("job.list", [childJob]),
+    out("job.cancel", { id: childJob.id, quiet: "true" }),
+    reply("job.cancel", null),
+  ];
+  it.effect.each(["active", "held"] as const)(
+    "stops one %s subagent and its jobs while the parent finishes normally",
+    (phase) =>
+      Effect.gen(function* () {
+        const active = phase === "active";
+        const { runtime, thread } = yield* resumed(
+          [
+            ...launchedAndRunning,
+            ...(active ? [] : [event("session.execution.succeeded", { sessionID: CHILD })]),
+            out("session.interrupt", { sessionID: CHILD }),
+            reply("session.interrupt", { interrupted: active }),
+            ...(active
+              ? [event("session.execution.interrupted", { sessionID: CHILD, reason: "user" })]
+              : [out("job.cancel", { id: CHILD }), reply("job.cancel", null)]),
+            ...stopJobs(CHILD),
+            // The parent can still receive the notification and finish its reply.
+            childReport("msg_report", "partial answer"),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+          ],
+          { version: "2.6.6" },
+        );
+        yield* runtime.startTurn(withLineage(thread));
+        const launched = yield* runtime.events.pipe(
+          Stream.takeUntil(
+            (e) =>
+              e.type === "provider_turn.updated" &&
+              e.providerTurn.nativeTurnRef?.nativeId === `${CHILD}:turn:1` &&
+              (active || e.providerTurn.status === "completed"),
+          ),
+          Stream.runCollect,
+        );
+        const task = launched.filter((e) => e.type === "subagent.updated").at(-1)!.subagent;
+        assert.isTrue(task.stoppable);
+        const stop = () =>
+          runtime.stopSubagent!({
+            providerThread: thread,
+            nativeTaskId: task.nativeTaskRef!.nativeId!,
+          });
+        assert.equal((yield* stop()).type, active ? "stopping" : "ended");
+        const seen = yield* runtime.events.pipe(
+          Stream.takeUntil((e) => e.type === "turn.terminal"),
+          Stream.runCollect,
+        );
+        const outcome = seen.filter((e) => e.type === "subagent.updated").at(-1)?.subagent;
+        assert.deepInclude(outcome, { id: task.id, status: "interrupted", result: null });
+        assert.deepInclude(seen.at(-1), { type: "turn.terminal", status: "completed" });
+        const again = yield* stop();
+        assert.equal(again.type, "ended");
+        if (again.type === "ended") {
+          const { events } = yield* again.output[0]!;
+          assert.isTrue(
+            events.some(
+              (e) => e.type === "subagent.updated" && e.subagent.status === "interrupted",
+            ),
+          );
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("retains an idle child’s shell until strict retirement cancels it", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          ...launchedAndRunning,
+          event("experimental.job.updated", { info: childJob }),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport("msg_report", "Done"),
+          event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_report" }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          ...stopJobs(SESSION),
+          event("experimental.job.updated", { info: { ...childJob, status: "cancelled" } }),
+        ],
+        { version: "2.6.6" },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      const hasWork = runtime.hasPendingBackgroundWorkForThread!(thread);
+      assert.isTrue(yield* hasWork);
+      yield* runtime.unloadThread!({ providerThread: thread });
+      assert.isTrue(yield* hasWork);
+      const stop = yield* runtime
+        .interruptTurn({
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+          requireTerminalAcknowledgement: true,
+        })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(stop);
+      assert.isFalse(yield* hasWork);
+      yield* runtime.unloadThread!({ providerThread: thread });
+      assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
 
   it.effect("settles every call that joined a running subagent with its one report", () =>
     Effect.gen(function* () {
@@ -5266,6 +5451,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       });
       yield* runtime.startTurn({ ...secondTurn(thread), appThread: withLineage(thread).appThread });
       yield* Deferred.await(bothEnded);
+      assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
       // A later Stop reaches both subagents; once stopped they are not tried
       // again (the replay fails on any further request).
       for (let stops = 0; stops < 2; stops++) {

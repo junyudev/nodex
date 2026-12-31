@@ -22,6 +22,7 @@ import * as UrlParams from "effect/http/UrlParams";
 
 import * as OpenCode2Client from "@nodex/provider-opencode/server/v2/OpenCode2Client";
 import * as OpenCode2Server from "@nodex/provider-opencode/server/v2/OpenCode2Server";
+import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@nodex/provider-testing/replayGate";
@@ -64,6 +65,10 @@ const operationOf = (
   if (method === "POST" && path === "/api/session") return { type: "session.create", input: body };
   if (method === "GET" && path === "/api/session/active") return { type: "session.active" };
   if (method === "GET" && path === "/api/command") return { type: "command.list", input: query };
+  if (method === "GET" && path === "/api/experimental/job")
+    return { type: "job.list", input: query };
+  const job = /^\/api\/experimental\/job\/([^/]+)\/cancel$/.exec(path);
+  if (method === "POST" && job) return { type: "job.cancel", input: { id: job[1], ...query } };
   const mcp = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
   if (mcp !== null && method === "PUT") {
     return { type: "mcp.add", input: { server: mcp[1], ...query, ...(body as object) } };
@@ -296,6 +301,7 @@ function layerRegistry(
 export const openCode2ReplayAdapter = (
   entries: ReadonlyArray<ProviderReplayEntry>,
   options?: {
+    readonly version?: string;
     readonly external?: boolean;
     readonly replaceConnectionOnReconnect?: boolean;
     readonly borrowers?: { current: number };
@@ -306,7 +312,7 @@ export const openCode2ReplayAdapter = (
     {
       provider: OPENCODE_PROVIDER,
       protocol: OPENCODE2_HTTP_PROTOCOL,
-      version: "2.0.18",
+      version: options?.version ?? "2.0.18",
       scenario: "opencode2_adapter",
       entries,
     },
@@ -315,11 +321,13 @@ export const openCode2ReplayAdapter = (
 
 export const openCode2ReplayRuntime = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: Parameters<typeof openCode2ReplayAdapter>[1],
+  options?: Parameters<typeof openCode2ReplayAdapter>[1] &
+    Pick<ProviderAdapter.ProviderAdapterV2OpenSessionInput, "recordedSubagent">,
 ) =>
   Effect.gen(function* () {
     const adapter = yield* openCode2ReplayAdapter(entries, options);
     return yield* adapter.openSession({
+      ...(options?.recordedSubagent && { recordedSubagent: options.recordedSubagent }),
       threadId: ThreadId.make("thread:opencode2-adapter"),
       providerSessionId: ProviderSessionId.make("provider-session:opencode2-adapter"),
       modelSelection: {
