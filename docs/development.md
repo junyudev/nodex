@@ -1474,7 +1474,9 @@ The test commands follow production boundaries:
   fixtures, use `launchTestElectron` from `scripts/testing/launch-electron.ts`.
   Its windows run in the background: transparent, click-through, non-focusable,
   and without a Dock icon, including windows that request immediate display in
-  their constructor. Playwright still paints, captures and drives every page.
+  their constructor. Playwright still paints, captures and drives every page, and
+  on macOS such an app does not hear where your own pointer goes, which would
+  otherwise end a drag that a test is making.
   A spec that asserts real window focus or native window chrome passes
   `windows: "foreground"` to the launcher or scenario harness;
   set `NODEX_E2E_WINDOWS=foreground` to watch a whole run. Restricted imports

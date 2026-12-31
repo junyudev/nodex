@@ -2,7 +2,7 @@ import path from "node:path";
 import { _electron, type ElectronApplication } from "playwright";
 import { isolatedElectronArguments } from "../isolated-run/electron-arguments";
 import { electronApplicationEnvironment } from "../isolated-run/electron-environment";
-import { ownClipboardArguments } from "./electron-own-clipboard";
+import { nativePreload } from "./electron-native-preload";
 
 export type ElectronTestWindowPresentation = "background" | "foreground";
 type LaunchOptions = NonNullable<Parameters<typeof _electron.launch>[0]> & {
@@ -23,10 +23,14 @@ export function launchTestElectron({
       path.resolve("scripts/testing/electron-inspected-globals.cjs"),
       "-r",
       path.resolve("scripts/testing/electron-self-contained.cjs"),
-      ...ownClipboardArguments(),
+      ...nativePreload("electron-own-clipboard"),
       ...(foreground
         ? []
-        : ["-r", path.resolve("scripts/testing/electron-background-windows.cjs")]),
+        : [
+            ...nativePreload("electron-ignored-pointer"),
+            "-r",
+            path.resolve("scripts/testing/electron-background-windows.cjs"),
+          ]),
       ...(options.args ?? []),
       ...isolatedElectronArguments(),
     ],

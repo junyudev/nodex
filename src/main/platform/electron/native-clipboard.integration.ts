@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vite-plus/test";
-import { ownClipboardName } from "../../../../scripts/testing/electron-own-clipboard";
+import { ownClipboardName } from "../../../../scripts/testing/electron-native-preload";
 import { launchTestElectron } from "../../../../scripts/testing/launch-electron";
 import type { NativeClipboardBridge } from "./native-clipboard";
 
