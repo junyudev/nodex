@@ -14,6 +14,7 @@ import {
   seedConvergenceDocument,
   type ConvergencePage,
 } from "./support/editor-scenario";
+import { placeCaretAtLineEnd } from "./support/caret";
 import { openBoardPageFromCard } from "./support/open-board-page";
 import { selectEditorBlockRange } from "./support/select-editor-block-range";
 
@@ -21,7 +22,6 @@ test("two windows retain independent text history after the same Document's stru
   test.setTimeout(180_000);
   const harness = await ElectronScenarioHarness.create({ label: "same-document-window-history" });
   const mod = process.platform === "darwin" ? "Meta" : "Control";
-  const end = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
   try {
     const first = await harness.launch();
     const project = await createConvergenceProject(
@@ -93,15 +93,13 @@ test("two windows retain independent text history after the same Document's stru
       await page.bringToFront();
     };
     await focusWindow(first);
-    await firstText.click();
-    await first.keyboard.press(end);
+    await placeCaretAtLineEnd(firstText);
     await first.keyboard.type(" A-before");
     await expectText(secondText, "before A-before");
 
     await focusWindow(second);
     const independent = text(secondEditor, seed.blockIds[3]!);
-    await independent.click();
-    await second.keyboard.press(end);
+    await placeCaretAtLineEnd(independent);
     await second.keyboard.type(" B-only");
     await expectText(text(firstEditor, seed.blockIds[3]!), "independent B-only");
     await selectEditorBlockRange({
@@ -160,7 +158,6 @@ test("cross-window paste supersedes only the source Cut and keeps independent Un
   test.setTimeout(180_000);
   const harness = await ElectronScenarioHarness.create({ label: "multiwindow-editor-history" });
   const mod = process.platform === "darwin" ? "Meta" : "Control";
-  const end = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
   try {
     const sourceWindow = await harness.launch();
     const errors: string[] = [];
@@ -220,8 +217,7 @@ test("cross-window paste supersedes only the source Cut and keeps independent Un
       ":scope > .bn-block-content .bn-inline-content",
     );
     const sourceOwner = sourceBlock(child.pageId);
-    await survivor.click();
-    await sourceWindow.keyboard.press(end);
+    await placeCaretAtLineEnd(survivor);
     await sourceWindow.keyboard.type(" C-before");
     await expect(survivor).toHaveText("survivor C-before");
     await selectEditorBlockRange({
@@ -232,8 +228,7 @@ test("cross-window paste supersedes only the source Cut and keeps independent Un
     });
     await sourceWindow.keyboard.press(`${mod}+X`);
     await expect(sourceOwner).toHaveCount(0);
-    await survivor.click();
-    await sourceWindow.keyboard.press(end);
+    await placeCaretAtLineEnd(survivor);
     await sourceWindow.keyboard.type(" B-after");
     await expect(survivor).toHaveText("survivor C-before B-after");
 
@@ -246,8 +241,7 @@ test("cross-window paste supersedes only the source Cut and keeps independent Un
     const targetText = targetEditor.locator(
       `.bn-block[data-id="${targetSeed.blockIds[0]}"] > .bn-block-content .bn-inline-content`,
     );
-    await targetText.click();
-    await targetWindow.keyboard.press(end);
+    await placeCaretAtLineEnd(targetText);
     await targetWindow.keyboard.press(`${mod}+V`);
     await expect(targetOwner).toBeVisible();
     await expect(sourceOwner).toHaveCount(0);

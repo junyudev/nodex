@@ -3,6 +3,7 @@ import { closeWorkbenchSettings, openWorkbenchSettings } from "./support/workben
 import type { BlockTransferDataSourcePlacement } from "../../src/shared/block-transfer";
 import { readTestClipboard, writeTestClipboardImage } from "./clipboard";
 import { selectEditorBlockRange } from "./support/select-editor-block-range";
+import { placeCaretAtLineEnd } from "./support/caret";
 import { dragListRowWithMouse, listRowSurfacePoint } from "./support/drag-list-row-with-mouse";
 import {
   dragBlockFromEditorWithMouse,
@@ -1166,8 +1167,7 @@ test.describe("parallel functional Electron smoke", () => {
         const emptyTarget = targetEditor.locator(
           `.bn-block[data-id="${targetSeeded.blockIds[1]}"]`,
         );
-        await emptyTarget.click();
-        await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+        await placeCaretAtLineEnd(emptyTarget);
         await page.keyboard.press("Enter");
         await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+V`);
         await expect(targetEditor.getByText("Parent child", { exact: true })).toBeVisible();

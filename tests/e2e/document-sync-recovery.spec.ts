@@ -12,6 +12,7 @@ import {
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { DOCUMENT_SYNC_RECOVERY_SCENARIO_ID } from "../../scripts/scenarios/scenarios/document-sync-recovery";
 import { openBoardPageFromCard } from "./support/open-board-page";
+import { placeCaretAtLineEnd } from "./support/caret";
 import { dragBlockFromEditorWithMouse } from "./support/drag-block-with-mouse";
 import { readWindowBinding } from "./support/window-binding";
 import { selectEditorBlockRange } from "./support/select-editor-block-range";
@@ -78,8 +79,7 @@ test("editing, native reorder and cancelled structural waits recover through Ele
       if (!firstId || !lastId) throw new Error("Paragraphs have no stable identity");
       const firstBlock = surface.locator(`.bn-block[data-id="${firstId}"]`);
       const lastBlock = surface.locator(`.bn-block[data-id="${lastId}"]`);
-      await firstBlock.locator(".bn-inline-content").click();
-      await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+      await placeCaretAtLineEnd(firstBlock.locator(".bn-inline-content"));
       await page.keyboard.type(" saved");
       await expect
         .poll(async () => (await seed.readPage(manifest.projectId, sourceId)).descriptionPreview)
@@ -141,8 +141,7 @@ test("editing, native reorder and cancelled structural waits recover through Ele
       const pid = descriptor.pid;
       process.kill(pid, "SIGSTOP");
       try {
-        await firstBlock.locator(".bn-inline-content").click();
-        await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+        await placeCaretAtLineEnd(firstBlock.locator(".bn-inline-content"));
         await page.keyboard.type(" pending");
         await dragBlockFromEditorWithMouse({
           page,
