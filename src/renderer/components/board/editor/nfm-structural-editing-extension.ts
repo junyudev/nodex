@@ -64,6 +64,7 @@ import { NfmHistoryLane } from "./nfm-editor-history";
 import {
   historyKeyDirection,
   isHistoryInput,
+  isUnclaimedFocus,
   retainPendingHistoryInput,
 } from "../../../lib/focused-history";
 import type { SurfaceHistoryControls } from "../../../lib/surface-history/controls";
@@ -73,11 +74,12 @@ import {
   contentInteractionHistoryScopeKey,
   type ContentInteractionHistoryScope,
 } from "../../../lib/content-interaction-history";
-import type {
-  HistoryCommandHandle,
-  HistoryCommandOutcome,
-  HistoryPreparation,
-  InteractionHistory,
+import {
+  finalOutcome,
+  type HistoryCommandHandle,
+  type HistoryCommandOutcome,
+  type HistoryPreparation,
+  type InteractionHistory,
 } from "../../../lib/surface-history/owner";
 import type {
   NfmHistoryCommand,
@@ -107,9 +109,11 @@ import { getNfmBlockSelectionIds } from "./nfm-block-selection";
 import { setNfmClipboardPastePending } from "./nfm-clipboard-paste-pending-extension";
 import {
   DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS,
+  DOCUMENT_WAIT_NOTICE_MS,
   assertDocumentWaitActive,
   waitForDocumentOperation,
   DocumentWaitError,
+  type DocumentWaitOptions,
 } from "../../../lib/document-wait";
 
 export const NFM_CLIPBOARD_PASTE_PENDING_DELAY_MS = 150;
@@ -145,11 +149,8 @@ type StructuralEditor = BlockNoteEditor & {
   ) => readonly StructuralEditorBlock[];
 };
 
-export interface NfmStructuralEditingSessionOptions {
-  readonly locate?: () => import("@/lib/content-edit-issues").ContentEditLocation | null;
-  readonly editor: BlockNoteEditor<any, any, any>;
-  readonly historyLane?: NfmHistoryLane | null;
-  readonly interactionHistory?: InteractionHistory;
+/** What a session reaches Core and the clipboard through; the app's own unless given. */
+export interface NfmStructuralEditingAdapters {
   readonly historyReconciliation?: NfmHistoryReconciliation;
   readonly apply?: typeof applyLibraryModule;
   readonly preparePromotion?: typeof prepareNfmBlockPromotion;
@@ -158,6 +159,13 @@ export interface NfmStructuralEditingSessionOptions {
   readonly publishClipboard?: typeof publishStructuralClipboard;
   readonly settleClipboard?: typeof settleStructuralClipboard;
   readonly awaitClipboard?: typeof awaitStructuralClipboard;
+}
+
+export interface NfmStructuralEditingSessionOptions extends NfmStructuralEditingAdapters {
+  readonly locate?: () => import("@/lib/content-edit-issues").ContentEditLocation | null;
+  readonly editor: BlockNoteEditor<any, any, any>;
+  readonly historyLane?: NfmHistoryLane | null;
+  readonly interactionHistory?: InteractionHistory;
   readonly runtime?: NfmStructuralEditingRuntime;
 }
 
@@ -175,6 +183,26 @@ export interface NfmStructuralEditingRuntime {
   readonly onError?: (message: string) => void;
   readonly onClipboardFallback?: (message: string) => void;
 }
+
+/**
+ * What comes before an edit is sent: its turn, a clipboard still being filled, the Documents that
+ * save first. The time for that is limited, and the person can give it up.
+ */
+interface EditWait extends Required<DocumentWaitOptions> {
+  readonly startedAt: number;
+  /** Whatever still prepares the edit stops here. */
+  readonly end: () => void;
+}
+
+interface AdmittedCommand {
+  readonly wait: EditWait;
+  readonly focusRevision: number;
+  clipboardPublished?: boolean;
+  clipboardRegistration?: ReturnType<typeof beginStructuralClipboard>;
+  finishQueuedSpan?: () => void;
+}
+
+type ClipboardCommand = Extract<NfmHistoryCommand, { kind: "clipboard" }>;
 
 const topLevelRoots = (
   editor: StructuralEditor,
@@ -227,6 +255,14 @@ const clipboardTokenFromEnvelope = (
   manifestHash: envelope.manifestHash,
   storeEpoch: envelope.storeEpoch,
 });
+
+const pasteTargetChanged = (): Error =>
+  new Error(
+    getIntl().formatMessage({
+      id: "editor.nfmStructuralEditingExtension.pasteTargetChanged",
+      defaultMessage: "The paste target changed before the clipboard was ready.",
+    }),
+  );
 
 const nextAnimationFrame = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -360,27 +396,14 @@ export class NfmStructuralEditingSession {
   private reconciliationRequested = false;
   private reconciliationTask: Promise<void> | undefined;
   private disposed = false;
-  private readonly admissions = new WeakMap<
-    NfmHistoryCommand,
-    {
-      cancellationVersion: number;
-      deadlineAt: number;
-      focusRevision: number;
-      controller: AbortController;
-      clipboardPublished?: boolean;
-      handle?: HistoryCommandHandle<NfmHistoryReceipt>;
-      clipboardRegistration?: ReturnType<typeof beginStructuralClipboard>;
-      finishQueuedSpan?: () => void;
-    }
-  >();
+  private readonly admissions = new WeakMap<NfmHistoryCommand, AdmittedCommand>();
+  /** Edits, Undos and Redos that have not been sent yet. */
+  private readonly waits = new Set<EditWait>();
+  /** The answers still due to what was asked for in this editor. */
+  private readonly unanswered = new Set<Promise<unknown>>();
   private focusRevision = 0;
   private releasePendingHistoryInput: (() => void) | undefined;
   private focusDocument: Document | null = null;
-  private readonly preparationLifetime = new AbortController();
-  private readonly preparationWaits = new Set<AbortController>();
-  private cancellationVersion = 0;
-  private activeOperationVersion: number | undefined;
-  private operationDeadlineAt: number | undefined;
   private backwardMergePending = false;
   private preparedPasteIntent: {
     readonly token: symbol;
@@ -394,10 +417,8 @@ export class NfmStructuralEditingSession {
     this.transfer = options.transfer ?? transferBlocks;
     this.cleanupTransfer = options.transfer;
     this.historyReconciliation = options.historyReconciliation ?? coreHistoryReconciliation;
-    const apply = options.apply ?? applyLibraryModule;
+    this.apply = options.apply ?? applyLibraryModule;
     this.cleanupApply = options.apply;
-    this.apply = (...args) =>
-      waitForDocumentOperation(() => apply(...args), { signal: this.preparationLifetime.signal });
     this.beginClipboard = options.beginClipboard ?? beginStructuralClipboard;
     this.publishClipboard = options.publishClipboard ?? publishStructuralClipboard;
     this.settleClipboard = options.settleClipboard ?? settleStructuralClipboard;
@@ -448,16 +469,18 @@ export class NfmStructuralEditingSession {
     this.ownsHistory = this.history !== options.historyLane;
     this.detachHistory = this.history.attach({
       prepareCommand: (command) => this.prepareCommand(command),
-      prepareStructuralReverse: async (token, documents, selection) => {
-        await prepareBlockDocumentStructuralReplay(
-          token.storeEpoch,
-          documents.filter(({ documentId }) => documentId !== this.boundRuntime.source.documentId),
-          { signal: this.preparationLifetime.signal },
-        );
-        return this.prepareHistory({ kind: "reverse_structural_edit", token }, selection);
-      },
+      prepareStructuralReverse: (token, documents, selection) =>
+        this.prepareReplay({ kind: "reverse_structural_edit", token }, selection, (wait) =>
+          prepareBlockDocumentStructuralReplay(
+            token.storeEpoch,
+            documents.filter(
+              ({ documentId }) => documentId !== this.boundRuntime.source.documentId,
+            ),
+            wait,
+          ),
+        ),
       prepareTextReverse: (patch, selection) =>
-        this.prepareHistory(
+        this.prepareReplay(
           {
             kind: "apply_structural_edit",
             command: {
@@ -762,21 +785,21 @@ export class NfmStructuralEditingSession {
     return input;
   }
 
+  /** The keyboard is in this view, or nowhere: preparing an edit takes it out of the editor. */
+  private get ownsInput(): boolean {
+    const container = this.runtime?.getContainer();
+    if (!container?.isConnected) return false;
+    const { ownerDocument } = container;
+    return isUnclaimedFocus(ownerDocument) || container.contains(ownerDocument.activeElement);
+  }
+
   /** A foreign participant's fence may blur this input; preserve the invoking view. */
   private requestHistory(direction: SurfaceHistoryDirection): boolean {
     if (this.disposed) return false;
-    const container = this.runtime?.getContainer();
-    const document = container?.ownerDocument;
-    const active = document?.activeElement;
-    const ownsInput =
-      container?.isConnected &&
-      (!active ||
-        active === document?.body ||
-        active === document?.documentElement ||
-        container.contains(active));
-    const focusRevision = this.focusRevision;
+    const { ownsInput, focusRevision } = this;
     const input = ownsInput ? this.retainHistoryInput() : undefined;
     const handle = this.history.requestHistory(direction);
+    this.expectAnswer(handle.result);
     if (ownsInput)
       void handle.result
         .then(() => {
@@ -799,11 +822,11 @@ export class NfmStructuralEditingSession {
     this.incomingPageViewRelease?.();
     this.incomingPageViewRelease = undefined;
     for (const operationId of this.incomingPageTransfers.keys())
-      localStructuralTransactionPresentation.reject(operationId);
+      localStructuralTransactionPresentation.releaseTarget(operationId);
     this.incomingPageTransfers.clear();
     this.syncIncomingPageTransfers();
     this.releasePendingHistoryInput?.();
-    this.preparationLifetime.abort();
+    for (const wait of this.waits) wait.end();
     this.bindFocusDocument(null);
     void this.localRetention?.close().catch((error: unknown) =>
       this.runtime?.onError?.(
@@ -822,7 +845,12 @@ export class NfmStructuralEditingSession {
     if (this.ownsHistory) this.history.dispose();
   }
 
+  /**
+   * An edit belongs to the order in which things were done, not to the view it was made in. So the
+   * editor goes only once everything asked for in it has been answered.
+   */
   async close(): Promise<void> {
+    while (this.unanswered.size > 0) await Promise.all(this.unanswered);
     this.dispose();
     await Promise.all([
       this.localRetention?.close(),
@@ -954,80 +982,129 @@ export class NfmStructuralEditingSession {
     await this.restoreSelection(result, plan.targetBlockId, focusRevision);
   }
 
-  cancelPreparations = (): void => {
-    this.cancellationVersion += 1;
-    this.preparationWaits.forEach((controller) => controller.abort());
-  };
-
   private resolveRoots(ids: readonly string[]): readonly StructuralEditorBlock[] {
     return ids
       .map((id) => this.editor.getBlock(id) as StructuralEditorBlock | undefined)
       .filter((block): block is StructuralEditorBlock => Boolean(block));
   }
 
+  private beginWait(): EditWait {
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const wait: EditWait = {
+      startedAt,
+      deadlineAt: startedAt + DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS,
+      signal: controller.signal,
+      end: () => {
+        this.waits.delete(wait);
+        controller.abort();
+      },
+    };
+    this.waits.add(wait);
+    return wait;
+  }
+
+  private async prepareWithin<Request>(
+    wait: EditWait,
+    prepare: () => Promise<Request>,
+  ): Promise<Request> {
+    try {
+      return await waitForDocumentOperation(prepare, wait);
+    } finally {
+      wait.end();
+    }
+  }
+
+  private expectAnswer(result: Promise<unknown>): void {
+    this.unanswered.add(result);
+    void result.finally(() => this.unanswered.delete(result));
+  }
+
   private executeCommand(command: NfmHistoryCommand): HistoryCommandHandle<NfmHistoryReceipt> {
-    this.admissions.set(command, {
-      cancellationVersion: this.cancellationVersion,
-      deadlineAt: Date.now() + DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS,
+    const admission: AdmittedCommand = {
+      wait: this.beginWait(),
       focusRevision: ++this.focusRevision,
-      controller: new AbortController(),
-    });
+    };
+    this.admissions.set(command, admission);
     const handle = this.history.execute(command);
-    this.admissions.get(command)!.handle = handle;
-    if (handle.accepted && command.kind === "clipboard") {
-      const admission = this.admissions.get(command)!;
-      admission.finishQueuedSpan = beginRendererStructuralSpan({
+    this.expectAnswer(handle.result);
+    // Clearing the history answers an edit that was never prepared.
+    void handle.result.then(admission.wait.end);
+    if (handle.accepted && command.kind === "clipboard")
+      this.admitClipboard(command, admission, handle);
+    return handle;
+  }
+
+  /** A copy or cut announces itself at once, so that a paste knows what to wait for. */
+  private admitClipboard(
+    command: ClipboardCommand,
+    admission: AdmittedCommand,
+    handle: HistoryCommandHandle<NfmHistoryReceipt>,
+  ): void {
+    admission.finishQueuedSpan = beginRendererStructuralSpan({
+      gestureIdentity: command.writeClaim,
+      operationIdentity: command.captureOperationId,
+      phase: "queue",
+      blockCount: command.roots.length,
+    });
+    if (command.action === "cut") {
+      const storeEpoch = this.boundRuntime.source.storeEpoch;
+      this.boundRuntime.participant.presentRemoval?.({
+        operationId: command.deleteOperationId,
         gestureIdentity: command.writeClaim,
-        operationIdentity: command.captureOperationId,
-        phase: "queue",
-        blockCount: command.roots.length,
-      });
-      if (command.action === "cut") {
-        const storeEpoch = this.boundRuntime.source.storeEpoch;
-        this.boundRuntime.participant.presentRemoval?.({
-          operationId: command.deleteOperationId,
-          gestureIdentity: command.writeClaim,
-          rootBlockIds: command.roots,
-          action: "cut",
-          observe: (listener) =>
-            handle.observe((state) => {
-              if (state.status !== "committed") return listener(state);
-              if (state.receipt.kind !== "structural") return listener({ status: "noop" });
-              listener({
-                ...state,
-                receipt: {
-                  storeEpoch,
-                  documentCommits: state.receipt.result.documentCommits,
-                },
-              });
-            }),
-        });
-      }
-      try {
-        admission.clipboardRegistration = this.beginClipboard({
-          writeClaim: command.writeClaim,
-          actionHint: command.action,
-          libraryId: this.boundRuntime.libraryId,
-          storeEpoch: this.boundRuntime.source.storeEpoch,
-        });
-      } catch (error) {
-        admission.clipboardRegistration = Promise.reject(error);
-      }
-      // Registration runs at admission, even while content preparation is queued.
-      // Attach a handler now; preparation will still observe the original rejection.
-      void admission.clipboardRegistration.catch(() => undefined);
-      void handle.result.then(async (resolution) => {
-        admission.finishQueuedSpan?.();
-        if (resolution.status !== "rejected" || admission.clipboardPublished) return;
-        await admission.clipboardRegistration?.catch(() => undefined);
-        return this.settleClipboardSafely({
-          writeClaim: command.writeClaim,
-          outcome: "failed",
-          reason: "capture_failed",
-        });
+        rootBlockIds: command.roots,
+        action: "cut",
+        observe: (listener) =>
+          handle.observe((state) => {
+            if (state.status !== "committed") return listener(state);
+            if (state.receipt.kind !== "structural") return listener({ status: "noop" });
+            listener({
+              ...state,
+              receipt: {
+                storeEpoch,
+                documentCommits: state.receipt.result.documentCommits,
+              },
+            });
+          }),
       });
     }
-    return handle;
+    try {
+      admission.clipboardRegistration = this.beginClipboard({
+        writeClaim: command.writeClaim,
+        actionHint: command.action,
+        libraryId: this.boundRuntime.libraryId,
+        storeEpoch: this.boundRuntime.source.storeEpoch,
+      });
+    } catch (error) {
+      admission.clipboardRegistration = Promise.reject(error);
+    }
+    // Registration runs at admission, even while content preparation is queued.
+    // Attach a handler now; preparation will still observe the original rejection.
+    void admission.clipboardRegistration.catch(() => undefined);
+    void this.concludeClipboard(command, admission, handle);
+  }
+
+  /** A paste may be waiting for this copy or cut, in any window, so it hears of every end. */
+  private async concludeClipboard(
+    { action, writeClaim }: ClipboardCommand,
+    admission: AdmittedCommand,
+    handle: HistoryCommandHandle<NfmHistoryReceipt>,
+  ): Promise<void> {
+    const outcome = await finalOutcome(handle);
+    admission.finishQueuedSpan?.();
+    if (admission.clipboardPublished) {
+      if (action === "copy") return;
+      // Only a refusal is certain to have kept the originals. Otherwise Core knows what became of
+      // them, and whether this paste moves them.
+      return this.settleClipboardSafely({
+        writeClaim,
+        outcome: outcome === "rejected" ? "source_preserved" : "cut_committed",
+      });
+    }
+    // A newer copy has taken the clipboard, and the paste goes by that one.
+    if (outcome === "noop") return;
+    await admission.clipboardRegistration?.catch(() => undefined);
+    await this.settleClipboardSafely({ writeClaim, outcome: "failed", reason: "capture_failed" });
   }
 
   private start(command: NfmHistoryCommand): boolean {
@@ -1056,8 +1133,12 @@ export class NfmStructuralEditingSession {
     // A history request, or the next one, cannot cancel the focus its replay restores.
     if (isHistoryInput(event)) return;
     this.focusRevision++;
-    if (event.type === "keydown" && (event as KeyboardEvent).key === "Escape")
-      this.cancelPreparations();
+    const { key, isComposing } = event as KeyboardEvent;
+    if (key !== "Escape" || isComposing || !this.ownsInput) return;
+    // By now the document status shows what is waiting and offers to cancel it, and Escape does the
+    // same. Before that nobody can mean an edit they have only just made.
+    const noticedSince = Date.now() - DOCUMENT_WAIT_NOTICE_MS;
+    for (const wait of this.waits) if (wait.startedAt <= noticedSince) wait.end();
   };
 
   private bindFocusDocument(
@@ -1105,54 +1186,16 @@ export class NfmStructuralEditingSession {
     command: NfmHistoryCommand,
   ): Promise<HistoryPreparation<NfmHistoryRequest, NfmHistoryReceipt>> {
     const admission = this.admissions.get(command);
-    if (this.disposed || !admission || admission.cancellationVersion !== this.cancellationVersion)
-      throw new DocumentWaitError("cancelled");
-    this.activeOperationVersion = admission.cancellationVersion;
-    this.operationDeadlineAt = admission.deadlineAt;
-    const presentation: NfmHistoryPresentation = { focusRevision: admission.focusRevision };
-    const controller = admission.controller;
-    this.preparationWaits.add(controller);
-    try {
-      return await this.waitForGesture(command, () => this.prepareGesture(command, presentation));
-    } catch (error) {
-      if (command.kind === "clipboard")
-        await this.settleClipboardSafely(
-          admission.clipboardPublished
-            ? { writeClaim: command.writeClaim, outcome: "source_preserved" }
-            : { writeClaim: command.writeClaim, outcome: "failed", reason: "capture_failed" },
-        );
-      throw error;
-    } finally {
-      controller.abort();
-      this.preparationWaits.delete(controller);
-      this.activeOperationVersion = undefined;
-      this.operationDeadlineAt = undefined;
-    }
-  }
-
-  private waitForGesture<T>(command: NfmHistoryCommand, operation: () => Promise<T>): Promise<T> {
-    const admission = this.admissions.get(command);
-    if (!admission) return Promise.reject(new DocumentWaitError("cancelled"));
-    return waitForDocumentOperation(operation, {
-      signal: AbortSignal.any([admission.controller.signal, this.preparationLifetime.signal]),
-      deadlineAt: admission.deadlineAt,
-    });
-  }
-
-  private assertGestureActive(command: NfmHistoryCommand): void {
-    const admission = this.admissions.get(command);
-    if (!admission || admission.cancellationVersion !== this.cancellationVersion)
-      throw new DocumentWaitError("cancelled");
-    assertDocumentWaitActive({
-      signal: this.preparationLifetime.signal,
-      deadlineAt: admission.deadlineAt,
-    });
+    if (!admission) throw new DocumentWaitError("cancelled");
+    return this.prepareWithin(admission.wait, () => this.prepareGesture(command, admission));
   }
 
   private async prepareGesture(
     command: NfmHistoryCommand,
-    presentation: NfmHistoryPresentation,
+    admission: AdmittedCommand,
   ): Promise<HistoryPreparation<NfmHistoryRequest, NfmHistoryReceipt>> {
+    const { wait } = admission;
+    const presentation: NfmHistoryPresentation = { focusRevision: admission.focusRevision };
     switch (command.kind) {
       case "receive_pages": {
         const { transfer } = command;
@@ -1170,8 +1213,7 @@ export class NfmStructuralEditingSession {
               defaultMessage: "The receiving Page changed; start the drag again.",
             }),
           );
-        const head = await this.prepareAndFence();
-        this.assertSourceHead(head);
+        const head = await this.prepareAndFence(wait);
         return {
           kind: "submit",
           request: {
@@ -1211,24 +1253,23 @@ export class NfmStructuralEditingSession {
               defaultMessage: "The source Page changed; reopen it before moving Blocks.",
             }),
           );
-        const sourceHead = await this.prepareAndFence();
-        this.assertSourceHead(sourceHead);
+        const sourceHead = await this.prepareAndFence(wait);
         const request = await this.preparePromotion({ ...promotion, sourceHead });
         return { kind: "submit", request: { kind: "block_transfer", request, presentation } };
       }
       case "clipboard":
-        return this.prepareClipboard(command, presentation);
+        return this.prepareClipboard(command, admission, presentation);
       case "paste_claim":
-        return this.prepareClaimPaste(command, presentation);
+        return this.prepareClaimPaste(command, wait, presentation);
       case "paste":
         return {
           kind: "submit",
-          request: await this.preparePaste(command.envelope, command.target, presentation),
+          request: await this.preparePaste(command.envelope, command.target, wait, presentation),
         };
       case "page_mention":
         return {
           kind: "submit",
-          request: await this.preparePageMention(command.mention, presentation),
+          request: await this.preparePageMention(command.mention, wait, presentation),
         };
       case "transfer": {
         const { transfer } = command;
@@ -1260,7 +1301,7 @@ export class NfmStructuralEditingSession {
         };
       }
       case "duplicate": {
-        const { selection, target } = await this.prepareDuplicateCommand(command.roots);
+        const { selection, target } = await this.prepareDuplicateCommand(command.roots, wait);
         return {
           kind: "submit",
           request: this.requestFor(
@@ -1276,7 +1317,7 @@ export class NfmStructuralEditingSession {
         const target = await command.prepareTarget();
         if (target.storeEpoch !== this.boundRuntime.source.storeEpoch)
           throw new Error("The target belongs to another Store generation.");
-        const selection = await this.prepareSelection(command.roots);
+        const selection = await this.prepareSelection(command.roots, wait);
         return {
           kind: "submit",
           request: this.requestFor(
@@ -1302,7 +1343,7 @@ export class NfmStructuralEditingSession {
         };
       }
       case "merge_backward": {
-        const selection = await this.prepareSelection([command.sourceBlockId]);
+        const selection = await this.prepareSelection([command.sourceBlockId], wait);
         return {
           kind: "submit",
           request: this.requestFor(
@@ -1319,7 +1360,7 @@ export class NfmStructuralEditingSession {
         };
       }
       case "delete": {
-        const selection = await this.prepareSelection(command.roots);
+        const selection = await this.prepareSelection(command.roots, wait);
         return {
           kind: "submit",
           request: this.requestFor(
@@ -1337,7 +1378,7 @@ export class NfmStructuralEditingSession {
         };
       }
       case "turn_into": {
-        const selection = await this.prepareSelection(command.roots);
+        const selection = await this.prepareSelection(command.roots, wait);
         return {
           kind: "submit",
           request: this.requestFor(
@@ -1350,7 +1391,7 @@ export class NfmStructuralEditingSession {
         };
       }
       case "replace": {
-        const selection = await this.prepareSelection(command.roots);
+        const selection = await this.prepareSelection(command.roots, wait);
         return {
           kind: "submit",
           request: this.requestFor(
@@ -1369,14 +1410,19 @@ export class NfmStructuralEditingSession {
     }
   }
 
-  private async prepareHistory(
+  /** An Undo or Redo waits like an edit does, from the moment its turn has come. */
+  private prepareReplay(
     operation: LibraryApplyOperation,
     selection?: SurfaceHistorySelectionPair,
+    prepareOthers?: (wait: EditWait) => Promise<void>,
   ): Promise<NfmHistoryRequest> {
-    const focusRevision = this.focusRevision;
-    const head = await this.prepareAndFence();
-    this.assertSourceHead(head);
-    return this.requestFor(operation, { focusRevision, selection }, true);
+    const { focusRevision } = this;
+    const wait = this.beginWait();
+    return this.prepareWithin(wait, async () => {
+      await prepareOthers?.(wait);
+      await this.prepareAndFence(wait);
+      return this.requestFor(operation, { focusRevision, selection }, true);
+    });
   }
 
   private async submitCommand(
@@ -1389,16 +1435,7 @@ export class NfmStructuralEditingSession {
         : failedCommand(result.error);
     }
     const result = await this.apply(attempt.routingContext, attempt.request);
-    if (!result.ok) {
-      const failure = failedCommand(result.error);
-      // Until a Cut is refused it may have committed, so its clipboard keeps the claim.
-      if (failure.kind === "rejected" && attempt.presentation.cutClaim)
-        await this.settleClipboardSafely({
-          writeClaim: attempt.presentation.cutClaim,
-          outcome: "source_preserved",
-        });
-      return failure;
-    }
+    if (!result.ok) return failedCommand(result.error);
     const structural = result.value.structuralEdit;
     const operation = attempt.request.operation;
     const invalidMention =
@@ -1446,11 +1483,6 @@ export class NfmStructuralEditingSession {
     }
     if (receipt.kind !== "structural") return;
     const { result, presentation } = receipt;
-    if (presentation?.cutClaim)
-      await this.settleClipboardSafely({
-        writeClaim: presentation.cutClaim,
-        outcome: "cut_committed",
-      });
     if (presentation?.clipboardFallback)
       this.runtime?.onClipboardFallback?.(presentation.clipboardFallback);
     if (!presentation || presentation.focusRevision !== this.focusRevision) return;
@@ -1517,27 +1549,29 @@ export class NfmStructuralEditingSession {
   }
 
   private async prepareClipboard(
-    command: Extract<NfmHistoryCommand, { kind: "clipboard" }>,
+    command: ClipboardCommand,
+    admission: AdmittedCommand,
     presentation: NfmHistoryPresentation,
   ): Promise<HistoryPreparation<NfmHistoryRequest, NfmHistoryReceipt>> {
+    const { wait } = admission;
     const { action, roots, writeClaim } = command;
     // The history adapter may enter preparation synchronously during admission.
     // Yield once so the accepted handle can register its host claim first.
     await Promise.resolve();
-    this.admissions.get(command)?.finishQueuedSpan?.();
+    admission.finishQueuedSpan?.();
     const span = {
       gestureIdentity: writeClaim,
       operationIdentity: command.captureOperationId,
       blockCount: roots.length,
       fileCount: command.fileExportCandidates?.length ?? 0,
     };
-    const registration = this.admissions.get(command)?.clipboardRegistration;
+    const registration = admission.clipboardRegistration;
     if (!registration) throw new Error("The structural clipboard session was not admitted.");
     const begun = await registration;
-    this.assertGestureActive(command);
+    assertDocumentWaitActive(wait);
     if (!begun.ok) throw new Error("The structural clipboard session could not be started.");
     const selection = await withRendererStructuralSpan({ ...span, phase: "source_flush" }, () =>
-      this.prepareSelection(roots),
+      this.prepareSelection(roots, wait),
     );
     const capturedResult = await withRendererStructuralSpan(
       { ...span, phase: "clipboard_capture" },
@@ -1571,7 +1605,7 @@ export class NfmStructuralEditingSession {
       manifestHash: clipboard.manifestHash,
       actionHint: action,
     };
-    this.assertGestureActive(command);
+    assertDocumentWaitActive(wait);
     const written = await withRendererStructuralSpan({ ...span, phase: "native_publication" }, () =>
       this.publishClipboard({
         envelope,
@@ -1598,11 +1632,11 @@ export class NfmStructuralEditingSession {
             }),
       );
     }
-    this.admissions.get(command)!.clipboardPublished = true;
+    admission.clipboardPublished = true;
     if (action === "copy") return { kind: "complete", receipt: { kind: "no_content_change" } };
     const deleteSelection = await withRendererStructuralSpan(
       { ...span, operationIdentity: command.deleteOperationId, phase: "source_flush" },
-      () => this.prepareSelection(roots),
+      () => this.prepareSelection(roots, wait),
     );
     return {
       kind: "submit",
@@ -1616,7 +1650,7 @@ export class NfmStructuralEditingSession {
             direction: "backward",
           },
         },
-        { ...presentation, cutClaim: writeClaim },
+        presentation,
         false,
         command.deleteOperationId,
       ),
@@ -1625,89 +1659,84 @@ export class NfmStructuralEditingSession {
 
   private async prepareClaimPaste(
     command: Extract<NfmHistoryCommand, { kind: "paste_claim" }>,
+    wait: EditWait,
     presentation: NfmHistoryPresentation,
   ): Promise<HistoryPreparation<NfmHistoryRequest, NfmHistoryReceipt>> {
-    const releasePending = this.schedulePendingPasteIndicator(command.target);
-    try {
-      const resolution: StructuralClipboardResolution = await this.waitForGesture(command, () =>
-        this.awaitClipboard({
-          writeClaim: command.descriptor.writeClaim,
-          ...(command.descriptor.phase === "ready"
-            ? { publishedEnvelope: command.descriptor.envelope }
-            : {}),
-        }),
-      );
+    this.markPendingPaste(command.target, wait);
+    const resolution: StructuralClipboardResolution = await this.awaitClipboard({
+      writeClaim: command.descriptor.writeClaim,
+      ...(command.descriptor.phase === "ready"
+        ? { publishedEnvelope: command.descriptor.envelope }
+        : {}),
+    });
+    assertDocumentWaitActive(wait);
+    if (
+      resolution.kind === "portable_fallback" ||
+      !this.envelopeMatchesRuntime(resolution.envelope)
+    ) {
       if (
-        resolution.kind === "portable_fallback" ||
-        !this.envelopeMatchesRuntime(resolution.envelope)
+        command.target.kind === "replace" &&
+        hasTypedOwnerBlock(this.resolveRoots(command.target.rootBlockIds))
       ) {
-        this.assertGestureActive(command);
-        if (
-          command.target.kind === "replace" &&
-          hasTypedOwnerBlock(this.resolveRoots(command.target.rootBlockIds))
-        ) {
-          const selection = await this.prepareSelection(command.target.rootBlockIds);
-          return {
-            kind: "submit",
-            request: this.requestFor(
-              {
-                kind: "apply_structural_edit",
-                command: {
-                  kind: "replace_selection",
-                  selection,
-                  replacement: { kind: "blocks", blocks: command.portableBlocks },
-                },
+        const selection = await this.prepareSelection(command.target.rootBlockIds, wait);
+        return {
+          kind: "submit",
+          request: this.requestFor(
+            {
+              kind: "apply_structural_edit",
+              command: {
+                kind: "replace_selection",
+                selection,
+                replacement: { kind: "blocks", blocks: command.portableBlocks },
               },
-              presentation,
-            ),
-          };
-        }
-        const receipt = this.history.completeLocalCapture(() =>
-          this.pastePortableBlocks(command.portableBlocks, command.target),
-        );
-        if (resolution.kind === "portable_fallback") {
-          try {
-            this.boundRuntime.onClipboardFallback?.(
-              command.descriptor.actionHint === "cut"
-                ? getIntl().formatMessage({
-                    id: "editor.nfmStructuralEditingExtension.pastedCopy",
-                    defaultMessage: "Pasted a copy because the move could not be completed.",
-                  })
-                : getIntl().formatMessage({
-                    id: "editor.nfmStructuralEditingExtension.pastedPortable",
-                    defaultMessage:
-                      "Pasted portable content because structural clipboard data was unavailable.",
-                  }),
-            );
-          } catch (error) {
-            this.reportError(error);
-          }
-        }
-        return { kind: "complete", receipt };
+            },
+            presentation,
+          ),
+        };
       }
-      const request = await this.preparePaste(resolution.envelope, command.target, {
-        ...presentation,
-        ...(resolution.disposition === "copy_fallback"
-          ? {
-              clipboardFallback: getIntl().formatMessage({
-                id: "editor.nfmStructuralEditingExtension.pastedCopy",
-                defaultMessage: "Pasted a copy because the move could not be completed.",
-              }),
-            }
-          : {}),
-      });
-      return { kind: "submit", request };
-    } finally {
-      releasePending();
+      const receipt = this.history.completeLocalCapture(() =>
+        this.pastePortableBlocks(command.portableBlocks, command.target),
+      );
+      if (resolution.kind === "portable_fallback") {
+        try {
+          this.boundRuntime.onClipboardFallback?.(
+            command.descriptor.actionHint === "cut"
+              ? getIntl().formatMessage({
+                  id: "editor.nfmStructuralEditingExtension.pastedCopy",
+                  defaultMessage: "Pasted a copy because the move could not be completed.",
+                })
+              : getIntl().formatMessage({
+                  id: "editor.nfmStructuralEditingExtension.pastedPortable",
+                  defaultMessage:
+                    "Pasted portable content because structural clipboard data was unavailable.",
+                }),
+          );
+        } catch (error) {
+          this.reportError(error);
+        }
+      }
+      return { kind: "complete", receipt };
     }
+    const request = await this.preparePaste(resolution.envelope, command.target, wait, {
+      ...presentation,
+      ...(resolution.disposition === "copy_fallback"
+        ? {
+            clipboardFallback: getIntl().formatMessage({
+              id: "editor.nfmStructuralEditingExtension.pastedCopy",
+              defaultMessage: "Pasted a copy because the move could not be completed.",
+            }),
+          }
+        : {}),
+    });
+    return { kind: "submit", request };
   }
 
   private async preparePageMention(
     mention: NfmPageMentionIntent,
+    wait: EditWait,
     presentation: NfmHistoryPresentation,
   ): Promise<NfmHistoryRequest> {
-    const hostHead = await this.prepareAndFence();
-    this.assertSourceHead(hostHead);
+    const hostHead = await this.prepareAndFence(wait);
     const destinationPageId = mention.destinationPageId ?? mention.hostPageId;
     let destinationHead = hostHead;
     if (destinationPageId !== mention.hostPageId) {
@@ -1737,7 +1766,7 @@ export class NfmStructuralEditingSession {
         destinationHead.documentId,
       );
       if (mounted) {
-        const head = await mounted.prepareAndFence();
+        const head = await mounted.prepareAndFence(wait);
         if (
           head.storeEpoch !== destinationHead.storeEpoch ||
           head.documentId !== destinationHead.documentId ||
@@ -1779,38 +1808,21 @@ export class NfmStructuralEditingSession {
     );
   }
 
-  private async prepareAndFence() {
-    if (
-      this.activeOperationVersion !== undefined &&
-      this.activeOperationVersion !== this.cancellationVersion
-    )
-      throw new DocumentWaitError("cancelled");
-    const controller = new AbortController();
-    const options = {
-      signal: AbortSignal.any([controller.signal, this.preparationLifetime.signal]),
-      deadlineAt: this.operationDeadlineAt ?? Date.now() + DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS,
-    };
-    this.preparationWaits.add(controller);
-    try {
-      const head = await waitForDocumentOperation(
-        () => this.boundRuntime.participant.prepareAndFence(options),
-        options,
-      );
-      if (this.disposed) throw new DocumentWaitError("cancelled");
-      assertDocumentWaitActive(options);
-      return head;
-    } finally {
-      this.preparationWaits.delete(controller);
-    }
+  /** This Document's head once everything in it is saved, unless the edit no longer waits for it. */
+  private async prepareAndFence(wait: EditWait) {
+    const head = await this.boundRuntime.participant.prepareAndFence(wait);
+    assertDocumentWaitActive(wait);
+    this.assertSourceHead(head);
+    return head;
   }
 
   private async preparePaste(
     envelope: NodexClipboardEnvelopeV1,
     intent: NfmStructuralPasteIntent,
+    wait: EditWait,
     presentation: NfmHistoryPresentation,
   ): Promise<NfmHistoryRequest> {
-    const head = await this.prepareAndFence();
-    this.assertSourceHead(head);
+    const head = await this.prepareAndFence(wait);
     const command =
       intent.kind === "replace"
         ? {
@@ -1865,16 +1877,12 @@ export class NfmStructuralEditingSession {
         }),
       );
     }
+    // Without its view the editor is not connected to the Document, which would never see them.
+    if (!this.editor.prosemirrorView) throw pasteTargetChanged();
     const portableBlocks = blocks.map(withoutPortableBlockIdentity);
     if (intent.kind === "replace") {
-      if (intent.rootBlockIds.some((blockId) => !this.editor.getBlock(blockId))) {
-        throw new Error(
-          getIntl().formatMessage({
-            id: "editor.nfmStructuralEditingExtension.pasteTargetChanged",
-            defaultMessage: "The paste target changed before the clipboard was ready.",
-          }),
-        );
-      }
+      if (intent.rootBlockIds.some((blockId) => !this.editor.getBlock(blockId)))
+        throw pasteTargetChanged();
       this.editor.replaceBlocks(intent.rootBlockIds, portableBlocks);
       return;
     }
@@ -1886,37 +1894,31 @@ export class NfmStructuralEditingSession {
       this.editor.insertBlocks(portableBlocks, intent.anchorBlockId, "after");
       return;
     }
-    throw new Error(
-      getIntl().formatMessage({
-        id: "editor.nfmStructuralEditingExtension.pasteTargetChanged",
-        defaultMessage: "The paste target changed before the clipboard was ready.",
-      }),
-    );
+    throw pasteTargetChanged();
   }
 
-  private schedulePendingPasteIndicator(intent: NfmStructuralPasteIntent): () => void {
+  /** Shows where a paste will appear, for as long as it waits. */
+  private markPendingPaste(intent: NfmStructuralPasteIntent, wait: EditWait): void {
     const blockId =
       intent.kind === "replace"
         ? intent.rootBlockIds[0]
         : (intent.beforeBlockId ?? intent.anchorBlockId);
-    if (!blockId || typeof this.editor.transact !== "function") return () => undefined;
+    if (!blockId || typeof this.editor.transact !== "function") return;
     let visible = false;
     const timer = globalThis.setTimeout(() => {
-      if (this.disposed || !this.editor.getBlock(blockId)) return;
+      if (!this.editor.getBlock(blockId)) return;
       visible = true;
       setNfmClipboardPastePending(this.editor, blockId, true);
     }, NFM_CLIPBOARD_PASTE_PENDING_DELAY_MS);
-    return () => {
+    const clear = (): void => {
       globalThis.clearTimeout(timer);
-      if (!visible) return;
-      setNfmClipboardPastePending(this.editor, blockId, false);
+      if (visible) setNfmClipboardPastePending(this.editor, blockId, false);
     };
+    wait.signal.addEventListener("abort", clear, { once: true });
   }
 
-  private async prepareSelection(roots: readonly string[]) {
-    const head = await this.prepareAndFence();
-    this.assertSourceHead(head);
-    return this.selectionFromHead(roots, head);
+  private async prepareSelection(roots: readonly string[], wait: EditWait) {
+    return this.selectionFromHead(roots, await this.prepareAndFence(wait));
   }
 
   private selectionFromHead(
@@ -1984,7 +1986,7 @@ export class NfmStructuralEditingSession {
     });
   }
 
-  private async prepareDuplicateCommand(roots: readonly string[]) {
+  private async prepareDuplicateCommand(roots: readonly string[], wait: EditWait) {
     const lastRoot = roots.at(-1);
     if (!lastRoot)
       throw new Error(
@@ -2003,8 +2005,7 @@ export class NfmStructuralEditingSession {
           defaultMessage: "The duplicate target is no longer available.",
         }),
       );
-    const head = await this.prepareAndFence();
-    this.assertSourceHead(head);
+    const head = await this.prepareAndFence(wait);
     return {
       selection: this.selectionFromHead(roots, head),
       target: {
@@ -2064,9 +2065,7 @@ export class NfmStructuralEditingSession {
 
   private restoreFocusIfUnclaimed(): void {
     const container = this.boundRuntime.getContainer();
-    if (!container?.isConnected) return;
-    const { activeElement, body, documentElement } = container.ownerDocument;
-    if (activeElement && activeElement !== body && activeElement !== documentElement) return;
+    if (!container?.isConnected || !isUnclaimedFocus(container.ownerDocument)) return;
     try {
       this.editor.focus();
     } catch {
@@ -2092,9 +2091,7 @@ export class NfmStructuralEditingController {
   private historyLease: ReturnType<typeof acquireContentInteractionHistory> | undefined;
   private historyScopeKey: string | undefined;
 
-  constructor(
-    private readonly historyReconciliation: NfmHistoryReconciliation = coreHistoryReconciliation,
-  ) {}
+  constructor(private readonly adapters: NfmStructuralEditingAdapters = {}) {}
 
   get current(): NfmStructuralEditingSession | null {
     return this.activeSession;
@@ -2122,10 +2119,10 @@ export class NfmStructuralEditingController {
     this.historyScopeKey = scopeKey;
     this.historyLease = historyScope ? acquireContentInteractionHistory(historyScope) : undefined;
     this.session = new NfmStructuralEditingSession({
+      ...this.adapters,
       editor,
       locate,
       interactionHistory: this.historyLease?.history,
-      historyReconciliation: this.historyReconciliation,
     });
     return this.session;
   }
@@ -2136,10 +2133,9 @@ export class NfmStructuralEditingController {
     this.activeSession = session;
   }
 
+  /** Without its view the editor takes no new input. What was asked for in it goes on. */
   deactivate(session: NfmStructuralEditingSession): void {
-    session.cancelPreparations();
-    if (this.activeSession !== session) return;
-    this.activeSession = null;
+    if (this.activeSession === session) this.activeSession = null;
   }
 
   dispose(): Promise<void> {

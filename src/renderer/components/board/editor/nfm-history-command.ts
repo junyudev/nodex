@@ -155,7 +155,6 @@ export interface NfmHistoryPresentation {
     readonly targetBlockId: string;
     readonly joinOffset: number;
   };
-  readonly cutClaim?: string;
   readonly clipboardFallback?: string;
 }
 

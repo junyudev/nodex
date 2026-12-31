@@ -1,8 +1,7 @@
-import type { StructuralRemovalPresentation } from "@/lib/block-document-mutation-registry";
 import type { BlockNoteEditor } from "@blocknote/core";
 import { Schema } from "@tiptap/pm/model";
 import { NodeSelection, type Selection } from "@tiptap/pm/state";
-import { describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import * as Y from "yjs";
 import { committedBlockTransfer } from "./testing/committed-block-transfer";
 import { availableHistoryReconciliation } from "./testing/nfm-history-reconciliation";
@@ -20,9 +19,12 @@ import type {
   publishStructuralClipboard,
   settleStructuralClipboard,
 } from "../../../lib/api";
+import { DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS, DocumentWaitError } from "../../../lib/document-wait";
 import {
   NfmStructuralEditingController,
   NfmStructuralEditingSession,
+  type NfmStructuralEditingAdapters,
+  type NfmStructuralEditingRuntime,
 } from "./nfm-structural-editing-extension";
 
 const digest = "c".repeat(64);
@@ -137,6 +139,141 @@ const transfer = (
     preferredSelectionBlockId,
   });
 };
+
+const gate = () => {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+};
+
+/**
+ * A Page in its tab, with one Subpage in it. Its edits are saved, its clipboard taken and its
+ * commands carried out at once, unless a test puts something in the way.
+ */
+const openPage = ({
+  save,
+  answer,
+  ...adapters
+}: NfmStructuralEditingAdapters & {
+  /** What happens before the Document counts as saved. */
+  readonly save?: () => Promise<void>;
+  /** Core's answer to a command, unless it just carries it out. */
+  readonly answer?: (kind: string) => Promise<LibraryModuleApplyResult | undefined>;
+} = {}) => {
+  const document = new Y.Doc();
+  const undoManager = new Y.UndoManager(document.getArray("history"));
+  const subpage = { id: "page", type: "page" };
+  const errors: string[] = [];
+  const commands: string[] = [];
+  const released: string[] = [];
+  const inserted: unknown[] = [];
+  const registrations: string[] = [];
+  const settlements: { readonly writeClaim: string; readonly outcome: string }[] = [];
+  const removals: string[][] = [];
+  const editor = {
+    document: [subpage],
+    prosemirrorView: { state: { selection: { nodes: [] } } } as object | undefined,
+    getSelection: () => undefined,
+    getTextCursorPosition: () => ({ block: subpage }),
+    getBlock: () => subpage,
+    getParentBlock: () => undefined,
+    insertBlocks: (blocks: readonly unknown[]) => inserted.push(...blocks),
+    getExtension: () => ({
+      undoManager,
+      fragment: document.getXmlFragment("body"),
+      bindHistory: () => () => undefined,
+      getSemanticSelection: () => undefined,
+      restoreSemanticSelection: () => false,
+    }),
+  };
+  const controller = new NfmStructuralEditingController({
+    historyReconciliation: availableHistoryReconciliation,
+    beginClipboard: async (input) => {
+      registrations.push(input.writeClaim);
+      return { ok: true };
+    },
+    publishClipboard: async () => ({ ok: true }),
+    settleClipboard: async (input) => {
+      settlements.push({ writeClaim: input.writeClaim, outcome: input.outcome });
+      return { ok: true };
+    },
+    apply: async (_access, { operation }) => {
+      const command = operation.kind === "apply_structural_edit" ? operation.command : operation;
+      if (command.kind === "release_history") {
+        released.push(...command.tokens.map((token) => token.recipeOperationId));
+        return receipt({ ...structuralEdit({ operationKind: command.kind }), history: null });
+      }
+      commands.push(command.kind);
+      return (
+        (await answer?.(command.kind)) ??
+        receipt(
+          structuralEdit({
+            operationKind: command.kind,
+            clipboard: command.kind === "capture_clipboard" ? clipboard : null,
+          }),
+        )
+      );
+    },
+    ...adapters,
+  });
+  const runtime: NfmStructuralEditingRuntime = {
+    routingContext: { kind: "library" },
+    libraryId: "library:test",
+    source: { documentId: "document:test", storeEpoch: "epoch:test", generation: 1 },
+    getContainer: () => null,
+    onError: (message) => errors.push(message),
+    participant: {
+      presentRemoval: (operation) => {
+        const states: string[] = [];
+        removals.push(states);
+        operation.observe((state) => states.push(state.status));
+      },
+      prepareAndFence: async () => {
+        await save?.();
+        return {
+          documentId: "document:test",
+          storeEpoch: "epoch:test",
+          generation: 1,
+          expectedHeadSeq: 1,
+        };
+      },
+    },
+  };
+  const session = controller.attachEditor(editor as unknown as BlockNoteEditor<any, any, any>);
+  controller.activate(session, runtime);
+  return {
+    session,
+    runtime,
+    errors,
+    commands,
+    released,
+    inserted,
+    registrations,
+    settlements,
+    removals,
+    take: (action: "copy" | "cut", claim: string) =>
+      session.handleClipboard(action, ["page"], { html: "<p>Page</p>", text: "Page" }, claim),
+    undo: () => session.handleKeyDown({ key: "z", metaKey: true } as KeyboardEvent),
+    /** Another tab comes in front, and the view goes. */
+    leave: () => {
+      controller.deactivate(session);
+      editor.prosemirrorView = undefined;
+    },
+    /** The tab is closed. */
+    close: () => controller.dispose(),
+    destroy: async () => {
+      await controller.dispose();
+      undoManager.destroy();
+      document.destroy();
+    },
+  };
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("NFM structural editing session", () => {
   test("a ready Cut envelope awaits source settlement and keeps its original paste selection", async () => {
@@ -437,7 +574,7 @@ describe("NFM structural editing session", () => {
   );
 
   test.each(["confirmed", "expired"] as const)(
-    "an unconfirmed Cut preserves its claim through %s recovery",
+    "an unconfirmed Cut keeps its clipboard waiting until recovery has %s it",
     async (recovery) => {
       const document = new Y.Doc();
       const manager = new Y.UndoManager(document.getArray("history"));
@@ -524,8 +661,9 @@ describe("NFM structural editing session", () => {
         await session.recoverHistory();
         expect(requests).toHaveLength(2);
         expect(requests[1]).toEqual(requests[0]);
+        // Nobody can find out any more whether it was cut, so a paste leaves that to Core.
+        await expect.poll(() => settled).toEqual(["cut_committed"]);
         if (recovery === "expired") {
-          expect(settled).toEqual([]);
           expect(session.historyControls.snapshot().undo).toMatchObject({
             status: "blocked",
             recoveryActions: ["reset"],
@@ -537,7 +675,6 @@ describe("NFM structural editing session", () => {
           expect(reversed).toEqual([]);
           return;
         }
-        expect(settled).toEqual(["cut_committed"]);
         session.handleKeyDown({ key: "z", metaKey: true } as KeyboardEvent);
         await session.whenIdle();
         expect(reversed).toEqual(["recipe:cut"]);
@@ -549,98 +686,90 @@ describe("NFM structural editing session", () => {
     },
   );
 
-  test.each(["forward", "inverse"] as const)(
-    "closing hands off a pending %s without waiting for Core or losing its late token",
-    async (direction) => {
-      const document = new Y.Doc();
-      const manager = new Y.UndoManager(document.getArray("history"));
-      let complete!: (result: LibraryStructuralEditResult) => void;
-      const response = new Promise<LibraryStructuralEditResult>((resolve) => {
-        complete = resolve;
-      });
-      let started!: () => void;
-      const submitted = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      let acknowledged!: () => void;
-      const cleaned = new Promise<void>((resolve) => {
-        acknowledged = resolve;
-      });
-      const releases: string[] = [];
-      const editor = {
-        getExtension: () => ({
-          undoManager: manager,
-          fragment: document.getXmlFragment("body"),
-          bindHistory: () => () => undefined,
-        }),
-      } as unknown as BlockNoteEditor<any, any, any>;
-      const session = new NfmStructuralEditingSession({
-        editor,
-        historyReconciliation: availableHistoryReconciliation,
-        runtime: {
-          routingContext: { kind: "library" },
-          libraryId: "library:test",
-          source: { documentId: document.guid, storeEpoch: "epoch:test", generation: 1 },
-          participant: {
-            prepareAndFence: async () => ({
-              documentId: document.guid,
-              storeEpoch: "epoch:test",
-              generation: 1,
-              expectedHeadSeq: 1,
-            }),
-          },
-          getContainer: () => null,
-        },
-        apply: async (_access, request) => {
-          if (
-            request.operation.kind === "apply_structural_edit" &&
-            request.operation.command.kind === "move_selection"
-          ) {
-            if (direction === "inverse") return receipt(structuralEdit({ operationKind: "cut" }));
-            started();
-            return receipt(await response);
-          }
-          if (request.operation.kind === "reverse_structural_edit") {
-            started();
-            return receipt(await response);
-          }
-          if (
-            request.operation.kind !== "apply_structural_edit" ||
-            request.operation.command.kind !== "release_history"
-          )
-            throw new Error("Unexpected operation");
-          const tokens = request.operation.command.tokens.map((token) => token.recipeOperationId);
-          releases.push(...tokens);
-          if (tokens.includes("recipe:late")) acknowledged();
-          return receipt({ ...structuralEdit({ operationKind: "release" }), history: null });
+  test("edits go on, in their order, when their Page is left and closed", async () => {
+    const saved = gate();
+    const page = openPage({ save: () => saved.opened });
+    try {
+      expect(page.session.duplicateBlocks(["page"])).toBe(true);
+      expect(page.take("copy", writeClaim(1))).toBe(true);
+      expect(page.take("cut", writeClaim(2))).toBe(true);
+      page.leave();
+      const closed = page.close();
+      saved.open();
+      await closed;
+      expect(page.commands).toEqual([
+        "duplicate_selection",
+        "capture_clipboard",
+        "capture_clipboard",
+        "delete_selection",
+      ]);
+      expect(page.errors).toEqual([]);
+      await expect
+        .poll(() => page.settlements)
+        .toEqual([{ writeClaim: writeClaim(2), outcome: "cut_committed" }]);
+    } finally {
+      saved.open();
+      await page.destroy();
+    }
+  });
+
+  test.each(["an edit", "its Undo"])(
+    "closing waits for Core's answer to %s, however late, and gives up what it could take back",
+    async (asked) => {
+      vi.useFakeTimers();
+      const answered = gate();
+      const slow = asked === "an edit" ? "duplicate_selection" : "reverse_structural_edit";
+      const page = openPage({
+        answer: async (kind) => {
+          if (kind !== slow) return;
+          await answered.opened;
+          return receipt(structuralEdit({ operationKind: "late" }));
         },
       });
-      let forward: Promise<void> | undefined;
+      let closed = false;
       try {
-        if (direction === "inverse") {
-          await transfer(session, document.guid);
-          session.handleKeyDown({ key: "z", metaKey: true } as KeyboardEvent);
-        } else {
-          forward = transfer(session, document.guid).catch(() => undefined);
-        }
-        await submitted;
-        await session.close();
-        await forward;
-        manager.destroy();
-        document.destroy();
-        expect(releases).toEqual([]);
-        complete(structuralEdit({ operationKind: "late" }));
-        await cleaned;
-        expect(releases.at(-1)).toBe("recipe:late");
-        expect(session.handleKeyDown({ key: "z", metaKey: true } as KeyboardEvent)).toBe(false);
+        expect(page.session.duplicateBlocks(["page"])).toBe(true);
+        if (asked === "its Undo") expect(page.undo()).toBe(true);
+        const closing = page.close().then(() => {
+          closed = true;
+        });
+        await vi.advanceTimersByTimeAsync(6 * DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS);
+        expect(page.commands.at(-1)).toBe(slow);
+        expect(closed).toBe(false);
+        expect(page.released).toEqual([]);
+        answered.open();
+        await closing;
+        expect(page.released).toEqual(["recipe:late"]);
+        expect(page.errors).toEqual([]);
+        expect(page.undo()).toBe(false);
       } finally {
-        complete(structuralEdit({ operationKind: "late" }));
-        await session.close();
-        manager.destroy();
-        document.destroy();
+        answered.open();
+        await page.destroy();
       }
     },
   );
+
+  test("a Cut that Core refuses after its Page has closed keeps its content and says why", async () => {
+    const page = openPage({
+      answer: async (kind) =>
+        kind === "delete_selection"
+          ? {
+              ok: false,
+              error: { code: "revision_conflict", message: "Changed meanwhile", retryable: false },
+            }
+          : undefined,
+    });
+    try {
+      expect(page.take("cut", writeClaim(1))).toBe(true);
+      await page.close();
+      expect(page.errors).toEqual(["Changed meanwhile"]);
+      await expect
+        .poll(() => page.settlements)
+        .toEqual([{ writeClaim: writeClaim(1), outcome: "source_preserved" }]);
+    } finally {
+      await page.destroy();
+    }
+  });
 
   test.each(["thrown", "error_value", "refused"] as const)(
     "a %s inverse is confirmed with the same request, or let go once it is refused",
@@ -750,10 +879,7 @@ describe("NFM structural editing session", () => {
     let selectedPmSelection: Selection | null = null;
     const cursorPlacements: unknown[] = [];
     const portableReplacements: unknown[] = [];
-    const clipboardSettlements: Array<{
-      readonly outcome: string;
-      readonly cursorPlacementCount: number;
-    }> = [];
+    const clipboardSettlements: string[] = [];
     const editor = {
       getExtension: () => ({
         undoManager,
@@ -853,10 +979,7 @@ describe("NFM structural editing session", () => {
       return { ok: true };
     };
     const settleClipboard: typeof settleStructuralClipboard = async (input) => {
-      clipboardSettlements.push({
-        outcome: input.outcome,
-        cursorPlacementCount: cursorPlacements.length,
-      });
+      clipboardSettlements.push(input.outcome);
       return { ok: true };
     };
     const awaitedClaims: string[] = [];
@@ -1019,10 +1142,6 @@ describe("NFM structural editing session", () => {
       expect(commands.at(-1)).toMatchObject({
         command: { reason: { kind: "cut", bundle: clipboard } },
       });
-      expect(clipboardSettlements.at(-1)).toEqual({
-        outcome: "cut_committed",
-        cursorPlacementCount: cursorPlacementCountBeforeCut,
-      });
       expect(cursorPlacements.length).toBeGreaterThan(cursorPlacementCountBeforeCut);
 
       events.length = 0;
@@ -1066,6 +1185,8 @@ describe("NFM structural editing session", () => {
         "replace_selection",
       ]);
       expect(cursorPlacements).toContainEqual({ blockId: "after", edge: "end" });
+      // A copy is complete once it is written, and one that a newer copy overtook has no say.
+      expect(clipboardSettlements).toEqual(["cut_committed"]);
 
       events.length = 0;
       expect(
@@ -1326,7 +1447,9 @@ describe("NFM structural editing session", () => {
         ],
       },
     } as unknown as BlockNoteEditor<any, any, any>;
-    const controller = new NfmStructuralEditingController(availableHistoryReconciliation);
+    const controller = new NfmStructuralEditingController({
+      historyReconciliation: availableHistoryReconciliation,
+    });
     const session = controller.attachEditor(editor);
     const installedCallback = () => controller.current;
     const runtime = {
@@ -1439,76 +1562,61 @@ test("eviction during inverse preparation prevents a late Core submission", asyn
   }
 });
 
-test("cancelling a structural preparation releases the queue and prevents late submission", async () => {
-  const document = new Y.Doc();
-  const undoManager = new Y.UndoManager(document.getArray("history"));
-  const owner = { id: "page", type: "page" };
-  const editor = {
-    document: [owner],
-    getBlock: () => owner,
-    getParentBlock: () => undefined,
-    focus: () => undefined,
-    getExtension: () => ({
-      undoManager,
-      fragment: document.getXmlFragment("body"),
-      bindHistory: () => () => undefined,
-      getSemanticSelection: () => undefined,
-      restoreSemanticSelection: () => false,
-    }),
-  } as unknown as BlockNoteEditor<any, any, any>;
-  let complete: () => void = () => undefined;
-  const pending = new Promise<void>((resolve) => {
-    complete = resolve;
-  });
-  let preparations = 0;
-  let submissions = 0;
-  const errors: string[] = [];
-  const session = new NfmStructuralEditingSession({
-    historyReconciliation: availableHistoryReconciliation,
-    editor,
-    runtime: {
-      routingContext: { kind: "library" },
-      libraryId: "library:test",
-      source: { documentId: "document:test", storeEpoch: "epoch:test", generation: 1 },
-      getContainer: () => null,
-      onError: (message) => errors.push(message),
-      participant: {
-        prepareAndFence: async () => {
-          preparations += 1;
-          if (preparations === 1) await pending;
-          return {
-            documentId: "document:test",
-            storeEpoch: "epoch:test",
-            generation: 1,
-            expectedHeadSeq: 1,
-          };
-        },
+test.each(["cancelled", "timeout"] as const)(
+  "an edit given up while it waits (%s) is never sent, and the next one goes on",
+  async (reason) => {
+    vi.useFakeTimers();
+    const saved = gate();
+    let saves = 0;
+    const page = openPage({
+      save: async () => {
+        saves += 1;
+        if (saves > 1) return;
+        if (reason === "cancelled") throw new DocumentWaitError(reason);
+        await saved.opened;
       },
-    },
-    apply: async () => {
-      submissions += 1;
-      throw new Error("submitted after preparation");
+    });
+    try {
+      expect(page.take("cut", writeClaim(1))).toBe(true);
+      await vi.advanceTimersByTimeAsync(DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS / 2);
+      expect(page.session.duplicateBlocks(["page"])).toBe(true);
+      page.leave();
+      await vi.advanceTimersByTimeAsync(DOCUMENT_STRUCTURAL_WAIT_TIMEOUT_MS / 2);
+      saved.open();
+      await page.close();
+      expect(page.commands).toEqual(["duplicate_selection"]);
+      expect(page.errors).toEqual([new DocumentWaitError(reason).message]);
+      expect(page.settlements).toEqual([{ writeClaim: writeClaim(1), outcome: "failed" }]);
+    } finally {
+      saved.open();
+      await page.destroy();
+    }
+  },
+);
+
+test("plain content is not pasted into a Page that has left the screen", async () => {
+  const ready = gate();
+  const page = openPage({
+    awaitClipboard: async () => {
+      await ready.opened;
+      return { kind: "portable_fallback", reason: "source_closed" };
     },
   });
   try {
-    expect(session.duplicateBlocks(["page"])).toBe(true);
-    await Promise.resolve();
-    session.cancelPreparations();
-    await session.whenIdle();
-    expect(submissions).toBe(0);
-    complete();
-    await pending;
-    await Promise.resolve();
-    expect(submissions).toBe(0);
-    expect(session.duplicateBlocks(["page"])).toBe(true);
-    await session.whenIdle();
-    expect(submissions).toBe(1);
-    expect(errors).toEqual(["The structural edit was cancelled.", "submitted after preparation"]);
+    expect(
+      page.session.handleStructuralClaimPaste(
+        { version: 1, phase: "preparing", writeClaim: writeClaim(1), actionHint: "copy" },
+        [{ id: "portable", type: "paragraph", props: {}, content: [], children: [] }],
+      ),
+    ).toBe(true);
+    page.leave();
+    ready.open();
+    await page.close();
+    expect(page.inserted).toEqual([]);
+    expect(page.errors).toEqual(["The paste target changed before the clipboard was ready."]);
   } finally {
-    complete();
-    session.dispose();
-    undoManager.destroy();
-    document.destroy();
+    ready.open();
+    await page.destroy();
   }
 });
 
@@ -1561,179 +1669,55 @@ test("history cannot cross authorization scopes or take over an active IME compo
 });
 
 test("refreshing an equivalent view binding preserves queued and active structural waits", async () => {
-  const document = new Y.Doc();
-  const undoManager = new Y.UndoManager(document.getArray("history"));
-  const owner = { id: "page", type: "page" };
-  const editor = {
-    document: [owner],
-    getBlock: () => owner,
-    getParentBlock: () => undefined,
-    focus: () => undefined,
-    getExtension: () => ({
-      undoManager,
-      fragment: document.getXmlFragment("body"),
-      bindHistory: () => () => undefined,
-      getSemanticSelection: () => undefined,
-      restoreSemanticSelection: () => false,
-    }),
-  } as unknown as BlockNoteEditor<any, any, any>;
-  let complete = () => {};
-  const pending = new Promise<void>((resolve) => {
-    complete = resolve;
-  });
-  let preparations = 0;
-  let submissions = 0;
-  const errors: string[] = [];
-  const runtime = {
-    routingContext: { kind: "library" as const },
-    libraryId: "library:test",
-    source: { documentId: "document:test", storeEpoch: "epoch:test", generation: 1 },
-    getContainer: () => null,
-    onError: (message: string) => errors.push(message),
-    participant: {
-      prepareAndFence: async () => {
-        preparations += 1;
-        await pending;
-        return {
-          documentId: "document:test",
-          storeEpoch: "epoch:test",
-          generation: 1,
-          expectedHeadSeq: 1,
-        };
-      },
-    },
-  };
-  const session = new NfmStructuralEditingSession({
-    historyReconciliation: availableHistoryReconciliation,
-    editor,
-    runtime,
-    apply: async () => {
-      submissions += 1;
-      throw new Error("submission reached");
-    },
-  });
+  const saved = gate();
+  const page = openPage({ save: () => saved.opened });
   try {
-    expect(session.duplicateBlocks(["page"])).toBe(true);
-    session.rebind({ ...runtime, routingContext: { kind: "library" } });
-    await Promise.resolve();
-    expect(preparations).toBe(1);
-    session.rebind({ ...runtime, getContainer: () => null });
-    expect(submissions).toBe(0);
-    complete();
-    await session.whenIdle();
-    expect(submissions).toBe(1);
-    expect(errors).toEqual(["submission reached"]);
+    expect(page.session.duplicateBlocks(["page"])).toBe(true);
+    expect(page.session.duplicateBlocks(["page"])).toBe(true);
+    page.session.rebind({ ...page.runtime, routingContext: { kind: "library" } });
+    page.session.rebind({ ...page.runtime, getContainer: () => null });
+    expect(page.commands).toEqual([]);
+    saved.open();
+    await page.session.whenIdle();
+    expect(page.commands).toEqual(["duplicate_selection", "duplicate_selection"]);
+    expect(page.errors).toEqual([]);
   } finally {
-    complete();
-    session.dispose();
-    undoManager.destroy();
-    document.destroy();
+    saved.open();
+    await page.destroy();
   }
 });
 
-test("queued clipboard gestures register immediately and cancel without capture", async () => {
-  const document = new Y.Doc();
-  const undoManager = new Y.UndoManager(document.getArray("history"));
-  const owner = { id: "page", type: "page" };
-  const editor = {
-    document: [owner],
-    getBlock: () => owner,
-    getParentBlock: () => undefined,
-    focus: () => undefined,
-    getExtension: () => ({
-      undoManager,
-      fragment: document.getXmlFragment("body"),
-      bindHistory: () => () => undefined,
-      getSemanticSelection: () => undefined,
-      restoreSemanticSelection: () => false,
-    }),
-  } as unknown as BlockNoteEditor<any, any, any>;
-  let complete = () => {};
-  const pending = new Promise<void>((resolve) => {
-    complete = resolve;
-  });
-  let submissions = 0;
-  const errors: string[] = [];
-  const presentations: (readonly string[])[] = [];
-  const presentationStates: string[] = [];
-  const runtime = {
-    routingContext: { kind: "library" as const },
-    libraryId: "library:test",
-    source: { documentId: "document:test", storeEpoch: "epoch:test", generation: 1 },
-    getContainer: () => null,
-    onError: (message: string) => errors.push(message),
-    participant: {
-      presentRemoval: (operation: StructuralRemovalPresentation) => {
-        presentations.push(operation.rootBlockIds);
-        operation.observe((state) => presentationStates.push(state.status));
-      },
-      prepareAndFence: async () => {
-        await pending;
-        return {
-          documentId: "document:test",
-          storeEpoch: "epoch:test",
-          generation: 1,
-          expectedHeadSeq: 1,
-        };
-      },
-    },
-  };
-  const registrations: string[] = [];
-  const settlements: string[] = [];
-  let releaseRegistration!: () => void;
-  const registered = new Promise<void>((resolve) => {
-    releaseRegistration = resolve;
-  });
-  let finishSettlement!: () => void;
-  const settled = new Promise<void>((resolve) => {
-    finishSettlement = resolve;
-  });
-  const session = new NfmStructuralEditingSession({
-    historyReconciliation: availableHistoryReconciliation,
-    editor,
-    runtime,
-    beginClipboard: async ({ writeClaim }) => {
-      registrations.push(writeClaim);
-      await registered;
-      return { ok: true };
-    },
-    settleClipboard: async ({ writeClaim }) => {
-      settlements.push(writeClaim);
-      finishSettlement();
-      return { ok: true };
-    },
-    apply: async () => {
-      submissions += 1;
-      throw new Error("submission reached");
+test("clearing the history gives up a Cut that waits its turn, but not one that Core has", async () => {
+  const sent = gate();
+  const answered = gate();
+  const page = openPage({
+    answer: async (kind) => {
+      if (kind !== "delete_selection") return;
+      sent.open();
+      await answered.opened;
+      return;
     },
   });
   try {
-    expect(session.duplicateBlocks(["page"])).toBe(true);
-    expect(
-      session.handleClipboard(
-        "cut",
-        ["page"],
-        { text: "Page", html: "<p>Page</p>" },
-        writeClaim(99),
-      ),
-    ).toBe(true);
-    expect(registrations).toEqual([writeClaim(99)]);
-    expect(presentations).toEqual([["page"]]);
-    expect(presentationStates).toEqual(["admitted"]);
-    expect(submissions).toBe(0);
-    session.cancelPreparations();
-    complete();
-    await session.whenIdle();
-    expect(submissions).toBe(0);
-    releaseRegistration();
-    await settled;
-    expect(settlements).toContain(writeClaim(99));
-    expect(presentationStates).toContain("rejected");
+    expect(page.take("cut", writeClaim(1))).toBe(true);
+    await sent.opened;
+    expect(page.take("cut", writeClaim(2))).toBe(true);
+    // A paste anywhere learns at once what to wait for, though the edit itself is still queued.
+    expect(page.registrations).toEqual([writeClaim(1), writeClaim(2)]);
+    expect(page.removals.at(-1)).toEqual(["admitted"]);
+    page.session.historyControls.reset();
+    await expect
+      .poll(() => page.settlements)
+      .toEqual([{ writeClaim: writeClaim(2), outcome: "failed" }]);
+    expect(page.removals.at(-1)?.at(-1)).toBe("revoked");
+    answered.open();
+    await page.session.whenIdle();
+    await expect
+      .poll(() => page.settlements.at(-1))
+      .toEqual({ writeClaim: writeClaim(1), outcome: "cut_committed" });
+    expect(page.commands.filter((kind) => kind === "capture_clipboard")).toHaveLength(1);
   } finally {
-    releaseRegistration();
-    complete();
-    session.dispose();
-    undoManager.destroy();
-    document.destroy();
+    answered.open();
+    await page.destroy();
   }
 });

@@ -91,7 +91,8 @@ const detachFocusedHistoryInput = (): void => {
   document.removeEventListener("beforeinput", handleFocusedHistoryBeforeInput, true);
 };
 
-const isUnclaimedFocus = (document: Document): boolean => {
+/** Whether the keyboard is nowhere in particular, as after its element has gone or been blurred. */
+export const isUnclaimedFocus = (document: Document): boolean => {
   const active = document.activeElement;
   return !active || active === document.body || active === document.documentElement;
 };
