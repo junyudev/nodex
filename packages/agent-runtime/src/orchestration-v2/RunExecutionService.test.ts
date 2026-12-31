@@ -335,6 +335,124 @@ it("routes only enrolled workflow members after the root turn ends", () => {
   );
 });
 
+it("routes what a subagent starts to the reply that the work is for", () => {
+  const threadId = ThreadId.make("thread:nested");
+  const reply = (name: string): RunExecutionService.ProviderEventRouteIdentity => ({
+    threadId,
+    runId: RunId.make(`run:nested:${name}`),
+    attemptId: RunAttemptId.make(`attempt:nested:${name}`),
+    providerThreadId: ProviderThreadId.make("provider-thread:nested"),
+  });
+  const first = reply("first");
+  const second = reply("second");
+  const childThreadId = ThreadId.make("thread:nested:child");
+  const grandchildThreadId = ThreadId.make("thread:nested:grandchild");
+  const rootTurnId = ProviderTurnId.make("provider-turn:nested:first");
+  /** The chat lists a subagent with its reply; one that a subagent started has none of its own. */
+  const subagent = (
+    name: "child" | "grandchild",
+    source: RunExecutionService.ProviderEventRouteIdentity,
+  ) => {
+    const row = {
+      id: NodeId.make(`node:nested:${name}`),
+      threadId: name === "child" ? threadId : childThreadId,
+      runId: name === "child" ? source.runId : null,
+      kind: "subagent",
+      status: "running",
+      providerThreadId: ProviderThreadId.make(`provider-thread:nested:${name}`),
+      origin: "provider_native",
+      childThreadId: name === "child" ? childThreadId : grandchildThreadId,
+    };
+    const told = { driver, sourceRunId: source.runId };
+    return {
+      node: { type: "node.updated", node: row, ...told },
+      record: { type: "subagent.updated", subagent: row, ...told },
+      conversation: {
+        type: "app_thread.created",
+        driver,
+        appThread: {
+          id: row.childThreadId,
+          lineage: { parentThreadId: row.threadId, relationshipToParent: "subagent" },
+          forkedFrom: { type: "node", threadId: row.threadId, nodeId: row.id },
+        },
+      },
+      answer: {
+        type: "message.updated",
+        driver,
+        message: { threadId: row.childThreadId, runId: null },
+      },
+    } as unknown as Record<
+      "node" | "record" | "conversation" | "answer",
+      ProviderAdapter.ProviderAdapterV2Event
+    >;
+  };
+  const states = new Map(
+    [first, second].map((identity) => [
+      identity.runId,
+      RunExecutionService.makeProviderEventRoutingState({
+        identity,
+        providerTurnId: identity === first ? rootTurnId : null,
+      }),
+    ]),
+  );
+  /** The replies that take an event in, of those still listening. */
+  const takenBy = (
+    event: ProviderAdapter.ProviderAdapterV2Event,
+    listening: ReadonlyArray<RunExecutionService.ProviderEventRouteIdentity> = [first, second],
+  ) =>
+    listening.flatMap((identity) => {
+      const [taken, next] = RunExecutionService.routeProviderEvent(
+        event,
+        identity,
+        states.get(identity.runId)!,
+      );
+      states.set(identity.runId, next);
+      return taken ? [identity.runId] : [];
+    });
+
+  const child = subagent("child", first);
+  assert.deepEqual(takenBy(child.node, [first]), [first.runId]);
+  assert.deepEqual(takenBy(child.conversation, [first]), [first.runId]);
+  assert.deepEqual(takenBy(child.record, [first]), [first.runId]);
+  takenBy(
+    {
+      type: "turn.terminal",
+      driver,
+      providerThreadId: first.providerThreadId,
+      providerTurnId: rootTurnId,
+      runOrdinal: 1,
+      status: "completed",
+      failure: null,
+      threadDisposition: "reusable",
+    },
+    [first],
+  );
+
+  // The reply is over, its subagent is not, and starts one of its own.
+  const grandchild = subagent("grandchild", first);
+  for (const event of [
+    grandchild.node,
+    grandchild.conversation,
+    grandchild.record,
+    grandchild.answer,
+  ])
+    assert.deepEqual(takenBy(event), [first.runId]);
+
+  // The next reply gives the subagent more work. What it had started still works for the first.
+  const retasked = subagent("child", second);
+  assert.deepEqual(takenBy(retasked.node), [second.runId]);
+  assert.deepEqual(takenBy(retasked.record), [second.runId]);
+  assert.deepEqual(takenBy(retasked.answer), [second.runId]);
+  assert.deepEqual(takenBy(grandchild.record), [first.runId]);
+  assert.deepEqual(takenBy(grandchild.answer), [first.runId]);
+
+  // Until the subagent, now at work for the second reply, gives it more to do as well.
+  const passedOn = subagent("grandchild", second);
+  assert.deepEqual(takenBy(passedOn.node), [second.runId]);
+  assert.deepEqual(takenBy(passedOn.record), [second.runId]);
+  assert.deepEqual(takenBy(passedOn.answer), [second.runId]);
+});
+
 it("does not route a superseded attempt through a reused provider thread", () => {
   const threadId = ThreadId.make("thread:shared-runtime:restart");
   const providerThreadId = ProviderThreadId.make("provider-thread:shared-runtime:restart");
@@ -1762,6 +1880,61 @@ it.effect("ingests the trailing subagent item completion after the subagent row 
       "root-finalized",
       "subagent:completed",
       "turn_item:completed",
+    ]);
+  }),
+);
+
+it.effect("listens after the reply until its last nested subagent finishes", () =>
+  Effect.gen(function* () {
+    const observed = yield* runBackgroundItemScenario(
+      "nested",
+      (ids) => {
+        const agent = (owner: BackgroundScenarioIds) =>
+          makeRunOwnedSubagentFixture({
+            ids: owner,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            childThreadId: owner.childThreadId,
+            driver,
+            status: "running",
+          });
+        const child = agent(ids);
+        const nested = {
+          ...agent(backgroundScenarioIds("grandchild")),
+          threadId: ids.childThreadId,
+          runId: null,
+          parentNodeId: child.id,
+        };
+        const update = (
+          subagent: OrchestrationV2Subagent,
+          status: "running" | "completed",
+          sourceRunId = ids.runId,
+        ): ProviderAdapter.ProviderAdapterV2Event => ({
+          type: "subagent.updated",
+          driver,
+          sourceRunId,
+          subagent: { ...subagent, status },
+        });
+        const next = RunId.make("run:nested:next");
+        const other = backgroundScenarioIds("unrelated");
+        return [
+          update(child, "running"),
+          rootTerminalEvent(ids, "completed"),
+          update(nested, "running"),
+          update(child, "completed"),
+          // Both stay busy. The grandchild still works for the first reply.
+          update({ ...child, runId: next }, "running", next),
+          update(agent(other), "running", other.runId),
+          update(nested, "completed"),
+        ];
+      },
+      { keepEventStreamOpen: true },
+    );
+    assert.deepEqual(observed, [
+      "subagent:running",
+      "root-finalized",
+      "subagent:running",
+      "subagent:completed",
+      "subagent:completed",
     ]);
   }),
 );
@@ -4153,7 +4326,11 @@ function runBackgroundItemScenario(
               return {
                 events:
                   options?.keepEventStreamOpen === true
-                    ? events.pipe(Stream.concat(Stream.never))
+                    ? events.pipe(
+                        // A live reply must stay subscribed across gaps, even with no buffered events.
+                        Stream.mapEffect((event) => Effect.as(Effect.yieldNow, event)),
+                        Stream.concat(Stream.never),
+                      )
                     : events,
                 close: Deferred.succeed(ingestionDone, undefined),
               };
