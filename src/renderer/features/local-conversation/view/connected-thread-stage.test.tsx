@@ -1368,7 +1368,7 @@ vi.mock("@/components/ui/toast", () => ({
   toast: { danger: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
-test("shares admission polling and releases the result once its last label leaves", async () => {
+test("shares polling while waiting and stops after admission even with both labels mounted", async () => {
   vi.useFakeTimers();
   const client = createTestQueryClient();
   const previousApi = window.api;
@@ -1400,6 +1400,8 @@ test("shares admission polling and releases the result once its last label leave
     waiting = false;
     await act(async () => vi.advanceTimersByTimeAsync(1_001));
     expect(view.queryAllByRole("status")).toHaveLength(0);
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(check).toHaveBeenCalledTimes(2);
     view.unmount();
     await act(async () => vi.advanceTimersByTimeAsync(5_000));
     expect(client.getQueryCache().getAll()).toHaveLength(0);
