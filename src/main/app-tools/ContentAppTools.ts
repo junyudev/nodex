@@ -52,7 +52,8 @@ export const makeWithCapture = (
     const library = yield* LibraryModule;
     const modules = yield* CoreModules;
     const find = makeFindService({
-      ...chats,
+      search: (input) => chats.search(input, { current: true }),
+      searchMessages: (input) => chats.searchMessages(input, { current: true }),
       searchPages: library.searchPages,
       searchBlocks: findBlockSource(modules),
     });

@@ -3,6 +3,7 @@ import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -92,6 +93,15 @@ export const ChatMessageSearchInputSchema = ChatSearchInputSchema.omit({
   instant: true,
 }).extend({ query: ChatSearchInputSchema.shape.query.refine((query) => query.length > 0) });
 
+/** How a search treats chats that changed a moment ago. */
+export interface ChatSearchOptions {
+  /**
+   * Take in every change announced so far before answering, as an Agent needs that acts on one
+   * answer. A person's search answers from the current list and follows changes as they arrive.
+   */
+  readonly current?: boolean;
+}
+
 export class ChatSearch extends Context.Service<
   ChatSearch,
   {
@@ -101,9 +111,13 @@ export class ChatSearch extends Context.Service<
       readonly lifecycle?: "open" | "settled";
       readonly projectId?: string | null;
     }) => Effect.Effect<readonly string[], ChatSearchError>;
-    readonly search: (input: ChatSearchInput) => Effect.Effect<ChatSearchResult, ChatSearchError>;
+    readonly search: (
+      input: ChatSearchInput,
+      options?: ChatSearchOptions,
+    ) => Effect.Effect<ChatSearchResult, ChatSearchError>;
     readonly searchMessages: (
       input: ChatMessageSearchInput,
+      options?: ChatSearchOptions,
     ) => Effect.Effect<ChatMessageSearchResult, ChatSearchError>;
   }
 >()("nodex/main/chat-search/ChatSearch") {}
@@ -459,6 +473,18 @@ export const make = Effect.gen(function* () {
     return previous.catalog;
   });
 
+  /**
+   * Whether every change announced so far is in the warm catalog. Only a busy computer needs
+   * longer than a second for them; they then arrive behind the answer, which is incomplete.
+   */
+  const takeInChanges = catchUp.pipe(
+    // The wait may end early, the catch-up may not: it would lose the changes it took on.
+    Effect.forkIn(ownerScope, { startImmediately: true }),
+    Effect.flatMap(Fiber.join),
+    Effect.timeoutOption("1 second"),
+    Effect.match({ onFailure: () => false, onSuccess: Option.isSome }),
+  );
+
   yield* sharedCatalog.pipe(
     Effect.retry(Schedule.max([Schedule.spaced("1 second"), Schedule.recurs(3)])),
     Effect.ignore,
@@ -529,7 +555,10 @@ export const make = Effect.gen(function* () {
           : 0,
     },
   );
-  const search = Effect.fn("ChatSearch.search")(function* (input: ChatSearchInput) {
+  const search = Effect.fn("ChatSearch.search")(function* (
+    input: ChatSearchInput,
+    options?: ChatSearchOptions,
+  ) {
     const parsed = yield* Effect.try({
       try: () => ChatSearchInputSchema.parse(input),
       catch: (cause) =>
@@ -540,6 +569,7 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
+    const current = !options?.current || (yield* member) || (yield* takeInChanges);
     const { admitted, source } = yield* admittedCatalog(!parsed.instant);
     if (parsed.instant && source.kind === "shared" && !admitted.prepared)
       return { matches: [], complete: false, loading: true } satisfies ChatSearchResult;
@@ -547,10 +577,11 @@ export const make = Effect.gen(function* () {
     const ranked = yield* engine
       .search({ catalog: source, input: parsed, now })
       .pipe(Effect.mapError((cause) => failure("search", cause)));
-    return { ...ranked, complete: admitted.complete } satisfies ChatSearchResult;
+    return { ...ranked, complete: admitted.complete && current } satisfies ChatSearchResult;
   });
   const searchMessages = Effect.fn("ChatSearch.searchMessages")(function* (
     input: ChatMessageSearchInput,
+    options?: ChatSearchOptions,
   ) {
     const parsed = yield* Effect.try({
       try: () => ChatMessageSearchInputSchema.parse(input),
@@ -567,13 +598,15 @@ export const make = Effect.gen(function* () {
       query: parsed.query,
     };
     if (yield* member) return yield* messageMatches(normalized);
+    const current = !options?.current || (yield* takeInChanges);
     const currentRevision = yield* Ref.get(revision);
     yield* sharedCatalog;
     const generation = yield* Ref.get(catalogGeneration);
-    return yield* Cache.get(
+    const result = yield* Cache.get(
       cache,
       JSON.stringify({ input: normalized, revision: currentRevision, generation }),
     );
+    return current ? result : { ...result, catalogComplete: false };
   });
   const rankSessionIds: ChatSearch["Service"]["rankSessionIds"] = (input) =>
     Effect.gen(function* () {

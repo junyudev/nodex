@@ -106,6 +106,10 @@ Block. Fetch a Page or Block by identity. For message and Runtime history hits,
 pass the chat anchor’s `sessionId`, `itemId`, `sourceThreadId`, and `runId`
 to `read_session`. Search reads each root chat’s own history.
 
+Search takes in the chat changes announced so far, so it finds a chat an Agent
+just created or renamed. When that takes longer than a second, it answers without
+them and reports the chat list as partial.
+
 Coverage identifies sources that are indexing, partial, or unavailable. Continue
 with `page.nextCursor` when supplied. If the ranked results change and the
 cursor becomes stale, start again with the same query.
