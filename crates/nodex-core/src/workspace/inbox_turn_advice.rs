@@ -257,6 +257,8 @@ const DUE_REPLY: &str = "
        JOIN inbox_suggestion_requests request USING(request_id) WHERE turn.page_id=advice.page_id
          AND turn.episode=advice.episode AND request.member_id=advice.member_id AND request.state='pending')
 ";
+// Check the active chat by identity. With early Profile statistics a join can instead
+// scan the entire Inbox once for each unarchived chat, even with no advice due.
 fn live_advice() -> String {
     let deferred = crate::workspace::inbox_read::deferred_sql(":now");
     format!(
@@ -266,11 +268,19 @@ fn live_advice() -> String {
       AND row.member_id=advice.member_id AND row.episode=advice.episode
     JOIN page_turn_episodes episode ON episode.page_id=advice.page_id
     JOIN page_active_chats active ON active.page_id=advice.page_id
-    JOIN project_sessions session ON session.id=active.session_id AND session.archived=0
     LEFT JOIN inbox_deferrals deferral ON deferral.page_id=advice.page_id
        AND deferral.member_id=advice.member_id AND deferral.episode=advice.episode
     WHERE row.library_id=:library AND NOT {deferred}
+      AND (SELECT session.archived FROM project_sessions session WHERE session.id=active.session_id)=0
 "
+    )
+}
+
+pub(in crate::workspace) fn due_replies_sql() -> String {
+    format!(
+        "SELECT advice.member_id,advice.page_id,advice.episode {} AND {DUE_REPLY}
+         ORDER BY advice.created_at,advice.advice_id LIMIT :limit",
+        live_advice(),
     )
 }
 
@@ -280,11 +290,7 @@ pub(in crate::workspace) fn due_replies(
     limit: u32,
 ) -> Result<Vec<InboxDueTurnAdvice>, StoreError> {
     let identities = connection
-        .prepare(&format!(
-            "SELECT advice.member_id,advice.page_id,advice.episode {} AND {DUE_REPLY}
-         ORDER BY advice.created_at,advice.advice_id LIMIT :limit",
-            live_advice(),
-        ))?
+        .prepare(&due_replies_sql())?
         .query_map(
             rusqlite::named_params! {
                 ":library":library, ":now":snooze::now(connection)?, ":limit":limit.clamp(1,100)

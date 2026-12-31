@@ -2118,6 +2118,36 @@ fn due_turn_advice(
 }
 
 #[test]
+fn automatic_replies_look_up_the_active_chat_even_with_single_chat_statistics() {
+    let w = seeded_workspace();
+    runtime_session(&w.module, "chat:early", None);
+    let plan = w
+        .kernel
+        .writer()
+        .call(|connection| {
+            // A Profile may grow for days after SQLite first samples its chat catalog.
+            connection.execute_batch("ANALYZE project_sessions")?;
+            let sql = crate::workspace::inbox::turn_advice::due_replies_sql();
+            let mut query = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            let steps = query
+                .query_map(
+                    rusqlite::named_params! {
+                        ":library": "library-1", ":now": "2026-01-01T00:00:00Z", ":limit": 16
+                    },
+                    |row| row.get::<_, String>(3),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(steps)
+        })
+        .expect("automatic reply query plan");
+    assert!(
+        plan.iter()
+            .any(|step| step.starts_with("SEARCH session ") && step.contains("(id=?)")),
+        "{plan:?}"
+    );
+}
+
+#[test]
 fn nodex_answers_only_a_current_unsnoozed_reply_with_explicit_consent() {
     use nodex_core_contracts::inbox::{
         InboxAutoHandle, InboxQuestionResponse, InboxReplyDispatch, InboxTurnAdviceAction::Reply,
