@@ -824,6 +824,48 @@ describe("Agent Runtime reply phases", () => {
       },
     });
 
+  test("publishes a burst of items, patches and settlement as one ordered revision", async () => {
+    const initial = conversation([command(0)]);
+    const { owner, wire, release } = await open(initial);
+    const snapshots: unknown[] = [];
+    const stop = owner.readOwner.subscribeStructure(() => {
+      snapshots.push({
+        ids: owner.readOwner.readStructure()?.turns[0]?.itemIds,
+        reply: owner.readOwner.readItem(entityKey, "assistant"),
+        status: owner.readOwner.readTurnDetails(entityKey)?.status,
+      });
+    });
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    try {
+      wire.emit(event(command(1)));
+      wire.emit(event(assistant("a"), 3));
+      wire.patch(4, { itemId: "assistant", append: { field: "text", offset: 1, text: "b" } });
+      wire.patch(5, {
+        itemId: "assistant",
+        append: { field: "text", offset: 2, text: "c" },
+        set: { status: "completed", streaming: false, completedAt: at },
+      });
+      expect(snapshots).toHaveLength(0);
+      // Output waits for the frame; what settles the reply applies at once, with that output.
+      complete(wire, initial, 6);
+      for (const frame of frames) frame(0);
+      expect(snapshots).toMatchObject([
+        {
+          ids: ["command:0", "command:1", "assistant"],
+          reply: { text: "abc", phase: "final_answer" },
+          status: "completed",
+        },
+      ]);
+    } finally {
+      stop();
+      release();
+      owner.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   test.each(["claude", "codex", "opencode2"])(
     "%s response starts survive streaming, settlement, older pages and a cold snapshot",
     async (provider) => {

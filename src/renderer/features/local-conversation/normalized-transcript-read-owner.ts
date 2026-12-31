@@ -96,6 +96,7 @@ export interface CodexTranscriptTurnMetadataSnapshot {
 }
 
 type Listener = () => void;
+type NotificationScope = "structure" | "turn" | "item";
 interface CachedTurnSlice {
   readonly details: CodexTranscriptTurnDetails;
   readonly items: readonly CodexCanonicalItem[];
@@ -209,6 +210,7 @@ export class CodexTranscriptReadOwner {
       readonly latestSteeringItemId: string | null;
     }
   >();
+  private pendingNotifications: Map<Set<Listener>, NotificationScope | undefined> | null = null;
   private subscriptionCount = 0;
   private disconnect: CodexTranscriptReadConnection | null = null;
   private disposed = false;
@@ -1240,11 +1242,25 @@ export class CodexTranscriptReadOwner {
     };
   }
 
-  private notify(
-    listeners: Set<Listener> | undefined,
-    changed?: "structure" | "turn" | "item",
-  ): void {
+  /** A delivery may touch an address several times before its Run settles. Wake it once. */
+  batch(apply: () => void): void {
+    if (this.pendingNotifications) return apply();
+    const pending = new Map<Set<Listener>, NotificationScope | undefined>();
+    this.pendingNotifications = pending;
+    try {
+      apply();
+    } finally {
+      this.pendingNotifications = null;
+      for (const [listeners, changed] of pending) this.notify(listeners, changed);
+    }
+  }
+
+  private notify(listeners: Set<Listener> | undefined, changed?: NotificationScope): void {
     if (!listeners?.size) return;
+    if (this.pendingNotifications) {
+      this.pendingNotifications.set(listeners, changed);
+      return;
+    }
     if (changed) this.options.onNotified?.(changed);
     for (const listener of listeners) listener();
   }
