@@ -15,21 +15,14 @@ import {
 
 function readMacApplicationType(processId: number): string | null {
   if (process.platform !== "darwin") return null;
+  // A decimal PID names one application. Ask Launch Services only for its Dock policy.
   const appInfo = execFileSync("/usr/bin/lsappinfo", [
     "info",
-    "-all",
-    "-pid",
+    "-only",
+    "ApplicationType",
     String(processId),
   ]).toString();
-  const processBlock = appInfo
-    .split(/\n\s*\n/u)
-    .find((block) => new RegExp(`\\bpid\\s*=\\s*${processId}\\b`, "u").test(block));
-  if (!processBlock) return null;
-  return (
-    processBlock.match(/\btype="([^"]+)"/u)?.[1] ??
-    processBlock.match(/"ApplicationType"="([^"]+)"/u)?.[1] ??
-    null
-  );
+  return appInfo.match(/(?:\btype|"ApplicationType")\s*=\s*"([^"]+)"/u)?.[1] ?? null;
 }
 
 async function expectCanonicalStartup(harness: ElectronScenarioHarness): Promise<void> {
