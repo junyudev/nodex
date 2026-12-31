@@ -259,7 +259,19 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
           await expect(pageStage(page, relocation.standalonePageId)).toBeVisible();
         };
         try {
-          await page.setViewportSize({ width: 1280, height: 800 });
+          const nativeWindow = await harness.application.browserWindow(page);
+          // AppKit dispatches in window coordinates. A larger emulated viewport can put
+          // the far end of the titlebar outside the native window.
+          if (process.platform === "darwin") {
+            const area = await harness.application.evaluate(
+              ({ screen }) => screen.getPrimaryDisplay().workArea,
+            );
+            await nativeWindow.evaluate((window, bounds) => window.setBounds(bounds), {
+              ...area,
+              width: Math.min(area.width, 1280),
+              height: Math.min(area.height, 800),
+            });
+          } else await page.setViewportSize({ width: 1280, height: 800 });
           await rail(page).getByRole("button", { name: "Home", exact: true }).click();
           await page
             .getByRole("navigation", { name: "Home", exact: true })
@@ -275,7 +287,6 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
 
           await selectAppearance(page, "Light");
           await expectHomeProject();
-          const nativeWindow = await harness.application.browserWindow(page);
           // Native material only shows on a focused window, and someone may be using this computer.
           const readFocusedPaint = async () => {
             await expect(async () => {
@@ -496,6 +507,7 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
               },
             );
             await nativeWindow.evaluate((window) => window.focus());
+            await page.setViewportSize({ width: 1280, height: 800 });
           }
           await page.getByRole("button", { name: "Hide sidebar", exact: true }).click();
           await page.mouse.move(900, 700);
