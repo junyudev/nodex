@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent } from "react";
+import type { CodexComposerIntent } from "../../shared/types";
 import { composerDraftIntents, requestComposerFocus } from "./composer-draft-intents";
 
 type Listener = () => void;
@@ -8,7 +9,10 @@ type Listener = () => void;
  * the picker opens over the place it returns to, and a chat still loading opens it on arrival.
  */
 function createNewChatProjectPicker() {
-  let request: { sessionId: string; focus: ReturnType<typeof requestComposerFocus> } | null = null;
+  let request: {
+    sessionId: string;
+    focus: CodexComposerIntent;
+  } | null = null;
   const pickers = new Map<string, Set<Listener>>();
   const settle = (sessionId: string) => {
     const open = pickers.get(sessionId);
@@ -23,7 +27,8 @@ function createNewChatProjectPicker() {
     /** Whether this chat shows a picker now, so it can be opened without going anywhere. */
     isShown: (sessionId: string) => pickers.has(sessionId),
     open(sessionId: string) {
-      request = { sessionId, focus: requestComposerFocus({ kind: "session", sessionId }) };
+      const chat = { kind: "session", sessionId } as const;
+      request = { sessionId, focus: composerDraftIntents.read(chat) ?? requestComposerFocus(chat) };
       settle(sessionId);
     },
     register(sessionId: string, onOpen: Listener) {

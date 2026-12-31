@@ -3,7 +3,14 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { composerDraftIntents } from "@/lib/composer-draft-intents";
-import { createMaitaiStore } from "@/lib/maitai";
+import {
+  createMaitaiStore,
+  getConcretePersistedAtom,
+  preloadPersistedAtom,
+  setMaitaiPersistenceTransport,
+} from "@/lib/maitai";
+import { composerDraftsAtom } from "@/features/local-conversation/view/composer/composer-draft-state";
+import { EMPTY_COMPOSER_DRAFT } from "../../../shared/saved-composer-draft";
 import { useWorkbenchSessionCommands } from "@/lib/use-workbench-session-commands";
 import type { WorkbenchSessionPresentation } from "@/lib/workbench-session-presentation";
 import type { AgentPanelTab } from "@/lib/workbench-panel-tab-model";
@@ -25,7 +32,7 @@ vi.mock("@/lib/use-agent-runtime-session-launch", () => ({
 
 type CommandInput = Parameters<typeof useWorkbenchSessionCommands>[0];
 type CatalogPorts = Pick<CommandInput["catalog"], "readCurrent" | "ensureDefaultDraft"> &
-  Partial<Pick<CommandInput["catalog"], "prefetch">>;
+  Partial<Pick<CommandInput["catalog"], "prefetch" | "openDefaultDraft" | "resolveScene">>;
 
 beforeEach(() => {
   installWindowApi({});
@@ -66,6 +73,7 @@ function renderCommands(catalog: CatalogPorts, client = createTestQueryClient())
     panelOpeners: {},
     selectSession(session: Parameters<CommandInput["selectSession"]>[0]) {
       selectedSession = session.id;
+      result.current.window.selectSession(session);
     },
     setSettingsPath: () => {},
     setAutomationsPath: () => {},
@@ -88,6 +96,8 @@ function renderCommands(catalog: CatalogPorts, client = createTestQueryClient())
   );
   return {
     commands: result.current.commands,
+    owner: result.current.window,
+    store,
     location: () => result.current.window.read().windowState.location,
     selectedSession: () => selectedSession,
     agentTabs: () => agentTabs,
@@ -235,3 +245,61 @@ test("a suggestion that retires during draft allocation leaves selection and aut
     if (intent) composerDraftIntents.consume(chat, intent.focusNonce);
   }
 });
+
+test.each([false, true])(
+  "New chat opens before confirmation and takes its edits along (left the chat: %s)",
+  async (leave) => {
+    const shown = draftPresentation("shown");
+    const actual = draftPresentation("confirmed");
+    const receipt = deferred<WorkbenchSessionPresentation["domain"]>();
+    const { commands, store, owner } = renderCommands({
+      readCurrent: async () => null,
+      ensureDefaultDraft: async () => actual,
+      openDefaultDraft: () => ({
+        session: shown.domain,
+        provisional: false,
+        confirmation: receipt.promise,
+      }),
+      resolveScene: (session) => (session.id === shown.domain.id ? shown.scene : actual.scene),
+    });
+    let revision = 0;
+    setMaitaiPersistenceTransport(store, {
+      subscribe: () => () => {},
+      readSnapshot: async () => ({ revision, values: {} }),
+      mutate: async (mutation) => ({ ...mutation, revision: ++revision, originRendererId: null }),
+    });
+    await preloadPersistedAtom(store, composerDraftsAtom);
+    const drafts = getConcretePersistedAtom(store, composerDraftsAtom);
+    const retained = { ...EMPTY_COMPOSER_DRAFT, prompt: "kept " };
+    const saved = { ...EMPTY_COMPOSER_DRAFT, prompt: "started " };
+    await store.jotaiStore.set(drafts, { "session:shown": retained, "session:confirmed": saved });
+    const target = { kind: "session", sessionId: "confirmed" } as const;
+    try {
+      await act(async () => {
+        const arrival = commands.pressNewChat("alpha");
+        expect(owner.read().windowState.location).toMatchObject({ sessionId: "shown" });
+        await store.jotaiStore.set(drafts, (current) => ({
+          ...current,
+          "session:shown": { ...retained, prompt: "kept abc" },
+        }));
+        if (leave) owner.selectProject("beta");
+        receipt.resolve(actual.domain);
+        await arrival;
+      });
+      expect(owner.read().windowState.location).toMatchObject(
+        leave ? { kind: "project", projectId: "beta" } : target,
+      );
+      expect(store.jotaiStore.get(drafts).value).toMatchObject({
+        "session:shown": retained,
+        "session:confirmed": { prompt: "started abc" },
+      });
+      expect(Boolean(composerDraftIntents.read(target))).toBe(!leave);
+    } finally {
+      for (const sessionId of ["shown", "confirmed"]) {
+        const chat = { kind: "session", sessionId } as const;
+        const intent = composerDraftIntents.read(chat);
+        if (intent) composerDraftIntents.acknowledge(chat, intent);
+      }
+    }
+  },
+);

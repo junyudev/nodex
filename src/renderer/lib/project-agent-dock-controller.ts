@@ -1,4 +1,4 @@
-import { NEW_CHAT_TITLE } from "../../shared/session-title";
+import { createDraftSession } from "./workbench-session-presentation";
 import type { ProjectSession } from "../../shared/types";
 
 export interface ProjectAgentDockMaterializationPort {
@@ -55,26 +55,5 @@ export function createProjectAgentDockDraftSession(
   projectId: string,
   draftId: string,
 ): ProjectSession {
-  const timestamp = new Date(0).toISOString();
-  return {
-    id: `project-draft:${draftId}`,
-    projectId,
-    noThreadFallbackTitle: NEW_CHAT_TITLE,
-    displayTitle: NEW_CHAT_TITLE,
-    activityAt: 0,
-    managed: false,
-    pinned: false,
-    pinnedOrder: null,
-    archived: false,
-    archivedAt: null,
-    snooze: null,
-    wokeAt: null,
-    pageTurn: null,
-    canManage: true,
-    canStop: true,
-    unread: false,
-    thread: null,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  };
+  return createDraftSession(projectId, `project-draft:${draftId}`);
 }

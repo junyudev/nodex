@@ -21,6 +21,9 @@ with. A first message never moves the window once its chat starts; see
 
 ### Where the keyboard lands
 
+New chat puts the cursor at the end of its draft immediately, so the first
+letters you type go there even while the chat is opening.
+
 Opening a chat from the sidebar, chat shortcuts, Search, a notification, a
 Readback, or the Agent Dock puts the cursor in that chat's composer, and so does
 a fork that opens, whether it came from `/fork`, a menu or a reply. If the chat

@@ -1,3 +1,6 @@
+import { flushSync } from "react-dom";
+import { captureNewChatDraft } from "@/features/local-conversation/view/composer/composer-draft-state";
+import { useMaitaiStore } from "./maitai";
 import { OutgoingMessageWithdrawnError } from "@/features/conversation-launch/outgoing-message-owner";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
@@ -416,6 +419,23 @@ async function openCreatedThreadSession({
   }
 }
 
+interface NewChatPress {
+  readonly session: ProjectSessionDomain;
+  isCurrent: () => boolean;
+  chooseProject: boolean;
+  changed: boolean;
+}
+
+function ownsComposerFocus(chat: ComposerChatKey): boolean {
+  return composerDraftIntents.holdsKeyboard(chat) || !!composerDraftIntents.read(chat);
+}
+
+function focusNewChat(sessionId: string, chooseProject: boolean) {
+  if (chooseProject) return newChatProjectPicker.open(sessionId);
+  const chat = { kind: "session", sessionId } as const;
+  if (!composerDraftIntents.read(chat)) requestComposerFocus(chat);
+}
+
 /**
  * Routes Session-scoped user intents across Catalog, Codex, panel, process,
  * route, and command-menu owner ports without copying their state.
@@ -458,6 +478,7 @@ export function useWorkbenchSessionCommands({
   const queryClient = useQueryClient();
   const launchAgentRuntimeSession = useAgentRuntimeSessionLaunch();
   const windowOwner = useWorkbenchWindowOwner();
+  const store = useMaitaiStore();
   const { holdPlace, inheritForkedScene } = windowOwner;
   const panelControllerRef = useRef(controller);
   useLayoutEffect(() => {
@@ -876,64 +897,97 @@ export function useWorkbenchSessionCommands({
     [openPageInChat, pageChatSender],
   );
 
-  /** The New chat press still landing, which a second press can turn into choosing a Project. */
-  const newChatPressRef = useRef<{ chooseProject: boolean } | null>(null);
-
-  /** Opens the Project's new chat with its composer focused, keeping any draft it already has. */
-  const arriveInNewChat = useCallback(
-    async (projectId: string | null, choosesProject: (sessionId: string) => boolean) => {
-      const isSourceCurrent = holdPlace();
-      await ensureDefaultDraftSessionForProject(projectId, {
-        isSourceCurrent,
-        onSelected: (session) => {
-          panelControllerRef.current.durable.patchPanel(session, "right", {
-            size: { ...session.panels.right.size, fullWidth: false },
-          });
-          if (choosesProject(session.id)) newChatProjectPicker.open(session.id);
-          else requestComposerFocus({ kind: "session", sessionId: session.id });
-        },
+  const showNewChat = useCallback(
+    (domain: ProjectSessionDomain, chooseProject: boolean, focus = true) => {
+      const session = presentWorkbenchSession({
+        domain,
+        scene: sessionCatalog.resolveScene(domain),
       });
+      selectSession(session);
+      // An unnecessary panel edit would put the provisional Scene in Back history.
+      if (session.panels.right.size.fullWidth) {
+        panelControllerRef.current.durable.patchPanel(session, "right", {
+          size: { ...session.panels.right.size, fullWidth: false },
+        });
+      }
+      if (focus) focusNewChat(session.id, chooseProject);
     },
-    [ensureDefaultDraftSessionForProject, holdPlace],
+    [selectSession, sessionCatalog],
+  );
+
+  const newChatPresses = useRef(new Map<string | null, NewChatPress>());
+
+  /** Mount and focus in the press itself, before Chromium delivers the next input event. */
+  const arriveInNewChat = useCallback(
+    async (projectId: string | null, mode: "focus" | "shortcut" | "choose") => {
+      const presses = newChatPresses.current;
+      const pending = presses.get(projectId);
+      if (pending) {
+        const here = pending.isCurrent();
+        pending.chooseProject = mode === "choose" || (mode === "shortcut" && here);
+        if (!here) pending.changed = true;
+        flushSync(() => showNewChat(pending.session, pending.chooseProject));
+        pending.isCurrent = holdPlace();
+        return;
+      }
+
+      const opening = flushSync(() => {
+        const draft = sessionCatalog.openDefaultDraft(projectId);
+        const chat = { kind: "session", sessionId: draft.session.id } as const;
+        const { location } = windowOwner.read().windowState;
+        const changed = location.kind !== "session" || location.sessionId !== chat.sessionId;
+        const repeated = mode === "shortcut" && !changed && ownsComposerFocus(chat);
+        const chooseProject = mode === "choose" || repeated;
+        const transfer = captureNewChatDraft(store, draft.session.id, draft.provisional);
+        showNewChat(draft.session, chooseProject);
+        return { ...draft, chat, transfer, chooseProject, changed };
+      });
+      const { chat, session, changed, chooseProject } = opening;
+      const press = { session, changed, chooseProject, isCurrent: holdPlace() };
+      presses.set(projectId, press);
+      const [confirmation] = await Promise.allSettled([opening.confirmation]);
+      presses.delete(projectId);
+      if (confirmation.status === "rejected") {
+        if (press.changed && press.isCurrent()) windowOwner.navigateBack();
+        toastFailure(
+          getIntl().formatMessage({
+            id: "lib.useWorkbenchSessionCommands.toast.chatNotStarted",
+            defaultMessage: "Couldn’t start the chat",
+          }),
+          confirmation.reason,
+        );
+      } else {
+        const confirmed = confirmation.value;
+        if (confirmed.id === chat.sessionId) return;
+        const focus = ownsComposerFocus(chat);
+        void opening.transfer(confirmed.id)?.catch((error: unknown) =>
+          toastFailure(
+            getIntl().formatMessage({
+              id: "conversation.localConversationThreadComposer.saveDraftFailed",
+              defaultMessage: "Couldn’t save your draft",
+            }),
+            error,
+          ),
+        );
+        if (press.isCurrent()) {
+          if (press.changed) windowOwner.navigateBack();
+          showNewChat(confirmed, press.chooseProject, focus || press.chooseProject);
+        }
+      }
+      if (opening.provisional) windowOwner.reconcileMissingSession(chat.sessionId);
+    },
+    [holdPlace, sessionCatalog, showNewChat, store, windowOwner],
   );
 
   const startNewChatInProject = useCallback(
-    (projectId: string | null) => arriveInNewChat(projectId, () => false),
+    (projectId: string | null) => arriveInNewChat(projectId, "focus"),
     [arriveInNewChat],
   );
 
-  /**
-   * The New chat key. Pressed again while the new chat already has the keyboard, or before it has
-   * arrived, it chooses that chat's Project instead of doing nothing.
-   */
+  /** A second press chooses the Project, including while Core is confirming the draft. */
   const pressNewChat = useCallback(
-    async (projectId: string | null) => {
-      if (newChatPressRef.current) {
-        newChatPressRef.current.chooseProject = true;
-        return;
-      }
-      const press = { chooseProject: false };
-      newChatPressRef.current = press;
-      const { location } = windowOwner.read().windowState;
-      const chat =
-        location.kind === "session"
-          ? ({ kind: "session", sessionId: location.sessionId } as const)
-          : null;
-      const typingIn =
-        chat && (composerDraftIntents.holdsKeyboard(chat) || composerDraftIntents.read(chat))
-          ? chat.sessionId
-          : null;
-      return runWithCleanup(
-        () =>
-          arriveInNewChat(projectId, (sessionId) => press.chooseProject || sessionId === typingIn),
-        {
-          cleanup: () => {
-            newChatPressRef.current = null;
-          },
-        },
-      );
-    },
-    [arriveInNewChat, windowOwner],
+    (projectId: string | null) => arriveInNewChat(projectId, "shortcut"),
+    [arriveInNewChat],
   );
 
   /** Opens the Project picker of the unstarted chat on screen, or of a new chat elsewhere. */
@@ -944,7 +998,7 @@ export function useWorkbenchSessionCommands({
         newChatProjectPicker.open(location.sessionId);
         return;
       }
-      await arriveInNewChat(projectId, () => true);
+      await arriveInNewChat(projectId, "choose");
     },
     [arriveInNewChat, windowOwner],
   );
