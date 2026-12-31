@@ -427,7 +427,13 @@ async function main(): Promise<void> {
     const logs = join(profile, "logs");
     if (existsSync(logs))
       for (const name of readdirSync(logs).filter((entry) => entry.endsWith(".log")))
-        writeFileSync(join(artifacts, name), readFileSync(join(logs, name)));
+        // Core outlives a crashed desktop and locks the log it writes, which Windows then
+        // refuses to read. The update's own result stands without that file.
+        try {
+          writeFileSync(join(artifacts, name), readFileSync(join(logs, name)));
+        } catch (error) {
+          console.error(`Left out ${name}:`, error);
+        }
   }
 }
 
