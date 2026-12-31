@@ -57,6 +57,8 @@ export class TerminalPty extends Context.Service<
   {
     readonly spawn: (
       config: TerminalPtyConfig,
+      /** A long-lived owner can finish reaping shells after their views close. */
+      releaseScope?: Scope.Scope,
     ) => Effect.Effect<TerminalPtyHandle, TerminalPtyError, Scope.Scope>;
   }
 >()("nodex/main/platform/node/TerminalPty") {}
@@ -85,15 +87,38 @@ async function killDarwinPtyTree(native: pty.IPty): Promise<void> {
   }
 }
 
+const waitForPtyExit = Effect.fnUntraced(function* (
+  native: pty.IPty,
+  reaped: Deferred.Deferred<void>,
+  mode: "hangup" | "restartTree" | "windows",
+) {
+  if (Deferred.isDoneUnsafe(reaped)) return;
+  // ConPTY already terminates the tree and can flush output for one second.
+  if (mode === "hangup") {
+    yield* Deferred.await(reaped).pipe(Effect.timeoutOption("300 millis"));
+    if (Deferred.isDoneUnsafe(reaped)) return;
+    native.kill("SIGKILL");
+  }
+  yield* Deferred.await(reaped).pipe(
+    Effect.timeoutOrElse({
+      duration: mode === "windows" ? "1250 millis" : "300 millis",
+      orElse: () =>
+        Effect.logWarning("Terminal process exit was not observed", { pid: native.pid }),
+    }),
+  );
+});
+
 export const live = Layer.effect(
   TerminalPty,
   Effect.gen(function* () {
     const hostConfig = yield* MainConfig;
     return TerminalPty.of({
-      spawn: (config) =>
+      spawn: (config, releaseScope) =>
         Effect.gen(function* () {
           const output = yield* Queue.bounded<string, Cause.Done>(TERMINAL_OUTPUT_CHUNK_CAPACITY);
           const exit = yield* Deferred.make<TerminalPtyExit>();
+          // A transport error ends the stream even if the child is still alive.
+          const reaped = yield* Deferred.make<void>();
           const runCallback = yield* FiberSet.makeRuntime();
           let pendingOffers = 0;
           let restarting = false;
@@ -158,6 +183,8 @@ export const live = Layer.effect(
                   native.pause();
                 });
                 const exitSubscription = native.onExit(({ exitCode, signal }) => {
+                  Deferred.doneUnsafe(reaped, Effect.void);
+                  if (released || exited) return;
                   exited = true;
                   Deferred.doneUnsafe(
                     exit,
@@ -173,39 +200,47 @@ export const live = Layer.effect(
               catch: (cause) => ptyError("spawn", cause),
             }),
             ({ native, dataSubscription, exitSubscription }) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 released = true;
                 dataSubscription.dispose();
-                exitSubscription.dispose();
-              }).pipe(
-                Effect.andThen(
-                  Effect.suspend(() => {
-                    if (restarting && hostConfig.platform === "darwin") {
-                      return Effect.tryPromise({
-                        try: () => killDarwinPtyTree(native),
-                        catch: (cause) => ptyError("restart", cause),
-                      }).pipe(
-                        Effect.catch((error) =>
-                          Effect.logWarning(
-                            "Could not terminate all processes in the old terminal",
-                            error,
-                          ),
-                        ),
-                      );
-                    }
-                    return Effect.sync(() => {
-                      try {
-                        terminate(native);
-                      } catch {
-                        /* The process may already have exited. */
-                      }
-                    });
-                  }),
-                ),
-                Effect.andThen(Queue.shutdown(output)),
-                Effect.andThen(Deferred.succeed(exit, { exitCode: null, signal: null })),
-                Effect.asVoid,
-              ),
+                const mode =
+                  hostConfig.platform === "win32"
+                    ? "windows"
+                    : restarting && hostConfig.platform === "darwin"
+                      ? "restartTree"
+                      : "hangup";
+                if (mode === "restartTree" && !Deferred.isDoneUnsafe(reaped)) {
+                  yield* Effect.tryPromise({
+                    try: () => killDarwinPtyTree(native),
+                    catch: (cause) => ptyError("restart", cause),
+                  }).pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning(
+                        "Could not terminate all processes in the old terminal",
+                        error,
+                      ),
+                    ),
+                  );
+                } else if (mode === "windows" || !Deferred.isDoneUnsafe(reaped)) {
+                  try {
+                    terminate(native);
+                  } catch {
+                    /* The process may already have exited. */
+                  }
+                }
+                yield* Queue.shutdown(output);
+                yield* Deferred.succeed(exit, { exitCode: null, signal: null });
+                // Only the private exit acknowledgement remains active after release.
+                const wait = waitForPtyExit(native, reaped, mode).pipe(
+                  Effect.ensuring(Effect.sync(() => exitSubscription.dispose())),
+                );
+                if (restarting || !releaseScope || Deferred.isDoneUnsafe(reaped))
+                  return yield* wait;
+                yield* Effect.forkIn(wait, releaseScope, {
+                  startImmediately: true,
+                  uninterruptible: true,
+                });
+              }),
           );
           if (hostConfig.platform === "win32")
             yield* waitForWindowsPtyPid(process.native).pipe(
