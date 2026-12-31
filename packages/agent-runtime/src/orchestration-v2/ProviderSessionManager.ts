@@ -64,6 +64,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readRecordedSubagent } from "./RecordedSubagent.ts";
 import { listKeptWithNodex, stepsFinished } from "./runSteps.ts";
 
 const DEFAULT_IDLE_CEILING_MS = 8 * 60 * 60 * 1000;
@@ -3536,6 +3537,8 @@ export const layerWithOptions = (
                   threadId: input.threadId,
                   providerSessionId: input.providerSessionId,
                   reportBackgroundTasks,
+                  recordedSubagent: (childThreadId) =>
+                    readRecordedSubagent(projectionStore, childThreadId),
                   modelSelection: input.modelSelection,
                   runtimePolicy: input.runtimePolicy,
                   ...(input.resumeFromSession === undefined

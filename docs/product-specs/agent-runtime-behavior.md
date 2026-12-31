@@ -176,6 +176,8 @@ Independent Stop queue holds remain in effect.
 Stop interrupts the conversation and delegated work, holds its queue for an explicit
 queue action, and disposes pending delegated completion wakes. It does not create or
 clear a Core hold. Resume is therefore not an undo of Stop.
+Stop reaches the Agent's own subagents too, with those that earlier replies left at work
+and the commands any of them started. Archiving, deleting or moving a chat ends the same work.
 A Stop aimed at a particular foreground Run does nothing if that Run's Turn has already
 ended. Its queued follow-ups and any newer Run continue normally.
 
@@ -1330,12 +1332,16 @@ its work and its end as they happen, also after the chat's own reply has ended, 
 waits for the chat to reply again. A subagent that another subagent started appears at once, because
 Claude Code tells only the subagent that started it. When Claude Code resumes a finished subagent on
 its own, an automatic Run of the chat takes it up; that Run ends with Claude's reply, or after two
-minutes without one while the subagent keeps reporting.
+minutes without one while the subagent keeps reporting. A Codex subagent that is given more work
+goes on in its own row and conversation, also after Nodex was restarted, and what it starts itself
+is listed in its conversation.
 The task's details offer Stop when the Agent can end the subagent alone and the reader may stop
 its Run. The row shows Stopping immediately and keeps that state until the subagent reports how
 it ended. A provider-native subagent is stopped through its owning parent Run. If it is no
 longer at work, Stop settles it at once with its real outcome and output where the Agent's
 session still knows them, and as stopped otherwise, together with everything it had started.
+The reply that started it goes on. A Codex reply can wait for a subagent and Codex does not say
+that one was stopped, so Nodex tells the reply while it is still under way.
 Stopping an application-owned subagent interrupts its executing turn, cancels its queued
 follow-ups and stops the work it delegated. Those turns send no result or wake to their
 delegator. Already-settled turns keep their results. Stop from inside the subagent's own chat
@@ -1838,7 +1844,8 @@ servers it started. A chat with a Turn, native background work or live voice sta
 and takes none of the ten places. Opening a finished chat also loads it, to predict the
 next message; it takes a place once ten minutes pass without a Turn. The next message in an
 unloaded chat loads it again, and starting to write one loads it ahead of time. Subagents
-are unloaded with the chat that started them.
+count as part of the chat that started them: what they do or left running keeps it loaded,
+and they are unloaded with it.
 
 When the person starts writing to an idle chat, the Composer asks for its Agent ahead of
 the message, at most every 30 seconds per chat. Desktop can request prewarm for an existing
@@ -2004,8 +2011,8 @@ Stop finishes. Safety refreshes run only while terminals are live, backing off f
 handed them off and supplies their live output from its task log.
 
 When supported by the Agent, stopping an individual background task ends that task. If it already ended, Stop removes
-the stale entry. A conversation's Stop ends its background work, including work in
-delegated tasks stopped with it. Output reads
+the stale entry. A conversation's Stop ends its background work, including work that its
+subagents left running and work in delegated tasks stopped with it. Output reads
 return at most the last 8 KiB of a task's output: Claude Code supplies it, and Codex keeps a
 bounded in-memory command output tail while the command runs, including after its Turn
 finishes, with the matching item's projected aggregate as a fallback. Streamed deltas never

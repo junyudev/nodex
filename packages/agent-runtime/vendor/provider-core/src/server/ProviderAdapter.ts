@@ -101,6 +101,12 @@ export const ProviderAdapterV2SessionStatus = Schema.Literals([
 ]);
 export type ProviderAdapterV2SessionStatus = typeof ProviderAdapterV2SessionStatus.Type;
 
+/**
+ * The reply that a subagent works for, told with everything about that subagent. Its own row names
+ * one only in the chat itself: what a subagent starts is listed in a conversation without replies.
+ */
+const SubagentSource = { sourceRunId: Schema.optional(RunId) };
+
 export const ProviderAdapterV2Event = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
@@ -134,11 +140,13 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("node.updated"),
     driver: ProviderDriverKind,
     node: OrchestrationV2ExecutionNode,
+    ...SubagentSource,
   }),
   Schema.Struct({
     type: Schema.Literal("subagent.updated"),
     driver: ProviderDriverKind,
     subagent: OrchestrationV2Subagent,
+    ...SubagentSource,
     /** New member threads that must exist as soon as the coordinator names them. */
     workflowMemberThreads: Schema.optional(Schema.Array(OrchestrationV2AppThread)),
   }),
@@ -157,6 +165,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
+    ...SubagentSource,
     // Native streams can vouch for this suffix without re-reading the accumulated item.
     textAppend: Schema.optional(Schema.Struct({ offset: Schema.Int, text: Schema.String })),
   }),
@@ -569,11 +578,29 @@ export const ProviderAdapterV2Error = Schema.Union([
 ]);
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
+/** What is recorded of a subagent that a provider started on its own. */
+export interface ProviderAdapterV2RecordedSubagent {
+  readonly task: OrchestrationV2Subagent;
+  readonly childThread: OrchestrationV2AppThread;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  /** Where its row stands in its parent's chat. */
+  readonly turnItemOrdinal: number;
+  /** The number of the last turn in its own chat. */
+  readonly lastTurnOrdinal: number;
+}
+
 export interface ProviderAdapterV2OpenSessionInput {
   /** Commit this session's roster. False means the provider thread is not bound yet. */
   readonly reportBackgroundTasks?: (
     providerThread: OrchestrationV2ProviderThread,
   ) => Effect.Effect<boolean>;
+  /**
+   * Looks a subagent up by its own chat. An Agent can go back to one that it started before this
+   * session loaded its conversation, after a restart or a long rest.
+   */
+  readonly recordedSubagent?: (
+    childThreadId: ThreadId,
+  ) => Effect.Effect<ProviderAdapterV2RecordedSubagent | undefined>;
   readonly threadId: ThreadId;
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;

@@ -29,6 +29,7 @@ import {
   type ProviderThreadId,
   type ProviderTurnId,
   type RunAttemptId,
+  type RunId,
   type ThreadId,
   type TurnItemId,
 } from "@nodex/runtime-contracts";
@@ -530,6 +531,13 @@ export function routeProviderEvent(
   const ownsChildThread = (threadId: ThreadId): boolean =>
     threadId !== input.threadId && ownsThread(threadId);
   const ownsRun = (runId: string | null): boolean => runId === input.runId;
+  const ownsRow = (
+    row: { readonly threadId: ThreadId; readonly runId: RunId | null },
+    sourceRunId: RunId | undefined,
+  ): boolean =>
+    sourceRunId === undefined
+      ? ownsRun(row.runId) || ownsChildThread(row.threadId)
+      : ownsRun(sourceRunId);
   const addProviderThread = (
     providerThreadId: ProviderThreadId,
     base: ProviderEventRoutingState = state,
@@ -592,11 +600,10 @@ export function routeProviderEvent(
       return belongs ? [true, addProviderTurn(event.providerTurn.id, isRoot)] : [false, state];
     }
     case "node.updated": {
-      const belongs = ownsRun(event.node.runId) || ownsChildThread(event.node.threadId);
-      if (!belongs) return [false, state];
+      if (!ownsRow(event.node, event.sourceRunId)) return [false, state];
       const carried =
         event.node.kind === "subagent" &&
-        ownsRun(event.node.runId) &&
+        ownsRun(event.sourceRunId ?? event.node.runId) &&
         !state.subagentNodeIds.has(event.node.id)
           ? { ...state, subagentNodeIds: new Set([...state.subagentNodeIds, event.node.id]) }
           : state;
@@ -604,14 +611,15 @@ export function routeProviderEvent(
       return [true, addProviderThread(event.node.providerThreadId, carried)];
     }
     case "subagent.updated": {
-      const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
+      const belongs = ownsRow(event.subagent, event.sourceRunId);
       const coordinator = event.subagent;
+      const sourceRunId =
+        event.sourceRunId ?? (coordinator.threadId === input.threadId ? coordinator.runId : null);
       const next =
         coordinator.origin === "provider_native" &&
-        coordinator.threadId === input.threadId &&
-        coordinator.runId !== null &&
+        sourceRunId !== null &&
         coordinator.childThreadId !== null &&
-        (ownsRun(coordinator.runId) ||
+        (ownsRun(sourceRunId) ||
           ownsChildThread(coordinator.childThreadId) ||
           (coordinator.providerThreadId !== null &&
             state.ownedProviderThreadIds.has(coordinator.providerThreadId))) &&
@@ -623,7 +631,7 @@ export function routeProviderEvent(
                 threadId: coordinator.childThreadId,
                 providerThreadId: coordinator.providerThreadId,
               },
-              ownsRun(coordinator.runId),
+              ownsRun(sourceRunId),
             )
           : state;
       if (
@@ -651,9 +659,7 @@ export function routeProviderEvent(
     case "message.updated":
       return [ownsRun(event.message.runId) || ownsChildThread(event.message.threadId), state];
     case "turn_item.updated": {
-      if (ownsRun(event.turnItem.runId) || ownsChildThread(event.turnItem.threadId)) {
-        return [true, state];
-      }
+      if (ownsRow(event.turnItem, event.sourceRunId)) return [true, state];
       const inheritedRunId = state.inheritedBackgroundTurnItems.get(event.turnItem.id);
       // Preserve the item's original ownership while allowing the one live run
       // to deliver an exact carryover identity selected from the projection.
@@ -946,6 +952,12 @@ export const layer: Layer.Layer<
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const modelPolicy = yield* RuntimeModelPolicy;
+    // An adapter keeps a turn's input for as long as it keeps the turn. Built here, this check
+    // holds on to nothing else of the reply that started it.
+    const modelAdmission =
+      (selection: ModelSelection, origin: NonNullable<OrchestrationV2Run["modelPolicyOrigin"]>) =>
+      (model: string) =>
+        modelPolicy.assert({ ...selection, model }, origin);
 
     // Every observer works in this scope, never beyond it.
     const observation = yield* Scope.fork(yield* Effect.scope, "parallel");
@@ -1743,6 +1755,10 @@ export const layer: Layer.Layer<
           ) =>
             Effect.gen(function* () {
               const routing = yield* Ref.get(eventRouting);
+              const inOwnedChildThread = (row: { readonly threadId: ThreadId }) =>
+                row.threadId !== input.run.threadId &&
+                (routing.ownedThreadIds.has(row.threadId) ||
+                  ("sourceRunId" in event && event.sourceRunId === input.run.id));
               if (event.type === "provider_turn.updated") {
                 const isRoot =
                   event.providerTurn.runAttemptId === input.attempt.id ||
@@ -1761,9 +1777,7 @@ export const layer: Layer.Layer<
               }
               if (event.type === "subagent.updated") {
                 const belongsToRootRun = event.subagent.runId === input.run.id;
-                const belongsToOwnedChildThread =
-                  event.subagent.threadId !== input.run.threadId &&
-                  routing.ownedThreadIds.has(event.subagent.threadId);
+                const belongsToOwnedChildThread = inOwnedChildThread(event.subagent);
                 if (belongsToRootRun || belongsToOwnedChildThread) {
                   yield* Ref.update(activeChildSubagents, (current) => {
                     const next = new Set(current);
@@ -1802,13 +1816,10 @@ export const layer: Layer.Layer<
               if (event.type === "node.updated") {
                 const belongsToRootSubagent =
                   event.node.kind === "subagent" && event.node.runId === input.run.id;
-                const belongsToOwnedChildThread =
-                  event.node.threadId !== input.run.threadId &&
-                  routing.ownedThreadIds.has(event.node.threadId);
                 if (
                   !belongsToRootSubagent &&
                   !(
-                    belongsToOwnedChildThread &&
+                    inOwnedChildThread(event.node) &&
                     (event.node.runId === null || event.node.runId === input.run.id)
                   )
                 ) {
@@ -1826,9 +1837,7 @@ export const layer: Layer.Layer<
               }
               if (event.type === "turn_item.updated") {
                 const belongsToRootRun = event.turnItem.runId === input.run.id;
-                const belongsToOwnedChildThread =
-                  event.turnItem.threadId !== input.run.threadId &&
-                  routing.ownedThreadIds.has(event.turnItem.threadId);
+                const belongsToOwnedChildThread = inOwnedChildThread(event.turnItem);
                 const belongsToInheritedBackgroundItem =
                   event.turnItem.threadId === input.run.threadId &&
                   event.turnItem.runId !== null &&
@@ -2431,7 +2440,6 @@ export const layer: Layer.Layer<
               })),
             ),
           );
-          const { instanceId } = input.modelSelection;
           const modelPolicyOrigin = input.run.modelPolicyOrigin ?? "automatic";
           const turnInput = {
             ...(input.isRunTerminal === undefined ? {} : { isRunTerminal: input.isRunTerminal }),
@@ -2461,8 +2469,7 @@ export const layer: Layer.Layer<
             message: input.message,
             modelPolicyOrigin,
             modelSelection: input.modelSelection,
-            assertModelAdmission: (model: string) =>
-              modelPolicy.assert({ ...input.modelSelection, instanceId, model }, modelPolicyOrigin),
+            assertModelAdmission: modelAdmission(input.modelSelection, modelPolicyOrigin),
             runtimePolicy: input.runtimePolicy,
           };
           const compact = isNativeCompactCommand(input.message);
