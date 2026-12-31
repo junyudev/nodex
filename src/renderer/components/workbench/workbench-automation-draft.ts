@@ -147,6 +147,9 @@ export interface WorkbenchAutomationDraft {
   scope?: Automation["scope"];
   conditionText: string;
   trigger: WorkbenchAutomationTriggerDraft;
+  parkedTriggers?: Partial<
+    Record<WorkbenchAutomationTriggerDraft["kind"], WorkbenchAutomationTriggerDraft>
+  >;
   /** A Page every run follows as standing instructions. */
   runbookPageId: string | null;
   /** The runbook's title when it was chosen, for display only; never saved. */
