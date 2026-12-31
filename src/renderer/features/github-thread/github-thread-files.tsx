@@ -38,7 +38,8 @@ import type {
   GitHubPullRequestFileStatus,
   GitHubReviewThread,
 } from "../../../shared/github-thread";
-import { GitHubMarkdownEditor } from "./github-thread-editor";
+import { tabDrafts } from "@/lib/workbench-tab-draft";
+import { GitHubMarkdownEditor, useGitHubDraft } from "./github-thread-editor";
 import {
   gitHubThreadsByPath,
   isOpenGitHubThread,
@@ -361,6 +362,21 @@ interface GitHubDiffAnnotation {
   readonly key: string;
 }
 
+/** Whether the diff shows a line: new commits can take away the one a comment was begun on. */
+export function gitHubDiffShowsLine(
+  diff: Pick<FileDiffMetadata, "hunks"> | null,
+  side: ReviewDiffAnnotationSide,
+  line: number,
+): boolean {
+  return (diff?.hunks ?? []).some((hunk) => {
+    const start = side === "additions" ? hunk.additionStart : hunk.deletionStart;
+    const count = side === "additions" ? hunk.additionCount : hunk.deletionCount;
+    return line >= start && line < start + count;
+  });
+}
+
+const lineDrafts = tabDrafts<ReadonlyMap<string, ReviewDiffDraft>>("github-review-lines");
+
 function FileCard({
   file,
   pr,
@@ -390,8 +406,17 @@ function FileCard({
   const openOnGitHub = useOpenOnGitHub();
   const { resolved } = useTheme();
   const { wrap } = useScopedAtomValue(reviewDiffPreferencesAtom);
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, ReviewDiffDraft>>(() => new Map());
+  const [held, , update] = useGitHubDraft(run, lineDrafts, [file.path]);
+  const drafts = held ?? new Map<string, ReviewDiffDraft>();
+  const setDrafts = (
+    edit: (before: ReadonlyMap<string, ReviewDiffDraft>) => Map<string, ReviewDiffDraft>,
+  ) =>
+    update((before) => {
+      const next = edit(before ?? new Map());
+      return next.size ? next : null;
+    });
   const [selectedLines, setSelectedLines] = useState<SelectedLineRange | null>(null);
+  const [startedDraft, setStartedDraft] = useState<string | null>(null);
   const slash = file.path.lastIndexOf("/");
   const directory = slash >= 0 ? file.path.slice(0, slash + 1) : "";
   const name = file.path.slice(slash + 1);
@@ -400,6 +425,11 @@ function FileCard({
   const fileThreads = threads.filter((thread) => thread.subject === "file");
   const lineThreads = threads.filter((thread) => thread.subject === "line" && thread.line !== null);
   const openThreads = threads.filter(isOpenGitHubThread).length;
+  const written = [...drafts.values()];
+  const draftsInDiff = written.filter((draft) =>
+    gitHubDiffShowsLine(metadata, draft.side, draft.lineNumber),
+  );
+  const draftsAboveDiff = open ? written.filter((draft) => !draftsInDiff.includes(draft)) : [];
 
   const threadAt = new Map(
     lineThreads.map((thread) => [`${annotationSide(thread.side)}:${thread.line}`, thread]),
@@ -410,7 +440,7 @@ function FileCard({
       lineNumber: thread.line ?? 0,
       metadata: { kind: "thread" as const, key: thread.id },
     })),
-    ...[...drafts.values()].map((draft) => ({
+    ...draftsInDiff.map((draft) => ({
       side: draft.side,
       lineNumber: draft.lineNumber,
       metadata: { kind: "draft" as const, key: draft.key },
@@ -422,6 +452,7 @@ function FileCard({
     if (!range) return;
     const draft = normalizeReviewDiffRange(range);
     if (!draft || drafts.has(draft.key) || threadAt.has(draft.key)) return;
+    setStartedDraft(draft.key);
     setDrafts((current) => new Map(current).set(draft.key, { ...draft, path: file.path }));
   };
   const dropDraft = (key: string) =>
@@ -430,6 +461,20 @@ function FileCard({
       next.delete(key);
       return next;
     });
+
+  const renderDraft = (draft: ReviewDiffDraft) => (
+    <LineCommentDraft
+      key={draft.key}
+      draft={draft}
+      autoFocus={draft.key === startedDraft}
+      pr={pr}
+      run={run}
+      onChange={(text) =>
+        setDrafts((current) => new Map(current).set(draft.key, { ...draft, text }))
+      }
+      onDone={() => dropDraft(draft.key)}
+    />
+  );
 
   const renderAnnotation = (annotation: DiffLineAnnotation<GitHubDiffAnnotation>) => {
     const meta = annotation.metadata;
@@ -447,9 +492,7 @@ function FileCard({
       ) : null;
     }
     const draft = drafts.get(meta.key);
-    return draft ? (
-      <LineCommentDraft draft={draft} pr={pr} run={run} onDone={() => dropDraft(draft.key)} />
-    ) : null;
+    return draft ? renderDraft(draft) : null;
   };
 
   const diffOptions = {
@@ -553,7 +596,7 @@ function FileCard({
           </label>
         </NodexTooltip>
       </div>
-      {open && fileThreads.length > 0 ? (
+      {open && (fileThreads.length > 0 || draftsAboveDiff.length > 0) ? (
         <div className="flex flex-col gap-2 border-b-[0.5px] border-token-border p-2">
           {fileThreads.map((thread) => (
             <GitHubReviewThreadCard
@@ -565,6 +608,7 @@ function FileCard({
               onAddToChat={onAddToChat}
             />
           ))}
+          {draftsAboveDiff.map(renderDraft)}
         </div>
       ) : null}
       {file.patch === null ? (
@@ -603,12 +647,16 @@ function FileCard({
  * with one, it joins it, as GitHub requires.
  */
 function LineCommentDraft({
+  autoFocus,
+  onChange,
   draft,
   pr,
   run,
   onDone,
 }: {
+  readonly autoFocus: boolean;
   readonly draft: ReviewDiffDraft;
+  readonly onChange: (text: string) => void;
   readonly pr: GitHubPullRequestDetail;
   readonly run: GitHubThreadCommandRunner;
   readonly onDone: () => void;
@@ -658,6 +706,13 @@ function LineCommentDraft({
   return (
     <div className="my-1.5 font-sans whitespace-normal">
       <GitHubMarkdownEditor
+        autoFocus={autoFocus}
+        draft={[
+          draft.text || null,
+          (text) => {
+            if (text !== null) onChange(text);
+          },
+        ]}
         ariaLabel={intl.formatMessage(
           { id: "githubThread.lineComment.label", defaultMessage: "Comment on {lines}" },
           { lines: lines.toLowerCase() },

@@ -61,7 +61,10 @@ export function useGitHubThreadLinks(ref: GitHubThreadRef) {
  * quiet confirmation when it applied, a failure toast naming what did not happen otherwise. An
  * optimistic change shows at once and is taken back if GitHub does not apply it.
  */
-export function useGitHubThreadCommands(ref: GitHubThreadRef): GitHubThreadCommandRunner {
+export function useGitHubThreadCommands(
+  draftScope: GitHubThreadCommandRunner["draftScope"],
+): GitHubThreadCommandRunner {
+  const { thread: ref } = draftScope;
   const queryClient = useQueryClient();
   const mutation = useMutation(gitHubThreadMutationOptions(queryClient, ref));
   const pending = useIsMutating({ mutationKey: gitHubThreadCommandMutationKey(ref) }) > 0;
@@ -92,7 +95,7 @@ export function useGitHubThreadCommands(ref: GitHubThreadRef): GitHubThreadComma
     if (!applied && restore) queryClient.setQueryData(key, restore);
     return applied;
   };
-  return { pending, run };
+  return { draftScope, pending, run };
 }
 
 function reportGitHubCommandResult(

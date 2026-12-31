@@ -14,7 +14,7 @@ import {
   GitHubWrittenItemBody,
   useGitHubWrittenItem,
 } from "./github-thread-comment";
-import { GitHubMarkdownEditor } from "./github-thread-editor";
+import { GitHubMarkdownEditor, useGitHubEdit } from "./github-thread-editor";
 import {
   diffHunkTail,
   gitHubThreadLines,
@@ -273,13 +273,16 @@ function ThreadFooter({
   readonly resolveButton: ReactNode;
 }) {
   const intl = useIntl();
+  const draft = useGitHubEdit(run, ["reply", thread.id]);
   const [replying, setReplying] = useState(false);
   if (!thread.canReply && !resolveButton) return null;
   const pending = pr.pendingReview;
-  if (replying) {
+  if (replying || draft[0] !== null) {
     return (
       <div className="border-t-[0.5px] border-token-border p-2">
         <GitHubMarkdownEditor
+          draft={draft}
+          autoFocus={replying}
           ariaLabel={intl.formatMessage({
             id: "githubThread.thread.replyLabel",
             defaultMessage: "Reply to this conversation",

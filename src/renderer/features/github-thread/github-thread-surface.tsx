@@ -90,10 +90,10 @@ export function GitHubThreadSurface(props: GitHubThreadSurfaceProps) {
   const { thread, kindHint } = props;
   const query = useGitHubThread(thread);
   const links = useGitHubThreadLinks(thread);
-  const run = useGitHubThreadCommands(thread);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const result = query.data;
   const detail = result?.status === "ready" ? result.detail : null;
+  const run = useGitHubThreadCommands({ ...props.tab, thread, login: detail?.viewer.login ?? "" });
   const kind = detail?.kind ?? kindHint;
   const view: GitHubThreadView = kind === "pull_request" ? props.view : "overview";
 
@@ -216,7 +216,6 @@ export function GitHubThreadSurface(props: GitHubThreadSurfaceProps) {
         <GitHubPullRequestFilesView pr={result.detail} run={run} onAddToChat={addToChat} />
       ) : (
         <GitHubThreadOverview
-          tab={props.tab}
           detail={result.detail}
           links={links.data ?? null}
           run={run}
