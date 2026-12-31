@@ -70,14 +70,15 @@ overrides:
   dompurify: "catalog:"
   flatted: 3.4.2
   form-data: 4.0.6
-  # Keep modern walkers on the release that stops traversal after cancellation.
-  "glob@>=9": 14.0.7
+  # Keep modern walkers on the release that stops traversal after cancellation. glob 15 has no
+  # streams; only Expo CLI's `anyMatchAsync` asks for one, and nothing calls it.
+  "glob@>=9": 15.0.20
   immutable: 4.3.9
   lodash: 4.18.1
   lodash-es: 4.18.1
   mermaid: 12.3.0
   # Legacy tooling callsites are patched to the named matcher and Matcher APIs.
-  minimatch: 11.0.30
+  minimatch: 11.0.31
   nanoid: 3.3.18
   node-abi: 4.40.0
   # Expo CLI and its certificate helper both use the Forge 1.x API.
@@ -109,14 +110,14 @@ overrides:
   vite: "catalog:"
   vitest: "catalog:"
   # React Native tooling still uses ws 7. Desktop and other tools use ws 8.
-  "ws@^7": 7.5.14
-  "ws@^8": 8.23.0
+  "ws@^7": 7.5.16
+  "ws@^8": 8.23.4
   yaml: 2.9.1
   "@modelcontextprotocol/sdk": 1.32.3
   "@modelcontextprotocol/sdk>hono": 4.13.27
   "@modelcontextprotocol/sdk>@hono/node-server": 2.1.6
   # Legacy tool APIs (including Redocly Schema.extend) still require YAML 4.
-  "js-yaml@<5": 4.3.2
+  "js-yaml@<5": 4.3.3
   # Keep transitive math renderers on the security-patched release.
   katex: 0.19.1
   # Older library utilities retain patched major-4 Vitest APIs.
