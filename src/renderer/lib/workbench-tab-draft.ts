@@ -20,6 +20,24 @@ export function useWorkbenchTabDraft<Value>(
   keepsDraft: (state: WorkbenchWindowPresentationState) => boolean,
 ) {
   const owner = useWorkbenchWindowOwner();
+  return useWindowDraft(
+    drafts,
+    key,
+    (revise) =>
+      owner.subscribe(() => {
+        if (!keepsDraft(owner.read())) revise(() => null);
+      }),
+    () => keepsDraft(owner.read()),
+  );
+}
+
+/** An edited document or message can outlive its view. Its owner watches until it goes away. */
+export function useWindowDraft<Value>(
+  drafts: ReturnType<typeof tabDrafts<Value>>,
+  key: string,
+  observe: (revise: (edit: (value: Value) => Value | null) => void) => () => void,
+  isCurrent: () => boolean = () => true,
+) {
   const app = useScopeHandle(appScope);
   const value = useSyncExternalStore(
     (listen) => app.sub(drafts, listen),
@@ -34,14 +52,16 @@ export function useWorkbenchTabDraft<Value>(
     next.delete(key);
     app.set(drafts, next);
   };
-  const write = (next: Value | null) => {
+  const write = (next: Value | null): void => {
     if (next === null) return clear();
-    if (!keepsDraft(owner.read())) return;
+    if (!isCurrent()) return;
     const current = app.get(drafts);
+    if (current.get(key)?.value === next) return;
     const release =
       current.get(key)?.release ??
-      owner.subscribe(() => {
-        if (!keepsDraft(owner.read())) clear();
+      observe((edit) => {
+        const held = app.get(drafts).get(key);
+        if (held) write(edit(held.value));
       });
     app.set(drafts, new Map(current).set(key, { value: next, release }));
   };

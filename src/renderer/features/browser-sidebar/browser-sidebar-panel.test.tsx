@@ -17,7 +17,8 @@ import { DEFAULT_BROWSER_DEVICE_TOOLBAR } from "../../../shared/browser/browser-
 import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 import { makeBrowserPageFixture } from "../../test/browser-page-fixture";
-import { render, settleAsyncRender } from "../../test/dom";
+import { renderWithAppMaitai as render } from "../../test/app-maitai";
+import { settleAsyncRender } from "../../test/dom";
 import { keydownForChord } from "../../test/workbench-chords";
 import { browserSidebarRendererWebviewManager } from "./browser-sidebar-webview-manager";
 import { openLink } from "@/lib/link-opening";
@@ -432,18 +433,21 @@ describe("BrowserSidebarPanel chrome", () => {
   });
 
   test("a note borrows the keyboard from its page, unless someone types elsewhere", async () => {
-    const view = render(
+    const panel = (visible: boolean) => (
       <>
         <textarea aria-label="Message" />
-        <BrowserSidebarPanel
-          tab={loadedBrowserTab}
-          activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
-          browserViewScopeId="window-session-1"
-          isVisible
-          onRefreshSessions={async () => []}
-        />
-      </>,
+        {visible && (
+          <BrowserSidebarPanel
+            tab={loadedBrowserTab}
+            activeSession={{ ...activeSession, tabs: [loadedBrowserTab] }}
+            browserViewScopeId="window-session-1"
+            isVisible
+            onRefreshSessions={async () => []}
+          />
+        )}
+      </>
     );
+    const view = render(panel(true));
     await settleAsyncRender();
     await givePageRoom(view.container);
     const page = document.querySelector<HTMLElement>("webview")!;
@@ -454,8 +458,9 @@ describe("BrowserSidebarPanel chrome", () => {
       emitApiEvent("browser-sidebar-state", {
         tabs: [makeBrowserPageFixture({ interactionMode: "comment", url, ...state })],
       });
-    const sessionId = readBrowserCommandCalls("configure-annotations").at(-1)?.sessionId as string;
     const pickTarget = async () => {
+      const sessionId = readBrowserCommandCalls("configure-annotations").at(-1)
+        ?.sessionId as string;
       await act(async () => page.focus());
       const { browserConversationId, browserViewScopeId, browserTabId } = makeBrowserPageFixture();
       await emitApiEvent("browser-annotation-selection", {
@@ -494,6 +499,24 @@ describe("BrowserSidebarPanel chrome", () => {
     expect(note()).not.toBeNull();
     expect(document.activeElement).toBe(message);
 
+    // The editor can leave the tree while its page stays open.
+    await act(
+      async () => void fireEvent.change(note()!, { target: { value: "Keep this question" } }),
+    );
+    view.rerender(panel(false));
+    view.rerender(panel(true));
+    await settleAsyncRender();
+    await givePageRoom(view.container);
+    await showPage({});
+    expect((note() as HTMLTextAreaElement).value).toBe("Keep this question");
+    expect(document.activeElement).toBe(message);
+
+    // Leaving annotation puts the note away with its mark, and annotating again shows it.
+    await showPage({ interactionMode: "browse" });
+    expect(note()).toBeNull();
+    await showPage({});
+    expect((note() as HTMLTextAreaElement).value).toBe("Keep this question");
+
     // What is being typed is not meant for another page, once that one shows.
     await act(async () => note()!.focus());
     const another = "https://another.example/";
@@ -502,6 +525,21 @@ describe("BrowserSidebarPanel chrome", () => {
     await showPage({ url: another, documentVersion: 2 });
     expect(note()).toBeNull();
     expect(document.activeElement).toBe(document.body);
+
+    // The page can leave and come back at the same address while the panel is away.
+    await showPage({ documentVersion: 3 });
+    await pickTarget();
+    await act(
+      async () => void fireEvent.change(note()!, { target: { value: "For this page only" } }),
+    );
+    view.rerender(panel(false));
+    await showPage({ url: another, documentVersion: 4 });
+    await showPage({ documentVersion: 5 });
+    view.rerender(panel(true));
+    await settleAsyncRender();
+    await givePageRoom(view.container);
+    await showPage({ documentVersion: 5 });
+    expect(note()).toBeNull();
     view.unmount();
   });
 

@@ -1,3 +1,4 @@
+import { tabDrafts, useWindowDraft } from "@/lib/workbench-tab-draft";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { deliverBrowserAnnotations } from "./browser-annotation-delivery";
 import { waitForBrowserAnnotationEvidence } from "./browser-annotation-attachments";
@@ -84,6 +85,7 @@ import {
   type BrowserSidebarLocalServersSnapshot,
   type BrowserSidebarOpenSurfaceRequest,
   type BrowserPageFailure,
+  type BrowserSidebarStateSnapshot,
   type BrowserSidebarTabSnapshot,
   type BrowserUseCursorState,
 } from "../../../shared/browser-sidebar";
@@ -148,6 +150,7 @@ import {
   applyBrowserAnnotationAnchorUpdate,
   applyBrowserAnnotationSelection,
   createBrowserAnnotationDraftState,
+  type BrowserAnnotationDraftState,
   navigateBrowserAnnotationDraft,
   removeBrowserAnnotationAnchor,
   resetBrowserAnnotationDraft,
@@ -295,6 +298,55 @@ function useHeldPageSize(deviceToolbar: BrowserDeviceToolbar): BrowserPageSize |
   );
 }
 
+const browserNotes = tabDrafts<{ draft: BrowserAnnotationDraftState; documentVersion?: number }>(
+  "browser-notes",
+);
+
+const holdsBrowserNote = (draft: BrowserAnnotationDraftState) =>
+  draft.anchors.length > 0 || draft.selectionMode !== "inspect" || draft.intent !== "comment";
+
+/** An unfinished note belongs to its page. Leaving annotation only hides it. */
+function useBrowserNote(snapshot: BrowserSidebarTabSnapshot) {
+  const key = makeBrowserSidebarTabKey(snapshot);
+  const empty = useMemo(() => createBrowserAnnotationDraftState(snapshot.url), [snapshot.url]);
+  const [held, , update] = useWindowDraft(browserNotes, key, (revise) =>
+    window.api!.on("browser-sidebar-state", (payload) => {
+      const tab = (payload as BrowserSidebarStateSnapshot).tabs.find(
+        (entry) => makeBrowserSidebarTabKey(entry) === key,
+      );
+      revise((note) => {
+        if (!tab) return null;
+        if (
+          note.draft.editingAnnotationId &&
+          !tab.annotations?.some((a) => a.id === note.draft.editingAnnotationId)
+        )
+          return null;
+        if (tab.pendingUrl !== undefined) return note;
+        const draft = navigateBrowserAnnotationDraft(
+          note.draft,
+          tab.url,
+          tab.documentVersion === note.documentVersion,
+        );
+        if (draft === note.draft && tab.documentVersion === note.documentVersion) return note;
+        return holdsBrowserNote(draft) ? { draft, documentVersion: tab.documentVersion } : null;
+      });
+    }),
+  );
+  const write = (
+    edit:
+      | BrowserAnnotationDraftState
+      | ((before: BrowserAnnotationDraftState) => BrowserAnnotationDraftState),
+  ) => {
+    update((current) => {
+      const before = current?.draft ?? empty;
+      const draft = typeof edit === "function" ? edit(before) : edit;
+      if (!holdsBrowserNote(draft)) return null;
+      return { draft, documentVersion: current?.documentVersion ?? snapshot.documentVersion };
+    });
+  };
+  return [held?.draft ?? empty, write] as const;
+}
+
 export function BrowserSidebarPanel({
   tab,
   activeSession,
@@ -368,12 +420,16 @@ export function BrowserSidebarPanel({
   const [downloadsSnapshot, setDownloadsSnapshot] = useState<BrowserDownloadsSnapshot>({
     downloads: [],
   });
-  const [editingAnnotationId, setEditingAnnotationId] = useState<string | undefined>();
   const editorIdRef = useRef(createSecureRuntimeId("annotation-editor"));
   const submittingAnnotationRef = useRef(false);
   const annotationSessionIdRef = useRef(createSecureRuntimeId("browser-annotation"));
-  const [annotationDraft, setAnnotationDraft] = useState(() =>
-    createBrowserAnnotationDraftState(snapshot.url),
+  const [annotationDraft, setAnnotationDraft] = useBrowserNote(snapshot);
+  const changeAnnotation = useEffectEvent((edit: Parameters<typeof setAnnotationDraft>[0]) =>
+    setAnnotationDraft(edit),
+  );
+  const { editingAnnotationId } = annotationDraft;
+  const [restoredTargets] = useState(() =>
+    annotationDraft.anchors.map((anchor) => anchor.id).join(),
   );
   const {
     anchors: annotationAnchors,
@@ -554,9 +610,9 @@ export function BrowserSidebarPanel({
           return;
         }
         editorIdRef.current = createSecureRuntimeId("annotation-editor");
-        setEditingAnnotationId(annotation.id);
-        setAnnotationDraft({
+        changeAnnotation({
           ...createBrowserAnnotationDraftState(annotation.pageUrl),
+          editingAnnotationId: annotation.id,
           anchors: annotation.anchors.map((anchor) =>
             anchor.id === event.anchor?.id ? event.anchor : anchor,
           ),
@@ -658,7 +714,6 @@ export function BrowserSidebarPanel({
       const idleEditorId = createSecureRuntimeId("annotation-editor");
       if (editorIdRef.current === submittedEditorId) {
         setAnnotationDraft((current) => resetBrowserAnnotationDraft(current));
-        setEditingAnnotationId(undefined);
         editorIdRef.current = idleEditorId;
       }
       if (action !== "send" || !result.annotation) return;
@@ -937,8 +992,10 @@ export function BrowserSidebarPanel({
       if (!matchesBrowserSidebarTabIdentity(event, browserIdentity)) return;
       if (event.selection.sessionId !== annotationSessionIdRef.current) return;
       editorIdRef.current = createSecureRuntimeId("annotation-editor");
-      setEditingAnnotationId(undefined);
-      setAnnotationDraft((current) => applyBrowserAnnotationSelection(current, event.selection));
+      changeAnnotation((current) => ({
+        ...applyBrowserAnnotationSelection(current, event.selection),
+        editingAnnotationId: undefined,
+      }));
     });
   }, [browserIdentity, browserRuntimeAvailable]);
 
@@ -948,7 +1005,7 @@ export function BrowserSidebarPanel({
       const event = payload as BrowserAnnotationRoutedAnchorUpdateEvent;
       if (!matchesBrowserSidebarTabIdentity(event, browserIdentity)) return;
       if (event.update.sessionId !== annotationSessionIdRef.current) return;
-      setAnnotationDraft((current) =>
+      changeAnnotation((current) =>
         applyBrowserAnnotationAnchorUpdate(current, event.update.anchor),
       );
     });
@@ -1006,7 +1063,7 @@ export function BrowserSidebarPanel({
         return;
       }
 
-      setAnnotationDraft((current) => ({
+      changeAnnotation((current) => ({
         ...current,
         selectionMode: "inspect",
       }));
@@ -1040,22 +1097,13 @@ export function BrowserSidebarPanel({
         )
           return;
         if (annotationAnchors.length) {
-          setAnnotationDraft((current) => resetBrowserAnnotationDraft(current));
+          changeAnnotation((current) => resetBrowserAnnotationDraft(current));
           return;
         }
         void command({ type: "set-interaction-mode", ...browserIdentity, mode: "browse" });
       }),
     [annotationAnchors.length, browserIdentity, command],
   );
-
-  const [annotatedPage, setAnnotatedPage] = useState(snapshot);
-  const sameDocument = annotatedPage.documentVersion === snapshot.documentVersion;
-  // A tab names the address it is on its way to while it still shows the page before.
-  const arrived = snapshot.pendingUrl === undefined;
-  if (arrived && (!sameDocument || annotatedPage.url !== snapshot.url)) {
-    setAnnotatedPage(snapshot);
-    setAnnotationDraft(navigateBrowserAnnotationDraft(annotationDraft, snapshot.url, sameDocument));
-  }
 
   // A note takes the keyboard from its page. Once it is done the page has it again, so that Escape
   // and Space go on working. A page that has opened another address meanwhile gets nothing typed.
@@ -1107,7 +1155,7 @@ export function BrowserSidebarPanel({
       if (event.key !== "Escape" || event.repeat) return;
       event.preventDefault();
       if (annotationAnchors.length > 0) {
-        setAnnotationDraft((current) => resetBrowserAnnotationDraft(current));
+        changeAnnotation(resetBrowserAnnotationDraft);
         return;
       }
       void command({ type: "set-interaction-mode", ...browserIdentity, mode: "browse" });
@@ -1983,6 +2031,7 @@ export function BrowserSidebarPanel({
                   anchor={annotationAnchors[0]}
                 >
                   <BrowserAnnotationComposer
+                    restoredTargets={restoredTargets}
                     anchors={annotationAnchors}
                     designChange={annotationDesignChange}
                     intent={annotationIntent}
@@ -2037,7 +2086,6 @@ export function BrowserSidebarPanel({
                             showBrowserStatus(result.message);
                             return;
                           }
-                          setEditingAnnotationId(undefined);
                           setAnnotationDraft((current) => resetBrowserAnnotationDraft(current));
                         })
                         .catch((error: unknown) =>
@@ -3658,6 +3706,7 @@ function BrowserCommentOverlay({
 }
 
 export function BrowserAnnotationComposer({
+  restoredTargets,
   anchors,
   designChange,
   intent,
@@ -3677,6 +3726,7 @@ export function BrowserAnnotationComposer({
   editing = false,
   onRemove,
 }: {
+  restoredTargets?: string;
   anchors: BrowserAnnotationAnchor[];
   designChange: BrowserAnnotationDesignChange | null;
   intent: "comment" | "designChange";
@@ -3706,11 +3756,11 @@ export function BrowserAnnotationComposer({
   useEffect(() => {
     // It also comes back when an Agent lets go of the page, while someone may type elsewhere.
     const field = targets && noteRef.current;
-    if (!field || !mayTakeWorkbenchFocus(field)) return;
+    if (!field || targets === restoredTargets || !mayTakeWorkbenchFocus(field)) return;
     field.focus({ preventScroll: true });
     // Whoever left a note half written goes on where they were.
     field.setSelectionRange(field.value.length, field.value.length);
-  }, [targets]);
+  }, [targets, restoredTargets]);
   if (anchors.length === 0) {
     return (
       <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
