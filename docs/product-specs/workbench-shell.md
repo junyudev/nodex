@@ -70,7 +70,9 @@ An embedded page gets the keyboard back in the field that had it, with the curso
 where it was, also when that field is in a frame of the page. Closing Find on a match
 leaves the keyboard in the frame that shows it instead. Whoever answers a question the
 page asked, such as an alert, goes on in the page as well. `Tab` enters a page at its
-first field.
+first field. If the frame with the keyboard goes away, the page keeps the keyboard.
+Following a link to another page or reloading it leaves the keyboard on the new page
+unless someone has moved on in the meantime.
 
 ## Layout
 

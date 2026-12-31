@@ -31,6 +31,16 @@ export interface EmbeddedPages<Name extends string> {
   readonly pointAt: (name: Name, x: number, y: number) => Promise<void>;
 }
 
+/**
+ * Playwright has every document believe that it has the keyboard. A window would still hear who asks
+ * for it while a page has it, and a page never tells Chromium where in it someone has pressed. There
+ * is no public way to have neither, only for browsers that Playwright did not start itself.
+ */
+function pretendNoFocus(application: ElectronApplication): void {
+  const context = Reflect.get(application, "_connection").toImpl(application.context());
+  context._browser.options.noDefaults = true;
+}
+
 /** Runs a small Electron app that embeds pages in its window, and has it quit in the end. */
 export async function withEmbeddedPages<Name extends string>(
   { fixture, documents, windows }: Options<Name>,
@@ -82,10 +92,13 @@ export async function withEmbeddedPages<Name extends string>(
       windows,
     });
     const running = application;
+    pretendNoFocus(running);
     for (const output of [running.process().stdout, running.process().stderr])
       output?.on("data", (data) => printed.push(String(data)));
     // Electron cannot be asked for the frames of a window that it is still creating.
     const window = await running.firstWindow();
+    const session = await running.context().newCDPSession(window);
+    await session.send("Emulation.setFocusEmulationEnabled", { enabled: false });
     const evaluate = <T>(name: string, script: string): Promise<T> =>
       running.evaluate(
         ({ webContents }, asked) =>

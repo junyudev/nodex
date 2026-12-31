@@ -42,16 +42,25 @@ export function installEmbeddedPageKeyboard(
     const giving: typeof given = { page };
     given = giving;
     tell(page, "focusin", before);
-    // Chromium confirms that the page has the keyboard, and that takes it from whatever has it by
-    // then. A menu that closes over a page and gives it the keyboard back would leave none for the
-    // dialog its command opens. The one who asked last keeps it.
     await settle(heardPress, embeddedPageId(page));
     if (given !== giving) return;
+    returnToNext();
     given = null;
-    if (giving.next === undefined || document.activeElement !== page) return;
-    giving.next?.focus({ preventScroll: true });
+  };
+  /**
+   * Chromium confirms that the page has the keyboard, and that takes it from whatever has it by then.
+   * A menu that closes over a page and gives it the keyboard back would leave none for the dialog
+   * its command opens. The one who asked last gets it again, before the next key goes nowhere.
+   */
+  const returnToNext = () => {
+    if (!given || given.next === undefined || document.activeElement !== given.page) return;
+    const { next, page } = given;
+    next?.focus({ preventScroll: true });
     if (document.activeElement === page) blur.call(page);
   };
+  // The confirmation takes the focus from the window as well, but it is not over by this event.
+  view.addEventListener("blur", () => setTimeout(returnToNext));
+  document.addEventListener("keydown", returnToNext, true);
   document.addEventListener(
     "focusin",
     ({ target }) => {
@@ -59,7 +68,23 @@ export function installEmbeddedPageKeyboard(
     },
     true,
   );
+  // While a page has the keyboard, nothing in the window that asks for it raises an event.
+  HTMLElement.prototype.focus = function (options) {
+    focus.call(this, options);
+    const { activeElement } = this.getRootNode() as Document | ShadowRoot;
+    if (given && activeElement === this && this !== given.page) given.next = this;
+  };
   view.addEventListener("focus", () => void settle(heardPress));
+
+  view.api?.on("embedded-page:keyboard-lost", (id) => {
+    const page = document.activeElement as PageElement | null;
+    // It may be on its way there already.
+    if (given || !(page instanceof Page) || embeddedPageId(page) !== id || !canBeFocused(page))
+      return;
+    // Focusing what has the focus does nothing.
+    blur.call(page);
+    void give(page);
+  });
 
   Object.assign(Page.prototype, {
     focus(this: PageElement) {
@@ -75,7 +100,7 @@ export function installEmbeddedPageKeyboard(
   HTMLIFrameElement.prototype.focus = function (options) {
     const root = this.getRootNode();
     if (root instanceof view.ShadowRoot && root.host instanceof Page) root.host.focus();
-    else focus.call(this, options);
+    else HTMLElement.prototype.focus.call(this, options);
   };
 }
 
