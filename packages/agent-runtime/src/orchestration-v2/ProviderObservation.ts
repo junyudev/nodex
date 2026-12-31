@@ -51,26 +51,21 @@ export const isOutputOverflow = (cause: Cause.Cause<unknown>): boolean => {
  * place could not undo what the failed attempt wrote.
  */
 export const retryObservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(inSharedCommit, (shared) =>
-    shared
-      ? effect
-      : Effect.exit(effect).pipe(
-          Effect.flatMap((exit) =>
-            Exit.isFailure(exit) ? Effect.fail(exit.cause) : Effect.succeed(exit.value),
-          ),
-          Effect.retry(($) =>
-            $(
-              Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")]),
-            ).pipe(
-              Schedule.upTo({ times: 17 }),
-              Schedule.while(
-                ({ input }) =>
-                  !Cause.hasInterruptsOnly(input) && isTransientObservationFailure(input),
-              ),
-            ),
-          ),
-          Effect.catch((cause) => Effect.failCause(cause)),
-        ),
+  // Each incoming item goes through several independent observation steps. Only a failed
+  // one needs to check the transaction boundary or start a retry schedule.
+  Effect.catchCause(effect, (initial) =>
+    Effect.gen(function* () {
+      if (yield* inSharedCommit) return yield* Effect.failCause(initial);
+      let cause = initial;
+      for (let retry = 0; retry < 17; retry++) {
+        if (Cause.hasInterruptsOnly(cause) || !isTransientObservationFailure(cause)) break;
+        yield* Effect.sleep(Math.min(100 * 2 ** retry, 5_000));
+        const result = yield* Effect.exit(effect);
+        if (Exit.isSuccess(result)) return result.value;
+        cause = result.cause;
+      }
+      return yield* Effect.failCause(cause);
+    }),
   );
 
 const unknownTurn: ProviderAdapter.ProviderAdapterV2TurnReconciliation = {
