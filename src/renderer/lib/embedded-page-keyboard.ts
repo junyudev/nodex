@@ -20,6 +20,10 @@ export function installEmbeddedPageKeyboard(
   const { document, HTMLElement, HTMLIFrameElement } = view;
   const Page = view.customElements.get("webview");
   if (!Page) return;
+  // A window opened in the background may get its first focus and a press in a page together.
+  // Give Chromium the window's frame before mounting pages, or that first focus can take the
+  // keyboard back from the field just pressed.
+  if (!document.hasFocus() && document.activeElement === document.body) view.focus();
   const { blur, focus } = HTMLElement.prototype;
 
   let heardPress: IpcEvents["embedded-page:pressed"] = 0;

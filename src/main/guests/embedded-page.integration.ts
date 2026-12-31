@@ -127,6 +127,16 @@ const person = (app: EmbeddedPages<Place>, { application, evaluate, pointAt, win
       .toBe(place),
 });
 
+test("types into a page on the first click in a window opened in the background", () =>
+  withPages(async (app) => {
+    // Moving the mouse with Playwright would give the window the keyboard before the press.
+    await app.application.evaluate(() => {
+      globalThis.useMouse("mouseDown");
+      globalThis.useMouse("mouseUp");
+    });
+    await person(app).type("page", "word", "word");
+  }));
+
 test("types into the field that was clicked, wherever in an embedded page it is", () =>
   withPages(async (app) => {
     const { click, type } = person(app);
