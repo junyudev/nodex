@@ -2634,7 +2634,12 @@ fn content_commands_act_on_named_resources_without_a_project() {
     works(&["history", page], "");
     works(&["ls", page], "");
     works(&["tree", page], "");
-    works(&["open", "page", page, "--print"], "");
+    // The desktop app follows a link from outside only when it names its Space.
+    let library = context["profile"]["library_id"].as_str().unwrap();
+    assert_eq!(
+        works(&["open", "page", page, "--print"], "")["url"],
+        format!("nodex://pages/{page}?spaceId={library}")
+    );
     works(&["page", "duplicate", page, "--to", "library"], "");
 
     let draft = cwd.join(format!("draft-{page}"));
