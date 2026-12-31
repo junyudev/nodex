@@ -137,10 +137,12 @@ const layerFlakyReleaseEventSink = (flaky: FlakyReleaseWrites) =>
     }),
   ).pipe(Layer.provide(layerTestEventSink));
 
-// Once armed, holds the next attach write until the writer is interrupted.
+// Once armed, holds the next attach write until it is resumed, or else until the writer is
+// interrupted.
 const layerPausingAttachEventSink = (pause: {
   readonly armed: Ref.Ref<boolean>;
   readonly paused: Deferred.Deferred<void>;
+  readonly resume?: Deferred.Deferred<void>;
 }) =>
   Layer.effect(
     EventSink.EventSinkV2,
@@ -153,7 +155,7 @@ const layerPausingAttachEventSink = (pause: {
             const attach = input.events.some((event) => event.type === "provider-session.attached");
             if (attach && (yield* Ref.getAndSet(pause.armed, false))) {
               yield* Deferred.succeed(pause.paused, undefined);
-              return yield* Effect.never;
+              yield* pause.resume === undefined ? Effect.never : Deferred.await(pause.resume);
             }
             return yield* delegate.write(input);
           }),
@@ -1381,6 +1383,79 @@ it.effect("ProviderSessionManagerV2 cleans up an open interrupted mid-handshake"
           // The process is spawned before the handshake that is interrupted.
           spawnBeforeOpen: true,
         }),
+      ),
+    );
+  }),
+);
+
+// A Codex process serves every chat of its connection, so one that nobody listens to would leave
+// all of them waiting for replies that have long arrived.
+it.effect.each([
+  { session: "a new session", prewarmed: false },
+  { session: "a prewarmed session", prewarmed: true },
+])("listens to $session although the open that published it was stopped", ({ prewarmed }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const armed = yield* Ref.make(false);
+    const paused = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-stopped-publication");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const session = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      if (prewarmed)
+        yield* manager.open({
+          ...session,
+          prewarm: {
+            appThread: yield* projections.getThread(threadId),
+            threadId,
+            providerThread: makeProviderThread({
+              idAllocator,
+              threadId,
+              providerSessionId,
+              now,
+              nativeThreadId: "native-stopped-publication",
+            }),
+            modelSelection,
+            runtimePolicy,
+            nativeThreadHasTurns: false,
+            isStillIdle: Effect.succeed(true),
+            isExecutionAllowed: Effect.succeed(true),
+          },
+        });
+
+      yield* Ref.set(armed, true);
+      const opening = yield* manager.open(session).pipe(Effect.forkChild);
+      yield* Deferred.await(paused);
+      const stopping = yield* Fiber.interrupt(opening).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(stopping);
+
+      const runtime = yield* manager.open(session);
+      const subscription = yield* runtime.subscribeEvents!(threadId);
+      const { eventQueues } = yield* Ref.get(state);
+      yield* Queue.offer(eventQueues.get(String(providerSessionId))!, {
+        type: "provider_session.updated",
+        driver: CODEX_DRIVER,
+        providerSession: runtime.providerSession,
+      });
+      assert.isTrue(Option.isSome(yield* subscription.events.pipe(Stream.runHead)));
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 60_000, pauseAttachWrite: { armed, paused, resume } }),
       ),
     );
   }),

@@ -3185,30 +3185,53 @@ export const layerWithOptions = (
         ),
       );
 
-      const publishEntry = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
-        yield* writeProviderSessionEvents({
-          runtime: entry.runtime,
-          threadIds: [entry.openedForThreadId],
-          type: "provider-session.attached",
-          payload: entry.runtime.providerSession,
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? releaseEntry({
-                  providerSessionId: entry.runtime.providerSessionId,
-                  reason: "manual_shutdown",
-                  detail: "Provider session start interrupted.",
-                }).pipe(
-                  logReleaseFailure(entry.runtime.providerSessionId),
-                  Effect.andThen(Effect.interrupt),
-                )
-              : Effect.logError("orchestration-v2.driver-session.attach-persist-failed", {
-                  providerSessionId: entry.runtime.providerSessionId,
+      /**
+       * Lets chats use a session, first of all the one that opens it. They count on hearing it, so
+       * its event pump starts in the same uninterruptible step, whatever becomes of that open.
+       * Returns false for a session that has been released meanwhile.
+       */
+      const publishEntry = (session: {
+        readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        readonly exposedRuntime: ManagedProviderSession;
+        readonly threadId: ThreadId;
+      }) =>
+        Effect.gen(function* () {
+          const { runtime, exposedRuntime, threadId } = session;
+          const published = yield* Ref.modify(sessions, (current) => {
+            const key = sessionKey(runtime.providerSessionId);
+            const entry = current.get(key);
+            if (entry?.runtime !== runtime) return [undefined, current] as const;
+            const published: LiveSessionEntry = {
+              ...entry,
+              exposedRuntime,
+              openedForThreadId: threadId,
+              // A shared app-server may first serve a different Thread
+              // than the one that requested its speculative startup.
+              attachedThreadIds: entry.attachedThreadIds.has(threadId)
+                ? entry.attachedThreadIds
+                : new Set(),
+              published: true,
+            };
+            return [published, new Map(current).set(key, published)] as const;
+          });
+          if (published === undefined) return false;
+          if (published.attachedThreadIds.has(threadId))
+            yield* writeProviderSessionEvents({
+              runtime,
+              threadIds: [threadId],
+              type: "provider-session.attached",
+              payload: runtime.providerSession,
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError("orchestration-v2.driver-session.attach-persist-failed", {
+                  providerSessionId: runtime.providerSessionId,
                   cause,
                 }),
-          ),
-        );
-      });
+              ),
+            );
+          yield* startEventPump(published);
+          return true;
+        }).pipe(Effect.uninterruptible);
 
       const prewarmEntry = (entry: LiveSessionEntry, input: ProviderSessionPrewarm) =>
         Effect.gen(function* () {
@@ -3248,6 +3271,244 @@ export const layerWithOptions = (
                 cause,
               }),
           ),
+        );
+
+      /**
+       * Starts an Agent's process for a session. An interrupt undoes what the open has begun, or
+       * else waits for a complete session, heard and released once idle, that the next open finds.
+       */
+      const startSession = (
+        input: Parameters<ProviderSessionManagerV2Shape["open"]>[0],
+        adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+      ) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const key = sessionKey(input.providerSessionId);
+            const prepared = yield* restore(
+              prepareMcpSession(input.threadId, input.modelSelection.instanceId, adapter.driver, {
+                driver: adapter.driver,
+                cwd: input.runtimePolicy.cwd ?? null,
+              }),
+            );
+            const mcpCredentialId = prepared.mcpCredentialId;
+            // The reservation from prepare protects the credential (which
+            // eager adapters bake into the provider process during
+            // openSession) from racing releases until this session's entry
+            // is recorded below. Dropped exactly once on every path.
+            let reservationDropped = mcpCredentialId === undefined;
+            const dropReservation = Effect.sync(() => {
+              if (!reservationDropped && mcpCredentialId !== undefined) {
+                reservationDropped = true;
+                dropMcpCredentialReservation(input.threadId, mcpCredentialId);
+              }
+            });
+            const sessionScope = yield* Scope.fork(sessionScopes);
+            const nativeBindingScope = yield* Scope.fork(sessionScope);
+            const nativeGeneration = yield* Ref.updateAndGet(
+              nextNativeGeneration,
+              (current) => current + 1,
+            );
+            const requestEventPermit = yield* Semaphore.make(1);
+            const reportBackgroundTasks: NonNullable<
+              ProviderAdapter.ProviderAdapterV2OpenSessionInput["reportBackgroundTasks"]
+            > = (providerThread) =>
+              Effect.gen(function* () {
+                const current = (yield* Ref.get(sessions)).get(key);
+                const threadId = providerThread.appThreadId;
+                if (
+                  shutdownSignal.received ||
+                  current?.exposedRuntime.nativeGeneration !== nativeGeneration ||
+                  threadId === null ||
+                  providerThread.providerSessionId !== input.providerSessionId
+                )
+                  return { bound: false, changed: false };
+                return yield* eventSink.writeProviderBackgroundTasks({
+                  id: yield* idAllocator.allocate.event({
+                    threadId,
+                    providerSessionId: input.providerSessionId,
+                  }),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: providerThread.driver,
+                  providerInstanceId: providerThread.providerInstanceId,
+                  occurredAt: yield* DateTime.now,
+                  payload: providerThread,
+                });
+              }).pipe(
+                Effect.retry({ times: 2 }),
+                Effect.orDie,
+                requestEventPermit.withPermits(1),
+                // Direct roster reports bypass the event pump's activity tracking.
+                Effect.tap(({ changed }) =>
+                  changed
+                    ? scheduleIdleReleaseInternal(input.providerSessionId, {
+                        providerActivity: true,
+                        nativeGeneration,
+                      })
+                    : Effect.void,
+                ),
+                Effect.map(({ bound }) => bound),
+              );
+            const runtime = yield* restore(
+              Effect.gen(function* () {
+                if (
+                  mcpCredentialId !== undefined &&
+                  executionHost.registerNativeSession !== undefined
+                ) {
+                  yield* executionHost
+                    .registerNativeSession({
+                      credentialId: mcpCredentialId,
+                      providerSessionId: input.providerSessionId,
+                      nativeGeneration,
+                    })
+                    .pipe(Effect.provideService(Scope.Scope, nativeBindingScope));
+                }
+                // The previous session's agent scope must not explain this
+                // session's failures, even when this provider runs without one.
+                yield* agentScope.clear(input.threadId);
+                return yield* adapter
+                  .openSession({
+                    ...(input.ephemeral ? { ephemeral: true } : {}),
+                    threadId: input.threadId,
+                    providerSessionId: input.providerSessionId,
+                    reportBackgroundTasks,
+                    recordedSubagent: (childThreadId) =>
+                      readRecordedSubagent(projectionStore, childThreadId),
+                    modelSelection: input.modelSelection,
+                    runtimePolicy: input.runtimePolicy,
+                    ...(input.resumeFromSession === undefined
+                      ? {}
+                      : { resumeFromSession: input.resumeFromSession }),
+                    ...(input.initialNativeThreadId === undefined
+                      ? {}
+                      : { initialNativeThreadId: input.initialNativeThreadId }),
+                    ...(input.initialProviderItemIdentityVersion === undefined
+                      ? {}
+                      : {
+                          initialProviderItemIdentityVersion:
+                            input.initialProviderItemIdentityVersion,
+                        }),
+                  })
+                  .pipe(
+                    // Keep lazy adapter acquisition on this manager's configured host.
+                    Effect.provideService(ExecutionHost.ExecutionHost, executionHost),
+                    Effect.provideService(Scope.Scope, sessionScope),
+                  );
+              }),
+            ).pipe(
+              // Any failure, including a Stop that interrupts a slow
+              // handshake, stops the provider process this open started.
+              // The session cleanup runs first, and the close is
+              // time-boxed: this runs under the session's open lock, so an
+              // adapter finalizer that never finishes must not hold the
+              // interrupter, the lock, or later opens.
+              Effect.onError(() =>
+                dropReservation.pipe(
+                  // Clear only a session this open freshly set up: a reused
+                  // one is held by another live provider process and must
+                  // survive this open's failure.
+                  Effect.andThen(
+                    prepared.issued
+                      ? clearMcpSession(
+                          input.threadId,
+                          input.modelSelection.instanceId,
+                          prepared.mcpCredentialId,
+                        )
+                      : Effect.void,
+                  ),
+                  Effect.ensuring(
+                    closeScopeWithin(sessionScope, {
+                      providerSessionId: input.providerSessionId,
+                      reason: "open_failed",
+                    }),
+                  ),
+                ),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause,
+                  }),
+              ),
+              withMetrics({
+                counter: providerSessionsTotal,
+                attributes: { provider: adapter.driver, operation: "open" },
+              }),
+            );
+            const eventSubscribers = yield* Ref.make<ReadonlyMap<number, EventSubscription>>(
+              new Map(),
+            );
+            const terminalPublicationWaiters = yield* Ref.make<
+              ReadonlyMap<string, Deferred.Deferred<void>>
+            >(new Map());
+            const exposedRuntime = decorateRuntime(
+              runtime,
+              nativeGeneration,
+              eventSubscribers,
+              terminalPublicationWaiters,
+              input.threadId,
+            );
+            const now = yield* Clock.currentTimeMillis;
+            const entry: LiveSessionEntry = {
+              eventAddresses: makeProviderEventAddresses(),
+              openedRuntimeMode: input.runtimePolicy.runtimeMode,
+              attachedThreadIds: new Set([input.threadId]),
+              loadedProviderThreadKeyByThread: new Map(),
+              mcpCredentialIdByThread:
+                mcpCredentialId === undefined
+                  ? new Map()
+                  : new Map([[input.threadId, mcpCredentialId]]),
+              supportsMultipleProviderThreads:
+                runtime.providerSession.capabilities.sessions
+                  .supportsMultipleProviderThreadsPerSession,
+              runtime,
+              exposedRuntime,
+              eventSubscribers,
+              terminalPublicationWaiters,
+              openedForThreadId: input.threadId,
+              requestEventPermit,
+              scope: sessionScope,
+              published: false,
+              ...(input.prewarm === undefined
+                ? {}
+                : { prewarmRootThreadId: input.prewarm.appThread.lineage.rootThreadId }),
+              nativeBindingScope,
+              idleGeneration: 0,
+              busyTurns: new Set(),
+              lastActivityAtMs: now,
+              activityOrder: ++activityOrder,
+              idleFiber: null,
+              pinnedSinceMs: null,
+              idleThreadUnloads: new Map(),
+            };
+            yield* Ref.update(sessions, (current) => {
+              const updated = new Map(current);
+              updated.set(key, entry);
+              return updated;
+            });
+            // The entry now guards the credential via its recorded id, so
+            // the pre-open reservation can be dropped.
+            yield* dropReservation;
+            if (input.prewarm !== undefined) {
+              yield* restore(prewarmEntry(entry, input.prewarm)).pipe(
+                Effect.andThen(scheduleIdleRelease(input.providerSessionId)),
+                Effect.onError(() =>
+                  releaseEntry({
+                    providerSessionId: input.providerSessionId,
+                    reason: "manual_shutdown",
+                    expectedRuntime: runtime,
+                  }).pipe(logReleaseFailure(input.providerSessionId)),
+                ),
+              );
+              nativeStarts.set(runtime, "prewarmed");
+            } else {
+              yield* publishEntry({ runtime, exposedRuntime, threadId: input.threadId });
+              yield* scheduleIdleRelease(input.providerSessionId);
+            }
+            return exposedRuntime;
+          }),
         );
 
       const service: ProviderSessionManagerV2Shape = ProviderSessionManagerV2.of({
@@ -3402,30 +3663,19 @@ export const layerWithOptions = (
                   existing.terminalPublicationWaiters,
                   input.threadId,
                 );
-                if (!existing.published) {
-                  const promoted = yield* Ref.modify(sessions, (current) => {
-                    const entry = current.get(key);
-                    if (entry?.runtime !== existing.runtime) return [undefined, current] as const;
-                    // A shared app-server may first serve a different Thread
-                    // than the one that requested its speculative startup.
-                    const promoted: LiveSessionEntry = {
-                      ...entry,
-                      exposedRuntime,
-                      openedForThreadId: input.threadId,
-                      attachedThreadIds: attached ? entry.attachedThreadIds : new Set(),
-                      published: true,
-                    };
-                    return [promoted, new Map(current).set(key, promoted)] as const;
+                if (
+                  !existing.published &&
+                  !(yield* publishEntry({
+                    runtime: existing.runtime,
+                    exposedRuntime,
+                    threadId: input.threadId,
+                  }))
+                )
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause: "The prewarmed process retired before it could be used.",
                   });
-                  if (!promoted)
-                    return yield* new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
-                      providerSessionId: input.providerSessionId,
-                      cause: "The prewarmed process retired before it could be used.",
-                    });
-                  if (attached) yield* publishEntry(promoted);
-                  yield* startEventPump(promoted);
-                }
                 // Joining a shared session is a new session for this thread.
                 if (!attached) yield* agentScope.clear(input.threadId);
                 yield* ensureThreadAttached({
@@ -3451,226 +3701,7 @@ export const layerWithOptions = (
                     }),
                 ),
               );
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
-                adapter.driver,
-                { driver: adapter.driver, cwd: input.runtimePolicy.cwd ?? null },
-              );
-              const mcpCredentialId = prepared.mcpCredentialId;
-              // The reservation from prepare protects the credential (which
-              // eager adapters bake into the provider process during
-              // openSession) from racing releases until this session's entry
-              // is recorded below. Dropped exactly once on every path.
-              let reservationDropped = mcpCredentialId === undefined;
-              const dropReservation = Effect.sync(() => {
-                if (!reservationDropped && mcpCredentialId !== undefined) {
-                  reservationDropped = true;
-                  dropMcpCredentialReservation(input.threadId, mcpCredentialId);
-                }
-              });
-              const sessionScope = yield* Scope.fork(sessionScopes);
-              const nativeBindingScope = yield* Scope.fork(sessionScope);
-              const nativeGeneration = yield* Ref.updateAndGet(
-                nextNativeGeneration,
-                (current) => current + 1,
-              );
-              if (
-                mcpCredentialId !== undefined &&
-                executionHost.registerNativeSession !== undefined
-              ) {
-                yield* executionHost
-                  .registerNativeSession({
-                    credentialId: mcpCredentialId,
-                    providerSessionId: input.providerSessionId,
-                    nativeGeneration,
-                  })
-                  .pipe(Effect.provideService(Scope.Scope, nativeBindingScope));
-              }
-              // The previous session's agent scope must not explain this
-              // session's failures, even when this provider runs without one.
-              yield* agentScope.clear(input.threadId);
-              const requestEventPermit = yield* Semaphore.make(1);
-              const reportBackgroundTasks: NonNullable<
-                ProviderAdapter.ProviderAdapterV2OpenSessionInput["reportBackgroundTasks"]
-              > = (providerThread) =>
-                Effect.gen(function* () {
-                  const current = (yield* Ref.get(sessions)).get(key);
-                  const threadId = providerThread.appThreadId;
-                  if (
-                    shutdownSignal.received ||
-                    current?.exposedRuntime.nativeGeneration !== nativeGeneration ||
-                    threadId === null ||
-                    providerThread.providerSessionId !== input.providerSessionId
-                  )
-                    return { bound: false, changed: false };
-                  return yield* eventSink.writeProviderBackgroundTasks({
-                    id: yield* idAllocator.allocate.event({
-                      threadId,
-                      providerSessionId: input.providerSessionId,
-                    }),
-                    type: "provider-thread.updated",
-                    threadId,
-                    driver: providerThread.driver,
-                    providerInstanceId: providerThread.providerInstanceId,
-                    occurredAt: yield* DateTime.now,
-                    payload: providerThread,
-                  });
-                }).pipe(
-                  Effect.retry({ times: 2 }),
-                  Effect.orDie,
-                  requestEventPermit.withPermits(1),
-                  // Direct roster reports bypass the event pump's activity tracking.
-                  Effect.tap(({ changed }) =>
-                    changed
-                      ? scheduleIdleReleaseInternal(input.providerSessionId, {
-                          providerActivity: true,
-                          nativeGeneration,
-                        })
-                      : Effect.void,
-                  ),
-                  Effect.map(({ bound }) => bound),
-                );
-              const runtime = yield* adapter
-                .openSession({
-                  ...(input.ephemeral ? { ephemeral: true } : {}),
-                  threadId: input.threadId,
-                  providerSessionId: input.providerSessionId,
-                  reportBackgroundTasks,
-                  recordedSubagent: (childThreadId) =>
-                    readRecordedSubagent(projectionStore, childThreadId),
-                  modelSelection: input.modelSelection,
-                  runtimePolicy: input.runtimePolicy,
-                  ...(input.resumeFromSession === undefined
-                    ? {}
-                    : { resumeFromSession: input.resumeFromSession }),
-                  ...(input.initialNativeThreadId === undefined
-                    ? {}
-                    : { initialNativeThreadId: input.initialNativeThreadId }),
-                  ...(input.initialProviderItemIdentityVersion === undefined
-                    ? {}
-                    : {
-                        initialProviderItemIdentityVersion:
-                          input.initialProviderItemIdentityVersion,
-                      }),
-                })
-                .pipe(
-                  // Keep lazy adapter acquisition on this manager's configured host.
-                  Effect.provideService(ExecutionHost.ExecutionHost, executionHost),
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Any failure, including a Stop that interrupts a slow
-                  // handshake, stops the provider process this open started.
-                  // The session cleanup runs first, and the close is
-                  // time-boxed: this runs under the session's open lock, so an
-                  // adapter finalizer that never finishes must not hold the
-                  // interrupter, the lock, or later opens.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      // Clear only a session this open freshly set up: a reused
-                      // one is held by another live provider process and must
-                      // survive this open's failure.
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(
-                              input.threadId,
-                              input.modelSelection.instanceId,
-                              prepared.mcpCredentialId,
-                            )
-                          : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
-                      ),
-                    ),
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                  ),
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: { provider: adapter.driver, operation: "open" },
-                  }),
-                );
-              const eventSubscribers = yield* Ref.make<ReadonlyMap<number, EventSubscription>>(
-                new Map(),
-              );
-              const terminalPublicationWaiters = yield* Ref.make<
-                ReadonlyMap<string, Deferred.Deferred<void>>
-              >(new Map());
-              const exposedRuntime = decorateRuntime(
-                runtime,
-                nativeGeneration,
-                eventSubscribers,
-                terminalPublicationWaiters,
-                input.threadId,
-              );
-              const now = yield* Clock.currentTimeMillis;
-              const entry: LiveSessionEntry = {
-                eventAddresses: makeProviderEventAddresses(),
-                openedRuntimeMode: input.runtimePolicy.runtimeMode,
-                attachedThreadIds: new Set([input.threadId]),
-                loadedProviderThreadKeyByThread: new Map(),
-                mcpCredentialIdByThread:
-                  mcpCredentialId === undefined
-                    ? new Map()
-                    : new Map([[input.threadId, mcpCredentialId]]),
-                supportsMultipleProviderThreads:
-                  runtime.providerSession.capabilities.sessions
-                    .supportsMultipleProviderThreadsPerSession,
-                runtime,
-                exposedRuntime,
-                eventSubscribers,
-                terminalPublicationWaiters,
-                openedForThreadId: input.threadId,
-                requestEventPermit,
-                scope: sessionScope,
-                published: input.prewarm === undefined,
-                ...(input.prewarm === undefined
-                  ? {}
-                  : { prewarmRootThreadId: input.prewarm.appThread.lineage.rootThreadId }),
-                nativeBindingScope,
-                idleGeneration: 0,
-                busyTurns: new Set(),
-                lastActivityAtMs: now,
-                activityOrder: ++activityOrder,
-                idleFiber: null,
-                pinnedSinceMs: null,
-                idleThreadUnloads: new Map(),
-              };
-              yield* Ref.update(sessions, (current) => {
-                const updated = new Map(current);
-                updated.set(key, entry);
-                return updated;
-              });
-              // The entry now guards the credential via its recorded id, so
-              // the pre-open reservation can be dropped.
-              yield* dropReservation;
-              if (input.prewarm !== undefined) {
-                yield* prewarmEntry(entry, input.prewarm).pipe(
-                  Effect.andThen(scheduleIdleRelease(input.providerSessionId)),
-                  Effect.onError(() =>
-                    releaseEntry({
-                      providerSessionId: input.providerSessionId,
-                      reason: "manual_shutdown",
-                      expectedRuntime: runtime,
-                    }).pipe(logReleaseFailure(input.providerSessionId)),
-                  ),
-                );
-                nativeStarts.set(runtime, "prewarmed");
-              } else {
-                yield* publishEntry(entry);
-                yield* startEventPump(entry);
-                yield* scheduleIdleRelease(input.providerSessionId);
-              }
-              return exposedRuntime;
+              return yield* startSession(input, adapter);
             }),
           ),
         get: (providerSessionId) =>
