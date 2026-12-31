@@ -2193,6 +2193,8 @@ mod tests {
     #[test]
     fn mixed_section_order_requires_complete_current_placements_and_replays_atomically() {
         use super::super::test_support::{context, request};
+        use nodex_core_contracts::CoreModuleEventPayload;
+        use nodex_core_contracts::workspace::ProjectSessionInvalidationScope;
         use nodex_core_contracts::workspace::ProjectWorkspaceSidebarSectionOrderItem;
         let workspace = seeded_workspace();
         let module = &workspace.module;
@@ -2285,6 +2287,15 @@ mod tests {
         assert_eq!(
             first.committed.value.affected_session_ids,
             vec!["session:mixed"]
+        );
+        let Some(CoreModuleEventPayload::ProjectWorkspace(announced)) =
+            first.event.as_ref().map(|event| &event.payload)
+        else {
+            panic!("a new order must reach every open sidebar");
+        };
+        assert_eq!(
+            announced.session_summary_scopes,
+            vec![ProjectSessionInvalidationScope::All]
         );
         assert!(
             module

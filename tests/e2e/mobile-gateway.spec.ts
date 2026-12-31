@@ -85,10 +85,6 @@ test("a paired phone captures once, follows Agent Runs, answers approvals and lo
       NODEX_LOG_FILE_LEVEL: "debug",
       NODEX_FAKE_CODEX_STATE_PATH: ".fake-codex/state.json",
       NODEX_FAKE_CODEX_LOG_PATH: ".fake-codex/requests.jsonl",
-      NODEX_FAKE_CODEX_EXEC_DIR: ".fake-codex/exec",
-      NODEX_FAKE_CODEX_APP_SERVER_PATH: path.resolve(
-        "tests/e2e/fixtures/codex-queue-app-server.mjs",
-      ),
       NODEX_TEST_AGENT_RUNTIME_PROJECT_ROOT: ".",
     },
   });

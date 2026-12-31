@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openComposerModelPicker as openModelPicker } from "./support/composer-model-picker";
+import {
+  chooseComposerEffort,
+  openComposerModelPicker as openModelPicker,
+} from "./support/composer-model-picker";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -117,17 +120,17 @@ test("chooses an OpenCode model with native options before its first prompt and 
     ).toEqual([]);
     await kimi.click();
     await expect(search).toBeHidden();
-    // OpenCode's variant is offered as Reasoning and its agent mode as Agent.
-    await openModelPicker(page);
-    await page.getByRole("button", { name: /^Reasoning /u }).click();
-    await page.getByRole("menuitem", { name: /^high$/iu }).click();
-    await expect(page.getByRole("menuitem", { name: /^high$/iu })).not.toBeVisible();
+    // OpenCode's variant is offered as the effort and its agent mode as Agent.
+    await chooseComposerEffort(page, "High");
     await openModelPicker(page);
     await page.getByRole("button", { name: /^Agent /u }).click();
     await page.getByRole("menuitem", { name: /^plan$/iu }).click();
     await expect(page.getByRole("menuitem", { name: /^plan$/iu })).not.toBeVisible();
     await openModelPicker(page);
-    await expect(page.getByRole("button", { name: /^Reasoning high$/iu })).toBeVisible();
+    await expect(page.getByRole("slider", { name: "Effort", exact: true })).toHaveAttribute(
+      "aria-valuetext",
+      "High",
+    );
     await expect(page.getByRole("button", { name: /^Agent plan$/iu })).toBeVisible();
     const evidenceRoot = path.resolve("notes.local/artifacts/opencode-model-picker");
     mkdirSync(evidenceRoot, { recursive: true });

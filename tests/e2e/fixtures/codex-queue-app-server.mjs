@@ -6,11 +6,6 @@ import path from "node:path";
 
 const statePath = process.env.NODEX_FAKE_CODEX_STATE_PATH ?? path.join(process.cwd(), "state.json");
 const logPath = process.env.NODEX_FAKE_CODEX_LOG_PATH ?? path.join(process.cwd(), "requests.jsonl");
-// Desktop and Agent execution run separate peers from different directories; files the
-// scenario reports must resolve to the same paths in both.
-const scenarioRoot = process.env.NODEX_FAKE_CODEX_STATE_PATH
-  ? path.dirname(path.dirname(path.resolve(statePath)))
-  : process.cwd();
 const automaticCompletionDelayMs = Number.parseInt(
   process.env.NODEX_FAKE_CODEX_AUTOMATIC_COMPLETION_DELAY_MS ?? "120",
   10,
@@ -244,6 +239,10 @@ export function onControlledTurnStarted(listener) {
 }
 const controlledPrompt = process.env.NODEX_FAKE_CODEX_CONTROLLED_PROMPT?.trim() || null;
 
+// How a steer fails: Codex says no Turn is active, or that the Turn goes on under another identity.
+const steerFailure = process.env.NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE;
+const DISPLAY_IDENTITY = "-berry-display-1";
+
 const startTurn = (params, source = "turn/start") => {
   state = readState();
   state.turnSequence += 1;
@@ -258,7 +257,7 @@ const startTurn = (params, source = "turn/start") => {
     content: Array.isArray(params.input) ? params.input : [],
   };
   const next = turn(
-    `turn-queue-parity-${state.turnSequence}`,
+    `turn-queue-parity-${state.turnSequence}${steerFailure === "continued" ? DISPLAY_IDENTITY : ""}`,
     "inProgress",
     {},
     process.env.NODEX_FAKE_CODEX_BLOCKED_HOOK_TURN === "1" ? [] : [opening],
@@ -334,38 +333,6 @@ const startTurn = (params, source = "turn/start") => {
         notify("item/started", { startedAtMs: Date.now(), threadId: thread().id, turnId: next.id, item: progress });
         notify("item/completed", { completedAtMs: Date.now(), threadId: thread().id, turnId: next.id, item: progress });
       }, 600);
-    }
-    if (process.env.NODEX_FAKE_CODEX_FOOTER_METADATA === "1") {
-      const skillPath = path.join(scenarioRoot, ".agents/skills/footer-review/SKILL.md");
-      fs.mkdirSync(path.dirname(skillPath), { recursive: true });
-      fs.writeFileSync(skillPath, "---\nname: footer-review\ndescription: Review message actions\n---\nRead the message actions.\n");
-      const command = {
-        type: "commandExecution", id: `skill-read-${next.id}`, command: `cat ${skillPath}`,
-        cwd: process.cwd(), pluginId: null, scriptPath: null, processId: null,
-        source: "agent", status: "completed", commandActions: [{ type: "read", command: `cat ${skillPath}`, name: "SKILL.md", path: skillPath }],
-        aggregatedOutput: "Read the message actions.", exitCode: 0, durationMs: 20,
-      };
-      next.items.push(command);
-      notify("item/started", { threadId: thread().id, turnId: next.id, item: { ...command, status: "inProgress" }, startedAtMs: Date.now() });
-      notify("item/completed", { threadId: thread().id, turnId: next.id, item: command, completedAtMs: Date.now() });
-      const review = {
-        threadId: thread().id, turnId: next.id, reviewId: `review-${next.id}`, targetItemId: command.id,
-        startedAtMs: Date.now(), action: { type: "command", source: "unifiedExec", command: command.command, cwd: process.cwd() },
-      };
-      notify("item/autoApprovalReview/started", { ...review, review: { status: "inProgress", riskLevel: "low", userAuthorization: "high", rationale: null } });
-      notify("item/autoApprovalReview/completed", { ...review, completedAtMs: Date.now(), decisionSource: "agent", review: { status: "approved", riskLevel: "low", userAuthorization: "high", rationale: "Reading the requested skill is allowed." } });
-      const rejectedReview = { ...review, reviewId: `rejected-${next.id}`, targetItemId: null, action: { type: "command", source: "unifiedExec", command: "touch protected.txt", cwd: process.cwd() } };
-      notify("item/autoApprovalReview/started", { ...rejectedReview, review: { status: "inProgress", riskLevel: "low", userAuthorization: "low", rationale: null } });
-      notify("item/autoApprovalReview/completed", { ...rejectedReview, completedAtMs: Date.now(), decisionSource: "agent", review: { status: "denied", riskLevel: "low", userAuthorization: "low", rationale: "Changing the protected file was not requested." } });
-      const answer = { type: "agentMessage", id: `reply-${next.id}`, text: "The metadata review is complete.", phase: "final_answer", delivery: null, questions: null,
-        memoryCitation: { entries: [{ path: "MEMORY.md", lineStart: 2, lineEnd: 4, note: "Message actions follow project conventions." }], threadIds: [] },
-      };
-      next.items.push(answer);
-      notify("item/started", { threadId: thread().id, turnId: next.id, item: answer, startedAtMs: Date.now() });
-      notify("item/completed", { threadId: thread().id, turnId: next.id, item: answer, completedAtMs: Date.now() });
-      persist();
-      scheduleAutomaticCompletion(next.id);
-      return;
     }
     if (process.env.NODEX_FAKE_CODEX_BLOCKED_HOOK_TURN === "1") {
       const run = {
@@ -593,7 +560,7 @@ const handle = (message) => {
         data: [{
           cwd: process.cwd(),
           errors: [],
-          skills: [...(process.env.NODEX_FAKE_CODEX_FOOTER_METADATA === "1" ? [{ name: "footer-review", description: "Review message actions", path: path.join(scenarioRoot, ".agents/skills/footer-review/SKILL.md"), scope: "repo", enabled: true, pluginId: null }] : []), ...extraSkills(), ...Array.from({ length: Number(process.env.NODEX_FAKE_CODEX_SKILL_COUNT ?? 0) }, (_, index) => ({
+          skills: [...extraSkills(), ...Array.from({ length: Number(process.env.NODEX_FAKE_CODEX_SKILL_COUNT ?? 0) }, (_, index) => ({
             name: `abc-tool-${index}`,
             description: "aaaa ".repeat(200) + "xb",
             path: `${process.cwd()}/skills/abc-tool-${index}/SKILL.md`,
@@ -889,18 +856,16 @@ const handle = (message) => {
     }
     case "turn/steer":
       record(method, params);
-      if (process.env.NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE === "mismatch-once" && params.expectedTurnId !== "replacement-turn") {
+      if (steerFailure === "continued" && params.expectedTurnId.endsWith(DISPLAY_IDENTITY)) {
+        const continued = params.expectedTurnId.slice(0, -DISPLAY_IDENTITY.length);
         const activeTurn = state.turns.find((entry) => entry.id === params.expectedTurnId);
-        if (activeTurn) activeTurn.id = "replacement-turn";
+        if (activeTurn) activeTurn.id = continued;
         persist();
-        write({ id, error: { code: -32600, message: `expected active turn id \`${params.expectedTurnId}\` but found \`replacement-turn\`` } });
+        write({ id, error: { code: -32600, message: `expected active turn id \`${params.expectedTurnId}\` but found \`${continued}\`` } });
         return;
       }
-      if (["inactive", "mismatch"].includes(process.env.NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE)) {
-        const message = process.env.NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE === "inactive"
-          ? "no active turn to steer"
-          : `expected active turn id \`${params.expectedTurnId}\` but found \`replacement-turn\``;
-        write({ id, error: { code: -32600, message } });
+      if (steerFailure === "inactive") {
+        write({ id, error: { code: -32600, message: "no active turn to steer" } });
         return;
       }
       respond(id, { turnId: params.expectedTurnId });

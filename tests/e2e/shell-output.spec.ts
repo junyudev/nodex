@@ -18,24 +18,17 @@ import {
   waitForRuntimeCompletedAgentTurn,
 } from "./support/agent-smoke-harness";
 import { createConvergencePage, createConvergenceProject } from "./support/editor-scenario";
+import { openFinishedWork } from "./support/finished-work";
 
-const shellOutput = async (page: Page): Promise<string[]> => {
-  // A turn may group its work under a timed summary; Agent execution lists it directly.
-  const activity = page.getByRole("button", { name: /^Worked for/u });
-  if ((await activity.count()) > 0 && (await activity.getAttribute("aria-expanded")) !== "true")
-    await activity.click();
-  const commands = page.getByRole("button", { name: "Ran commands", exact: true });
-  if ((await commands.count()) > 0 && (await commands.getAttribute("aria-expanded")) !== "true")
-    await commands.click();
+const shellOutput = async (page: Page, repeatLine: string): Promise<string[]> => {
+  await openFinishedWork(page);
   const toggles = page.locator('[data-testid="command-tool-summary-toggle"] > button');
   await expect(toggles).toHaveCount(2);
   for (const toggle of await toggles.all()) {
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   }
   const output = page.locator(".group\\/output code");
-  await expect(output).toHaveCount(2);
-  // Opening a finished command reads its output on demand.
-  await expect.poll(() => output.allTextContents()).not.toContain("No output");
+  await expect(output).toContainText(["Shell query fixture", repeatLine]);
   return await output.allTextContents();
 };
 
@@ -163,7 +156,7 @@ test("real Shell output survives delayed batching and preserves repeated lines a
         const liveConversation = await waitForRuntimeCompletedAgentTurn(page, target);
         // Let the delayed timer fire: it must not append bytes already included in completion.
         await page.waitForTimeout(11_000);
-        const live = await shellOutput(page);
+        const live = await shellOutput(page, repeatLine);
         fs.writeFileSync(
           testInfo.outputPath("live-state.json"),
           JSON.stringify({ live, liveConversation, capturedToolOutputs }, null, 2),
@@ -186,7 +179,7 @@ test("real Shell output survives delayed batching and preserves repeated lines a
         const reopened = await harness.restart();
         await reopened.locator(`[data-app-action-sidebar-thread-id="${threadId}"]`).click();
         await waitForFinalMarker(reopened, final);
-        const restored = await shellOutput(reopened);
+        const restored = await shellOutput(reopened, repeatLine);
         expect(restored).toEqual(live);
         await testInfo.attach("shell-output-result.json", {
           body: JSON.stringify(

@@ -26,6 +26,7 @@ import {
 import { chooseComposerModel, refreshComposerModels } from "./support/composer-model-picker";
 import { startBrowserHttpFixture } from "./support/browser-http-fixture";
 import { desktopResetNotice, monitorRuntimeLease } from "./support/desktop-tools-smoke";
+import { openFinishedWork } from "./support/finished-work";
 import { readProcessTable } from "./support/process-table";
 
 const evidenceRoot = process.env.NODEX_CDT_EVIDENCE_DIR;
@@ -615,16 +616,7 @@ for (const mode of ["full-access", "approval-required"] as const) {
           "browser-surface.json",
           await invokeIpc(page, "browser-sidebar-runtime-snapshot"),
         );
-        const activity = page.getByRole("button", { name: /^Worked for/u });
-        if ((await activity.count()) && (await activity.getAttribute("aria-expanded")) !== "true")
-          // The title bar can cover this row after the reply scrolls; the keyboard does not care.
-          await activity.press("Enter");
-        const groupToggle = page.getByTestId("agent-activity-group-toggle");
-        if (
-          (await groupToggle.count()) &&
-          (await groupToggle.getAttribute("aria-expanded")) !== "true"
-        )
-          await groupToggle.click();
+        await openFinishedWork(page);
         // The screenshot shows on its step without opening it.
         await expect(
           page.getByText("Open the Claude Browser fixture", { exact: true }),
@@ -1201,12 +1193,7 @@ test("Claude and Runtime grants survive Stop and restart and end on a permission
       .find((item) => item.type === "dynamic_tool" && item.mcpToolCall?.id === "grant_revoked");
     expect(row).toMatchObject({ type: "dynamic_tool", mcpToolCall: { status: "completed" } });
     expect(once.snapshot.projection.providerThreads.at(-1)?.chatGrants).toBeUndefined();
-    const activity = page.getByRole("button", { name: /^Worked for/u }).last();
-    if ((await activity.count()) && (await activity.getAttribute("aria-expanded")) !== "true")
-      await activity.click();
-    const groupToggle = page.getByTestId("agent-activity-group-toggle").last();
-    if ((await groupToggle.count()) && (await groupToggle.getAttribute("aria-expanded")) !== "true")
-      await groupToggle.click();
+    await openFinishedWork(page);
     await expect(
       page.getByRole("button", { name: "Chat grant revoked", exact: true }),
     ).toBeVisible();

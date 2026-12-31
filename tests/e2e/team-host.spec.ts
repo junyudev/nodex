@@ -12,6 +12,7 @@ import { acquireAgentRuntimeProcess } from "../../src/main/platform/node/AgentRu
 import { createBoundedOperationId } from "../../src/shared/operation-identity";
 import { parsePageWork } from "../../src/shared/work-graph";
 import { expect, test } from "@playwright/test";
+import { STANDARD_TEST_TIMEOUT_MS } from "../../config/test-timeouts";
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { DOCUMENT_SYNC_RECOVERY_SCENARIO_ID } from "../../scripts/scenarios/scenarios/document-sync-recovery";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
@@ -21,6 +22,7 @@ import { enrollRemoteCore } from "../../src/main/core-client/remote-http";
 import { openProjectBoard } from "../../scripts/scenarios/harness/project-board-ui";
 import { openBoardPageFromCard } from "./support/open-board-page";
 import { createConvergenceBoardPage, invokeIpc } from "./support/editor-scenario";
+import { openFinishedWork } from "./support/finished-work";
 import { readWindowBinding } from "./support/window-binding";
 import { parseDatabaseViewId } from "../../src/shared/database-identities";
 import { proveTwoDesktopBudget } from "./support/team-budget";
@@ -580,9 +582,16 @@ test("a joined desktop starts host work, answers its question and accepts it acr
           },
           answerQuestion: async () => {
             await row.getByRole("button", { name: "Project", exact: true }).click();
-            await expect(row.getByRole("button", { name: "Accept", exact: true })).toBeVisible({
-              timeout: 30_000,
-            });
+            // Answering starts another Run. The card can offer Accept once the host returns the Page.
+            await expect
+              .poll(
+                async () => (await invokeIpc(page, "work:turn", created.page_id)).turn?.reason,
+                {
+                  timeout: STANDARD_TEST_TIMEOUT_MS,
+                },
+              )
+              .toBe("review");
+            await expect(row.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
           },
           screenshots,
           evidence:
@@ -677,9 +686,7 @@ test("a joined desktop starts host work, answers its question and accepts it acr
         expect(picture).toEqual({
           dataUrl: expect.stringMatching(/^data:image\/png;base64,iVBORw0KGgo/u),
         });
-        const activity = page.getByRole("button", { name: /^Worked for/u }).last();
-        if ((await activity.count()) && (await activity.getAttribute("aria-expanded")) !== "true")
-          await activity.click();
+        await openFinishedWork(page);
         const screenshot = page.getByRole("img", { name: "Tool output", exact: true });
         if (!(await screenshot.isVisible()))
           await page
@@ -1263,11 +1270,12 @@ test("a joined desktop starts host work, answers its question and accepts it acr
         running = await serve<Status>("start");
         expect(running.listener.peer_policy).toBe("operator");
         expect(await readFile(personalIntent, "utf8")).toBe(savedPersonalIntent);
+        // The host can accept requests before the Runtime that recovers interrupted Runs is ready.
         await expect
-          .poll(() => invokeIpc(page, "work:host-status").catch(() => ({ available: false })), {
+          .poll(() => invokeIpc(page, "agent-runtime:connection:read").catch(() => null), {
             timeout: 30_000,
           })
-          .toMatchObject({ available: true });
+          .toMatchObject({ status: "ready" });
         const afterRestart = await CoreClient.connect({
           nodexHome: home,
           clientKind: "native_cli",

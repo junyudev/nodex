@@ -426,7 +426,7 @@ test("retains native HTML guests across real Thread navigation and releases dele
     expect(nonceA.htmlRuns).toBe(1);
     expect(nonceOther.htmlRuns).toBe(1);
     expect(nonceA.api && nonceOther.api).toBe(true);
-    await clickOwnedWidget(harness.application, a[0]!.id, "retained-fixture", "#toggle");
+    await clickOwnedWidget(harness, a[0]!.id, "retained-fixture", "#toggle");
     await expect
       .poll(
         async () =>
@@ -434,9 +434,9 @@ test("retains native HTML guests across real Thread navigation and releases dele
             .height,
       )
       .toBeGreaterThan(380);
-    await clickOwnedWidget(harness.application, a[0]!.id, "retained-fixture", "#counter");
-    await clickOwnedWidget(harness.application, a[1]!.id, "retained-fixture", "#counter");
-    await clickOwnedWidget(harness.application, a[1]!.id, "retained-fixture", "#counter");
+    await clickOwnedWidget(harness, a[0]!.id, "retained-fixture", "#counter");
+    await clickOwnedWidget(harness, a[1]!.id, "retained-fixture", "#counter");
+    await clickOwnedWidget(harness, a[1]!.id, "retained-fixture", "#counter");
     await expect.poll(async () => (await state(harness.application, a[0]!.id)).count).toBe(1);
     await expect.poll(async () => (await state(harness.application, a[1]!.id)).count).toBe(2);
     const heightA = (await page
@@ -505,7 +505,7 @@ test("retains native HTML guests across real Thread navigation and releases dele
           .height - heightA,
       ),
     ).toBeLessThanOrEqual(1);
-    await clickOwnedWidget(harness.application, a[0]!.id, "retained-fixture", "#sdk");
+    await clickOwnedWidget(harness, a[0]!.id, "retained-fixture", "#sdk");
     await expect
       .poll(() =>
         readOwnedWidget(
@@ -516,7 +516,7 @@ test("retains native HTML guests across real Thread navigation and releases dele
         ),
       )
       .toBe("denied");
-    await clickOwnedWidget(harness.application, a[0]!.id, "retained-fixture", "#counter");
+    await clickOwnedWidget(harness, a[0]!.id, "retained-fixture", "#counter");
     await expect.poll(async () => (await state(harness.application, a[0]!.id)).count).toBe(2);
     expect((await state(harness.application, a[0]!.id)).htmlRuns).toBe(1);
     expect((await state(harness.application, a[1]!.id)).htmlRuns).toBe(1);

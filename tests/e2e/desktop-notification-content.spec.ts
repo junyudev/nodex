@@ -7,6 +7,7 @@ import {
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
 import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
+import { writeAgentRuntimeNode } from "./support/agent-runtime-node";
 import { invokeIpc } from "./support/editor-scenario";
 import { openNewChatDraft } from "./support/new-chat-draft";
 import {
@@ -81,16 +82,13 @@ const readNotifications = (application: ElectronApplication) =>
   );
 
 function prepareNotificationWireObserver(testInfo: TestInfo) {
-  const wireLog = testInfo.outputPath("notification-wire.jsonl");
-  const nodeLauncher = testInfo.outputPath("notification-node");
-  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  fs.mkdirSync(path.dirname(nodeLauncher), { recursive: true });
-  fs.writeFileSync(
-    nodeLauncher,
-    `#!/bin/sh\nexec ${quote(process.execPath)} --require ${quote(path.join(process.cwd(), "tests/e2e/fixtures/agent-runtime-wire-observer.cjs"))} "$@"\n`,
-    { mode: 0o755 },
-  );
-  return { wireLog, nodeLauncher };
+  return {
+    wireLog: testInfo.outputPath("notification-wire.jsonl"),
+    nodeLauncher: writeAgentRuntimeNode(
+      testInfo.outputPath("notification-node"),
+      "agent-runtime-wire-observer.cjs",
+    ),
+  };
 }
 
 async function showObservedPayload(page: Page, payload: ObservedNotification): Promise<void> {

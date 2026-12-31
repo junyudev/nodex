@@ -1,14 +1,20 @@
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 import { act, useLayoutEffect, useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { NodexModalHost } from "@/lib/modal-registry";
 import { renderWithMaitai } from "@/test/thread-maitai";
+import { AssistantMessageActionsRow } from "./assistant-message-actions";
 import { AutoReviewStatsIndicator, UsedSkillsIndicator } from "./thread-footer-metadata";
 
-const { openFile, openSkill } = vi.hoisted(() => ({
+const { openFile, openSkill, catalogSkill } = vi.hoisted(() => ({
   openFile: vi.fn(async () => true),
   openSkill: vi.fn(async () => true),
+  catalogSkill: {
+    path: "/work/.agents/skills/demo-review/SKILL.md",
+    displayName: "Demo Review",
+    scope: "repo",
+  },
 }));
 vi.mock("@/features/skills/open-skill", () => ({ useOpenSkill: () => openSkill }));
 vi.mock("@/lib/file-reference-router", () => ({
@@ -16,9 +22,20 @@ vi.mock("@/lib/file-reference-router", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({
   queryOptions: (options: unknown) => options,
-  useQuery: () => ({ data: [], isLoading: false }),
+  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
+    data: queryKey.includes("codexComposerSkills") ? [catalogSkill] : [],
+    isLoading: false,
+  }),
 }));
 vi.mock("../../use-codex-mcp-apps", () => ({ useCodexMcpApps: () => ({ data: [] }) }));
+
+const review = {
+  id: "review",
+  command: "rm protected-file",
+  decision: "rejected",
+  durationMs: 1200,
+  rationale: "The user did not authorize this action",
+} as const;
 
 describe("footer automatic review", () => {
   test("opens decisions and rationale in a modal that survives trigger removal without activating its row", async () => {
@@ -33,17 +50,7 @@ describe("footer automatic review", () => {
         <NodexTooltipProvider>
           {visible ? (
             <div onPointerDown={parentPointerDown}>
-              <AutoReviewStatsIndicator
-                reviews={[
-                  {
-                    id: "review",
-                    command: "rm protected-file",
-                    decision: "rejected",
-                    durationMs: 1200,
-                    rationale: "The user did not authorize this action",
-                  },
-                ]}
-              />
+              <AutoReviewStatsIndicator reviews={[review]} />
             </div>
           ) : null}
           <NodexModalHost />
@@ -75,6 +82,59 @@ describe("footer automatic review", () => {
     });
     expect(parentPointerDown).not.toHaveBeenCalled();
     expect(view.getByRole("dialog", { name: "Auto-review stats" })).toBeTruthy();
+  });
+});
+
+describe("what a reply used", () => {
+  test.each([
+    "Copy",
+    "Fork chat from here",
+    "Auto-review stats (1 rejected)",
+    "1 memory citation",
+    "Skills",
+  ])("shows %s immediately on first hover", async (name) => {
+    const view = renderWithMaitai(
+      <NodexTooltipProvider>
+        <AssistantMessageActionsRow
+          threadId="thread"
+          turnId="turn"
+          isLatestTurn
+          onForkFromTurn={() => {}}
+          actions={{
+            canFork: true,
+            copyText: "Review complete",
+            sentAtMs: null,
+            metadata: {
+              cwd: "/work",
+              hostId: "local",
+              reviews: [review],
+              memories: [
+                {
+                  path: "MEMORY.md",
+                  lineStart: 2,
+                  lineEnd: 4,
+                  note: "Prefer small, focused changes.",
+                },
+              ],
+              skills: [{ path: catalogSkill.path, name: "demo-review", source: "Custom" }],
+            },
+          }}
+        />
+      </NodexTooltipProvider>,
+    );
+    const trigger = view.getByRole("button", { name });
+    await act(async () => {
+      fireEvent.mouseEnter(trigger);
+      await Promise.resolve();
+    });
+    const tooltip = view.getByRole("tooltip");
+    expect(trigger.getAttribute("aria-describedby")).toBe(tooltip.id);
+    if (name === "1 memory citation")
+      expect(within(tooltip).getByText("Prefer small, focused changes.")).toBeTruthy();
+    if (name === "Skills") {
+      expect(within(tooltip).getByRole("link", { name: "Demo Review" })).toBeTruthy();
+      expect(within(tooltip).getByText("Project")).toBeTruthy();
+    }
   });
 });
 

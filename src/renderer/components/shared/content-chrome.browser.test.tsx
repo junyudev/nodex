@@ -9,7 +9,10 @@ import { createContentHistoryIssueSource } from "@/lib/content-history-issues";
 import type { ContentEditIssueSource, ContentEditLocation } from "@/lib/content-edit-issues";
 import { parseDatabaseViewId } from "../../../shared/database-identities";
 import { NodexModalHost } from "@/lib/modal-registry";
-import { ContentIssuesControlView } from "./content-issues-control";
+import { ContentRecoveryObserver } from "@/features/document-recovery/recovery-entry";
+import { IndexedDbDocumentLocalCheckpointStore } from "@/lib/document-local-checkpoint";
+import { documentRecoveryPort } from "@/lib/document-recovery";
+import { ContentIssuesControl, ContentIssuesControlView } from "./content-issues-control";
 import { ContentSaveStatus } from "./content-save-status";
 import "@/globals.css";
 import { ReadonlyCodeBlock } from "./readonly-code-block";
@@ -185,6 +188,52 @@ describe("content issues control", () => {
     } finally {
       view.unmount();
       history.close();
+    }
+  });
+
+  test("removing the last local edit clears Content issues in the same window", async () => {
+    const store = new IndexedDbDocumentLocalCheckpointStore(indexedDB);
+    await store.quarantine(
+      {
+        documentId: "document:offline",
+        storeEpoch: "epoch:old",
+        generation: 1,
+        headSeq: 1,
+        state: new Uint8Array([0, 0]),
+        updatedAt: "2026-09-04T00:00:00.000Z",
+        recoveryId: "draft:offline",
+        schema: { ownerType: "page", schemaKey: "nodex.page", schemaVersion: 1 },
+        error: { code: "unknown", message: "uncertain", retryable: false, resetRequired: false },
+      },
+      { maxStateBytes: 200_000 },
+    );
+    const subscribe = vi.spyOn(documentRecoveryPort, "subscribe").mockReturnValue(() => {});
+    const read = vi.spyOn(documentRecoveryPort, "read").mockResolvedValue({
+      ok: true,
+      storeEpoch: "epoch:current",
+      value: { kind: "list", page: { drafts: [], pending_count: 0 } },
+    });
+    const view = renderWithAppMaitai(
+      <>
+        <ContentRecoveryObserver libraryId={libraryId} />
+        <ContentIssuesControl libraryId={libraryId} />
+        <NodexModalHost />
+      </>,
+    );
+    try {
+      const badge = await view.findByRole("button", { name: "Content issues" });
+      await click(view, "Content issues");
+      await click(view, "Review edits");
+      await view.findByRole("button", { name: "Remove" });
+      await click(view, "Remove");
+      await click(view, "Remove permanently");
+      await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
+      expect(badge.isConnected).toBe(false);
+      expect(view.queryByRole("button", { name: "Content issues" })).toBeNull();
+    } finally {
+      view.unmount();
+      read.mockRestore();
+      subscribe.mockRestore();
     }
   });
 

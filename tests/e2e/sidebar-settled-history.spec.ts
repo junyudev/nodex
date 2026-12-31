@@ -6,6 +6,7 @@ import {
   SIDEBAR_SETTLED_HISTORY_CHATS as settledChats,
   SIDEBAR_SETTLED_HISTORY_SCENARIO_ID,
 } from "../../scripts/scenarios/scenarios/sidebar-settled-history";
+import { selectNativeContextMenuItem } from "./support/native-context-menu";
 
 const HEADING = "data-app-action-sidebar-section-heading";
 const THREAD_ROW = "[data-app-action-sidebar-thread-row]";
@@ -94,7 +95,7 @@ test("browses every settled chat from the shelf to the end of the Settled page",
         await capture(page, testInfo, "settled-page-end");
       });
 
-      await test.step("search and filter the page", async () => {
+      await test.step("search the page and show one Project's chats", async () => {
         await page.getByLabel("Search settled chats").fill("audit");
         const audits = settledChats.filter((chat) => chat.title.startsWith("Audit"));
         await expect(page.locator("[data-settled-chats-total]")).toHaveText(String(audits.length));
@@ -103,8 +104,13 @@ test("browses every settled chat from the shelf to the end of the Settled page",
         await capture(page, testInfo, "settled-page-search");
 
         await page.getByLabel("Search settled chats").fill("");
-        await page.getByRole("button", { name: "Show chats from" }).click();
-        await page.getByRole("menuitem", { name: "Core", exact: true }).click();
+        // The page lists the chats of the places Home shows.
+        const coreRow = section(page, "Projects").locator(
+          '[data-app-action-sidebar-project-label="Core"]',
+        );
+        await selectNativeContextMenuItem(application, "homeScope.only", () =>
+          coreRow.click({ button: "right" }),
+        );
         const core = settledChats.filter((chat) => chat.project === "core");
         await expect(page.locator("[data-settled-chats-total]")).toHaveText(String(core.length));
         await expect(rows).toHaveCount(core.length);

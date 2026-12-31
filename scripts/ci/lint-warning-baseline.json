@@ -415,9 +415,6 @@
   "tests/e2e/async-user-input.spec.ts": {
     "nodex(no-explicit-test-timeout)": 6
   },
-  "tests/e2e/automation-project-target.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1
-  },
   "tests/e2e/chat-message-images.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
   },
@@ -433,9 +430,6 @@
   "tests/e2e/claude-turn-work-collapse.spec.ts": {
     "nodex(no-explicit-test-timeout)": 3
   },
-  "tests/e2e/codex-cli-context.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 2
-  },
   "tests/e2e/codex-conversation-multiwindow.spec.ts": {
     "nodex(no-explicit-test-timeout)": 4
   },
@@ -444,10 +438,6 @@
   },
   "tests/e2e/codex-created-thread-navigation.spec.ts": {
     "nodex(no-explicit-test-timeout)": 4
-  },
-  "tests/e2e/codex-footer-metadata.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1,
-    "nodex(no-real-time-wait-in-tests)": 2
   },
   "tests/e2e/codex-hook-presentation.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
@@ -466,9 +456,6 @@
   },
   "tests/e2e/codex-transcript-performance.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
-  },
-  "tests/e2e/codex-visualization-annotations.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 4
   },
   "tests/e2e/codex-visualization-retention.spec.ts": {
     "nodex(no-explicit-test-timeout)": 3,
@@ -526,10 +513,6 @@
   "tests/e2e/first-run.spec.ts": {
     "nodex(no-explicit-test-timeout)": 14
   },
-  "tests/e2e/fixtures/codex-exec-app-server.mjs": {
-    "nodex(no-polling-loop-in-tests)": 1,
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "tests/e2e/inbox-capture.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
   },
@@ -546,10 +529,6 @@
   "tests/e2e/inbox-page-peek.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1,
     "nodex(no-real-time-wait-in-tests)": 2
-  },
-  "tests/e2e/inbox-parallel-suggestions.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 2,
-    "nodex(no-real-time-wait-in-tests)": 4
   },
   "tests/e2e/inbox-project-new-chat.spec.ts": {
     "nodex(no-explicit-test-timeout)": 3
@@ -617,31 +596,18 @@
   "tests/e2e/nodex-account.spec.ts": {
     "nodex(no-explicit-test-timeout)": 5
   },
-  "tests/e2e/nodex-app-tools-automations.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1
-  },
   "tests/e2e/nodex-app-tools-database-view.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1
   },
   "tests/e2e/nodex-app-tools-presentation.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1
   },
-  "tests/e2e/nodex-app-tools-projectless.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 2
-  },
   "tests/e2e/nodex-app-tools-session-long-wait.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2,
     "nodex(no-polling-loop-in-tests)": 1,
     "nodex(no-real-time-wait-in-tests)": 2
   },
-  "tests/e2e/nodex-app-tools-session-reading.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1,
-    "nodex(no-real-time-wait-in-tests)": 2
-  },
   "tests/e2e/nodex-app-tools-session.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1
-  },
-  "tests/e2e/nodex-app-tools-sidebar.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1
   },
   "tests/e2e/nodex-app-tools-workbench-multiwindow.spec.ts": {
@@ -780,10 +746,6 @@
   "tests/e2e/turn-output-cards.spec.ts": {
     "nodex(no-explicit-test-timeout)": 4
   },
-  "tests/e2e/typography-settings.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1,
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "tests/e2e/window-titles.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
   },
@@ -795,7 +757,7 @@
     "nodex(no-real-time-wait-in-tests)": 2
   },
   "tests/e2e/worktree-lifecycle.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 13
+    "nodex(no-explicit-test-timeout)": 11
   },
   "tests/fixtures/agent-runtime-stdio.mjs": {
     "nodex(no-real-time-wait-in-tests)": 1

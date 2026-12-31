@@ -10,6 +10,7 @@ import {
   readCodexAppServerReleaseLock,
   resolveCodexAppServerReleaseLockPath,
 } from "../../scripts/agent-runtime-release-lock";
+import { writeAgentRuntimeNode } from "./support/agent-runtime-node";
 import { openNewChatDraft } from "./support/new-chat-draft";
 import { readProcessTable } from "./support/process-table";
 
@@ -368,19 +369,13 @@ test("a read stuck while the process still answers shows the notice instead of a
   await withFinishedChat(
     {
       label: "agent-runtime-stuck-read",
-      environment: (fixture) => {
-        const launcher = path.join(fixture, "node-runtime");
-        const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-        fs.writeFileSync(
-          launcher,
-          `#!/bin/sh\nexec ${quote(process.execPath)} --require ${quote(path.join(repositoryRoot, "tests/e2e/fixtures/agent-runtime-held-reads.cjs"))} "$@"\n`,
-          { mode: 0o755 },
-        );
-        return {
-          NODEX_TEST_AGENT_RUNTIME_NODE_EXECUTABLE: launcher,
-          NODEX_TEST_HELD_READS_FLAG: flagOf(fixture),
-        };
-      },
+      environment: (fixture) => ({
+        NODEX_TEST_AGENT_RUNTIME_NODE_EXECUTABLE: writeAgentRuntimeNode(
+          path.join(fixture, "node-runtime"),
+          "agent-runtime-held-reads.cjs",
+        ),
+        NODEX_TEST_HELD_READS_FLAG: flagOf(fixture),
+      }),
     },
     async ({ fixture, page }) => {
       const notice = noticeOf(page);

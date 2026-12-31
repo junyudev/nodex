@@ -33,6 +33,7 @@ import {
   waitForRuntimeCompletedAgentTurn,
 } from "./support/agent-smoke-harness";
 import { startBrowserHttpFixture } from "./support/browser-http-fixture";
+import { openFinishedWork } from "./support/finished-work";
 import { openNewChatDraft, waitForDraftScene } from "./support/new-chat-draft";
 import { chooseComposerModel, openComposerModelPicker } from "./support/composer-model-picker";
 import { openSubagentsList } from "./support/subagents-panel";
@@ -1678,18 +1679,7 @@ nodeRepl.write(JSON.stringify({ title: await tab.title(), url: await tab.url() }
             .click();
           await page.locator(`[data-app-action-sidebar-thread-id="${threadId}"]`).click();
           await waitForFinalMarker(page, finalMarker);
-          const activity = page.getByRole("button", { name: /^Worked for/u });
-          if (
-            (await activity.count()) > 0 &&
-            (await activity.getAttribute("aria-expanded")) !== "true"
-          )
-            await activity.click();
-          const groupToggle = page.getByTestId("agent-activity-group-toggle");
-          if (
-            (await groupToggle.count()) > 0 &&
-            (await groupToggle.getAttribute("aria-expanded")) !== "true"
-          )
-            await groupToggle.click();
+          await openFinishedWork(page);
           // The tool's picture shows on its step without opening it.
           const tool = page.getByText(toolTitle, { exact: true });
           await expect(tool, await page.locator("body").ariaSnapshot()).toBeVisible();

@@ -18,6 +18,7 @@ import {
   sendAgentPrompt,
   setAgentExecutionProfile,
 } from "./support/agent-smoke-harness";
+import { writeAgentRuntimeNode } from "./support/agent-runtime-node";
 import { nativeAppToolCall, nativeCodeTool } from "./support/native-app-tools";
 
 const TARGET_PROMPT = "Hold the isolated target Run open for the long MCP wait.";
@@ -92,13 +93,9 @@ test("keeps a real provider MCP wait alive beyond 185 seconds and cancels its ex
     },
     async (model) => {
       const wire = testInfo.outputPath("wait-wire.jsonl");
-      const launcher = testInfo.outputPath("observed-node");
-      fs.mkdirSync(testInfo.outputDir, { recursive: true });
-      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-      fs.writeFileSync(
-        launcher,
-        `#!/bin/sh\nexport NODEX_TEST_SESSION_MCP_WIRE_LOG=${quote(wire)}\nexec ${quote(process.execPath)} --require ${quote(path.resolve("tests/e2e/fixtures/session-mcp-wire-observer.cjs"))} "$@"\n`,
-        { mode: 0o755 },
+      const launcher = writeAgentRuntimeNode(
+        testInfo.outputPath("observed-node"),
+        "session-mcp-wire-observer.cjs",
       );
       const harness = await ElectronScenarioHarness.create({
         label: "session-mcp-long-wait",
@@ -110,6 +107,7 @@ test("keeps a real provider MCP wait alive beyond 185 seconds and cancels its ex
           NODEX_LOG_CONSOLE: "0",
           NODEX_LOG_FILE: "1",
           NODEX_TEST_AGENT_RUNTIME_NODE_EXECUTABLE: launcher,
+          NODEX_TEST_SESSION_MCP_WIRE_LOG: wire,
           NODEX_TEST_AGENT_RUNTIME_PROJECT_ROOT: ".",
         },
       });
