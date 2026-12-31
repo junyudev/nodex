@@ -122,12 +122,13 @@ const normalizeSize = (size: TerminalSize): TerminalSize => ({
 
 const runtimeLayer = (
   config: TerminalRuntimeConfig,
+  releaseScope: Scope.Scope,
 ): Layer.Layer<TerminalRuntime, TerminalRuntimeError, TerminalPty> =>
   Layer.effect(
     TerminalRuntime,
     Effect.gen(function* () {
       const pty = yield* TerminalPty;
-      const handle = yield* pty.spawn(config).pipe(
+      const handle = yield* pty.spawn(config, releaseScope).pipe(
         Effect.mapError(
           (cause) =>
             new TerminalRuntimeError({
@@ -289,6 +290,9 @@ export const live: Layer.Layer<TerminalRuntimeMap, never, TerminalPty> = Layer.e
   TerminalRuntimeMap,
   Effect.gen(function* () {
     const configs = yield* Ref.make<ReadonlyMap<string, TerminalRuntimeConfig>>(new Map());
+    // LayerMap releases keys sequentially. Start each hang-up on invalidation and join
+    // outstanding shell exits together after the last key has been released.
+    const releaseScope = yield* Scope.fork(yield* Effect.scope, "parallel");
     const runtimes = yield* LayerMap.make(
       (sessionId: string): Layer.Layer<TerminalRuntime, TerminalRuntimeError, TerminalPty> =>
         Layer.unwrap(
@@ -297,7 +301,7 @@ export const live: Layer.Layer<TerminalRuntimeMap, never, TerminalPty> = Layer.e
               const config = current.get(sessionId);
               return config === undefined
                 ? Layer.effect(TerminalRuntime, Effect.fail(unavailable(sessionId)))
-                : runtimeLayer(config);
+                : runtimeLayer(config, releaseScope);
             }),
           ),
         ),

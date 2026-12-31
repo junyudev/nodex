@@ -249,9 +249,10 @@ links cross a validated Main-process navigation boundary.
 Terminal PTYs start from the Chat cwd or Project primary source and have one
 active Window Session input lease. Moving or closing a presentation does not
 silently kill the PTY; explicit kill, backend exit, Project cleanup, and app
-shutdown own termination. Before first send, a Session Terminal uses the real
-Project Session identity with no conversation identity; Thread attachment may
-add the real Thread association without replacing the PTY.
+shutdown own termination. On quit, Nodex waits for shells in parallel and
+force-stops any that ignore the hang-up. Before first send, a Session Terminal
+uses the real Project Session identity with no conversation identity; Thread
+attachment may add the real Thread association without replacing the PTY.
 
 Terminal observations are acquired in a caller Scope before create, attach,
 or write operations begin. Subscription acquisition registers the bounded

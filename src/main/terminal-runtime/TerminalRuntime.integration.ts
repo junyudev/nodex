@@ -192,3 +192,43 @@ it.live.skipIf(process.platform === "win32")(
       assert.equal(child.status, 0, child.error?.message ?? child.signal ?? child.stderr);
     }),
 );
+
+for (const [behavior, trap] of [
+  ["finishes its hang-up handler", "sleep 0.05; exit 0"],
+  ["ignores the hang-up", ""],
+] as const) {
+  it.live.skipIf(process.platform === "win32")(
+    `reaps a shell that ${behavior} before releasing its PTY`,
+    () =>
+      Effect.gen(function* () {
+        const terminal = yield* TerminalPty.TerminalPty;
+        const pid = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const handle = yield* terminal.spawn({
+              command: "/bin/sh",
+              args: ["-c", `trap '${trap}' HUP; echo ready; read -r line`],
+              cwd: tmpdir(),
+              env: { PATH: "/bin:/usr/bin" },
+              cols: 80,
+              rows: 24,
+            });
+            const first = yield* Stream.runHead(handle.output);
+            assert.equal(first._tag, "Some");
+            return handle.pid;
+          }),
+        );
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          assert.equal((error as NodeJS.ErrnoException).code, "ESRCH");
+          return;
+        }
+        process.kill(pid, "SIGKILL");
+        assert.fail("The shell was still alive after its PTY was released");
+      }).pipe(
+        Effect.provide(
+          TerminalPty.live.pipe(Layer.provide(testLayer({ platform: process.platform }))),
+        ),
+      ),
+  );
+}

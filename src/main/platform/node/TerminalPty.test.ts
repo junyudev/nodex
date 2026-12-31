@@ -2,15 +2,23 @@ import { ASYNC_WAIT_TIMEOUT_MS } from "../../../../config/test-timeouts";
 import { EventEmitter } from "node:events";
 import { Socket } from "node:net";
 import { Worker } from "node:worker_threads";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vitest";
 import { testLayer } from "../../app/MainConfig";
 import { TERMINAL_OUTPUT_CHUNK_CAPACITY } from "../../runtime-limits";
+import {
+  TerminalRuntimeMap,
+  live as runtimeMapLive,
+} from "../../terminal-runtime/TerminalRuntimeMap";
 import { live, TerminalPty } from "./TerminalPty";
 
 const { spawn, readProcesses } = vi.hoisted(() => ({ spawn: vi.fn(), readProcesses: vi.fn() }));
@@ -28,7 +36,9 @@ function mockPosixPty(onResume: () => void = () => {}) {
     pid: 50_000,
     pause: vi.fn(),
     resume: vi.fn(onResume),
-    kill: vi.fn(),
+    kill: vi.fn((_signal?: string) => {
+      events.emit("exit", { exitCode: 0 });
+    }),
     onData: (listener: (data: string) => void) => {
       events.on("data", listener);
       return { dispose: () => events.off("data", listener) };
@@ -139,7 +149,7 @@ it.effect("owns both ConPTY pipes and ends the terminal on an asynchronous write
     const output = new Socket();
     const input = new Socket();
     const { native, events } = mockPosixPty();
-    const kill = vi.fn();
+    const kill = native.kill;
     Object.assign(native, { _socket: output, _agent: { inSocket: input, kill }, write: vi.fn() });
     output.on("error", (error) => {
       // Same rethrow guard as node-pty's output callback.
@@ -184,7 +194,7 @@ it.live("ends the terminal when the ConPTY output relay reports a stream error",
       (worker) => Effect.promise(() => worker.terminate()),
     );
     const { native } = mockPosixPty();
-    const kill = vi.fn();
+    const kill = native.kill;
     Object.assign(native, { _agent: { kill, _conoutSocketWorker: { _worker: worker } } });
     const terminal = yield* TerminalPty;
     const handle = yield* terminal.spawn(config);
@@ -194,4 +204,37 @@ it.live("ends the terminal when the ConPTY output relay reports a stream error",
     expect(yield* Stream.runCollect(handle.output)).toEqual([]);
     expect(kill).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(live.pipe(Layer.provide(testLayer({ platform: "win32" }))))),
+);
+
+it.effect("joins outstanding shell exits together on quit without delaying an explicit close", () =>
+  Effect.gen(function* () {
+    const owner = yield* Scope.make();
+    const context = yield* Layer.buildWithScope(
+      runtimeMapLive.pipe(Layer.provide(live), Layer.provide(testLayer({ platform: "darwin" }))),
+      owner,
+    );
+    const map = Context.get(context, TerminalRuntimeMap);
+    const shells = [mockPosixPty(), mockPosixPty(), mockPosixPty()];
+    for (const [index, { native }] of shells.entries()) {
+      native.kill.mockImplementation(() => {});
+      yield* map.open({
+        ...config,
+        sessionId: String(index),
+        conversationId: null,
+        projectSessionId: null,
+        title: null,
+      });
+    }
+    yield* map.close("0");
+    const quitting = yield* Scope.close(owner, Exit.void).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 millis");
+    expect(quitting.pollUnsafe()).toBeUndefined();
+    for (const { native } of shells) expect(native.kill).toHaveBeenCalledExactlyOnceWith();
+    yield* TestClock.adjust("300 millis");
+    for (const { native, events } of shells) {
+      expect(native.kill).toHaveBeenLastCalledWith("SIGKILL");
+      events.emit("exit", { exitCode: 0, signal: 9 });
+    }
+    yield* Fiber.join(quitting);
+  }),
 );
