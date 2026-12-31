@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 import { GitDraftError } from "../textGeneration/GitDraftError.ts";
 import { acpFailure } from "./AcpFailures.ts";
 import { ModelPolicyError } from "./ModelPolicy.ts";
+import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";
+import { READER_THREAD_MISSING } from "./ReaderProtocol.ts";
 import type { AgentRuntimeClient } from "./Service.ts";
 import { agentRuntimeRequestClass, isAgentRuntimeCancellableRequest } from "./WatchedReads.ts";
 import type { AgentRuntimeRequestClass, AgentRuntimeResponse } from "./Interface.ts";
@@ -34,9 +36,11 @@ const errorIdentity = (
   readonly message?: string;
 } => {
   let current = error;
+  let threadMissing = false;
   for (let depth = 0; depth < 16 && current instanceof Error; depth++, current = current.cause) {
     if (Schema.is(ModelPolicyError)(current) || Schema.is(GitDraftError)(current))
       return { tag: current._tag, code: current.code, message: current.message, retryable: false };
+    threadMissing ||= Schema.is(ProjectionStoreThreadNotFoundError)(current);
   }
   for (const candidate of [error, error instanceof Error ? error.cause : undefined])
     if (
@@ -50,6 +54,7 @@ const errorIdentity = (
         ...("reason" in candidate && typeof candidate.reason === "string"
           ? { reason: candidate.reason }
           : {}),
+        ...(threadMissing ? { code: READER_THREAD_MISSING } : {}),
       };
   return {};
 };
