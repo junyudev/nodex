@@ -162,21 +162,24 @@ test("gives an embedded page the keyboard back where it had it", () =>
     const run = (script: string) => app.evaluate("window", script);
     /** Main hears that the window took it once the page has it again. */
     const takeForAMoment = () => run("take(); setTimeout(() => before.focus(), 5)");
-    /** Someone's mouse hardly ever rests. When they let go, Main may not have heard of the click. */
-    const moveOn = () => app.application.evaluate(() => globalThis.useMouse("mouseMove"));
 
-    // Someone who comes back to the page goes on where they click now, not where they were.
+    // The window has finished taking the keyboard. A tap begins and ends before the page
+    // can answer, and nobody moves the mouse again before a menu opens.
     await click("near");
+    await isIn("near");
     await click("window");
-    await click("page");
+    await isIn("window");
+    await app.application.evaluate(() => {
+      globalThis.useMouse("mouseDown");
+      globalThis.useMouse("mouseUp");
+    });
     await isIn("page");
-    await moveOn();
     await run("take()");
     await isIn("window");
     await run("before.focus()");
     await isIn("page");
 
-    // They may click there just as the window takes the keyboard. Main hears of that last.
+    // A tap can also land just as the window takes the keyboard. Main hears of that last.
     await click("near");
     await app.application.evaluate(async ({ BrowserWindow }) => {
       const [window] = BrowserWindow.getAllWindows();
@@ -185,7 +188,7 @@ test("gives an embedded page the keyboard back where it had it", () =>
       globalThis.useMouse("mouseUp");
     });
     await isIn("page");
-    await moveOn();
+    await app.application.evaluate(() => globalThis.useMouse("mouseMove"));
     await takeForAMoment();
     await isIn("page");
     // Or while the page is still being taken back.
@@ -205,12 +208,11 @@ test("gives an embedded page the keyboard back where it had it", () =>
     await app.evaluate("page", "field.value = ''");
 
     for (const place of FRAMES) {
-      // Someone has only tapped there, and moves the mouse on to what opens a menu.
+      // A tap in any frame can open a menu without another movement of the mouse.
       await click("window");
       await click("near");
       await click(place, { tap: true });
       await isIn(place);
-      await app.pointAt("window", 200, FIELDS.window);
       await takeForAMoment();
       await isIn(place);
 

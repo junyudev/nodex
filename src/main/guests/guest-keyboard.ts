@@ -28,6 +28,8 @@ interface EmbeddedPage {
   isAway: boolean;
   /** The number of the last press in the page. */
   press: number;
+  /** Settles with the next press that Electron announces in the page. */
+  nextPress: Promise<void>;
   /** The page is still being taken there. */
   move?: Promise<void>;
 }
@@ -49,8 +51,8 @@ const holders = new WeakMap<BrowserWindow, EmbeddedPage>();
 
 /**
  * Follows the keyboard through a window's own document and the pages it embeds. Nothing tells Main
- * when it moves, so Main looks where it is at every key and every movement of the mouse. Looking
- * once a button is let go of would not do: a frame of another site gets it only a moment later.
+ * when it moves, so Main looks where it is at every key and every movement of the mouse, and
+ * again once the document that received a press has dealt with it.
  */
 export function followKeyboard(window: BrowserWindow): void {
   const channel = "embedded-page:pressed" satisfies keyof IpcEvents;
@@ -63,18 +65,20 @@ export function followKeyboard(window: BrowserWindow): void {
   };
   lookAtInputTo(window.webContents);
   window.webContents.on("did-attach-webview", (_event, contents) => {
-    const page: EmbeddedPage = { contents, isAway: true, press: 0, window };
+    const nextPress = nextPressIn(contents);
+    const page: EmbeddedPage = { contents, isAway: true, nextPress, press: 0, window };
     pages.set(contents, page);
     lookAtInputTo(contents, page);
-    // The person puts the keyboard somewhere else in the page, and it is there once they let go.
+    // A press supersedes a return to the previous field even before Chromium moves the focus.
     onGuestPress(contents, () => {
       page.isAway = false;
       page.place = undefined;
       page.press = ++presses;
+      page.nextPress = nextPressIn(contents);
       safeSendToWindow(window, channel, [presses]);
     });
     keepKeyboardOnPage(page);
-    readyFramesForFirstPress(page);
+    followKeyboardInFrames(page);
   });
 }
 
@@ -101,14 +105,14 @@ function handOverAgain({ contents, window }: EmbeddedPage): void {
 }
 
 /**
- * Keeps the first press in a page where it is, also when that is in a frame.
+ * Follows presses in each new document and keeps the first one in the frame that received it.
  *
  * Every process that shows a part of a page has to know which document has its keyboard. One of
  * another site that does not know decides on the main document once the page gets the keyboard for
  * the first time, and takes it there from the field that was pressed. So each is told beforehand,
  * unless a frame has the focus of the page already and would lose it.
  */
-function readyFramesForFirstPress(page: EmbeddedPage): void {
+function followKeyboardInFrames(page: EmbeddedPage): void {
   const { contents, window } = page;
   const tell = async (frame: WebFrameMain) => {
     const isInFrame = "!!document.activeElement?.contentWindow";
@@ -116,11 +120,58 @@ function readyFramesForFirstPress(page: EmbeddedPage): void {
     if (holders.get(window) !== page) await frame.executeJavaScript("top.focus()");
   };
   contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame, ...frameId) => {
-    const frame = isMainFrame ? undefined : webFrameMain.fromId(...frameId);
-    if (frame && frame.processId !== contents.mainFrame.processId)
-      void tell(frame).catch(() => undefined);
+    const frame = isMainFrame ? contents.mainFrame : webFrameMain.fromId(...frameId);
+    if (!frame) return;
+    void followPresses(page, frame).catch(() => undefined);
+    if (frame.processId !== contents.mainFrame.processId) void tell(frame).catch(() => undefined);
   });
 }
+
+/**
+ * Main can hear both halves of a tap while Chromium still names the previous frame. If the
+ * window takes the keyboard then, even the next mouse movement leaves that old place intact.
+ * The document's focus event also comes too early. By focusin, or mouseup if the field
+ * already had focus, Chromium can confirm that this is the frame with the keyboard.
+ */
+async function followPresses(page: EmbeddedPage, frame: WebFrameMain): Promise<void> {
+  const document = {};
+  documents.set(frame, document);
+  while (!frame.isDestroyed() && !frame.detached) {
+    const { nextPress } = page;
+    if ((await frame.executeJavaScript(PRESS_ARRIVED)) !== true) return;
+    // A document can claim a press at any time. Main goes on once Electron has announced one.
+    await nextPress;
+    if (page.contents.isDestroyed() || documents.get(frame) !== document) return;
+    if (page.contents.focusedFrame === frame) look(page.window, page);
+  }
+}
+
+const nextPressIn = (contents: WebContents) =>
+  new Promise<void>((resolve) => {
+    const stop = onGuestPress(contents, () => {
+      stop();
+      resolve();
+    });
+  });
+
+/** The document whose presses Main follows in each frame. */
+const documents = new WeakMap<WebFrameMain, object>();
+
+const PRESS_ARRIVED = `new Promise(resolve => {
+  const stop = new AbortController();
+  const options = { capture: true, signal: stop.signal };
+  const done = event => {
+    if (!event.isTrusted) return;
+    stop.abort();
+    resolve(event.type !== "pagehide");
+  };
+  addEventListener("pagehide", done, options);
+  addEventListener("mousedown", event => {
+    if (!event.isTrusted) return;
+    addEventListener("focusin", done, options);
+    addEventListener("mouseup", done, options);
+  }, options);
+})`;
 
 /**
  * Notes where someone is in a page that asks them something, before the window takes the keyboard.
@@ -211,7 +262,7 @@ async function goToPlace(page: EmbeddedPage, handover?: Promise<unknown>): Promi
   if (!window.isDestroyed()) look(window);
 }
 
-function look(window: BrowserWindow, typedIn?: EmbeddedPage): void {
+function look(window: BrowserWindow, inputTo?: EmbeddedPage): void {
   const { frame, page } = locate(window);
   const holder = holders.get(window);
   // That it is nowhere does not mean that someone has left the page.
@@ -220,7 +271,7 @@ function look(window: BrowserWindow, typedIn?: EmbeddedPage): void {
   // A page that is being taken somewhere is not there yet.
   if (!page || !frame || page.move) return;
   // Nor is one that the window has only just handed the keyboard. Main may hear of that later.
-  if (page.isAway && page !== typedIn) return;
+  if (page.isAway && page !== inputTo) return;
   page.isAway = false;
   page.place = { frameId: frame.frameTreeNodeId };
 }
