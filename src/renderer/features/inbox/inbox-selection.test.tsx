@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import type { ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { render, settleAsyncRender } from "@/test/dom";
 import { DEFAULT_INBOX_SETTINGS, type InboxChat } from "../../../shared/inbox";
 import type { Project } from "../../../shared/types";
@@ -10,7 +10,11 @@ import type { FindPhase, FindRequest, FindResponse } from "../../../shared/find"
 import { chatFindHit, findFixture } from "@/test/find-fixture";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { agentRuntimeProvidersQueryOptions } from "@/lib/use-agent-runtime-providers";
-import { InboxDispatchEditor, draftFromAction } from "./inbox-dispatch-editor";
+import {
+  InboxDispatchEditor,
+  draftFromAction,
+  type InboxDispatchDraft,
+} from "./inbox-dispatch-editor";
 import { InboxSettingsPage } from "./inbox-settings-page";
 import {
   CLAUDE_INSTANCE,
@@ -74,6 +78,17 @@ const renderQuery = (
   children: ReactNode,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) => render(<QueryClientProvider client={client}>{children}</QueryClientProvider>);
+/** The editor with an owner for its draft, as every message, selection and batch has one. */
+function DispatchEditor({
+  initial,
+  ...props
+}: { initial: InboxDispatchDraft } & Omit<
+  ComponentProps<typeof InboxDispatchEditor>,
+  "draft" | "onEdit"
+>) {
+  const [draft, setDraft] = useState(initial);
+  return <InboxDispatchEditor {...props} draft={draft} onEdit={setDraft} />;
+}
 const click = async (name: string, role = "button") => {
   await act(async () => {
     fireEvent.click(screen.getByRole(role, { name }));
@@ -149,7 +164,7 @@ beforeEach(() => {
 describe("Inbox destination and Agent selection", () => {
   test("a new decision retains the canonical chat title before opening search", async () => {
     renderQuery(
-      <InboxDispatchEditor
+      <DispatchEditor
         initial={{
           ...draftFromAction(
             { type: "send_to_chat", additions: [], sessionId: "session:old", prompt: "Continue" },
@@ -207,7 +222,7 @@ describe("Inbox destination and Agent selection", () => {
     );
     const onSubmit = vi.fn(async () => true);
     renderQuery(
-      <InboxDispatchEditor
+      <DispatchEditor
         initial={draftFromAction(
           { type: "send_to_chat", additions: [], sessionId: "session:new", prompt: "Continue" },
           "Continue",
@@ -261,7 +276,7 @@ describe("Inbox destination and Agent selection", () => {
     ] as Project[];
     const onSubmit = vi.fn(async () => true);
     renderQuery(
-      <InboxDispatchEditor
+      <DispatchEditor
         initial={draftFromAction({ type: "keep" }, "Fix the header")}
         projects={projects}
         agents={inboxAgentsFixture()}
@@ -288,7 +303,7 @@ describe("Inbox destination and Agent selection", () => {
   test("a hand-written new chat shows and changes what it runs on beside Start chat", async () => {
     const onSubmit = vi.fn(async () => true);
     renderQuery(
-      <InboxDispatchEditor
+      <DispatchEditor
         initial={draftFromAction(
           {
             type: "new_chat",
@@ -332,7 +347,7 @@ describe("Inbox destination and Agent selection", () => {
   test("a hand-written new chat in a Project says where it works, and changes it in the same menu", async () => {
     const onSubmit = vi.fn(async () => true);
     renderQuery(
-      <InboxDispatchEditor
+      <DispatchEditor
         initial={draftFromAction(
           {
             type: "new_chat",
@@ -377,7 +392,7 @@ describe("Inbox destination and Agent selection", () => {
   test("a hand-written new chat leaves out what it runs on until the Inbox's settings arrive", async () => {
     const onSubmit = vi.fn(async () => true);
     renderQuery(
-      <InboxDispatchEditor
+      <DispatchEditor
         initial={draftFromAction(
           { type: "new_chat", additions: [], projectId: null, prompt: "Compare both", agent: null },
           "Compare both",

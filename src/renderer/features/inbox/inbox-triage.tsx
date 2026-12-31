@@ -678,16 +678,17 @@ export function InboxTriage({
             />
             <InboxDispatchEditor
               embedded
-              initial={manualDraft}
+              draft={manualDraft}
+              onEdit={onManualDraftChange}
               projects={projects}
               agents={agents}
               inboxProjectId={inboxProjectId}
               assigned={assigned}
               onEditTask={onOpenAutomation}
               onCancel={() => onManualDraftChange(null)}
-              onSubmit={(action, chat, droppedSkills) => {
+              onSubmit={async (action, chat, droppedSkills) => {
                 onManualDraftChange(draftAsSent(manualDraft, action, chat));
-                return manualDraft.proposal
+                const done = await (manualDraft.proposal
                   ? droppedSkills?.length
                     ? actions.confirm(manualDraft.proposal, action, chat, droppedSkills)
                     : actions.confirm(manualDraft.proposal, action, chat)
@@ -696,7 +697,8 @@ export function InboxTriage({
                       action,
                       manualDraft.basis ?? [item.basis],
                       chat,
-                    );
+                    ));
+                if (done) onManualDraftChange(null);
               }}
             />
           </div>

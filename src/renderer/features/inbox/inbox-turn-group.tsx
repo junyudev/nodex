@@ -101,7 +101,8 @@ export function InboxTurnGroupCard({
   readonly highlighted: boolean;
   readonly selectionActive: boolean;
   /** Selects every row of the group, or none of them. */
-  readonly onSelect: (rowKeys: readonly string[], selected: boolean) => void;
+  /** Left out while something is written for messages, which a Turn cannot join. */
+  readonly onSelect?: (rowKeys: readonly string[], selected: boolean) => void;
   readonly onOpenChat: (sessionId: string) => void;
   readonly onAccept: (items: readonly InboxItem[]) => void;
   /** The Turn's own content and moves, inside its line. */
@@ -124,14 +125,16 @@ export function InboxTurnGroupCard({
               : "opacity-0 group-hover/message:opacity-100 focus-within:opacity-100",
           )}
         >
-          <NodexCheckbox
-            ariaLabel={intl.formatMessage({
-              id: "inbox.inboxTurnGroup.selectAll",
-              defaultMessage: "Select all results",
-            })}
-            checked={allSelected}
-            onCheckedChange={() => onSelect(rowKeys, !allSelected)}
-          />
+          {onSelect ? (
+            <NodexCheckbox
+              ariaLabel={intl.formatMessage({
+                id: "inbox.inboxTurnGroup.selectAll",
+                defaultMessage: "Select all results",
+              })}
+              checked={allSelected}
+              onCheckedChange={() => onSelect(rowKeys, !allSelected)}
+            />
+          ) : null}
         </span>
         <article
           data-testid="inbox-turn-group"
