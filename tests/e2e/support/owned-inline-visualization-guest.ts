@@ -1,4 +1,4 @@
-import type { ElectronApplication } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 
 /** Public fixture DOM identifies the owned document; inspection never invokes its application callbacks. */
 export async function readOwnedWidget<T>(
@@ -26,14 +26,17 @@ export async function readOwnedWidget<T>(
   )) as T;
 }
 
-/** Native guest input uses its DIP coordinates, including each public embedding iframe's content origin. */
+/**
+ * Presses a control of the owned document with the window's own pointer. The document has a
+ * process of its own, which input sent to the guest that embeds it never reaches.
+ */
 export async function clickOwnedWidget(
-  application: ElectronApplication,
+  { application, page }: { readonly application: ElectronApplication; readonly page: Page },
   guestId: number,
   marker: string,
   selector: string,
 ) {
-  await application.evaluate(
+  const inside = await application.evaluate(
     async ({ webContents }, input) => {
       const guest = webContents.fromId(input.guestId);
       if (!guest || guest.isDestroyed()) throw new Error("Owned widget was released");
@@ -60,15 +63,28 @@ export async function clickOwnedWidget(
           point.y += owner.y;
           current = parent;
         }
-        const x = Math.round(point.x),
-          y = Math.round(point.y);
-        guest.sendInputEvent({ type: "mouseMove", x, y });
-        guest.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-        guest.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-        return;
+        return point;
       }
-      throw new Error("Owned fixture control was not available for native input");
+      throw new Error("Owned fixture control is unavailable");
     },
     { guestId, marker, selector },
   );
+  const press = await page.locator('[data-visualization-status="ready"] webview').evaluateAll(
+    (elements, target) => {
+      const guest = elements.find(
+        (element) =>
+          (element as unknown as { getWebContentsId(): number }).getWebContentsId() ===
+          target.guestId,
+      );
+      if (!guest) throw new Error("This window does not show the owned widget");
+      const box = guest.getBoundingClientRect();
+      const x = box.left + target.inside.x;
+      const y = box.top + target.inside.y;
+      if (document.elementFromPoint(x, y) !== guest)
+        throw new Error("Something covers the owned control, or it is out of view");
+      return { x, y };
+    },
+    { guestId, inside },
+  );
+  await page.mouse.click(press.x, press.y);
 }

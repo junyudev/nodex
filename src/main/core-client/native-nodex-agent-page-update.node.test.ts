@@ -3,7 +3,10 @@ import type { z } from "zod";
 import type { components } from "@nodex/core-protocol";
 import { withCoreScenario } from "../../../scripts/scenarios/harness/core-scenario-harness";
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
-import { UpdatePageV3InputSchema } from "../../shared/nodex-agent-tools/v3-write-schemas";
+import {
+  CreatePagesV3InputSchema,
+  UpdatePageV3InputSchema,
+} from "../../shared/nodex-agent-tools/v3-write-schemas";
 import {
   QueryDatabaseViewV3InputSchema,
   QueryDataSourceV3InputSchema,
@@ -21,7 +24,11 @@ import {
 } from "./native-nodex-agent-page-update";
 import { it } from "vitest";
 import { BlockIdSchema } from "../../shared/nodex-agent-tools/base-schemas";
-import type { NativeNodexAgentCore } from "./native-nodex-agent-core";
+import { nativeAgentClient, type NativeNodexAgentCore } from "./native-nodex-agent-core";
+import {
+  executeNativeNodexAgentPageCreate,
+  prepareNativeNodexAgentPageCreate,
+} from "./native-nodex-agent-page-create";
 import {
   readNativeFetch,
   readNativeFetchObservation,
@@ -37,6 +44,102 @@ import {
 import type { AppToolOperationRequest } from "./types";
 
 type CoreScenarioContext = Parameters<Parameters<typeof withCoreScenario>[1]>[0];
+
+/** A chat run by Agent execution, in a Project or on its own, and the authority of its first Run. */
+async function runtimeChat(
+  runtime: NativeNodexAgentCore,
+  key: string,
+  projectId: string | null,
+): Promise<NodexAgentTurnContext> {
+  const chat = {
+    sessionId: `session:${key}`,
+    runtimeId: `runtime:${key}`,
+    threadId: `thread:${key}`,
+  };
+  await nativeAgentClient(runtime, projectId).workspaceApply({
+    operationId: createBoundedOperationId("test.caller.create"),
+    intent: {
+      kind: "create_agent_runtime_session",
+      session_id: chat.sessionId,
+      project_id: projectId,
+      title: key,
+      initial_page_ids: [],
+      runtime_id: chat.runtimeId,
+      runtime_thread_id: chat.threadId,
+      launch_request_id: `launch:${key}`,
+    },
+  });
+  return {
+    threadId: chat.threadId,
+    turnId: "run:one",
+    rootThreadId: chat.threadId,
+    actorProjectId: projectId,
+    libraryId: runtime.identity.libraryId,
+    storeEpoch: runtime.identity.storeEpoch,
+    admittedAtMs: 1,
+    runtime: { sessionId: chat.sessionId, runtimeId: chat.runtimeId, turnKind: "run" },
+  };
+}
+
+/** Reads and updates one Page as the Agent this authority was issued to. */
+async function pageAsAgent(
+  runtime: NativeNodexAgentCore,
+  authority: NodexAgentTurnContext,
+  pageId: string,
+) {
+  const { threadId, actorProjectId: projectId } = authority;
+  const content = await runtime.rootClient.libraryRead({ kind: "page_content", page_id: pageId });
+  if (content.value.kind !== "page_content") throw new Error("Expected Page content");
+  const documentId = content.value.value.document_id;
+  const read = async () => {
+    const result = await nativeAgentClient(runtime, projectId).documentRead(
+      `nodex-agent:${threadId}`,
+      {
+        kind: "agent_semantic_snapshot",
+        store_epoch: authority.storeEpoch,
+        authorization: toCoreAgentExecutionAuthorization(
+          runtime.identity.profileId,
+          authority,
+          createUuidV7(),
+        ),
+        document_id: documentId,
+        target_block_id: pageId,
+        prepare_title: true,
+        prepare_body: true,
+        block_guards: [],
+      },
+    );
+    if (result.value.kind !== "agent_semantic_snapshot") {
+      throw new Error("Expected semantic Page snapshot");
+    }
+    const snapshot = result.value.snapshot;
+    if (!snapshot.body_etag || !snapshot.title_etag) throw new Error("Expected Page ETags");
+    expect(snapshot.has_more).toBe(false);
+    return { ...snapshot, body_etag: snapshot.body_etag, title_etag: snapshot.title_etag };
+  };
+  const update = async (body: unknown) => {
+    const prepared = await prepareNativeNodexAgentPageUpdate(runtime, {
+      projectId,
+      threadId,
+      callId: createUuidV7(),
+      authority,
+      tool: "update_page",
+      input: UpdatePageV3InputSchema.parse({ pageId, body }),
+    });
+    if (
+      prepared.transition.kind !== "retain" ||
+      !prepared.result.result.ok ||
+      prepared.result.result.value.kind !== "prepared"
+    )
+      throw new Error(`Expected Page preparation: ${JSON.stringify(prepared.result)}`);
+    return applyNativeNodexAgentPageUpdate(
+      runtime,
+      prepared.transition.pending,
+      prepared.result.result.value.mutation,
+    );
+  };
+  return { documentId, read, update };
+}
 
 /** The scenario's meeting Page with the given body, and an admitted Agent Turn that may edit it. */
 async function agentPage(context: CoreScenarioContext, key: string, markdown: string) {
@@ -120,54 +223,8 @@ async function agentPage(context: CoreScenarioContext, key: string, markdown: st
     storeEpoch: runtime.identity.storeEpoch,
     admittedAtMs: frozen.value.resolution.admitted_at_ms,
   };
-  const content = await runtime.rootClient.libraryRead({ kind: "page_content", page_id: pageId });
-  if (content.value.kind !== "page_content") throw new Error("Expected Page content");
-  const documentId = content.value.value.document_id;
-  const read = async () => {
-    const result = await client.documentRead(`nodex-agent:${threadId}`, {
-      kind: "agent_semantic_snapshot",
-      store_epoch: authority.storeEpoch,
-      authorization: toCoreAgentExecutionAuthorization(
-        runtime.identity.profileId,
-        authority,
-        createUuidV7(),
-      ),
-      document_id: documentId,
-      target_block_id: pageId,
-      prepare_title: true,
-      prepare_body: true,
-      block_guards: [],
-    });
-    if (result.value.kind !== "agent_semantic_snapshot") {
-      throw new Error("Expected semantic Page snapshot");
-    }
-    const snapshot = result.value.snapshot;
-    if (!snapshot.body_etag || !snapshot.title_etag) throw new Error("Expected Page ETags");
-    expect(snapshot.has_more).toBe(false);
-    return { ...snapshot, body_etag: snapshot.body_etag, title_etag: snapshot.title_etag };
-  };
-  const update = async (body: unknown) => {
-    const prepared = await prepareNativeNodexAgentPageUpdate(runtime, {
-      projectId,
-      threadId,
-      callId: createUuidV7(),
-      authority,
-      tool: "update_page",
-      input: UpdatePageV3InputSchema.parse({ pageId, body }),
-    });
-    if (
-      prepared.transition.kind !== "retain" ||
-      !prepared.result.result.ok ||
-      prepared.result.result.value.kind !== "prepared"
-    )
-      throw new Error(`Expected Page preparation: ${JSON.stringify(prepared.result)}`);
-    return applyNativeNodexAgentPageUpdate(
-      runtime,
-      prepared.transition.pending,
-      prepared.result.result.value.mutation,
-    );
-  };
-  return { runtime, projectId, pageId, documentId, authority, threadId, read, update };
+  const page = await pageAsAgent(runtime, authority, pageId);
+  return { runtime, projectId, pageId, authority, threadId, ...page };
 }
 
 describe("native-nodex-agent-page-update", () => {
@@ -331,6 +388,70 @@ describe("native-nodex-agent-page-update", () => {
       });
       expect(replaced.result, JSON.stringify(replaced.result)).toMatchObject({ ok: true });
       expect((await read()).markdown).toBe("## Steps\n\n1. Export\n2. Import\n\nCosts $5.");
+    });
+  });
+
+  test("an Agent whose chat belongs to no Project writes wherever the person it works for may", async () => {
+    await withCoreScenario({ scenarioId: AGENT_CLI_SCENARIO_ID }, async ({ runtime, manifest }) => {
+      const authority = await runtimeChat(runtime, "projectless", null);
+      const prepared = await prepareNativeNodexAgentPageCreate(runtime, {
+        projectId: null,
+        threadId: authority.threadId,
+        callId: createUuidV7(),
+        authority,
+        input: CreatePagesV3InputSchema.parse({
+          destination: { kind: "library" },
+          pages: [{ title: "Outside every Project", markdown: "First thought." }],
+        }),
+      });
+      if (
+        prepared.transition.kind !== "retain" ||
+        !prepared.result.result.ok ||
+        prepared.result.result.value.kind !== "prepared"
+      )
+        throw new Error(`Expected Page preparation: ${JSON.stringify(prepared.result)}`);
+      const { command, documentHeads } = prepared.result.result.value;
+      const created = await executeNativeNodexAgentPageCreate(
+        runtime,
+        prepared.transition.pending,
+        command,
+        documentHeads,
+      );
+      if (!created.result.ok) throw new Error(JSON.stringify(created.result));
+      const own = await pageAsAgent(
+        runtime,
+        authority,
+        created.result.value.output.data.pages[0]!.pageId,
+      );
+      expect(await own.read()).toMatchObject({
+        title: "Outside every Project",
+        markdown: "First thought.",
+      });
+
+      const pageId = manifest.pageIdsByKey.meeting!;
+      const meeting = await pageAsAgent(runtime, authority, pageId);
+      const updated = await meeting.update({
+        kind: "replace",
+        ifMatch: (await meeting.read()).body_etag,
+        markdown: "Revised from outside the Project.",
+      });
+      expect(updated.result, JSON.stringify(updated.result)).toMatchObject({ ok: true });
+      expect((await meeting.read()).markdown).toBe("Revised from outside the Project.");
+      const { receipt } = await runtime.rootClient.databaseApply({
+        operationId: createBoundedOperationId("test.projectless.status"),
+        intent: [
+          {
+            kind: "set_page_properties",
+            authorization: toCoreAgentExecutionAuthorization(
+              runtime.identity.profileId,
+              authority,
+              createUuidV7(),
+            ),
+            updates: [{ page_ids: [pageId], values: [{ property_id: "Status", value: "done" }] }],
+          },
+        ],
+      });
+      expect(receipt.page_properties?.[0]?.values[0]?.after).toBe("done");
     });
   });
 
@@ -677,40 +798,16 @@ describe("native-nodex-agent-fetch", () => {
 describe("app-tool-operation-admission", () => {
   test("application retry admission is atomic and restart-stable over the authenticated Core transport", async () => {
     await withCoreScenario({ scenarioId: AGENT_CLI_SCENARIO_ID }, async (scenario) => {
-      const client = scenario.runtime.clientForProject(scenario.manifest.projectId);
-      await client.workspaceApply({
-        operationId: createBoundedOperationId("test.caller.create"),
-        intent: {
-          kind: "create_agent_runtime_session",
-          session_id: "session:retry-caller",
-          project_id: scenario.manifest.projectId,
-          title: "Retry caller",
-          initial_page_ids: [],
-          runtime_id: "runtime:retry-contract",
-          runtime_thread_id: "thread:retry-root",
-          launch_request_id: "launch:retry-caller",
-        },
-      });
+      const { projectId } = scenario.manifest;
+      const client = scenario.runtime.clientForProject(projectId);
       const request = {
         tool_name: "send_message_to_session",
         idempotency_key: "06d6709c-45e7-4b37-8c26-74e9d64c5aa1",
         request_hash: "a".repeat(64),
-        provenance: {
-          profile_id: client.handshake.generation.profile_id,
-          authority: {
-            thread_id: "thread:retry-root",
-            root_thread_id: "thread:retry-root",
-            turn_id: "run:one",
-            actor_project_id: scenario.manifest.projectId,
-            library_id: client.handshake.library_id,
-            store_epoch: client.handshake.store_epoch,
-            runtime: {
-              session_id: "session:retry-caller",
-              runtime_id: "runtime:retry-contract",
-              turn_kind: "run",
-            },
-          },
-        },
+        provenance: toCoreAgentTurnProvenance(
+          scenario.runtime.identity.profileId,
+          await runtimeChat(scenario.runtime, "retry-caller", projectId),
+        ),
       } satisfies AppToolOperationRequest;
       const [first, duplicate] = await Promise.all([
         client.admitAppToolOperation(request),

@@ -12,6 +12,7 @@ import {
   sendAgentPrompt,
   sendAgentFollowUp,
 } from "./support/agent-smoke-harness";
+import { writeAgentRuntimeNode } from "./support/agent-runtime-node";
 import { invokeIpc } from "./support/editor-scenario";
 import { openNewChatDraft } from "./support/new-chat-draft";
 
@@ -48,13 +49,9 @@ const assistantMessage = (
 test("Readbacks reach unseen chats, steer and stop their Run, open the chat and suppress seen chats", async ({}, testInfo) => {
   test.setTimeout(150_000);
   const wireLog = testInfo.outputPath("runtime-wire.jsonl");
-  const nodeLauncher = testInfo.outputPath("node-runtime");
-  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  fs.mkdirSync(path.dirname(nodeLauncher), { recursive: true });
-  fs.writeFileSync(
-    nodeLauncher,
-    `#!/bin/sh\nexec ${quote(process.execPath)} --require ${quote(path.resolve("tests/e2e/fixtures/agent-runtime-wire-observer.cjs"))} "$@"\n`,
-    { mode: 0o755 },
+  const nodeLauncher = writeAgentRuntimeNode(
+    testInfo.outputPath("node-runtime"),
+    "agent-runtime-wire-observer.cjs",
   );
   const harness = await ElectronScenarioHarness.create({
     label: "readback-e2e",

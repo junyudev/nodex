@@ -12,12 +12,13 @@ import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenario
 import { scriptedRuntimeSource } from "../../scripts/scenarios/runtime/scripted-agent-peer";
 import type { IpcApi } from "../../src/shared/ipc-api";
 import { waitForCodexRuntimeCatalog } from "./support/agent-runtime-catalog";
+import { writeAgentRuntimeNode } from "./support/agent-runtime-node";
 import { waitForDraftScene } from "./support/new-chat-draft";
 import { readProcessTable } from "./support/process-table";
 
 const FANOUT = 24;
-/** One execution process; generous enough for a loaded host, far below a per-child process. */
-const ENGINE_RSS_CEILING_MIB = 512;
+/** What Agent execution may still hold once the work is done, beyond what it held before. */
+const RETAINED_HEAP_MIB = 24;
 
 const invoke = <Channel extends keyof IpcApi>(
   page: Page,
@@ -44,7 +45,7 @@ interface NativeRecord {
   readonly text?: string;
 }
 
-/** The execution process and the Codex app-servers it owns, found from the Electron main pid. */
+/** The execution processes and the Codex app-servers they own, found from the Electron main pid. */
 const executionProcesses = (mainPid: number) => {
   const rows = readProcessTable("pid=,ppid=,rss=,args=").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
@@ -53,7 +54,7 @@ const executionProcesses = (mainPid: number) => {
           {
             pid: Number(match[1]),
             ppid: Number(match[2]),
-            rssKiB: Number(match[3]),
+            rssMiB: Math.round(Number(match[3]) / 1024),
             args: match[4]!,
           },
         ]
@@ -80,9 +81,10 @@ const executionProcesses = (mainPid: number) => {
   return { engines, providers };
 };
 
-test("fans out, batches completions, times out waits and steers while staying one bounded process", async ({}, testInfo) => {
+test("fans out, batches completions, times out waits and steers in one process that lets go of the work", async ({}, testInfo) => {
   test.setTimeout(300_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-runtime-pressure-"));
+  const memoryReport = path.join(fixture, "live-memory.json");
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const records = () =>
     fs.existsSync(path.join(fixture, "native.jsonl"))
@@ -97,6 +99,11 @@ test("fans out, batches completions, times out waits and steers while staying on
     prepareAgentRuntime: false,
     environment: {
       NODEX_TEST_AGENT_RUNTIME_PROJECT_ROOT: ".",
+      NODEX_TEST_AGENT_RUNTIME_NODE_EXECUTABLE: writeAgentRuntimeNode(
+        path.join(fixture, "node-runtime"),
+        "agent-runtime-live-memory.cjs",
+      ),
+      NODEX_TEST_LIVE_MEMORY_REPORT: memoryReport,
       NODEX_TEST_CROSS_PROVIDER_HOME: fixture,
       NODEX_LOG_FILE: "1",
       NODEX_LOG_FILE_LEVEL: "debug",
@@ -107,6 +114,7 @@ test("fans out, batches completions, times out waits and steers while staying on
     scriptedRuntimeSource("cross-provider-peer.mjs"),
   );
   const samples: Array<{ phase: string; engineRssMiB: number[]; providers: number }> = [];
+  const liveHeapMiB: number[] = [];
   try {
     const page = await harness.launch({ phase: "first-window" });
     await harness.waitForApplicationReady();
@@ -114,9 +122,20 @@ test("fans out, batches completions, times out waits and steers while staying on
       const found = executionProcesses(harness.application.process().pid!);
       samples.push({
         phase,
-        engineRssMiB: found.engines.map((row) => Math.round(row.rssKiB / 1024)),
+        engineRssMiB: found.engines.map((row) => row.rssMiB),
         providers: found.providers.length,
       });
+    };
+    // A process's size says when it last collected; what it still holds afterwards tells a leak.
+    const readLiveHeap = async () => {
+      const [engine] = executionProcesses(harness.application.process().pid!).engines;
+      if (!engine) throw new Error("Agent execution is not running");
+      fs.rmSync(memoryReport, { force: true });
+      process.kill(engine.pid, "SIGUSR2");
+      await expect.poll(() => fs.existsSync(memoryReport)).toBe(true);
+      const { heapUsed } = JSON.parse(fs.readFileSync(memoryReport, "utf8")) as NodeJS.MemoryUsage;
+      liveHeapMiB.push(Math.round(heapUsed / 1024 / 1024));
+      return liveHeapMiB.at(-1)!;
     };
     const codexModel = (await waitForCodexRuntimeCatalog(page)).find(
       (provider) => provider.instanceId === "codex",
@@ -177,6 +196,7 @@ test("fans out, batches completions, times out waits and steers while staying on
       return ids;
     };
 
+    const heldBefore = await readLiveHeap();
     // Many children: every result reaches the parent exactly once.
     const fanout = await submit("Fan out pressure");
     const sampler = setInterval(() => sample("fan-out"), 250);
@@ -279,13 +299,12 @@ test("fans out, batches completions, times out waits and steers while staying on
 
     // All of it ran in one execution process with one shared provider process.
     sample("settled");
-    const peakEngine = Math.max(...samples.flatMap((row) => row.engineRssMiB));
     expect(samples.every((row) => row.engineRssMiB.length === 1)).toBe(true);
-    expect(peakEngine).toBeLessThan(ENGINE_RSS_CEILING_MIB);
     expect(Math.max(...samples.map((row) => row.providers))).toBe(1);
+    expect((await readLiveHeap()) - heldBefore).toBeLessThan(RETAINED_HEAP_MIB);
   } finally {
     await testInfo.attach("delegation-pressure-processes.json", {
-      body: Buffer.from(JSON.stringify(samples)),
+      body: Buffer.from(JSON.stringify({ samples, liveHeapMiB })),
       contentType: "application/json",
     });
     await testInfo.attach("delegation-pressure-main.log", {

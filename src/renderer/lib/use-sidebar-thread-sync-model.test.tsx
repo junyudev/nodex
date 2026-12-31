@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { act, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, useEffect } from "react";
 import type {
   CodexHostMessage,
@@ -8,6 +8,8 @@ import type {
   Project,
 } from "./types";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
+import type { SidebarSectionSummary } from "../../shared/sidebar-sections";
+import { useSidebarSectionsCatalog } from "../components/workbench/sidebar-custom-sections";
 import { useSidebarThreadSyncModel } from "./use-sidebar-thread-sync-model";
 import { installWindowApi } from "../test/browser-globals";
 import { render } from "../test/dom";
@@ -289,5 +291,67 @@ describe("useSidebarThreadSyncModel", () => {
       ).toBe(true);
     });
     expect(invokeCalls.length).toBe(callsBeforeEvent);
+  });
+});
+
+describe("useSidebarSectionsCatalog", () => {
+  const section = (sectionId: string, name: string, rankKey: number): SidebarSectionSummary => ({
+    sectionId,
+    kind: "custom",
+    name,
+    rankKey,
+    revision: 1,
+    lifecycle: "active",
+    directItemCount: 0,
+    effectiveSessionCount: 0,
+    hasWaiting: false,
+    hasRunning: false,
+    hasUnread: false,
+  });
+
+  test("shows the Sections another window or an Agent changed, and reads nothing as chats run", async () => {
+    let stored = [section("review", "Review", 1), section("later", "Later", 2)];
+    let reads = 0;
+    const listeners = new Set<(event: ProjectSessionsChangeEvent) => void>();
+    installWindowApi({
+      invoke: async (channel: string) => {
+        if (channel === "sidebar-sections:list") reads += 1;
+        const items = channel === "sidebar-sections:list" ? stored : [];
+        return { items, nextCursor: null, hasMore: false, projectionRevision: reads };
+      },
+      on: (channel: string, listener: (...args: unknown[]) => void) => {
+        if (channel !== "project-sessions-changed") return () => undefined;
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    });
+    const announce = (event: Partial<ProjectSessionsChangeEvent>) =>
+      act(async () => {
+        for (const listener of listeners)
+          listener({
+            summaryScopes: [{ kind: "all" }],
+            detailInvalidation: { kind: "sessions", sessionIds: [] },
+            changeType: "update",
+            ...event,
+          });
+        await Promise.resolve();
+      });
+    const client = createTestQueryClient();
+    const view = renderHook(() => useSidebarSectionsCatalog(), {
+      wrapper: ({ children }) => createElement(TestQueryProvider, { client, children }),
+    });
+    const names = () => view.result.current.sections.map(({ name }) => name);
+    await waitFor(() => expect(names()).toEqual(["Review", "Later"]));
+
+    stored = [section("later", "Later", 1), section("review", "Reviewed", 2)];
+    await announce({});
+    await waitFor(() => expect(names()).toEqual(["Later", "Reviewed"]));
+
+    const settled = reads;
+    await announce({
+      catalog: { kind: "observation", revision: 2, pageIds: [], threadIds: [] },
+    });
+    expect(client.isFetching()).toBe(0);
+    expect(reads).toBe(settled);
   });
 });

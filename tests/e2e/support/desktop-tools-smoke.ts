@@ -21,6 +21,7 @@ import {
   type AgentRuntimeTarget,
 } from "./agent-smoke-harness";
 import { startBrowserHttpFixture } from "./browser-http-fixture";
+import { openFinishedWork } from "./finished-work";
 
 const browserPlugin = path.resolve(
   ".generated/codex-runtime/agent-runtime/browser-runtime/marketplace/plugins/browser",
@@ -359,15 +360,7 @@ export async function runDesktopSmoke(
       expect(navigation?.mcpToolCall).toMatchObject({ tool: "js", status: "completed" });
       expect(navigation?.resultImages).toHaveLength(1);
       const attachmentId = navigation!.resultImages![0]!.attachmentId;
-      const activity = page.getByRole("button", { name: /^Worked for/u });
-      if ((await activity.count()) && (await activity.getAttribute("aria-expanded")) !== "true")
-        await activity.click();
-      const groupToggle = page.getByTestId("agent-activity-group-toggle");
-      if (
-        (await groupToggle.count()) &&
-        (await groupToggle.getAttribute("aria-expanded")) !== "true"
-      )
-        await groupToggle.click();
+      await openFinishedWork(page);
       // The screenshot shows on its step without opening it.
       await expect(page.getByText(script.browser[1]!.title, { exact: true })).toBeVisible();
       const image = page.getByRole("img", { name: "Tool output", exact: true });

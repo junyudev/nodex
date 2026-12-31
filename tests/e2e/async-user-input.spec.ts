@@ -9,6 +9,7 @@ import {
 import { prepareScenarioCodexAppServerRuntimeSync } from "../../scripts/scenarios/runtime/agent-runtime-fixture";
 import { decodeCodexAsyncQuestionReplies } from "../../src/shared/codex-async-user-input";
 import { attachComposerFailureEvidence } from "./support/composer-failure-evidence";
+import { openFinishedWork } from "./support/finished-work";
 import { openNewChatDraft } from "./support/new-chat-draft";
 
 async function createQuestionHarness(environment: Record<string, string> = {}) {
@@ -34,13 +35,15 @@ async function createQuestionHarness(environment: Record<string, string> = {}) {
   return harness;
 }
 
+const questionPrompt = "Ask optional questions and continue checking the files";
+
 async function startQuestionScenario(harness: ElectronScenarioHarness) {
   const page = await harness.launch();
   page.on("pageerror", (error) => console.error("ASYNC QUESTION RENDER ERROR", error.message));
   const scene = await openNewChatDraft(page);
   const composer = scene.locator('[data-codex-composer="true"][aria-label="Do anything"]');
   try {
-    await composer.fill("Ask optional questions and continue checking the files");
+    await composer.fill(questionPrompt);
     await scene.getByRole("button", { name: "Send prompt" }).click();
   } catch (error) {
     await attachComposerFailureEvidence(page, test.info());
@@ -161,8 +164,9 @@ test("answers optional questions while the Agent continues and keeps the ordinar
 
 test("restores an optional answer draft after Stop and application restart", async ({}, testInfo) => {
   const harness = await createQuestionHarness();
+  let page: Page | null = null;
   try {
-    let page = await startQuestionScenario(harness);
+    page = await startQuestionScenario(harness);
     let panel = page.getByRole("group", { name: "Agent question" });
     await expect(panel).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Stop", exact: true }).click();
@@ -172,19 +176,15 @@ test("restores an optional answer draft after Stop and application restart", asy
     await page.getByRole("button", { name: "Answer question", exact: true }).last().click();
     await panel.getByLabel("Reply…").fill("Release checklist retained after restart");
     page = await harness.restart();
+    await expect(
+      page.locator('[data-user-message-bubble="true"]').filter({ hasText: questionPrompt }),
+    ).toBeVisible();
     panel = page.getByRole("group", { name: "Agent question" });
+    const reopen = page.getByRole("button", { name: "Answer question", exact: true }).last();
     await expect
-      .poll(
-        async () =>
-          (await panel.isVisible()) ||
-          (await page
-            .getByRole("button", { name: "Answer question", exact: true })
-            .last()
-            .isVisible()),
-      )
+      .poll(async () => (await panel.isVisible()) || (await reopen.isVisible()))
       .toBe(true);
-    if (!(await panel.isVisible()))
-      await page.getByRole("button", { name: "Answer question", exact: true }).last().click();
+    if (!(await panel.isVisible())) await reopen.click();
     await expect(panel.getByLabel("Reply…")).toHaveText("Release checklist retained after restart");
     await panel.getByRole("button", { name: "Send", exact: true }).click();
     const answer = page
@@ -195,6 +195,14 @@ test("restores an optional answer draft after Stop and application restart", asy
     await expect(page.getByRole("button", { name: "Answer question", exact: true })).toHaveCount(1);
     await page.screenshot({ path: testInfo.outputPath("draft-restored-and-sibling-retained.png") });
   } catch (error) {
+    if (page)
+      await testInfo.attach("dom.txt", {
+        body: await page
+          .locator("body")
+          .innerText()
+          .catch(() => "Window closed"),
+        contentType: "text/plain",
+      });
     fs.writeFileSync(
       testInfo.outputPath("runtime-logs.txt"),
       await readBoundedElectronRuntimeLogs(harness.profile, 300_000),
@@ -250,9 +258,7 @@ test("preserves private questions and custom-answer restrictions through Agent e
       scope: { answers: ["Project"] },
     });
     await expect(page.getByText("The task completed successfully.", { exact: true })).toBeVisible();
-    const work = page.getByRole("button", { name: /^Worked for/u });
-    if ((await work.count()) > 0 && (await work.getAttribute("aria-expanded")) === "false")
-      await work.click();
+    await openFinishedWork(page);
     await page.getByRole("button", { name: "Asked 2 questions", exact: true }).click();
     await expect(page.getByText("Hidden response", { exact: true })).toBeVisible();
     await expect(page.getByText("synthetic-private-token", { exact: true })).toHaveCount(0);
@@ -310,7 +316,7 @@ test("opens the next reply with answers that missed the running one, each beneat
 
 test("corrects the active Turn identity and accepts answers before their server echo", async () => {
   const harness = await createQuestionHarness({
-    NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE: "mismatch-once",
+    NODEX_FAKE_CODEX_ASYNC_STEER_FAILURE: "continued",
     NODEX_FAKE_CODEX_ASYNC_ECHO_DELAY_MS: "60000",
   });
   try {
@@ -326,9 +332,12 @@ test("corrects the active Turn identity and accepts answers before their server 
     ).toBeVisible();
     // The chat shows a sent answer at once, before Codex has been asked.
     await expect.poll(() => codexRequests(harness, "turn/steer").length).toBe(2);
-    const steers = codexRequests(harness, "turn/steer");
-    expect(steers[1]?.params.expectedTurnId).toBe("replacement-turn");
-    expect(steers[1]?.params.input).toEqual(steers[0]?.params.input);
+    const [refused, accepted] = codexRequests(harness, "turn/steer");
+    // Codex showed the Turn under a display identity, and names the one it goes on as.
+    expect(refused?.params.expectedTurnId).toBe(
+      `${accepted?.params.expectedTurnId}-berry-display-1`,
+    );
+    expect(accepted?.params.input).toEqual(refused?.params.input);
     expect(codexRequests(harness, "turn/start")).toHaveLength(1);
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).not.toBeVisible();

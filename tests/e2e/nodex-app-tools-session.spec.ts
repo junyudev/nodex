@@ -35,6 +35,13 @@ const toolOutputRecords = (output: unknown) =>
     }
   });
 
+/** Longer than one part of a bounded read, in characters of one to four bytes. */
+const longChildReply = (phase: string) =>
+  [
+    `APP_CHILD_OK_${phase}`,
+    ...Array.from({ length: 24 }, (_, index) => `Record ${index + 1}: 长对话完整续读 🌱 é`),
+  ].join("\n");
+
 const observedRunIds = (value: unknown): string[] => {
   const observation = requireRecord(value, "Session observation");
   const history = requireRecord(observation.history, "Session history");
@@ -94,6 +101,18 @@ test("reads its Session through native MCP before and after restarting Nodex", a
                     "emit({replayedChild:unwrap(await app.create_session(launchArgs))});",
                     "emit({childWait:unwrap(await app.wait_sessions({targets:[{sessionId:child.sessionId,runId:child.runId}],timeoutMs:30000}))});",
                     "emit({childHistory:unwrap(await app.read_session({sessionId:child.sessionId}))});",
+                    // The same history again, one message at a time and each in bounded parts.
+                    "const paged = []; const pageSizes = []; let pageCursor;",
+                    "do {",
+                    "const page = unwrap(await app.read_session({sessionId:child.sessionId,limit:1,maxCharsPerItem:200,...(pageCursor ? {cursor:pageCursor} : {})})).history;",
+                    "pageSizes.push(page.items.length);",
+                    "for (const item of page.items) { let content = item.content; let body = content.text; let parts = 1;",
+                    "while (content.nextCursor) { content = unwrap(await app.read_session({sessionId:child.sessionId,cursor:content.nextCursor,maxCharsPerItem:200})).history.items[0].content;",
+                    'if (content.offset !== body.length) throw new Error("A continued read skipped or repeated text"); body += content.text; parts += 1; }',
+                    "paged.push({type:item.type,body,parts}); }",
+                    "pageCursor = page.page.nextCursor;",
+                    "} while (pageCursor && pageSizes.length < 10);",
+                    "emit({pagedChild:paged,pageSizes});",
                     `const messageArgs = {idempotencyKey:"session-message-${phase}",sessionId:child.sessionId,prompt:"APP_FOLLOWUP_${phase}"};`,
                     "const sent = unwrap(await app.send_message_to_session(messageArgs)); emit({sentMessage:sent});",
                     "emit({replayedMessage:unwrap(await app.send_message_to_session(messageArgs))});",
@@ -232,6 +251,16 @@ test("reads its Session through native MCP before and after restarting Nodex", a
             });
             const childRunIds = observedRunIds(childHistory);
             expect(childRunIds).toHaveLength(1);
+            const pages = records.find((record) => record.pagedChild);
+            expect(pages?.pageSizes).toEqual([1, 1]);
+            expect(pages?.pagedChild).toEqual([
+              {
+                type: "assistant_message",
+                body: longChildReply(phase),
+                parts: Math.ceil(longChildReply(phase).length / 200),
+              },
+              { type: "user_message", body: `APP_CHILD_${phase}`, parts: 1 },
+            ]);
             const sentMessage = requireRecord(
               records.find((record) => record.sentMessage)?.sentMessage,
               "Started message",
@@ -438,7 +467,7 @@ test("reads its Session through native MCP before and after restarting Nodex", a
               responses.created(`child_${phase}`),
               responses.assistantMessage(
                 `child_answer_${phase}`,
-                `APP_CHILD_OK_${phase}`,
+                longChildReply(phase),
                 "final_answer",
               ),
               responses.completed(`child_${phase}`, true),

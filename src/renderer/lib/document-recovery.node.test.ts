@@ -406,6 +406,32 @@ test("a stale coordinator cannot send a draft after local removal", async () => 
   expect(await store.staging.countSummaries(scope, null)).toBe(0);
 });
 
+test("edits removed in one window are no longer offered in the others", async () => {
+  vi.stubGlobal("window", new EventTarget());
+  await new IndexedDbDocumentLocalCheckpointStore(indexedDB, scope).quarantine(snapshot(), {
+    maxStateBytes: 1024 * 1024,
+  });
+  const api: DocumentRecoveryPort = {
+    ...port(),
+    read: async () => {
+      throw new Error("offline");
+    },
+  };
+  const here = new DocumentRecovery(scope, null, api);
+  const elsewhere = new DocumentRecovery(scope, null, api);
+  const disconnect = [here.connect(), elsewhere.connect()];
+  try {
+    await vi.waitFor(() => {
+      expect(here.getSnapshot().stagedCount).toBe(1);
+      expect(elsewhere.getSnapshot().stagedCount).toBe(1);
+    });
+    await here.removeLocal(here.getSnapshot().staged[0]);
+    await vi.waitFor(() => expect(elsewhere.getSnapshot().stagedCount).toBe(0));
+  } finally {
+    disconnect.forEach((release) => release());
+  }
+});
+
 test.each([false, true])(
   "only a first definitive rejection releases a capture claim (prior uncertainty: %s)",
   async (uncertain) => {

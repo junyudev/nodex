@@ -4,6 +4,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import type { AgentHostRequest } from "@nodex/agent-runtime/contracts";
 import type { components } from "@nodex/core-protocol";
 import { MainConfig } from "../app/MainConfig";
+import type { AgentRuntimeHostToolExecutor } from "../../host/HostToolExecutor";
+import { makeWithCapture as makeSession } from "../app-tools/SessionAppTools";
+import {
+  makeWithNative,
+  SessionObservation,
+  type SessionObservationResult,
+} from "../app-tools/SessionObservation";
+import { SessionWaiter, makeWithSources } from "../app-tools/SessionWaiter";
+import { AgentRuntimeSessionActivity, inactive } from "./AgentRuntimeSessionActivity";
 import { makeWithCapture as makeHandback } from "../app-tools/MessageHandbackAppTools";
 import { makeWithCapture as makeFollow } from "../app-tools/FollowThreadAppTools";
 import { GitHubSourceAdapter } from "../../host/sources/GitHubSourceAdapter";
@@ -226,7 +235,36 @@ void import(${JSON.stringify(new URL("../../../tests/e2e/fixtures/codex-queue-ap
         db.close();
       }
     });
+  const { handshake } = scenario.client;
+  const authority = {
+    identity: {
+      profileId: handshake.generation.profile_id,
+      libraryId: handshake.library_id,
+      storeEpoch: handshake.store_epoch,
+    },
+  } as CoreAuthority["Service"];
+  const hostFor = (execute: AgentRuntimeHostToolExecutor) =>
+    makeHost(runtime, {
+      projectlessId: "profile:projectless",
+      providers: { codex: { driver: "codex", config: {} } },
+      execute,
+    }).pipe(
+      Effect.provideService(CoreModules, core as never),
+      Effect.provideService(CoreAuthority, authority),
+      Effect.provideService(MainConfig, {} as never),
+    );
+  const proofFor = (threadId: string, runId: string) =>
+    runtime.request("thread.authority", { threadId, runId }).pipe(
+      Effect.repeat({
+        until: (proof) => !!proof?.nativeTurnId,
+        schedule: Schedule.spaced("20 millis"),
+      }),
+      Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
+    );
   return {
+    authority,
+    hostFor,
+    proofFor,
     runtime,
     facts,
     start,
@@ -324,22 +362,7 @@ it.live(
       Effect.gen(function* () {
         const { scenario } = yield* acquireScenario;
         const f = yield* fixture(scenario);
-        const handshake = scenario.client.handshake;
-        const host = yield* makeHost(f.runtime, {
-          projectlessId: "profile:projectless",
-          providers: { codex: { driver: "codex", config: {} } },
-          execute: () => Effect.die("No application tools are used"),
-        }).pipe(
-          Effect.provideService(CoreModules, f.core as never),
-          Effect.provideService(CoreAuthority, {
-            identity: {
-              profileId: handshake.generation.profile_id,
-              libraryId: handshake.library_id,
-              storeEpoch: handshake.store_epoch,
-            },
-          } as never),
-          Effect.provideService(MainConfig, {} as never),
-        );
+        const host = yield* f.hostFor(() => Effect.die("No application tools are used"));
         f.setHost((request) =>
           request.operation === "message.admit" ? host(request) : Effect.succeed({}),
         );
@@ -468,22 +491,7 @@ it.live(
         const { scenario } = yield* acquireScenario;
         const f = yield* fixture(scenario);
         const scope = { kind: "project" as const, project_id: scenario.manifest.projectId };
-        const handshake = scenario.client.handshake;
-        const host = yield* makeHost(f.runtime, {
-          projectlessId: "profile:projectless",
-          providers: { codex: { driver: "codex", config: {} } },
-          execute: () => Effect.die("No application tools are used"),
-        }).pipe(
-          Effect.provideService(CoreModules, f.core as never),
-          Effect.provideService(CoreAuthority, {
-            identity: {
-              profileId: handshake.generation.profile_id,
-              libraryId: handshake.library_id,
-              storeEpoch: handshake.store_epoch,
-            },
-          } as never),
-          Effect.provideService(MainConfig, {} as never),
-        );
+        const host = yield* f.hostFor(() => Effect.die("No application tools are used"));
         f.setHost((request) =>
           request.operation === "turn.prepare"
             ? Effect.promise(() =>
@@ -568,6 +576,125 @@ it.live(
   RUNTIME_SCENARIO_TIMEOUT_MS,
 );
 
+// oxlint-disable-next-line nodex/no-explicit-test-timeout -- Cold Runtime startup can take 45s before either Turn starts.
+it.live(
+  "read_session acknowledges a delegated result only after the parent reads the last part",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario } = yield* acquireScenario;
+        const answer = "Delegated result. ".repeat(20).trimEnd();
+        const replyPath = join(scenario.profile.nodexHome, "reply.md");
+        yield* Effect.promise(() => writeFile(replyPath, answer));
+        const f = yield* fixture(scenario, {
+          NODEX_FAKE_CODEX_CONTROLLED_PROMPT: "Keep working",
+          NODEX_FAKE_CODEX_AUTO_COMPLETE_FIRST_TURN: "1",
+          NODEX_FAKE_CODEX_FINAL_REPLY_PATH: replyPath,
+        });
+        const { threadId, runId, sessionId } = yield* f.start("Review a delegated result");
+        const proof = yield* f.proofFor(threadId, runId);
+        const snapshot = f.runtime.request("thread.snapshot", { threadId });
+        const parent = (yield* snapshot).projection.runs.find((run) => run.id === runId)!;
+        yield* f.runtime.request("command.dispatch", {
+          command: {
+            type: "delegated_task.request",
+            commandId: createUuidV7(),
+            parentThreadId: threadId,
+            parentRunId: runId,
+            parentNodeId: parent.rootNodeId!,
+            task: "Report the findings",
+            modelSelection: { instanceId: "codex-beta", model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "settled_only",
+            createdBy: "agent",
+            creationSource: "mcp",
+          },
+        });
+        // Public snapshots omit delivery state. Inspect the same Runtime store the parent reads.
+        const delivery = f.readRows(`
+          SELECT child_thread_id AS childThreadId, status,
+                 json_extract(payload_json, '$.completionDelivery.state') AS state,
+                 json_extract(payload_json, '$.completionDelivery.observedByRunId') AS observedByRunId
+          FROM orchestration_v2_projection_subagents
+        `);
+        const [child] = yield* delivery.pipe(
+          Effect.repeat({
+            until: ([task]) => task?.status === "completed" || task?.status === "failed",
+            schedule: Schedule.spaced("20 millis"),
+          }),
+          Effect.timeout(STANDARD_TEST_TIMEOUT_MS),
+        );
+        expect(child).toMatchObject({ status: "completed", childThreadId: expect.any(String) });
+        expect(child?.state).not.toBe("acknowledged");
+
+        const acknowledgements: number[] = [];
+        const observations = yield* makeWithNative(null).pipe(
+          Effect.provideService(CoreModules, f.core as never),
+          Effect.provideService(AgentRuntimeSessionActivity, inactive),
+          Effect.provideService(AgentRuntimeApplication, {
+            ...f.application,
+            acknowledgeRead: (input) =>
+              f.application.acknowledgeRead(input).pipe(
+                Effect.tap(({ acknowledged }) =>
+                  Effect.sync(() => {
+                    acknowledgements.push(acknowledged);
+                  }),
+                ),
+              ),
+          }),
+        );
+        const waiter = yield* makeWithSources([]).pipe(
+          Effect.provideService(SessionObservation, observations),
+        );
+        const session = yield* makeSession(captureHostedAppToolAuthority).pipe(
+          Effect.provideService(SessionObservation, observations),
+          Effect.provideService(SessionWaiter, waiter),
+          Effect.provideService(ProjectWorkspace, {} as never),
+          Effect.provideService(CoreAuthority, f.authority),
+        );
+        const host = yield* f.hostFor((caller, name, args) =>
+          session({ caller, name, arguments: args }),
+        );
+        const read = Effect.fnUntraced(function* (cursor?: string) {
+          const result = yield* host({
+            type: "host.request",
+            id: createUuidV7(),
+            operation: "tool.call",
+            tool: "read_session",
+            identity: proof!,
+            input: {
+              sessionId,
+              execution: { threadId: child!.childThreadId },
+              limit: 1,
+              maxCharsPerItem: 200,
+              cursor,
+            },
+          });
+          if (("isError" in result && result.isError) || !("structuredContent" in result))
+            return yield* Effect.die(new Error(JSON.stringify(result)));
+          const { history } = result.structuredContent as SessionObservationResult;
+          return history.items[0]!.content;
+        });
+        const first = yield* read();
+        expect(first).toMatchObject({ text: answer.slice(0, 200), nextCursor: expect.any(String) });
+        expect(acknowledgements).toEqual([0]);
+        expect((yield* delivery)[0]?.state).not.toBe("acknowledged");
+        const last = yield* read(first.nextCursor!);
+        expect(last).toMatchObject({ text: answer.slice(200), nextCursor: null });
+        expect(acknowledgements).toEqual([0, 1]);
+        expect(yield* delivery).toMatchObject([
+          {
+            childThreadId: child!.childThreadId,
+            state: "acknowledged",
+            observedByRunId: runId,
+          },
+        ]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  RUNTIME_SCENARIO_TIMEOUT_MS,
+);
+
 it.live(
   "hands an asynchronous question reply back with its question, the person's exact words and delivery identity",
   () =>
@@ -615,37 +742,15 @@ it.live(
             Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
           );
         const runId = next.recentRuns[0]!.runId;
-        const proof = yield* f.runtime
-          .request("thread.authority", { threadId: chat.threadId, runId })
-          .pipe(
-            Effect.repeat({
-              until: (value) => value?.nativeTurnId !== null && value?.nativeTurnId !== undefined,
-              schedule: Schedule.spaced("20 millis"),
-            }),
-            Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
-          );
-        const handshake = scenario.client.handshake;
-        const authority = {
-          identity: {
-            profileId: handshake.generation.profile_id,
-            libraryId: handshake.library_id,
-            storeEpoch: handshake.store_epoch,
-          },
-        } as CoreAuthority["Service"];
+        const proof = yield* f.proofFor(chat.threadId, runId);
         const handback = yield* makeHandback(captureHostedAppToolAuthority).pipe(
           Effect.provideService(CoreModules, f.core as never),
-          Effect.provideService(CoreAuthority, authority),
+          Effect.provideService(CoreAuthority, f.authority),
           Effect.provideService(CoreSessionAccess, {} as never),
           Effect.provideService(AgentRuntimeApplication, f.application),
         );
-        const host = yield* makeHost(f.runtime, {
-          projectlessId: "profile:projectless",
-          providers: { codex: { driver: "codex", config: {} } },
-          execute: (caller, name, args) => handback({ caller, name, arguments: args }),
-        }).pipe(
-          Effect.provideService(CoreModules, f.core as never),
-          Effect.provideService(CoreAuthority, authority),
-          Effect.provideService(MainConfig, {} as never),
+        const host = yield* f.hostFor((caller, name, args) =>
+          handback({ caller, name, arguments: args }),
         );
         const result = yield* host({
           type: "host.request",
@@ -733,49 +838,26 @@ it.live(
             },
           },
         });
-        const handshake = scenario.client.handshake;
-        const authority = {
-          identity: {
-            profileId: handshake.generation.profile_id,
-            libraryId: handshake.library_id,
-            storeEpoch: handshake.store_epoch,
-          },
-        } as CoreAuthority["Service"];
         const tools = yield* Effect.all({
           follow: makeFollow(captureHostedAppToolAuthority),
           handback: makeHandback(captureHostedAppToolAuthority),
         }).pipe(
           Effect.provideService(CoreModules, f.core as never),
-          Effect.provideService(CoreAuthority, authority),
+          Effect.provideService(CoreAuthority, f.authority),
           Effect.provideService(CoreSessionAccess, {} as never),
           Effect.provideService(AgentRuntimeApplication, f.application),
           Effect.provideService(GitHubSourceAdapter, {
             verifyThread: () => Effect.succeed(thread),
           } as never),
         );
-        const host = yield* makeHost(f.runtime, {
-          projectlessId: "profile:projectless",
-          providers: { codex: { driver: "codex", config: {} } },
-          execute: (caller, name, args) =>
-            (name === "follow_thread" ? tools.follow : tools.handback)({
-              caller,
-              name,
-              arguments: args,
-            }),
-        }).pipe(
-          Effect.provideService(CoreModules, f.core as never),
-          Effect.provideService(CoreAuthority, authority),
-          Effect.provideService(MainConfig, {} as never),
+        const host = yield* f.hostFor((caller, name, args) =>
+          (name === "follow_thread" ? tools.follow : tools.handback)({
+            caller,
+            name,
+            arguments: args,
+          }),
         );
-        const proofFor = (runId: string) =>
-          f.runtime.request("thread.authority", { threadId: chat.threadId, runId }).pipe(
-            Effect.repeat({
-              until: (proof) => !!proof?.nativeTurnId,
-              schedule: Schedule.spaced("20 millis"),
-            }),
-            Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
-          );
-        const firstProof = yield* proofFor(chat.runId);
+        const firstProof = yield* f.proofFor(chat.threadId, chat.runId);
         const followed = yield* host({
           type: "host.request",
           id: "github:follow",
@@ -939,7 +1021,7 @@ it.live(
           "SELECT class FROM orchestration_v2_run_activations WHERE run_id='" + runId + "'",
         );
         expect(admissions.map((row) => row.class)).toEqual(["automatic"]);
-        const proof = yield* proofFor(runId);
+        const proof = yield* f.proofFor(chat.threadId, runId);
         const result = yield* host({
           type: "host.request",
           id: "github:handback",

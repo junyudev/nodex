@@ -17,6 +17,7 @@ import type { IpcApi } from "../../src/shared/ipc-api";
 import { RendererIpcSeedAdapter } from "../../scripts/scenarios/adapters/renderer-ipc-seed-adapter";
 import { createUuidV7 } from "../../src/shared/uuid-v7";
 import { waitForCodexRuntimeCatalog } from "./support/agent-runtime-catalog";
+import { writeAgentRuntimeNode } from "./support/agent-runtime-node";
 import { chooseComposerModel } from "./support/composer-model-picker";
 import { openSubagentsPanel } from "./support/subagents-panel";
 import { waitForDraftScene } from "./support/new-chat-draft";
@@ -40,22 +41,18 @@ test("delegates across Codex and Claude through the Session UI and restores chil
   test.setTimeout(180_000);
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nodex-runtime-cross-provider-"));
   const claude = installScriptedAgentPeer(path.join(fixture, "claude"), "cross-provider-peer.mjs");
-  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  const launcher = path.join(fixture, "node-runtime");
   const wire = path.join(fixture, "wire.jsonl");
   const processLog = path.join(fixture, "process.log");
-  fs.writeFileSync(
-    launcher,
-    `#!/bin/sh\nexec ${quote(process.execPath)} --require ${quote(path.resolve("tests/e2e/fixtures/agent-runtime-wire-observer.cjs"))} "$@"\n`,
-    { mode: 0o755 },
-  );
   fs.writeFileSync(path.join(fixture, "plan.json"), "{}");
   const harness = await ElectronScenarioHarness.create({
     label: "agent-runtime-cross-provider",
     prepareAgentRuntime: false,
     environment: {
       NODEX_TEST_AGENT_RUNTIME_PROJECT_ROOT: ".",
-      NODEX_TEST_AGENT_RUNTIME_NODE_EXECUTABLE: launcher,
+      NODEX_TEST_AGENT_RUNTIME_NODE_EXECUTABLE: writeAgentRuntimeNode(
+        path.join(fixture, "node-runtime"),
+        "agent-runtime-wire-observer.cjs",
+      ),
       NODEX_TEST_CROSS_PROVIDER_HOME: fixture,
       NODEX_TEST_AGENT_RUNTIME_WIRE_LOG: wire,
       NODEX_LOG_FILE: "1",

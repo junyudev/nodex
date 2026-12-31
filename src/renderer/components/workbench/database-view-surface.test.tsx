@@ -28,7 +28,20 @@ import { testPropertySemantics } from "../../../shared/testing/database-property
 import { upgradeDatabaseViewConfigV2 } from "../../../shared/database-view-presentation";
 import { render as renderDom, settleAsyncRender } from "../../test/dom";
 import { DatabaseViewSurface } from "./database-view-surface";
-import { DatabaseViewTabContent, DatabaseViewTabSurface } from "./workbench-db-view-panel";
+import {
+  DatabaseViewTabContent,
+  DatabaseViewTabSurface,
+  DbViewSessionTab,
+} from "./workbench-db-view-panel";
+import { PanelGroupTree } from "./panel-group-tree";
+import {
+  makeWorkbenchPanelLayout,
+  splitWorkbenchPanelLeaf,
+} from "../../../shared/workbench-panel-layout";
+import { ProjectionInvalidationProvider } from "@/lib/projection-invalidation-context";
+import * as settings from "./database-settings/use-database-settings-runtime";
+import * as windowReads from "@/lib/use-database-view-window";
+import * as preferences from "@/lib/database-view-personal-preferences";
 import { handleWorkbenchShortcut } from "@/lib/use-workbench-shortcuts";
 import { createMaitaiStore } from "@/lib/maitai";
 import { TestMaitaiRoot } from "@/test/app-maitai";
@@ -467,34 +480,34 @@ const databaseViewPageDataTransfer = (): DataTransfer => {
   } as unknown as DataTransfer;
 };
 
-describe("DatabaseViewSurface", () => {
-  beforeEach(() => {
-    resetContextualKeyboardActionRegistryForTests();
-    pageChatRuntime.summaries = [];
-    pageChatRuntime.readWindow.mockReset();
-    optionRuntime.read.mockReset().mockImplementation(async (_context, property) => ({
-      options:
-        property.propertyId === statusPropertyId
+beforeEach(() => {
+  resetContextualKeyboardActionRegistryForTests();
+  pageChatRuntime.summaries = [];
+  pageChatRuntime.readWindow.mockReset();
+  optionRuntime.read.mockReset().mockImplementation(async (_context, property) => ({
+    options:
+      property.propertyId === statusPropertyId
+        ? [
+            { id: "triage", name: "Triage" },
+            { id: "plan", name: "Planned" },
+            { id: "doing", name: "In progress" },
+            { id: "review", name: "Review" },
+            { id: "done", name: "Shipped" },
+          ]
+        : property.propertyId === priorityPropertyId
           ? [
-              { id: "triage", name: "Triage" },
-              { id: "plan", name: "Planned" },
-              { id: "doing", name: "In progress" },
-              { id: "review", name: "Review" },
-              { id: "done", name: "Shipped" },
+              { id: "p0-critical", name: "P0 - Critical" },
+              { id: "p1-high", name: "P1 - High" },
+              { id: "p2-medium", name: "P2 - Medium" },
+              { id: "p3-low", name: "P3 - Low" },
             ]
-          : property.propertyId === priorityPropertyId
-            ? [
-                { id: "p0-critical", name: "P0 - Critical" },
-                { id: "p1-high", name: "P1 - High" },
-                { id: "p2-medium", name: "P2 - Medium" },
-                { id: "p3-low", name: "P3 - Low" },
-              ]
-            : readDatabasePropertyOptions(property),
-      nextCursor: null,
-      projectionRevision: 1,
-    }));
-  });
+          : readDatabasePropertyOptions(property),
+    nextCursor: null,
+    projectionRevision: 1,
+  }));
+});
 
+describe("DatabaseViewSurface", () => {
   test("publishes the committed Board or List body and revokes its display reader on unmount", async () => {
     const store = createMaitaiStore();
     const sceneOwner = { kind: "project" as const, projectId: "project-1" };
@@ -636,6 +649,27 @@ describe("DatabaseViewSurface", () => {
     } finally {
       endLocalBlockDragSession({ sessionId: session.sessionId });
     }
+  });
+
+  test("keeps a collapsed column when the Board remounts", async () => {
+    const board = <DatabaseViewSurface model={boardModel()} searchQuery="" onOpenPage={() => {}} />;
+    const view = render(board);
+    const toggle = async (name: string) => {
+      await act(async () => {
+        fireEvent.click(view.getByRole("button", { name: "More options for Focused" }));
+      });
+      const action = await view.findByRole("button", { name });
+      await act(async () => {
+        fireEvent.click(action);
+      });
+    };
+    expect(view.getAllByRole("article")).toHaveLength(2);
+    await toggle("Collapse column");
+    view.rerender(null);
+    view.rerender(board);
+    expect(view.queryByRole("article")).toBeNull();
+    await toggle("Expand column");
+    expect(view.getAllByRole("article")).toHaveLength(2);
   });
 
   test("preserves the active selection when the same View switches layout", () => {
@@ -1565,7 +1599,169 @@ function DatabaseViewTabHarness({
   );
 }
 
+function BoardWithPagePreview() {
+  const [page, setPage] = useState<{ id: string; title: string; preview: boolean } | null>(null);
+  const board = makeWorkbenchPanelLayout(["board"], "board");
+  const layout = page
+    ? splitWorkbenchPanelLeaf(board, {
+        leafId: board.activeLeafId,
+        side: "right",
+        newBranchId: "split",
+        newLeafId: "beside",
+        tabId: page.id,
+      })
+    : board;
+  const noop = () => {};
+  const boardTab = (
+    <DbViewSessionTab
+      sessionId="session"
+      targetLeafId={board.activeLeafId}
+      tab={{
+        kind: "db_view",
+        id: "board",
+        sessionId: "session",
+        projectId: "project-1",
+        panelId: "right",
+        title: "Board",
+        order: 0,
+        stateKey: 0,
+        state: null,
+        browserTabId: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        config: {
+          routingContext: model.routingContext,
+          target: { kind: "database-view", databaseViewId: viewId },
+        },
+      }}
+      projects={[]}
+      activeSearchQuery=""
+      searchByProject={{}}
+      presentedPageIds={new Set(page ? [page.id] : [])}
+      pageStageCloseRef={{ current: null }}
+      taskSearchOpenTick={0}
+      setSearchQuery={noop}
+      onOpenPageTab={async (_projectId, id, title, options) => {
+        if (options?.placement?.kind !== "adjacent-right") return;
+        setPage({ id, title: title ?? id, preview: options?.openMode === "preview" });
+      }}
+      onOpenCanvasStage={async () => false}
+    />
+  );
+  return (
+    <PanelGroupTree
+      sessionId="session"
+      panelId="right"
+      layout={layout}
+      tabItemsByLeafId={{
+        main: [
+          {
+            id: "board",
+            title: "Board",
+            renderPanel: () => boardTab,
+          },
+        ],
+        beside: page ? [{ ...page, closable: true, renderPanel: () => null }] : [],
+      }}
+      activeTabIdsByLeafId={{ main: "board", beside: page?.id ?? null }}
+      renderEmptyLeaf={() => null}
+      onPinTab={() => setPage((current) => current && { ...current, preview: false })}
+      onCloseTab={() => setPage(null)}
+      onSelectTab={noop}
+      onReorderTab={noop}
+      onMoveTab={noop}
+      onSplitGroup={noop}
+      onActivateGroup={noop}
+      onResizeGroup={noop}
+    />
+  );
+}
+
 describe("Database View tab", () => {
+  test("keeps the Board sort bar open while a neighboring Page opens, is pinned and closes", async () => {
+    const board = prioritySortedBoardModel();
+    const settingsRead = vi.spyOn(settings, "useDatabaseSettingsRuntime").mockReturnValue({
+      database: {
+        database: board.query.database,
+        views: [board.query.view],
+        dataSources: [board.query.dataSource],
+      },
+      authority: null,
+      loading: false,
+      error: null,
+      pageLayout: null,
+      pageLayoutLoading: false,
+      loadPageLayout: vi.fn(),
+      refresh: vi.fn(),
+      mutate: vi.fn(),
+    });
+    const windowRead = vi.spyOn(windowReads, "useDatabaseViewWindow").mockReturnValue({
+      databaseView: board,
+      canonicalDatabaseView: board,
+      canonicalReadGeneration: 1,
+      rowsRead: null,
+      loading: false,
+      error: null,
+      groupPagination: new Map(),
+      setSearchQuery: vi.fn(),
+      refresh: vi.fn(),
+      refreshCanonicalDatabaseView: vi.fn(),
+      loadMoreGroup: vi.fn(),
+    });
+    const personal = vi.spyOn(preferences, "useDatabaseViewPersonalPreference").mockReturnValue({
+      rulesOverride: undefined,
+      presentationOverride: undefined,
+      collapsedOccurrenceKeys: [],
+      preferencesRevision: 0,
+      loading: false,
+      saving: false,
+      error: null,
+      setPresentationOverride: vi.fn(),
+      setRulesOverride: vi.fn(),
+      setOccurrenceDisclosure: vi.fn(),
+      flushPreferences: vi.fn(),
+      acceptPreferencesCommitted: vi.fn(),
+      synchronizeStoreEpoch: vi.fn(),
+    });
+    const view = render(
+      <ProjectionInvalidationProvider>
+        <BoardWithPagePreview />
+      </ProjectionInvalidationProvider>,
+    );
+    const sortBar = () => view.getByRole("button", { name: "Edit sorts" });
+    const sibling = () => view.getByRole("tab", { name: "Focused Page" });
+    try {
+      await act(async () => {
+        fireEvent.click(view.getByRole("button", { name: "Sort View" }));
+      });
+      await view.findByRole("button", { name: "Delete sort" });
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "Escape" });
+      });
+      expect(sortBar()).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(view.getByRole("button", { name: "Open Page Focused Page" }));
+      });
+      expect(sibling().closest("[data-app-shell-tab-preview]")).not.toBeNull();
+      expect(sortBar()).toBeTruthy();
+      await act(async () => {
+        fireEvent.doubleClick(sibling());
+      });
+      expect(sibling().closest("[data-app-shell-tab-preview]")).toBeNull();
+      expect(sortBar()).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(view.getByRole("button", { name: "Close Focused Page tab" }));
+      });
+      expect(view.queryByRole("tab", { name: "Focused Page" })).toBeNull();
+      expect(sortBar()).toBeTruthy();
+    } finally {
+      view.unmount();
+      personal.mockRestore();
+      windowRead.mockRestore();
+      settingsRead.mockRestore();
+    }
+  });
+
   test("retains the visible List until Core finds a Page beyond its first window", async () => {
     const viewModel = listModel();
     const row = viewModel.query.rows[0]!;

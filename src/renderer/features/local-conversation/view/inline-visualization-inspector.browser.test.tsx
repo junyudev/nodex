@@ -7,8 +7,7 @@ import { embedPage, hearEmbeddedPages } from "../../../test/embedded-page";
 import { InlineVisualizationAnnotationControls } from "./inline-visualization-annotation-controls";
 import "../../../globals.css";
 
-function inspectorOwner() {
-  const submit = vi.fn(async () => {});
+function inspectorOwner(submit = vi.fn(async (_message: unknown) => {})) {
   const owner = createInlineVisualizationAnnotations({ allowed: true, globals: () => {}, submit });
   owner.handleMessage({
     type: "register",
@@ -26,6 +25,26 @@ function inspectorOwner() {
       controls: [
         { type: "color", callback: "Tint", label: "Tint", currentValue: "#11223344" },
         { type: "toggle", callback: "Details", label: "Details", currentValue: true },
+        {
+          type: "range",
+          callback: "Radius",
+          label: "Radius",
+          reference: "chart.radius",
+          currentValue: 10,
+          min: 0,
+          max: 20,
+          step: 1,
+        },
+        {
+          type: "select",
+          callback: "Density",
+          label: "Density",
+          currentValue: "compact",
+          options: [
+            { label: "Compact", value: "compact" },
+            { label: "Relaxed", value: "relaxed" },
+          ],
+        },
       ],
     },
   });
@@ -195,6 +214,55 @@ test("saturation dragging keeps the popup top fixed while previewing, and keyboa
     expect(owner.getSnapshot().hasEdits).toBe(false);
   } finally {
     await mouse("mouseReleased", 10, 10, false);
+    view.unmount();
+    owner.dispose();
+  }
+});
+
+test("sends every control a person changed with their words, and closes", async () => {
+  await page.viewport(1200, 900);
+  const submit = vi.fn(async (_message: unknown) => {});
+  const owner = inspectorOwner(submit);
+  const { view, panel } = await openInspector(owner);
+  try {
+    await act(async () => {
+      await userEvent.fill(view.getByRole("textbox", { name: "Tint" }), "#abcdef");
+      await userEvent.click(view.getByRole("checkbox", { name: "Details" }));
+      view.getByRole("slider", { name: "Radius" }).focus();
+      await userEvent.keyboard("{ArrowRight}");
+      await userEvent.click(view.getByRole("button", { name: "Density" }));
+    });
+    const relaxed = await view.findByRole("menuitem", { name: "Relaxed" });
+    await act(async () => {
+      await userEvent.click(relaxed);
+    });
+    await act(async () => {
+      await userEvent.fill(view.getByRole("textbox", { name: "Request changes" }), "Keep the axis");
+      await userEvent.click(view.getByRole("button", { name: "Send changes" }));
+    });
+    expect(submit.mock.calls).toEqual([
+      [
+        {
+          prompt: "Keep the axis",
+          title: "Visualization changes",
+          context: {
+            edits: [
+              {
+                target: "Chart",
+                changes: [
+                  { label: "Tint", reference: null, value: "#abcdef" },
+                  { label: "Details", reference: null, value: false },
+                  { label: "Radius", reference: "chart.radius", value: 11 },
+                  { label: "Density", reference: null, value: "Relaxed" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    await waitFor(() => expect(panel.isConnected).toBe(false));
+  } finally {
     view.unmount();
     owner.dispose();
   }

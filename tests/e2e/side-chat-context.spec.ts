@@ -221,12 +221,13 @@ for (const kind of ["codex", "claude"] as const) {
       await expect(scene.locator("[data-response-annotation-target]")).toHaveCount(1);
       expect(prompts()).toHaveLength(1);
 
-      await sideComposer.fill(firstSidePrompt);
+      // Typed marks become formatting, as they do for a person.
+      await sideComposer.pressSequentially(firstSidePrompt);
       await selectReply(page, response, selectedText);
       await page.getByRole("button", { name: "Ask in side chat", exact: true }).click();
       await expect(page.getByRole("button", { name: "2 selections", exact: true })).toBeVisible();
       await expect(page.getByRole("tab", { name: "Side chat", exact: true })).toHaveCount(1);
-      await expect(sideComposer).toHaveText(firstSidePrompt);
+      await expect(sideComposer).toHaveText(sideTitle);
       await send(mainComposer, sourceId, "Verify handoff later LATER_PARENT");
       expect(prompts()).toHaveLength(2);
       if (kind === "codex") {
