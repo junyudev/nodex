@@ -7,6 +7,8 @@ import { isolatedElectronArguments } from "../isolated-run/electron-arguments";
 const always = [
   "-r",
   path.resolve("scripts/testing/electron-inspected-globals.cjs"),
+  "-r",
+  path.resolve("scripts/testing/electron-self-contained.cjs"),
   ...ownClipboardArguments(),
 ];
 const { launch } = vi.hoisted(() => ({ launch: vi.fn() }));

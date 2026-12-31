@@ -23,7 +23,7 @@ interface WindowFixture {
   };
 }
 
-test("keeps constructor and later test windows out of the desktop while CDP renders and edits", async () => {
+test("keeps test apps and all their windows out of the desktop while CDP renders and edits", async () => {
   const home = mkdtempSync(path.join(tmpdir(), "nodex-background-windows-"));
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -102,6 +102,25 @@ test("keeps constructor and later test windows out of the desktop while CDP rend
     // Nor does a dialog come up in front of someone who is doing something else.
     const save = application.evaluate(({ dialog }) => dialog.showSaveDialog({}));
     await expect(save).rejects.toThrow("Replace dialog.showSaveDialog to answer it");
+    // Neither does another app, a notification or a question from macOS, and no key is taken.
+    const reach = await application.evaluate(
+      ({ globalShortcut, Notification, shell, systemPreferences }) => {
+        const { openExternal, openPath, showItemInFolder, trashItem } = shell;
+        const functions = { openExternal, openPath, showItemInFolder, trashItem };
+        if (process.platform === "darwin")
+          Object.assign(functions, { askForMediaAccess: systemPreferences.askForMediaAccess });
+        return {
+          native: Object.entries(functions)
+            .filter(([, run]) => String(run).includes("[native code]"))
+            .map(([name]) => name),
+          notifies: Notification.isSupported(),
+          takesKeys: globalShortcut.register("Control+Alt+Shift+F12", () => {}),
+        };
+      },
+    );
+    expect(reach).toEqual({ native: [], notifies: false, takesKeys: false });
+    const open = application.evaluate(({ shell }) => shell.openPath("/nothing/nodex-test"));
+    await expect(open).rejects.toThrow("Replace shell.openPath to answer it");
     // An error that nothing catches ends the app, rather than wait for someone to close an alert.
     const exit = once(application.process(), "exit");
     await application.evaluate(() => {

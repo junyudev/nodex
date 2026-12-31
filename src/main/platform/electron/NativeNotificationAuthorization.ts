@@ -36,10 +36,10 @@ export const makeNativeNotificationAuthorization = Effect.fnUntraced(function* (
     "readAuthorization" | "requestAuthorization"
   >;
 }) {
+  const whenSupported = (answer: Effect.Effect<DesktopNotificationAuthorization, unknown>) =>
+    Effect.suspend(() => (options.isSupported() ? answer : Effect.succeed("unsupported" as const)));
   if (!hostCapabilities(options.platform).nativeNotificationAuthorization) {
-    const read = Effect.sync((): DesktopNotificationAuthorization =>
-      options.isSupported() ? "unknown" : "unsupported",
-    );
+    const read = whenSupported(Effect.succeed("unknown"));
     return { read, request: read } satisfies NativeNotificationAuthorizationService;
   }
   let bridge: ReturnType<typeof options.loadBridge> | undefined;
@@ -59,7 +59,10 @@ export const makeNativeNotificationAuthorization = Effect.fnUntraced(function* (
       ),
     ),
   );
-  return { read, request } satisfies NativeNotificationAuthorizationService;
+  return {
+    read: whenSupported(read),
+    request: whenSupported(request),
+  } satisfies NativeNotificationAuthorizationService;
 });
 
 export class NativeNotificationAuthorization extends Context.Service<

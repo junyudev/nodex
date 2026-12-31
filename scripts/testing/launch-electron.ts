@@ -9,7 +9,7 @@ type LaunchOptions = NonNullable<Parameters<typeof _electron.launch>[0]> & {
   readonly windows?: ElectronTestWindowPresentation;
 };
 
-/** All disposable Electron tests leave the desktop and the clipboard of this computer alone. */
+/** All disposable Electron tests leave the computer they run on alone. */
 export function launchTestElectron({
   windows = "background",
   ...options
@@ -21,6 +21,8 @@ export function launchTestElectron({
     args: [
       "-r",
       path.resolve("scripts/testing/electron-inspected-globals.cjs"),
+      "-r",
+      path.resolve("scripts/testing/electron-self-contained.cjs"),
       ...ownClipboardArguments(),
       ...(foreground
         ? []

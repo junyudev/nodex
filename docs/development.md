@@ -1479,6 +1479,10 @@ The test commands follow production boundaries:
   `windows: "foreground"` to the launcher or scenario harness;
   set `NODEX_E2E_WINDOWS=foreground` to watch a whole run. Restricted imports
   prevent specs from bypassing this launcher with Playwright's `_electron`.
+  In front or in the background, a test app reaches nothing outside itself: it
+  opens no link, file or folder in another application, shows no notification,
+  takes no global shortcut and asks macOS for no permission. A spec about one of
+  these replaces that Electron function, which refuses otherwise and says so.
   On macOS each test app also has a clipboard of its own, which Electron,
   Chromium and Nodex's native module use in place of the shared one. A run
   replaces nothing you have copied, and apps running side by side do not copy

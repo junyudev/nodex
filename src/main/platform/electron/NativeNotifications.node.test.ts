@@ -79,19 +79,22 @@ describe("NativeNotificationAuthorization", () => {
       }),
   );
 
-  it.effect("uses platform support without loading a macOS bridge on other platforms", () =>
+  it.effect("asks macOS only on a Mac that can show notifications", () =>
     Effect.gen(function* () {
-      let supported = true;
-      const authorization = yield* makeNativeNotificationAuthorization({
-        platform: "linux",
-        isSupported: () => supported,
-        loadBridge: () => {
-          throw new Error("macOS bridge must not load");
-        },
-      });
-      assert.strictEqual(yield* authorization.request, "unknown");
-      supported = false;
-      assert.strictEqual(yield* authorization.read, "unsupported");
+      const authorization = (platform: string, supported: boolean) =>
+        makeNativeNotificationAuthorization({
+          platform,
+          isSupported: () => supported,
+          loadBridge: () => {
+            throw new Error("macOS bridge must not load");
+          },
+        });
+      assert.strictEqual(yield* (yield* authorization("linux", true)).request, "unknown");
+      for (const platform of ["linux", "darwin"]) {
+        const unsupported = yield* authorization(platform, false);
+        assert.strictEqual(yield* unsupported.read, "unsupported");
+        assert.strictEqual(yield* unsupported.request, "unsupported");
+      }
     }),
   );
 });
