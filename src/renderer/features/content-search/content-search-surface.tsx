@@ -21,7 +21,7 @@ import {
 } from "@/components/shared/icons";
 import { cn } from "@/lib/utils";
 import { CONTENT_SEARCH_INPUT_ID, type ContentSearchDomain } from "./content-search-model";
-import { useContentSearch } from "./content-search-context";
+import { useContentSearch, type ContentSearchController } from "./content-search-context";
 
 const DOMAIN_BUTTON_CLASS =
   "-m-0.5 flex size-6 items-center justify-center rounded-full text-token-description-foreground transition-colors hover:bg-token-foreground/5 disabled:cursor-default disabled:opacity-40";
@@ -312,8 +312,14 @@ function ContentSearchBar({
 
 export function ContentSearchSurface() {
   const controller = useContentSearch();
+  if (!controller.state.open) return null;
+  return <OpenContentSearchSurface controller={controller} />;
+}
+
+// Only an open Find field needs to track dialog hosts as the document changes.
+function OpenContentSearchSurface({ controller }: { controller: ContentSearchController }) {
   const { close } = controller;
-  const { domain, fieldIntent, open } = controller.state;
+  const { domain, fieldIntent } = controller.state;
   const fieldRef = useRef<HTMLInputElement>(null);
   const answeredFieldIntentRef = useRef(0);
   const host = useSyncExternalStore(
@@ -341,7 +347,7 @@ export function ContentSearchSurface() {
     };
   }, [close, host, inDialog]);
 
-  if (!open || !host || (dialogOpen && !inDialog)) return null;
+  if (!host || (dialogOpen && !inDialog)) return null;
 
   return createPortal(
     <ContentSearchBar
