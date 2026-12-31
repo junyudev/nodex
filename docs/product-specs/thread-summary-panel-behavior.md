@@ -93,7 +93,9 @@ the visible workflow phase and cancellation action while the dialog closes.
 
 The commit dialog can include unstaged changes, generate a missing commit
 message from the selected changes, commit, commit and push, or push existing branch
-commits. Empty generated output aborts instead of inventing a commit subject.
+commits. A message you type, or one generated for you, stays with that chat and working directory in this
+window if you dismiss the dialog or the commit fails. A successful commit clears
+it, even if the push fails. Empty generated output aborts instead of inventing a commit subject.
 Push establishes upstream when an `origin` remote is available. Completion
 refreshes the summary's Git and branch projections.
 

@@ -1,3 +1,5 @@
+import { subscribeProjectSessionChanges } from "../../local-conversation-deps";
+import { tabDrafts, useWindowDraft } from "@/lib/workbench-tab-draft";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { toastFailure } from "@/lib/failure-toast";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -45,13 +47,14 @@ interface ThreadSummaryGitActionDialogProps {
   open: boolean;
   cwd: string | null;
   chatThreadId?: string;
+  sessionId?: string | null;
   initialMode: SummaryGitActionDialogMode;
   onOpenChange: (open: boolean) => void;
   onCompleted?: () => void;
   onWorkflowChange?: (state: SummaryGitActionWorkflowState | null) => void;
 }
 
-const EMPTY_COMMIT_MESSAGE = "";
+const commitMessages = tabDrafts<string>("chat-commit-message");
 
 export function createGitActionOperationId(): string {
   return `summary-git-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -230,6 +233,7 @@ export function ThreadSummaryGitActionDialog({
   open,
   cwd,
   chatThreadId,
+  sessionId,
   initialMode,
   onOpenChange,
   onCompleted,
@@ -239,7 +243,17 @@ export function ThreadSummaryGitActionDialog({
   const [status, setStatus] = useState<GitActionStatusResult | null>(null);
   const [loading, setLoading] = useState(Boolean(open && cwd));
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(EMPTY_COMMIT_MESSAGE);
+  const [draft, setMessage, updateMessage] = useWindowDraft(
+    commitMessages,
+    JSON.stringify([sessionId, chatThreadId, cwd]),
+    (revise) => {
+      if (!sessionId) return () => {};
+      return subscribeProjectSessionChanges((event) => {
+        if (event.deletedSessionIds?.includes(sessionId)) revise(() => null);
+      });
+    },
+  );
+  const message = draft ?? "";
   const [includeUnstaged, setIncludeUnstaged] = useState(true);
   const [inlineError, setInlineError] = useState<string | null>(
     open && !cwd
@@ -259,7 +273,6 @@ export function ThreadSummaryGitActionDialog({
     setPreviousRead({ open, cwd, busy, onWorkflowChange });
     if (!open && !busy) {
       setInlineError(null);
-      setMessage(EMPTY_COMMIT_MESSAGE);
       setIncludeUnstaged(true);
     }
     if (open) {
@@ -325,9 +338,9 @@ export function ThreadSummaryGitActionDialog({
   const canPush = Boolean(status?.isGitRepository && status.canPush);
   const statusMessage = getGitActionStatusMessage(intl, status, mode);
   const selectionSummary = getGitActionSelectionSummary(intl, status, mode);
-  const handleMessageInput = useCallback((event: FormEvent<HTMLTextAreaElement>) => {
-    setMessage(event.currentTarget.value);
-  }, []);
+  const handleMessageInput = (event: FormEvent<HTMLTextAreaElement>) => {
+    setMessage(event.currentTarget.value || null);
+  };
 
   const handleMutationResult = useCallback(
     (result: GitActionMutationResult, failureTitle: string) => {
@@ -362,6 +375,7 @@ export function ThreadSummaryGitActionDialog({
       return runWithCleanup(
         async () => {
           let commitMessage = trimmedMessage;
+          let written = draft;
           if (!commitMessage) {
             failureTitle = getIntl().formatMessage({
               id: "conversation.threadSummaryGitActionDialog.generateError",
@@ -381,7 +395,9 @@ export function ThreadSummaryGitActionDialog({
             }
 
             commitMessage = generatedResult.message ?? "";
-            setMessage(commitMessage);
+            // A commit that fails, on a hook for one, keeps the message for the next attempt.
+            written = commitMessage || null;
+            setMessage(written);
             onWorkflowChange?.({
               workflow: "commit",
               phase: "committing",
@@ -408,6 +424,7 @@ export function ThreadSummaryGitActionDialog({
             return;
           }
 
+          updateMessage((current) => (current === written ? null : current));
           if (nextStep === "commit-and-push") {
             failureTitle = getIntl().formatMessage({
               id: "conversation.threadSummaryGitActionDialog.pushError",
@@ -446,6 +463,9 @@ export function ThreadSummaryGitActionDialog({
       handleMutationResult,
       chatThreadId,
       includeUnstaged,
+      draft,
+      setMessage,
+      updateMessage,
       message,
       onOpenChange,
       onWorkflowChange,
