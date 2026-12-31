@@ -1,7 +1,7 @@
 # Page Relocation Behavior
 
 Status: Active
-Last updated: 2026-11-26
+Last updated: 2026-12-31
 
 ## Scope
 
@@ -80,23 +80,12 @@ contains.” The picker shows the error inline.
 
 ## Undo
 
-Every successful Page relocation returns a one-shot Undo token. Its Core-owned
-recipe records the original typed parent and position plus the Page's resulting
-parent and location revision. `Undo` runs a dedicated typed intent through the
-same Page ownership compiler and consumes the token in that transaction.
+A successful `Move to` action returns a one-shot Undo token. Core records the
+original parent and position and the resulting parent. Undo uses the same
+[placement and retained Property checks](nfm-editor-structural-editing-behavior.md#undo-and-redo)
+as a whole-Page drag. It restores the Page and consumes the token in one
+transaction.
 
-For a Library source, Core records the previous and next top-level siblings.
-For a Page source it records the owning Page, Document parent, and adjacent
-siblings. Undo resolves those anchors against the current authoritative state,
-so unrelated content edits survive; it restores before the original next
-sibling when possible, otherwise after the original previous sibling. If the
-source parent or all usable anchors disappeared, Undo fails closed rather than
-silently appending or replacing a Document.
-
-For a Data Source source, Core records the source Data Source, default View,
-and exact active View ranks. Undo reactivates the source membership and dormant
-Property values without applying new destination-group values, and restores
-all saved ranks atomically. Reuse, tampering, store-epoch mismatch, or another
-relocation of the Page fails before any write. Undo also refuses a former
-parent now owned by the moved Page. The token remains available when a conflict
-is repaired.
+Core rejects a reused or altered token or one from a different Store epoch.
+Undo also refuses a former parent now owned by the moved Page. The token
+remains available when a conflict is repaired.

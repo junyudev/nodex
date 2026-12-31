@@ -3,6 +3,7 @@ import { openProjectBoard } from "../../scripts/scenarios/harness/project-board-
 import { ElectronScenarioHarness } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { placeCaretAtLineEnd } from "./support/caret";
 import { dragBlockFromEditorWithMouse } from "./support/drag-block-with-mouse";
+import { dragDatabasePageToEditorWithMouse } from "./support/drag-database-page-with-mouse";
 import {
   createConvergenceBoardPage,
   createConvergenceProject,
@@ -212,6 +213,37 @@ test("undoes a Block dropped on a Board at once and in the order of the edits ar
     await redo();
     await expect(independentText).toHaveText("Independent text older newer");
     await expect(promoted).toHaveCount(1);
+
+    // A card dropped in the opposite direction becomes a Subpage. Undo and Redo
+    // must reach the same gesture immediately, without a click to restore focus.
+    const card = triage.locator(`[data-board-uuid-v7="${target.pageId}"]`);
+    const subpage = surface.locator(`.bn-block[data-id="${target.pageId}"]`);
+    await dragDatabasePageToEditorWithMouse({ page, source: card, editor });
+    await expect(subpage).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await undo();
+    await expect(card).toBeVisible();
+    await expect(subpage).toHaveCount(0);
+    await redo();
+    await expect(subpage).toBeVisible();
+    await expect(card).toHaveCount(0);
+
+    await dragBlockFromEditorWithMouse({
+      page,
+      sourceBlock: subpage,
+      sourceEditor: editor,
+      target: promoted,
+      expectedFeedback: page.locator('[data-board-drop-indicator="true"]'),
+    });
+    await expect(card).toBeVisible();
+    await expect(subpage).toHaveCount(0);
+    await undo();
+    await expect(subpage).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await undo();
+    await expect(card).toBeVisible();
+    await expect(subpage).toHaveCount(0);
+    await expect(independentText).toHaveText("Independent text older newer");
     expect(errors).toEqual([]);
   } finally {
     await harness.close();

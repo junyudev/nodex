@@ -369,7 +369,7 @@ const VERSION_SURFACES: readonly Surface[] = [
     "decode exact recipe versions",
   ],
   [
-    "crates/nodex-core/src/library/block_transfer.rs:PAGE_RELOCATION_UNDO_RECIPE_VERSION",
+    "crates/nodex-core/src/library/block_transfer/relocation_history.rs:PAGE_RELOCATION_UNDO_RECIPE_VERSION",
     "durableFormat",
     "Page relocation history",
     "reject unsupported persisted inverse recipes",

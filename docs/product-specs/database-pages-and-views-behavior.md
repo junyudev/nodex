@@ -671,8 +671,14 @@ child ranks or a loaded window. Forward, Undo and Redo share bounded positioning
 Large initial orders or exhausted local rank space return explicit preparation
 without committing the gesture; resumable maintenance prepares that View without
 blocking unrelated Property edits. Physical rank maintenance preserves semantic
-history; after a View reset or changed logical anchors it may be refused. Page relocation
-restores logical neighbors; Database copies get fresh ranks for captured order.
+history; after a View reset or changed logical anchors it may be refused. Database
+copies get fresh ranks for captured order.
+
+[Moving whole Pages](nfm-editor-structural-editing-behavior.md#undo-and-redo)
+between a View and a Page, the Library or another Data Source uses the shared
+timeline and the same rules for restoring positions and Property values.
+Undo reactivates each row's membership with its Page key, Status and other
+Property values. Ordinary Relations stay with the membership.
 
 Relation, hierarchy, schema and other edits without a whole-gesture Core inverse
 can't be undone. The Undo that reaches one says so and leaves earlier moves

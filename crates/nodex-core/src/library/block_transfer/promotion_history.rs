@@ -2,7 +2,7 @@
 //! Copy removal keeps the owned Document intact, as ordinary Page deletion does.
 
 use super::*;
-use nodex_core_contracts::library::{LibraryStructuralEditResult, LibraryStructuralHistoryToken};
+use nodex_core_contracts::library::LibraryStructuralHistoryToken;
 
 mod placement;
 use placement::PromotionPlacement;
@@ -243,16 +243,6 @@ pub(super) fn block_revisions(
         revisions.extend(page.placement.revisions(connection)?);
     }
     Ok(revisions)
-}
-
-fn empty_paragraph(id: &str) -> MaterializedBlockNode {
-    MaterializedBlockNode {
-        id: id.to_owned(),
-        block_type: "paragraph".to_owned(),
-        props: BTreeMap::new(),
-        content: Some(Value::Array(Vec::new())),
-        children: Vec::new(),
-    }
 }
 
 fn file_manifest_clocks(connection: &Connection, page_id: &str) -> Result<(i64, i64), StoreError> {
@@ -645,34 +635,6 @@ pub(super) fn seal_restore(
         });
     }
     history::prepare_promotion_restore(operation_id, &state)
-}
-
-pub(super) fn structural_result(
-    recipe: &BlockTransferUndoRecipeV4,
-    source_root_block_ids: Vec<String>,
-    result_root_block_ids: Vec<String>,
-    document_commits: Vec<LibraryBlockTransferDocumentCommit>,
-    history: Option<LibraryStructuralHistoryToken>,
-    affected_database_ids: Vec<String>,
-) -> LibraryStructuralEditResult {
-    LibraryStructuralEditResult {
-        operation_kind: "reverse_structural_edit".to_owned(),
-        source_root_block_ids,
-        result_root_block_ids,
-        copied_block_ids: BTreeMap::new(),
-        copied_document_ids: BTreeMap::new(),
-        document_commits,
-        affected_page_ids: recipe
-            .roots
-            .iter()
-            .map(|root| root.result_page_id.clone())
-            .collect(),
-        affected_database_ids,
-        clipboard: None,
-        history,
-        superseded_history_recipe_operation_ids: Vec::new(),
-        resume: None,
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1156,8 +1118,8 @@ pub(super) fn restore(
                 .iter()
                 .map(|page| page.page_id.clone())
                 .collect::<Vec<_>>();
-            let result = structural_result(
-                &state.undo,
+            let result = history::structural_result(
+                ids.clone(),
                 state
                     .undo
                     .roots
