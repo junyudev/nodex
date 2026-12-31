@@ -20,7 +20,7 @@ import {
 import { applyHomeScopeMenuAction, buildHomeScopeMenuItems } from "@/lib/home-scope-view";
 import { toastFailure } from "@/lib/failure-toast";
 import { useIntl } from "@/lib/i18n";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { previewSortChatsIntoProjects, sortChatsIntoProjects } from "@/lib/session-folders";
 import { toast } from "@/components/ui/toast";
@@ -146,7 +146,7 @@ export function SidebarChatsSectionMenu() {
               <NodexDialogTitle>{title}</NodexDialogTitle>
               {preview.isError ? (
                 <NodexDialogDescription role="alert">
-                  {readableIpcError(preview.error, String(preview.error))}
+                  {errorMessage(preview.error)}
                 </NodexDialogDescription>
               ) : preview.isFetching ? (
                 <NodexDialogDescription role="status">

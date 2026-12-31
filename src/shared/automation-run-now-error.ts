@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AUTOMATION_FAILURE_CODES, type AutomationFailure } from "./automation-failure";
 
-// Electron keeps only the message of an invoke rejection, adding its own prefix.
+// Only the message of a rejected call reaches the renderer.
 const marker = "\nNodexAutomationFailure=";
 const schema = z.object({
   stage: z.enum(["admission", "preparation", "running"]),

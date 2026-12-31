@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import { getIntl } from "@/lib/i18n";
 import { useCallback } from "react";
 import { prepareAgentMessage } from "../../shared/agent-prompt";
@@ -52,8 +53,6 @@ export interface PageChatSenderCommands {
   }) => Promise<void>;
 }
 
-const failureMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
-
 /**
  * A send's delivery, held as on its way until it settles. Its caller may observe it or not; an
  * unobserved failure still shows in the chat as Not sent. One the person took back leaves the chat,
@@ -67,7 +66,7 @@ const tracked = (
 ): Promise<void> => {
   const delivered = outgoingMessageOwner.send({ messageId, threadId }, deliver).catch((cause) => {
     if (cause instanceof OutgoingMessageWithdrawnError) outgoingMessageOwner.dismiss(launchId);
-    else outgoingMessageOwner.fail(launchId, { stage, message: failureMessage(cause) });
+    else outgoingMessageOwner.fail(launchId, { stage, message: errorMessage(cause) });
     throw cause;
   });
   delivered.catch(() => {});

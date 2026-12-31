@@ -1,7 +1,7 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge } from "electron";
+import { invokeMain, ipcRenderer } from "./ipc-renderer";
 import type { LanguageSettings, LanguageSettingsReader } from "../shared/i18n/locales";
 import type {
-  GlobalDictationContextMenuAction,
   GlobalDictationRendererCommand,
   GlobalDictationRendererEvent,
 } from "../shared/global-dictation";
@@ -42,8 +42,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set<string>([
 ] satisfies readonly (keyof IpcApi)[]);
 
 const languageSettings: LanguageSettingsReader = {
-  readLanguageSettings: () =>
-    ipcRenderer.invoke("settings:language:get") as Promise<LanguageSettings>,
+  readLanguageSettings: () => invokeMain("settings:language:get"),
   onLanguageSettingsChanged: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, settings: LanguageSettings) =>
       callback(settings);
@@ -54,13 +53,13 @@ const languageSettings: LanguageSettingsReader = {
 
 contextBridge.exposeInMainWorld("globalDictation", {
   ...languageSettings,
-  invoke: (channel: string, ...args: unknown[]) => {
+  invoke: (channel: keyof IpcApi, ...args: unknown[]) => {
     if (!ALLOWED_INVOKE_CHANNELS.has(channel)) {
       return Promise.reject(
         new Error("The global dictation bridge does not expose this operation"),
       );
     }
-    return ipcRenderer.invoke(channel, ...args);
+    return invokeMain(channel, ...args);
   },
   onCommand: (callback: (command: GlobalDictationRendererCommand) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, command: GlobalDictationRendererCommand) =>
@@ -68,8 +67,7 @@ contextBridge.exposeInMainWorld("globalDictation", {
     ipcRenderer.on(GLOBAL_DICTATION_COMMAND_CHANNEL, listener);
     return () => ipcRenderer.removeListener(GLOBAL_DICTATION_COMMAND_CHANNEL, listener);
   },
-  sendEvent: (event: GlobalDictationRendererEvent) =>
-    ipcRenderer.invoke("global-dictation:event", event) as Promise<boolean>,
+  sendEvent: (event: GlobalDictationRendererEvent) => invokeMain("global-dictation:event", event),
   onMicrophoneRelinquish: (callback: (sessionId: string) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
       if (
@@ -83,8 +81,5 @@ contextBridge.exposeInMainWorld("globalDictation", {
     ipcRenderer.on("dictation:microphone-relinquish", listener);
     return () => ipcRenderer.removeListener("dictation:microphone-relinquish", listener);
   },
-  showContextMenu: () =>
-    ipcRenderer.invoke(
-      "global-dictation:context-menu",
-    ) as Promise<GlobalDictationContextMenuAction>,
+  showContextMenu: () => invokeMain("global-dictation:context-menu"),
 });

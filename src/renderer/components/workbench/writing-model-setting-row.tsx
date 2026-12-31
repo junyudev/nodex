@@ -13,7 +13,7 @@ import {
   agentRuntimeSettingsQueryOptions,
   updateAgentRuntimeSettings,
 } from "@/lib/agent-runtime-settings";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import {
   useAgentRuntimeProviders,
   useRefreshAgentRuntimeProviders,
@@ -83,7 +83,7 @@ export function WritingModelSettingRow() {
           onInherit={() =>
             void save(null).catch((error: unknown) =>
               toast.danger(
-                readableIpcError(
+                errorMessage(
                   error,
                   intl.formatMessage({
                     id: "settings.writingModel.wasNotSaved",

@@ -7,7 +7,7 @@ import {
 import { toastFailure } from "@/lib/failure-toast";
 import { isHostedChat } from "@/lib/hosted-chat";
 import { getIntl } from "@/lib/i18n";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { useScopeHandle, useScopedAtomValue, type ScopeHandle } from "@/lib/maitai";
 import { ComposerScope } from "@/lib/workbench-ui-scopes";
 import { readWorkspaceFileText } from "@/lib/workspace-file-operations";
@@ -68,7 +68,7 @@ export function createComposerPastedTexts(
         status: "failed",
         ...info,
         text,
-        error: readableIpcError(
+        error: errorMessage(
           error,
           getIntl().formatMessage({
             id: "conversation.composerPastedTexts.saveFailed",

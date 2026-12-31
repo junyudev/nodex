@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import {
   isLibraryImportActive,
   type LibraryImportDetail,
@@ -61,13 +62,11 @@ export interface LibraryImportOwnerOptions {
   readonly runtime: LibraryImportRuntime;
   /** How often active imports are read again. */
   readonly pollMs?: number;
-  readonly describeError?: (error: unknown) => string;
 }
 
 export function createLibraryImportOwner({
   runtime,
   pollMs = 1000,
-  describeError = (error) => (error instanceof Error ? error.message : String(error)),
 }: LibraryImportOwnerOptions): LibraryImportOwner {
   let snapshot = EMPTY;
   const listeners = new Set<() => void>();
@@ -127,7 +126,7 @@ export function createLibraryImportOwner({
       },
       (error: unknown) => {
         if (sequence !== readSequence) return;
-        publish({ loaded: true, loadError: describeError(error) });
+        publish({ loaded: true, loadError: errorMessage(error) });
       },
     );
   }

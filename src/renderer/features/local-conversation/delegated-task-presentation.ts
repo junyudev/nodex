@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import { canStopSubagent } from "@nodex/agent-runtime/subagent-turns";
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import type { ConversationRecovery } from "../../../shared/conversation-recovery";
@@ -19,6 +20,16 @@ export type DelegatedTaskRowStatus = CodexDelegatedTaskStatus | "stopping" | "re
 
 export const isDelegatedTaskLive = (status: CodexDelegatedTaskStatus): boolean =>
   status === "running" || status === "waiting";
+
+export function subagentStopErrorMessage(cause: unknown): string {
+  return errorMessage(
+    cause,
+    getIntl().formatMessage({
+      id: "conversation.delegatedTaskRow.stopFailed",
+      defaultMessage: "Could not stop this subagent",
+    }),
+  );
+}
 
 export function resolveDelegatedTaskRowStatus(
   task: Pick<CodexDelegatedTaskView, "status" | "recovery">,

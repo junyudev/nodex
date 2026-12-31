@@ -2,7 +2,6 @@ import {
   FormattedMessage,
   defineMessage,
   defineMessages,
-  getIntl,
   useIntl,
   type MessageDescriptor,
   type IntlShape,
@@ -35,6 +34,7 @@ import {
   resolveDelegatedTaskRowStatus,
   runtimeNoticeDetailBody,
   runtimeNoticeTone,
+  subagentStopErrorMessage,
   type DelegatedTaskRowStatus,
 } from "../../delegated-task-presentation";
 import type { ThreadStageActions } from "../../thread-stage-types";
@@ -210,14 +210,7 @@ export function DelegatedTaskGroup({
       port && canStopDelegatedTask(task) && port.canStop(task.ownerRunId) && status !== "stopping"
         ? () => {
             void port.stop(parentThreadId, task).catch((cause: unknown) => {
-              toast.danger(
-                cause instanceof Error
-                  ? cause.message
-                  : getIntl().formatMessage({
-                      id: "conversation.delegatedTaskRow.stopFailed",
-                      defaultMessage: "Could not stop this subagent",
-                    }),
-              );
+              toast.danger(subagentStopErrorMessage(cause));
             });
           }
         : undefined;

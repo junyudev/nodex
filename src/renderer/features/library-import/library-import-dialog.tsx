@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActivitySpinnerIcon, PageIcon } from "@/components/shared/icons";
@@ -141,7 +142,7 @@ function LibraryImportFlow({
         setPhase({
           kind: "unreadable",
           sourcePath: readingPath,
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
         });
       },
     );
@@ -353,7 +354,7 @@ function ReviewImport({
       })
       .then(onStarted, (error: unknown) => {
         setStarting(false);
-        setStartError(error instanceof Error ? error.message : String(error));
+        setStartError(errorMessage(error));
       });
   };
 

@@ -19,7 +19,7 @@ import {
   NodexSettingsTextField,
 } from "@/components/ui/settings";
 import { toast } from "@/components/ui/toast";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { useInboxSettingsQuery, useUpdateInboxSettings } from "./use-inbox";
 import {
   InboxChatAgentPicker,
@@ -88,7 +88,7 @@ export function InboxSettingsPage() {
 
   const failed = (error: unknown) =>
     toast.danger(
-      readableIpcError(
+      errorMessage(
         error,
         intl.formatMessage({
           id: "inbox.inboxSettingsPage.inboxSettingsWereNotSaved",

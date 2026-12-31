@@ -1,4 +1,4 @@
-import { readableIpcError } from "./ipc-error-message";
+import { errorMessage } from "./error-message";
 import type {
   NativeConversationImportInput,
   NativeConversationImportOutcome,
@@ -56,8 +56,6 @@ export interface NativeConversationImportLedger {
     send: (input: NativeConversationImportInput) => Promise<NativeConversationImportOutcome>,
   ) => Promise<NativeConversationImportSettlement>;
 }
-
-const errorMessage = (cause: unknown) => readableIpcError(cause, String(cause));
 
 export function createNativeConversationImportLedger(): NativeConversationImportLedger {
   let entries: ReadonlyMap<string, NativeConversationImportEntry> = new Map();

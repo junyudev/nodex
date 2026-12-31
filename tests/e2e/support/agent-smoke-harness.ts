@@ -356,46 +356,37 @@ export const sendAgentPromptWithEvidence = async (
   if (submit === "keyboard") await composer.press("Enter");
   else await sendButton.click();
 
-  await expect(
-    page.locator("[data-user-message-bubble='true']", { hasText: prompt }),
-  ).toBeVisible();
+  const bubble = page.locator("[data-user-message-bubble='true']", { hasText: prompt });
+  const failure = page
+    .locator('[data-thread-start-phase="failed"]:visible')
+    .or(
+      page.getByRole("alert").filter({ has: page.getByText("Message not sent", { exact: true }) }),
+    )
+    .last();
+  await expect(bubble.or(failure).first()).toBeVisible();
 
   let threadId: string | null = null;
-  let launchFailure: string | null = null;
-  try {
-    await expect
-      .poll(
-        async () => {
-          const failed = page.getByText("Message could not be sent.", { exact: true }).last();
-          if (await failed.isVisible().catch(() => false)) {
-            const detail = page.getByText(/Error invoking remote method/u).last();
-            launchFailure = (await detail.isVisible().catch(() => false))
-              ? ((await detail.textContent())?.replaceAll(/\s+/gu, " ").trim().slice(0, 1_000) ??
-                "Message could not be sent.")
-              : "Message could not be sent.";
-            return "failed";
-          }
-          const session = await invokeIpc(page, "project-sessions:get", projectSessionId);
-          if (!isRecord(session)) return "missing";
-          const execution = isRecord(session.executionRef) ? session.executionRef : session.thread;
-          threadId =
-            isRecord(execution) && typeof execution.threadId === "string"
-              ? execution.threadId
-              : null;
-          return threadId ? "linked" : "missing";
-        },
-        { timeout: 45_000 },
-      )
-      .toBe("linked");
-  } catch (error) {
-    if (launchFailure) throw new Error(`Thread launch failed: ${launchFailure}`, { cause: error });
-    throw error;
-  }
+  await expect
+    .poll(
+      async () => {
+        const [detail] = await failure.allInnerTexts();
+        if (detail)
+          throw new Error(
+            `Thread launch failed: ${detail.replaceAll(/\s+/gu, " ").trim().slice(0, 1_000)}`,
+          );
+        const session = await invokeIpc(page, "project-sessions:get", projectSessionId);
+        if (!isRecord(session)) return "missing";
+        const execution = isRecord(session.executionRef) ? session.executionRef : session.thread;
+        threadId =
+          isRecord(execution) && typeof execution.threadId === "string" ? execution.threadId : null;
+        return threadId ? "linked" : "missing";
+      },
+      { timeout: 45_000 },
+    )
+    .toBe("linked");
   if (!threadId) throw new Error("Agent smoke turn returned no Thread id");
   // The submitted bubble settles into the transcript's own row; sample once it has.
-  await expect
-    .poll(() => page.locator("[data-user-message-bubble='true']", { hasText: prompt }).count())
-    .toBe(1);
+  await expect.poll(() => bubble.count()).toBe(1);
   const firstSubmission = await page.evaluate((expectedPrompt) => {
     const scope = window as typeof window & {
       __agentFirstSubmissionFrame?: number;

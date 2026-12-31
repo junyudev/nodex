@@ -10,7 +10,7 @@ import {
   runAutomationNow,
   updateAutomation,
 } from "@/lib/automations-runtime";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { toastFailure } from "@/lib/failure-toast";
 import { formatAutomationFailure } from "../../../shared/automation-failure";
 import { readAutomationRunNowFailure } from "../../../shared/automation-run-now-error";
 import { queryKeys } from "@/lib/query-keys";
@@ -34,10 +34,6 @@ import {
 
 const EMPTY_TASKS: readonly Automation[] = [];
 const EMPTY_ATTENTION: readonly AutomationAttention[] = [];
-
-function showMutationError(title: string, error: unknown): void {
-  toast.danger(title, { description: readableIpcError(error) || undefined });
-}
 
 /**
  * Automations and their runs, with every task action the Automations destination offers. An edit,
@@ -104,7 +100,7 @@ export function useAutomations() {
         }),
       {
         onError: (error) => {
-          showMutationError(errorTitle, error);
+          toastFailure(errorTitle, error);
           return null;
         },
         cleanup: () => {
@@ -125,7 +121,7 @@ export function useAutomations() {
       },
       {
         onError: (error) => {
-          showMutationError(
+          toastFailure(
             intl.formatMessage({
               id: "automations.useAutomations.couldNotCreateAutomation",
               defaultMessage: "Could not create automation",
@@ -185,7 +181,7 @@ export function useAutomations() {
           );
           const failure = readAutomationRunNowFailure(error);
           if (failure) toast.danger(title, { description: formatAutomationFailure(intl, failure) });
-          else showMutationError(title, error);
+          else toastFailure(title, error);
         },
         cleanup: () => {
           setPendingTaskId(null);
@@ -219,7 +215,7 @@ export function useAutomations() {
       },
       {
         onError: (error) => {
-          showMutationError(
+          toastFailure(
             intl.formatMessage({
               id: "automations.useAutomations.couldNotDeleteAutomation",
               defaultMessage: "Could not delete automation",
@@ -237,7 +233,7 @@ export function useAutomations() {
       await archiveAutomationOccurrence({ dispatchId });
       await refresh();
     } catch (error) {
-      showMutationError(
+      toastFailure(
         intl.formatMessage({
           id: "automations.useAutomations.couldNotArchiveRun",
           defaultMessage: "Could not archive run",

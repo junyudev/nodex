@@ -1,5 +1,5 @@
 import { FormattedMessage, defineMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { useState } from "react";
 import { useForm } from "@tanstack/react-form";
 import { ShieldCheck } from "@/components/shared/icons/generic-icons";
@@ -132,7 +132,7 @@ export function JoinSpaceDialog({ onClose }: ModalCloseProps) {
         await switchSpace(space.spaceId);
       } catch (cause) {
         setError(
-          readableIpcError(
+          errorMessage(
             cause,
             intl.formatMessage({
               id: "spaces.joinSpaceDialog.couldNotJoinThisSpace",

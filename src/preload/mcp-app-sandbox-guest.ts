@@ -1,6 +1,6 @@
 import { isVisualizationSandbox } from "../shared/mcp-app/visualization-sandbox";
 import { startVisualizationGuest } from "./visualization-guest";
-import { ipcRenderer } from "electron";
+import { ipcRenderer } from "./ipc-renderer";
 import {
   RESPONSE_PORTS,
   MCP_APP_OPTIONAL_GUEST_PORT_NAMES,

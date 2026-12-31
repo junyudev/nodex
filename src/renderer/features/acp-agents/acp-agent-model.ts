@@ -22,10 +22,7 @@ export type AcpDistribution = "binary" | "npx" | "uvx";
 export type AcpDistributionChoice = "auto" | AcpDistribution;
 export type AcpUrlAuthAction = NonNullable<AcpFailure["authAction"]>;
 
-export {
-  describeAgentManagementCause as describeAcpCause,
-  settleAgentManagement as settle,
-} from "../../lib/agent-management-result";
+export { settleAgentManagement as settle } from "../../lib/agent-management-result";
 
 export const acpProviderId = (instance: Pick<AcpAgentInstanceConfig, "id" | "agentDefinitionId">) =>
   instance.id;

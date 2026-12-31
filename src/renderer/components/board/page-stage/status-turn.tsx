@@ -10,7 +10,7 @@ import { NodexTooltip } from "@/components/ui/tooltip";
 import { PageTurnPhraseView } from "@/components/workbench/page-turn-chip";
 import { usePageTurnHolder } from "@/components/workbench/page-turn";
 import { setExecutionHold } from "@/lib/execution-holds-runtime";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { pageTurnPhrase } from "@/lib/page-turn-phrase";
 import { usePageTurn } from "@/lib/page-turn-runtime";
 import { acceptReviewWithUndo, useReviewAccepted } from "@/lib/page-accept-undo";
@@ -107,7 +107,7 @@ export function PageStatusTurn({
     void action()
       .catch((error: unknown) =>
         toast.danger(
-          readableIpcError(
+          errorMessage(
             error,
             getIntl().formatMessage({
               id: "board.statusTurn.updateFailed",

@@ -1,7 +1,7 @@
 import { useIntl } from "@/lib/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { ensureInboxNotes } from "@/lib/inbox-runtime";
 import type { InboxScope } from "../../../shared/inbox";
 import { invalidateInbox } from "./use-inbox";
@@ -26,7 +26,7 @@ export function useOpenInboxNotes(
       ({ notesPageId: bound }) => onOpenPage(bound),
       (error: unknown) =>
         toast.danger(
-          readableIpcError(
+          errorMessage(
             error,
             intl.formatMessage({
               id: "inbox.useOpenInboxNotes.couldNotOpen",

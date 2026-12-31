@@ -1,4 +1,4 @@
-import { readableIpcError } from "../../lib/ipc-error-message";
+import { errorMessage } from "../../lib/error-message";
 
 export type LocalConversationAttachmentState =
   | { readonly status: "idle" }
@@ -17,26 +17,16 @@ export const IDLE_LOCAL_CONVERSATION_ATTACHMENT_STATE: LocalConversationAttachme
   status: "idle",
 };
 
-function readErrorField(value: unknown, field: "message" | "cause"): unknown {
-  if (!value || typeof value !== "object") return undefined;
-  return Reflect.get(value, field);
-}
-
 function collectErrorMessages(error: unknown): string[] {
-  const messages: string[] = [];
+  const messages = new Set<string>();
   let current: unknown = error;
-  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth += 1) {
-    const message = current instanceof Error ? current.message : readErrorField(current, "message");
-    // A rejected IPC call names its channel first; only the reason that follows is readable.
-    const readable = typeof message === "string" ? readableIpcError(message) : "";
-    if (readable) messages.push(readable);
-    current = current instanceof Error ? current.cause : readErrorField(current, "cause");
+  for (let depth = 0; depth < 4; depth += 1) {
+    const message = errorMessage(current, "");
+    if (message) messages.add(message);
+    if (!current || typeof current !== "object" || !("cause" in current)) break;
+    current = current.cause;
   }
-  if (messages.length === 0 && !(error instanceof Error)) {
-    const fallback = String(error).trim();
-    if (fallback && fallback !== "[object Object]") messages.push(fallback);
-  }
-  return [...new Set(messages)];
+  return [...messages];
 }
 
 /** Converts transport failures into a stable, renderer-owned presentation contract. */

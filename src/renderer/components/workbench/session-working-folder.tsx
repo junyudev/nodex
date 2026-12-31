@@ -2,7 +2,7 @@ import { useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { ProjectSession } from "@/lib/types";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { ensureSessionFolder } from "@/lib/session-folders";
 
 export const sessionFolderQueryKey = (sessionId: string) => ["session-folder", sessionId] as const;
@@ -34,11 +34,13 @@ export function SessionWorkingFolder({
   return (
     <div className="flex h-full min-h-0 items-center justify-center bg-token-main-surface-primary px-3 text-center text-sm text-token-text-secondary">
       {ensured.isError
-        ? readableIpcError(ensured.error) ||
-          intl.formatMessage({
-            id: "workbench.sessionWorkingFolder.unavailable",
-            defaultMessage: "This chat's folder is unavailable",
-          })
+        ? errorMessage(
+            ensured.error,
+            intl.formatMessage({
+              id: "workbench.sessionWorkingFolder.unavailable",
+              defaultMessage: "This chat's folder is unavailable",
+            }),
+          )
         : ensured.fetchStatus === "idle"
           ? intl.formatMessage({
               id: "workbench.sessionWorkingFolder.noFolder",

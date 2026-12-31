@@ -1,6 +1,5 @@
+import { errorMessage } from "@/lib/error-message";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
-const failureMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 /**
  * Settings that Main owns, read afresh every time Settings opens and on retry. Reads and the
@@ -39,7 +38,7 @@ export function useSettingsRead<Snapshot>(
         setSettled({ request, error: null });
       },
       (cause: unknown) => {
-        if (isCurrent()) setSettled({ request, error: failureMessage(cause) });
+        if (isCurrent()) setSettled({ request, error: errorMessage(cause) });
       },
     );
   });

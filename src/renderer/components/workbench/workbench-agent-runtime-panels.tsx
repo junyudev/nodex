@@ -1,3 +1,5 @@
+import { errorMessage } from "@/lib/error-message";
+import { subagentStopErrorMessage } from "@/features/local-conversation/delegated-task-presentation";
 import { getIntl, FormattedMessage } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { composerDraftIntents } from "@/lib/composer-draft-intents";
@@ -230,12 +232,13 @@ export function AgentRuntimeSideChatPanel(input: {
         onError: (cause) => {
           settleInitialSubmission(false);
           toast.danger(
-            cause instanceof Error
-              ? cause.message
-              : getIntl().formatMessage({
-                  id: "workbench.workbenchAgentRuntimePanels.sideChatStartFailed",
-                  defaultMessage: "The side chat could not start.",
-                }),
+            errorMessage(
+              cause,
+              getIntl().formatMessage({
+                id: "workbench.workbenchAgentRuntimePanels.sideChatStartFailed",
+                defaultMessage: "The side chat could not start.",
+              }),
+            ),
             {
               id: `side-chat-submit:${session.id}`,
             },
@@ -325,6 +328,16 @@ export function AgentRuntimeSideChatPanel(input: {
   );
 }
 
+function subagentLoadErrorMessage(cause: unknown): string {
+  return errorMessage(
+    cause,
+    getIntl().formatMessage({
+      id: "conversation.subagentsPanel.loadError",
+      defaultMessage: "Unable to load subagents",
+    }),
+  );
+}
+
 /**
  * The overview observes only subagent metadata, independently of transcript ownership. Each
  * report carries one subagent as it stands now and patches the loaded pages in place; a delivery
@@ -349,7 +362,7 @@ export function AgentRuntimeSubagentsOverviewPanel(input: {
   const subagentStop = useAgentRuntimeSubagentStop(input.sessionId, state.source, (cause) =>
     setState((current) => ({
       ...current,
-      error: cause instanceof Error ? cause.message : String(cause),
+      error: subagentStopErrorMessage(cause),
     })),
   );
   const [attachment, setAttachment] = useState(0);
@@ -384,7 +397,7 @@ export function AgentRuntimeSubagentsOverviewPanel(input: {
       if (active)
         setState((current) => ({
           ...current,
-          error: cause instanceof Error ? cause.message : String(cause),
+          error: subagentLoadErrorMessage(cause),
         }));
     };
     void agentRuntimeRuntime
@@ -505,7 +518,7 @@ export function AgentRuntimeSubagentsOverviewPanel(input: {
         onError: (cause) => {
           setState((current) => ({
             ...current,
-            error: cause instanceof Error ? cause.message : String(cause),
+            error: subagentLoadErrorMessage(cause),
           }));
         },
         cleanup: () => {

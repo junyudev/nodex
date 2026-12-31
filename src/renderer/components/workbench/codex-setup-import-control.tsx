@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-message";
 import { FormattedMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useState } from "react";
@@ -26,8 +27,6 @@ const defaultRuntime: CodexSetupImportRuntime = {
   scanPickedHome: scanPickedAgentImportHome,
   apply: applyAgentImport,
 };
-
-const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 function resultSummary(intl: IntlShape, result: AgentImportResult) {
   const totals = result.outcomes.reduce(

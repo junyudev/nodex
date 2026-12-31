@@ -33,7 +33,7 @@ import { NodexCheckbox } from "@/components/ui/settings";
 import { NodexDropdownItem, NodexDropdownMenu } from "@/components/ui/dropdown";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { readMarkdown } from "../../../shared/nodex-markdown";
-import { readableIpcError } from "@/lib/ipc-error-message";
+import { errorMessage } from "@/lib/error-message";
 import { cn } from "@/lib/utils";
 import { snoozeEndsAt } from "../../../shared/chat-snooze";
 import { describeBackFromSnooze, formatInboxSnoozeTime } from "./inbox-snooze";
@@ -104,7 +104,7 @@ export function InboxTurnRow({
     void runWithCleanup(action, {
       onError: (cause) => {
         setError(
-          readableIpcError(
+          errorMessage(
             cause,
             intl.formatMessage({
               id: "inbox.inboxTurnRow.couldnTCompleteThisAction",

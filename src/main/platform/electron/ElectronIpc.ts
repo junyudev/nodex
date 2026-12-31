@@ -250,7 +250,7 @@ const asyncLive: Layer.Layer<
                         })
                       : routingNotReady(),
                   )
-                : personal(args);
+                : Effect.suspend(() => personal(args));
               return callbacks.runPromise(
                 Effect.gen(function* () {
                   if (!queryScope) return yield* task;

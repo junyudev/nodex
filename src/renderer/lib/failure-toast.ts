@@ -1,5 +1,5 @@
 import { toast, type ToastAction } from "@/components/ui/toast";
-import { readableIpcError } from "./ipc-error-message";
+import { errorMessage } from "./error-message";
 
 /**
  * Tells the user that something they did did not complete. The title says what failed in
@@ -12,7 +12,7 @@ export function toastFailure(
   cause?: unknown,
   options?: { readonly id?: string; readonly action?: ToastAction },
 ): void {
-  const reason = cause === undefined ? "" : readableIpcError(cause);
+  const reason = errorMessage(cause, "");
   toast.danger(title, {
     ...(reason && reason !== title ? { description: reason } : {}),
     ...(options?.id ? { id: options.id } : {}),

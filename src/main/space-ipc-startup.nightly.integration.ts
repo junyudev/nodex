@@ -23,29 +23,27 @@ const bootstrap = {
   diagnostics: null,
 } as unknown as WindowBootstrap;
 
-test.each([
-  { phase: "before Main is ready", holdInitialization: true, bootstrapReads: 1 },
-  { phase: "after a failed bootstrap read", holdInitialization: false, bootstrapReads: 2 },
-])(
-  "a Space query succeeds on retry in the same renderer $phase",
-  async ({ holdInitialization, bootstrapReads }) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "nodex-space-ipc-startup-"));
-    const entry = path.join(directory, "main.cjs");
-    let application: ElectronApplication | undefined;
-    try {
-      await Promise.all([
-        build({
-          entryPoints: [path.resolve("src/preload/index.ts")],
-          bundle: true,
-          external: ["electron"],
-          platform: "node",
-          format: "cjs",
-          target: "node24",
-          outfile: path.join(directory, "preload.cjs"),
-        }),
-        writeFile(
-          entry,
-          `
+async function withPreload(
+  preload: "index" | "global-dictation",
+  run: (application: ElectronApplication) => Promise<void>,
+) {
+  const directory = await mkdtemp(path.join(tmpdir(), "nodex-space-ipc-startup-"));
+  const entry = path.join(directory, "main.cjs");
+  let application: ElectronApplication | undefined;
+  try {
+    await Promise.all([
+      build({
+        entryPoints: [path.resolve(`src/preload/${preload}.ts`)],
+        bundle: true,
+        external: ["electron"],
+        platform: "node",
+        format: "cjs",
+        target: "node24",
+        outfile: path.join(directory, "preload.cjs"),
+      }),
+      writeFile(
+        entry,
+        `
           const { app, BrowserWindow } = require("electron");
           const path = require("node:path");
           app.setPath("userData", path.join(__dirname, "profile"));
@@ -61,15 +59,61 @@ test.each([
             await window.loadURL("data:text/html,<title>Space IPC startup</title>");
           });
         `,
-        ),
+      ),
+    ]);
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined && entry[0] !== "ELECTRON_RUN_AS_NODE",
+      ),
+    );
+    application = await launchTestElectron({ args: [entry], env });
+    await run(application);
+  } finally {
+    await application?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test.each(["index", "global-dictation"] as const)(
+  "the %s preload exposes just the reason for a rejection and preserves typed replies",
+  (preload) =>
+    withPreload(preload, async (application) => {
+      await application.evaluate(({ ipcMain }) => {
+        ipcMain.handle("codex:dictation:state:read", (_event, scenario) => {
+          if (scenario === "named") throw new TypeError("E_INPUT: No input\nSelect a microphone.");
+          if (scenario === "string") throw "Permission denied";
+          if (scenario === "empty") throw new Error();
+          return { ok: false, error: { code: "unavailable" } };
+        });
+      });
+      const page = await application.firstWindow();
+      await page.waitForLoadState("load");
+      const results = await page.evaluate(async () => {
+        const bridge = window.api ?? window.globalDictation!;
+        const read = (scenario: string) =>
+          bridge.invoke("codex:dictation:state:read", scenario).catch((error: unknown) => {
+            if (!(error instanceof Error)) throw error;
+            return error.message;
+          });
+        return Promise.all(["named", "string", "empty", "typed"].map(read));
+      });
+      expect(results).toEqual([
+        "E_INPUT: No input\nSelect a microphone.",
+        "Permission denied",
+        "",
+        { ok: false, error: { code: "unavailable" } },
       ]);
-      const env = Object.fromEntries(
-        Object.entries(process.env).filter(
-          (entry): entry is [string, string] =>
-            entry[1] !== undefined && entry[0] !== "ELECTRON_RUN_AS_NODE",
-        ),
-      );
-      application = await launchTestElectron({ args: [entry], env });
+    }),
+);
+
+test.each([
+  { phase: "before Main is ready", holdInitialization: true, bootstrapReads: 1 },
+  { phase: "after a failed bootstrap read", holdInitialization: false, bootstrapReads: 2 },
+])(
+  "a Space query succeeds on retry in the same renderer $phase",
+  ({ holdInitialization, bootstrapReads }) =>
+    withPreload("index", async (application) => {
       await application.evaluate(
         ({ ipcMain }, { hold, reply }) => {
           let ready = false;
@@ -100,7 +144,7 @@ test.each([
           "earlyQuery",
           api.invoke("projects:get", "fixture-project").then(
             (value) => ({ value }),
-            (error: unknown) => ({ error: String(error) }),
+            (error: unknown) => ({ error: error instanceof Error ? error.message : null }),
           ),
         );
         // An IPC round trip while the application handlers are still missing.
@@ -111,7 +155,7 @@ test.each([
           () => Reflect.get(window, "earlyQuery") as Promise<unknown>,
         );
         expect(early).toEqual({
-          error: expect.stringContaining("Space routing is not ready"),
+          error: "Space routing is not ready",
         });
       }
 
@@ -145,9 +189,5 @@ test.each([
           (Reflect.get(globalThis, "bootstrapReads") as () => number)(),
         ),
       ).toBe(bootstrapReads);
-    } finally {
-      await application?.close();
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
+    }),
 );

@@ -14,7 +14,7 @@ import { browserImageDragType } from "../shared/browser/browser-image-drag";
 import { browserAnnotationAvailability } from "../shared/browser-annotation-interaction";
 import { matchesKeyboardEventToAccelerator } from "../shared/command-keybindings";
 import type { RuntimePlatform } from "../shared/runtime-platform";
-import { ipcRenderer } from "electron";
+import { ipcRenderer } from "./ipc-renderer";
 import { installBrowserWebMcp } from "./browser-webmcp";
 import type {
   BrowserAnnotatingState,

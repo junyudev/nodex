@@ -1,3 +1,4 @@
+import { errorMessage } from "./error-message";
 import { getIntl } from "@/lib/i18n";
 import { readWorkbenchAgentContext } from "./workbench-agent-context";
 import type { WorkbenchPageStageSurfaceConfig } from "../../shared/workbench-scene";
@@ -163,14 +164,13 @@ async function readCreatedSideChatSession(
 }
 
 function describeSideChatOpenFailure(error: unknown): string {
-  if (error instanceof Error && error.message.trim()) return error.message.trim();
-  const message = String(error).trim();
-  return message && message !== "[object Object]"
-    ? message
-    : getIntl().formatMessage({
-        id: "lib.useWorkbenchPanelOpeners.sideChatUnavailable",
-        defaultMessage: "The side chat could not be opened.",
-      });
+  return errorMessage(
+    error,
+    getIntl().formatMessage({
+      id: "lib.useWorkbenchPanelOpeners.sideChatUnavailable",
+      defaultMessage: "The side chat could not be opened.",
+    }),
+  );
 }
 
 type ImagePanelExpansionStorage = Pick<Storage, "getItem" | "setItem">;
