@@ -1,3 +1,4 @@
+import type { IpcEvents } from "../../shared/ipc-api";
 import type { NodexDestination } from "../../shared/nodex-reference";
 import { rendererSpaceId, isRemoteSpace } from "./renderer-space";
 import {
@@ -17,6 +18,7 @@ import type { WorkbenchCommandInvocation } from "../../shared/workbench-commands
 import type { CommandMenuOpenRequest } from "./command-palette";
 import type { DesktopNotificationActionInvocation } from "../../shared/types";
 import { subscribeDesktopNotificationActions } from "./api";
+import { tellUnavailableLink } from "./unavailable-link";
 
 export interface WorkbenchCommandPort {
   readonly navigate: (
@@ -389,6 +391,13 @@ export function useWorkbenchCommandIngress(
       onSessionDeepLinkOpen(value);
     });
   }, []);
+  useEffect(
+    () =>
+      window.api?.on?.("deeplink:unavailable", (link) =>
+        tellUnavailableLink(link as IpcEvents["deeplink:unavailable"]),
+      ),
+    [],
+  );
   useEffect(() => window.api?.onRequestNewWindow?.(onRequestNewWindow), []);
   useEffect(
     () =>

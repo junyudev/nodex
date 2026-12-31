@@ -39,6 +39,20 @@ export type DeepLinkOpenEvents = {
   [Target in QualifiedSpaceDeepLink as `deeplink:open-${Target["kind"]}`]: Omit<Target, "kind">;
 };
 
+/** A link that leads nowhere. Whoever followed it from outside only sees Nodex come to the front. */
+export interface UnavailableDeepLink {
+  readonly kind: NodexDeepLinkTarget["kind"];
+  readonly reason:
+    /** The link does not say which Space it belongs to. */
+    | "unqualified"
+    /** It names a Space this Profile has not joined. */
+    | "unknown-space"
+    /** Its Space no longer has the target. */
+    | "missing"
+    /** Its Space could not be asked. */
+    | "unreachable";
+}
+
 export function isDeepLinkOpenChannel(channel: string): channel is keyof DeepLinkOpenEvents {
   return (
     channel === "deeplink:open-page" ||

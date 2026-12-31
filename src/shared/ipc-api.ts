@@ -15,7 +15,7 @@ import type {
   GitHubThreadRef,
   GitHubThreadSummariesResult,
 } from "./github-thread";
-import type { DeepLinkOpenEvents } from "./nodex-deeplink";
+import type { DeepLinkOpenEvents, UnavailableDeepLink } from "./nodex-deeplink";
 import type { AgentProfile, AgentProfilesUpdate } from "./agents/profiles";
 import type { ChangelogFeed } from "./changelog-feed";
 import type { ProfileAgentDriver } from "./agents/registry";
@@ -3333,6 +3333,7 @@ export interface MiniSettingsSnapshot {
 }
 
 export interface IpcEvents extends DeepLinkOpenEvents {
+  "deeplink:unavailable": UnavailableDeepLink;
   "mini:presentation": MiniPresentationEvent;
   "mini:previews": MiniPreviews;
   "mini:seen": MiniSeen;
