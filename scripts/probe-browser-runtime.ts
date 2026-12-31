@@ -40,6 +40,7 @@ import {
   withoutDesktopToolHostBindings,
 } from "../src/main/codex/desktop-tool-environment";
 import { makeBrowserUseNativePipeServer } from "../src/main/browser-use/browser-use-native-pipe-server";
+import { changedInClient } from "../src/main/browser-use/browser-use-page-clipboard";
 import { createBrowserUsePeerAuthorizer } from "../src/main/browser-use/browser-use-peer-authorizer";
 import {
   ComputerUseRuntime,
@@ -175,6 +176,11 @@ export async function inspectBrowserRuntime(
     (artifact) => artifact.path === nativeCapability.addon,
   );
   if (!nativeArtifact) throw new Error("Verified Browser runtime is missing sky.node metadata");
+  const changed = changedInClient(fs.readFileSync(bundle.paths.browserPluginService, "utf8"));
+  if (changed.length > 0)
+    throw new Error(
+      `The Browser client no longer ${changed.join(", nor ")}. Adapt browser-use-page-clipboard.ts to it.`,
+    );
   const computerUse = bundle.manifest.capabilities.computerUse;
   const chrome = bundle.manifest.capabilities.browserUse.backends.chrome;
   return {
