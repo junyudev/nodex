@@ -393,11 +393,10 @@ export const make: Effect.Effect<
       if (params.tool === "list_threads") {
         const limit = intArg(args.limit, 10, 1, 50);
         const query = (stringArg(args.query) ?? "").toLowerCase();
-        const found = yield* chatSearch.search({
-          query,
-          limit,
-          startedOnly: true,
-        });
+        const found = yield* chatSearch.search(
+          { query, limit, startedOnly: true },
+          { current: true },
+        );
         const selected = found.matches.length
           ? yield* core.workspace.read({
               kind: "session_window",

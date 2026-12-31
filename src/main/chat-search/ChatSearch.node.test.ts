@@ -7,9 +7,12 @@ import {
 } from "@nodex/agent-runtime/orchestration/NativeSearchHistory";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import type { ChatSearchOptions } from "./ChatSearch";
+import { coreRuntimeError, type CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { fixture, row, metadata, fact, type Fact } from "./ChatSearch.test-support";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
@@ -30,6 +33,11 @@ import type { CodexEndpointEvent } from "../codex-runtime/CodexEventHub";
 import { CodexMainConversationManagers } from "../codex-application/CodexMainConversationManagers";
 import { DatabaseNotifierRuntime } from "../host-runtime/DatabaseNotifierRuntime";
 import { make } from "./NativeChatSearchIndex";
+
+/** Publishes from a fiber the test clock wakes, so advancing the clock also waits for every
+ * fiber the published signal resumes. */
+const publish = <A>(pubsub: PubSub.PubSub<A>, value: A) =>
+  PubSub.publish(pubsub, value).pipe(Effect.delay("1 millis"), Effect.forkChild, Effect.asVoid);
 
 describe("ChatSearch", () => {
   it.effect(
@@ -487,6 +495,94 @@ describe("ChatSearch", () => {
     ),
   );
 
+  it.effect.each(["titles", "messages"] as const)(
+    "takes in the changes announced so far before it answers an Agent searching %s",
+    (kind) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const changes = yield* PubSub.unbounded<ProjectSessionsChangeEvent>();
+          const announce = Effect.gen(function* () {
+            yield* publish(changes, {
+              summaryScopes: [],
+              detailInvalidation: { kind: "sessions", sessionIds: ["first"] },
+              changeType: "update",
+            });
+            yield* TestClock.adjust("1 millis");
+          });
+          let title = "First plan";
+          let read: Effect.Effect<void, CoreRuntimeError> = Effect.void;
+          const search = yield* fixture({
+            invalidations: Stream.fromPubSub(changes),
+            // Titles come from the chat list, even when history is unavailable.
+            search: () => Effect.fail(new Error("Runtime unavailable")) as never,
+            read: (request) => {
+              if (request.kind !== "session_window") return Effect.die("Expected a Session window");
+              return Effect.as(request.archived ? Effect.void : read, {
+                contract_version: 1,
+                store_epoch: "epoch",
+                commit_head: 1,
+                value: {
+                  kind: "session_window" as const,
+                  search_revision: 1,
+                  sessions: {
+                    authority: { projection_revision: 1 },
+                    items: request.archived ? [] : [row("first", title)],
+                  },
+                },
+              });
+            },
+          }).service;
+          const find = (options?: ChatSearchOptions) =>
+            Effect.gen(function* () {
+              const input = { query: "release", limit: 5, includeArchived: true };
+              const result =
+                kind === "titles"
+                  ? yield* search.search(input, options)
+                  : yield* search.searchMessages(input, options);
+              return {
+                titles: result.matches.map(({ chat }) => chat.title),
+                complete: "complete" in result ? result.complete : result.catalogComplete,
+              };
+            });
+          const agent = find({ current: true });
+          assert.deepEqual(yield* find(), { titles: [], complete: true });
+
+          title = "Release plan";
+          read = Effect.sleep("1500 millis");
+          yield* announce;
+          const waiting = yield* agent.pipe(Effect.forkScoped({ startImmediately: true }));
+          const palette = yield* find().pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("500 millis");
+          assert.isDefined(palette.pollUnsafe(), "The palette waited for the rename");
+          assert.isUndefined(waiting.pollUnsafe(), "The Agent answered before the rename");
+          assert.deepEqual(yield* Fiber.join(palette), { titles: [], complete: true });
+          yield* TestClock.adjust("500 millis");
+          assert.deepEqual(yield* Fiber.join(waiting), { titles: [], complete: false });
+
+          // The original read finishes in the background without another Agent asking for it.
+          yield* TestClock.adjust("500 millis");
+          assert.deepEqual(yield* find(), { titles: ["Release plan"], complete: true });
+
+          title = "Release notes";
+          read = Effect.sleep("100 millis");
+          yield* announce;
+          const fresh = yield* agent.pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("100 millis");
+          assert.deepEqual(yield* Fiber.join(fresh), { titles: ["Release notes"], complete: true });
+
+          read = Effect.fail(
+            coreRuntimeError({
+              operation: "workspace.read",
+              reason: "unresponsive",
+              retryable: true,
+            }),
+          );
+          yield* announce;
+          assert.deepEqual(yield* agent, { titles: ["Release notes"], complete: false });
+        }),
+      ),
+  );
+
   const runtimePage = (facts: readonly Fact[]) => ({
     runtimeId: "runtime",
     items: facts,
@@ -888,11 +984,6 @@ describe("NativeChatSearchIndex", () => {
       ],
     },
   };
-
-  /** Publishes from a fiber the test clock wakes, so advancing the clock also waits for every
-   * fiber the published signal resumes. */
-  const publish = <A>(pubsub: PubSub.PubSub<A>, value: A) =>
-    PubSub.publish(pubsub, value).pipe(Effect.delay("1 millis"), Effect.forkChild, Effect.asVoid);
 
   /** One native Codex chat on a host, with the Core, gateway and Runtime fakes the index reads. */
   const indexed = (mode: "paginated" | "legacy", execution: "running" | "stopped" = "running") =>
