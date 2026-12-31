@@ -3,7 +3,7 @@ import { act, fireEvent, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { toast } from "@/components/ui/toast";
 import type { GitActionStatusResult } from "@/lib/types";
-import { render } from "@/test/dom";
+import { renderWithAppMaitai as render } from "@/test/app-maitai";
 import { threadSummaryGitOperations } from "../../thread-summary-git-operations";
 import { ThreadSummaryGitActionDialog } from "./thread-summary-git-action-dialog";
 
@@ -153,4 +153,28 @@ describe("ThreadSummaryGitActionDialog failures", () => {
     expect(view.getByRole("dialog")).toBeTruthy();
     expect(toast.danger).not.toHaveBeenCalled();
   });
+});
+
+test("a commit message follows the chat through dismissal and ends when the commit succeeds", async () => {
+  const dialog = (chatThreadId: string, open = true) => (
+    <ThreadSummaryGitActionDialog
+      open={open}
+      cwd="/repo"
+      chatThreadId={chatThreadId}
+      initialMode="commit"
+      onOpenChange={() => undefined}
+    />
+  );
+  const view = render(dialog("a"));
+  const input = () => view.getByRole("textbox", { name: "Commit message" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(input().disabled).toBe(false));
+  await act(async () => void fireEvent.change(input(), { target: { value: "Keep these words" } }));
+  view.rerender(dialog("a", false));
+  view.rerender(dialog("b"));
+  await waitFor(() => expect(input().disabled).toBe(false));
+  expect(input().value).toBe("");
+  view.rerender(dialog("a"));
+  expect(input().value).toBe("Keep these words");
+  await act(async () => void fireEvent.click(view.getByRole("button", { name: "Commit" })));
+  await waitFor(() => expect(input().value).toBe(""));
 });

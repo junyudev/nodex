@@ -2070,6 +2070,7 @@ export function ThreadSummaryPanelSurface({
       </div>
       {outputs.preview}
       <ThreadSummaryGitActionDialog
+        sessionId={sessionId}
         open={gitActionDialogMode !== null}
         cwd={branchCwd}
         chatThreadId={chatThreadId}
