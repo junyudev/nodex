@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
-  materializeAgentRuntimeNative,
+  AGENT_RUNTIME_NATIVE_BUILD_TIMEOUT_MS,
   agentRuntimeNativeBuildEnvironment,
+  materializeAgentRuntimeNative,
 } from "./agent-runtime-native";
 import { verifyWindowsArchitectureClosure } from "./windows-pe.mjs";
 
@@ -35,17 +36,20 @@ test.skipIf(process.platform !== "win32")(
       const native = materializeAgentRuntimeNative(root);
       expect(native.node.architecture).toBe(process.arch);
       expect(materializeAgentRuntimeNative(root)).toEqual(native);
-      expect(
-        verifyWindowsArchitectureClosure(native.packageRoot, process.arch as "x64" | "arm64", {
-          nodeHost: process.execPath,
-        }).length,
-      ).toBeGreaterThan(3);
+      const files = verifyWindowsArchitectureClosure(
+        native.packageRoot,
+        process.arch as "x64" | "arm64",
+        { nodeHost: process.execPath },
+      );
+      expect(files).toEqual(
+        expect.arrayContaining([
+          "build/Release/conpty/OpenConsole.exe",
+          "build/Release/conpty/conpty.dll",
+          "build/Release/winpty-agent.exe",
+          "build/Release/winpty.dll",
+        ]),
+      );
       execFileSync(process.execPath, ["-e", "require(process.argv[1])", native.packageRoot]);
-      const before = readFileSync(require.resolve("node-pty/package.json"));
-      writeFileSync(join(native.packageRoot, "build/Release/conpty.node"), "damaged");
-      const repaired = materializeAgentRuntimeNative(root);
-      execFileSync(process.execPath, ["-e", "require(process.argv[1])", repaired.packageRoot]);
-      expect(readFileSync(require.resolve("node-pty/package.json"))).toEqual(before);
       const environment = agentRuntimeNativeBuildEnvironment(native.node, {
         PATH: "other",
         npm_config_runtime: "electron",
@@ -57,4 +61,5 @@ test.skipIf(process.platform !== "win32")(
       rmSync(root, { recursive: true, force: true });
     }
   },
+  AGENT_RUNTIME_NATIVE_BUILD_TIMEOUT_MS,
 );

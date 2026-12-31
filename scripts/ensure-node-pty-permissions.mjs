@@ -1,13 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const prebuildsDir = path.resolve("node_modules/node-pty/prebuilds");
-
-if (!fs.existsSync(prebuildsDir)) process.exit(0);
-
-for (const platformDir of fs.readdirSync(prebuildsDir, { withFileTypes: true })) {
-  if (!platformDir.isDirectory()) continue;
-  const helperPath = path.join(prebuildsDir, platformDir.name, "spawn-helper");
-  if (!fs.existsSync(helperPath)) continue;
-  fs.chmodSync(helperPath, 0o755);
-}
+// Only the source build includes the shutdown fix. A missing rebuild would otherwise
+// silently fall back to the package's prebuilt addon on macOS and Windows.
+const release = path.resolve("node_modules/node-pty/build/Release");
+const addons = process.platform === "win32" ? ["pty", "conpty", "conpty_console_list"] : ["pty"];
+for (const addon of addons) fs.accessSync(path.join(release, `${addon}.node`), fs.constants.R_OK);
+if (process.platform === "darwin") fs.chmodSync(path.join(release, "spawn-helper"), 0o755);

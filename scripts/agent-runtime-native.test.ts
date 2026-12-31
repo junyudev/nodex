@@ -43,6 +43,9 @@ beforeEach(() => {
       expect(() => readFileSync(join(source, "build/Release/pty.node"))).toThrow();
       write(join(source, "build/Release/pty.node"), `runtime-addon-${builds}`);
       write(join(source, "build/Release/spawn-helper"), "helper");
+      // Python keeps its bytecode beside the build tool's own sources.
+      const nodeGyp = dirname(dirname(String(args[0])));
+      write(join(nodeGyp, "gyp/pylib/gyp/__pycache__/common.pyc"), `bytecode-${builds}`);
     }
     if (args?.[0] === "-e" && failLoad) throw new Error("native load failed");
     return "test toolchain";
@@ -68,6 +71,7 @@ const fixture = () => {
     "node_modules/node-pty/node_modules/node-addon-api/napi.h": "source-header",
     "node_modules/node-gyp/package.json": '{"name":"node-gyp"}',
     "node_modules/node-gyp/bin/node-gyp.js": "compiler",
+    "node_modules/node-gyp/gyp/pylib/gyp/common.py": "build rules",
   }))
     write(join(root, file), contents);
   return root;

@@ -1,0 +1,11 @@
+diff --git a/binding.gyp b/binding.gyp
+--- a/binding.gyp
++++ b/binding.gyp
+@@ -1,5 +1,7 @@
+ {
+   'target_defaults': {
++    # A queued process exit can reach Node after its environment stops accepting JS calls.
++    'defines': ['NODE_API_SWALLOW_UNTHROWABLE_EXCEPTIONS'],
+     'dependencies': [
+       "<!(node -p \"require('node-addon-api').targets\"):node_addon_api_except",
+     ],

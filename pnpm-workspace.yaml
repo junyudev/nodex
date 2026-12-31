@@ -14,6 +14,7 @@ catalog:
   "@vitest/browser-playwright": 5.1.2
 
 patchedDependencies:
+  node-pty@1.1.0: patches/node-pty@1.1.0.patch
   node-gyp@12.4.0: patches/node-gyp.patch
   node-gyp@13.1.0: patches/node-gyp.patch
   "@pierre/diffs@1.6.1": patches/@pierre__diffs@1.6.1.patch

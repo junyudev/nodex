@@ -259,6 +259,7 @@ patchedDependencies:
   glob@7.2.3: dc9d0060a3c6a105658695875f885c6c85af2b98d0383704b05c426971bab12e
   node-gyp@12.4.0: 87f5e5623ebe0c537eca9941359eabb0485e03b1b69ba30231d4cde75947a400
   node-gyp@13.1.0: 87f5e5623ebe0c537eca9941359eabb0485e03b1b69ba30231d4cde75947a400
+  node-pty@1.1.0: 61bfd5fbda331595d474e827cd5d3c2cf4acf0c14ff6cb1137d5a3d2423a32f4
   prosemirror-tables@1.8.5: b196573b1184d8b7885c7331cd28cb1b690d50da0ef3f565186577e996790618
   prosemirror-view@1.42.8: f08e86eb91a8df96ec7145ae256ed08aaeb04c50647aac525a11e05e03e75c42
   react-native-enriched-markdown@1.2.0-t3.16: df5cae3d629b77b961a6485890c3a32d8a5c249accfc5f1a9fd225ffa9178c72
@@ -279,7 +280,7 @@ importers:
         version: 8.4.0(rollup@4.62.0)
       node-pty:
         specifier: 1.1.0
-        version: 1.1.0
+        version: 1.1.0(patch_hash=61bfd5fbda331595d474e827cd5d3c2cf4acf0c14ff6cb1137d5a3d2423a32f4)
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@24.19.2)
@@ -873,7 +874,7 @@ importers:
         version: 2.1.0(supports-color@10.2.2)
       node-pty:
         specifier: 1.1.0
-        version: 1.1.0
+        version: 1.1.0(patch_hash=61bfd5fbda331595d474e827cd5d3c2cf4acf0c14ff6cb1137d5a3d2423a32f4)
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
@@ -21182,7 +21183,7 @@ snapshots:
 
   node-mock-http@1.0.5: {}
 
-  node-pty@1.1.0:
+  node-pty@1.1.0(patch_hash=61bfd5fbda331595d474e827cd5d3c2cf4acf0c14ff6cb1137d5a3d2423a32f4):
     dependencies:
       node-addon-api: 7.1.1
 
