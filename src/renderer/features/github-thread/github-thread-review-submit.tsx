@@ -11,7 +11,8 @@ import { toast } from "@/components/ui/toast";
 import { ViewerButton } from "@/components/ui/viewer-header";
 import { cn } from "@/lib/utils";
 import type { GitHubPullRequestDetail } from "../../../shared/github-thread";
-import { GitHubMarkdownEditor } from "./github-thread-editor";
+import { tabDrafts } from "@/lib/workbench-tab-draft";
+import { GitHubMarkdownEditor, useGitHubDraft } from "./github-thread-editor";
 import { gitHubReviewNeedsBody, type GitHubReviewEvent } from "./github-thread-model";
 import type { GitHubThreadCommandRunner } from "./github-thread-surface-types";
 
@@ -104,6 +105,10 @@ export function GitHubReviewButton({
   );
 }
 
+/** The words are about the pull request; the verdict is about the commits it was chosen on. */
+const reviews = tabDrafts<{ event: GitHubReviewEvent; body: string | null; headSha: string }>(
+  "github-review-summary",
+);
 function ReviewForm({
   pr,
   run,
@@ -114,11 +119,14 @@ function ReviewForm({
   readonly onDone: () => void;
 }) {
   const intl = useIntl();
-  const [event, setEvent] = useState<GitHubReviewEvent>("comment");
+  const [review, setReview] = useGitHubDraft(run, reviews);
+  const body = review?.body ?? null;
+  const verdictBlocked = verdictUnavailable(intl, pr);
+  const event =
+    review && !verdictBlocked && review.headSha === pr.headSha ? review.event : "comment";
   const [discarding, setDiscarding] = useState(false);
   const pending = pr.pendingReview;
   const count = pending?.commentCount ?? 0;
-  const verdictBlocked = verdictUnavailable(intl, pr);
   const needsBody = gitHubReviewNeedsBody(event, count);
   const stale = pending?.commitSha && pending.commitSha !== pr.headSha;
 
@@ -178,7 +186,7 @@ function ReviewForm({
               role="radio"
               aria-checked={event === value}
               disabled={disabled}
-              onClick={() => setEvent(value)}
+              onClick={() => setReview({ event: value, body, headSha: pr.headSha })}
               className={cn(
                 "cursor-interaction flex h-8 items-center gap-2 rounded-lg px-2 text-left text-sm disabled:cursor-default disabled:opacity-50",
                 event === value
@@ -211,7 +219,10 @@ function ReviewForm({
         </p>
       ) : null}
       <GitHubMarkdownEditor
-        autoFocus
+        draft={[
+          body,
+          (text) => setReview(text === null ? null : { event, body: text, headSha: pr.headSha }),
+        ]}
         ariaLabel={intl.formatMessage({
           id: "githubThread.review.bodyLabel",
           defaultMessage: "Review summary",
@@ -270,9 +281,11 @@ function ReviewForm({
             size="toolbar"
             variant="destructive"
             onClick={() =>
-              void run
-                .run({ type: "discard_review", pendingReviewId: pending.id })
-                .then((done) => (done ? onDone() : setDiscarding(false)))
+              void run.run({ type: "discard_review", pendingReviewId: pending.id }).then((done) => {
+                if (!done) return setDiscarding(false);
+                setReview(null);
+                onDone();
+              })
             }
           >
             <FormattedMessage id="githubThread.review.discardAction" defaultMessage="Discard" />

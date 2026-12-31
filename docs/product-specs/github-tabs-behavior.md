@@ -110,6 +110,11 @@ comments and replies join it with **Add to review**, as GitHub requires.
 - **Comment** posts the composer's Markdown as the connected account (`Cmd/Ctrl+Enter`). The draft
   stays with that account in the open tab, even while you work elsewhere in the window,
   until GitHub accepts it or you clear it. A locked conversation says so.
+- The same tab keeps unfinished edits, replies, line comments and review summaries for that
+  account. Edits reopen with your words even if the text on GitHub changed while you were
+  away. New commits keep every unfinished word: a line comment stays at its line number, or sits
+  above its file's diff once the diff no longer shows that line. A verdict counts only for the
+  commits it was chosen on, and falls back to Comment when others arrive.
 - **Merge** uses the repository's allowed methods, its default first; the chevron chooses another.
   The first press arms the button for four seconds and the second merges. A merge names the head
   the reader saw, and when new commits arrived meanwhile it does not merge and says so.

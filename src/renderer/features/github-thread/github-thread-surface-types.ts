@@ -1,4 +1,8 @@
-import type { GitHubThreadCommand, GitHubThreadDetail } from "../../../shared/github-thread";
+import type {
+  GitHubThreadCommand,
+  GitHubThreadDetail,
+  GitHubThreadRef,
+} from "../../../shared/github-thread";
 
 export interface GitHubThreadTab {
   readonly sceneKey: string;
@@ -14,6 +18,10 @@ export interface GitHubThreadCommandOptions {
 
 /** How the tab's controls change the thread. */
 export interface GitHubThreadCommandRunner {
+  readonly draftScope: GitHubThreadTab & {
+    readonly thread: GitHubThreadRef;
+    readonly login: string;
+  };
   /** Some change has not been answered yet. */
   readonly pending: boolean;
   /**

@@ -14,10 +14,11 @@ import {
 import { UpArrowIcon } from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { tabDrafts, useWorkbenchTabDraft } from "@/lib/workbench-tab-draft";
-import { gitHubThreadKey, type GitHubThreadDetail } from "../../../shared/github-thread";
+import { tabDrafts } from "@/lib/workbench-tab-draft";
+import { useGitHubDraft } from "./github-thread-editor";
+import type { GitHubThreadDetail } from "../../../shared/github-thread";
 import { gitHubThreadKindLabel } from "./github-thread-copy";
-import type { GitHubThreadCommandRunner, GitHubThreadTab } from "./github-thread-surface-types";
+import type { GitHubThreadCommandRunner } from "./github-thread-surface-types";
 
 const comments = tabDrafts<{ text: string; posting: boolean }>("github-thread-comment");
 
@@ -26,26 +27,16 @@ const comments = tabDrafts<{ text: string; posting: boolean }>("github-thread-co
  * a failed post loses nothing.
  */
 export function GitHubThreadComposer({
-  tab: { sceneKey, surfaceId },
   detail,
   run,
   onPosted,
 }: {
-  readonly tab: GitHubThreadTab;
   readonly detail: GitHubThreadDetail;
   readonly run: GitHubThreadCommandRunner;
   readonly onPosted?: () => void;
 }) {
   const intl = useIntl();
-  const thread = gitHubThreadKey(detail.ref);
-  const [comment, setComment] = useWorkbenchTabDraft(
-    comments,
-    JSON.stringify([sceneKey, surfaceId, thread, detail.viewer.login]),
-    ({ windowState }) => {
-      const surface = windowState.scenesByOwnerKey[sceneKey]?.panelSurfacesById[surfaceId];
-      return surface?.kind === "github_thread" && gitHubThreadKey(surface.config.thread) === thread;
-    },
-  );
+  const [comment, setComment] = useGitHubDraft(run, comments);
   const draft = comment?.text ?? "";
   const posting = comment?.posting ?? false;
   const locked = !detail.viewer.canComment;

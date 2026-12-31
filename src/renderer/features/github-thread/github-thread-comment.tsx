@@ -19,7 +19,7 @@ import type {
   GitHubThreadCommand,
   GitHubThreadRef,
 } from "../../../shared/github-thread";
-import { GitHubMarkdownEditor } from "./github-thread-editor";
+import { GitHubMarkdownEditor, useGitHubEdit } from "./github-thread-editor";
 import {
   removeGitHubComment,
   toggleGitHubReaction,
@@ -54,6 +54,7 @@ export interface GitHubWrittenItem {
  * and the body share it, so it lives with the entry that renders both.
  */
 export function useGitHubWrittenItem(item: GitHubWrittenItem, run: GitHubThreadCommandRunner) {
+  const draft = useGitHubEdit(run, ["edit", item.id]);
   const [mode, setMode] = useState<"read" | "edit" | "confirm_delete">("read");
   const react = item.reactions
     ? (content: GitHubReactionContent, reacted: boolean) => {
@@ -73,7 +74,10 @@ export function useGitHubWrittenItem(item: GitHubWrittenItem, run: GitHubThreadC
   return {
     item,
     run,
-    mode,
+    draft,
+    // Words not saved yet reopen their field, though not over a question about deleting them.
+    mode: mode === "read" && draft[0] !== null ? ("edit" as const) : mode,
+    startedEditing: mode === "edit",
     setMode,
     react,
     startEditing: item.edit ? () => setMode("edit") : null,
@@ -209,6 +213,8 @@ export function GitHubWrittenItemBody({
     const target = item.edit;
     return (
       <GitHubMarkdownEditor
+        draft={state.draft}
+        autoFocus={state.startedEditing}
         initialValue={item.body}
         ariaLabel={intl.formatMessage({
           id: "githubThread.comment.editLabel",

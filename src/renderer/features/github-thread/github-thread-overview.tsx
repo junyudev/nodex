@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { GitHubThreadDetail, GitHubThreadLinks } from "../../../shared/github-thread";
 import { GitHubThreadActivity } from "./github-thread-activity";
 import { GitHubThreadComposer } from "./github-thread-composer";
-import { GitHubMarkdownEditor } from "./github-thread-editor";
+import { GitHubMarkdownEditor, useGitHubEdit } from "./github-thread-editor";
 import {
   toggleGitHubReaction,
   updateGitHubReactions,
@@ -21,11 +21,10 @@ import {
   GitHubReactionsBar,
   type GitHubReactionToggle,
 } from "./github-thread-reactions";
-import type { GitHubThreadCommandRunner, GitHubThreadTab } from "./github-thread-surface-types";
+import type { GitHubThreadCommandRunner } from "./github-thread-surface-types";
 
 /** Title, where it stands, what it says, and what happened since: the thread in reading order. */
 export function GitHubThreadOverview({
-  tab,
   detail,
   links,
   run,
@@ -33,7 +32,6 @@ export function GitHubThreadOverview({
   onAddToChat,
   revealChecks,
 }: {
-  readonly tab: GitHubThreadTab;
   readonly detail: GitHubThreadDetail;
   readonly links: GitHubThreadLinks | null;
   readonly run: GitHubThreadCommandRunner;
@@ -58,7 +56,7 @@ export function GitHubThreadOverview({
         <div className="flex flex-col gap-6">
           <GitHubThreadDescription detail={detail} run={run} />
           <GitHubThreadActivity detail={detail} run={run} onAddToChat={onAddToChat} />
-          <GitHubThreadComposer tab={tab} detail={detail} run={run} />
+          <GitHubThreadComposer detail={detail} run={run} />
         </div>
       }
     />
@@ -135,6 +133,7 @@ function GitHubThreadDescription({
   readonly run: GitHubThreadCommandRunner;
 }) {
   const intl = useIntl();
+  const edit = useGitHubEdit(run, ["description"]);
   const [editing, setEditing] = useState(false);
   const editLabel = intl.formatMessage({
     id: "githubThread.description.edit",
@@ -156,8 +155,10 @@ function GitHubThreadDescription({
       className="group/entry relative border-t-[0.5px] border-token-border pt-5"
       data-github-thread-description=""
     >
-      {editing ? (
+      {editing || edit[0] !== null ? (
         <GitHubMarkdownEditor
+          draft={edit}
+          autoFocus={editing}
           initialValue={detail.body}
           ariaLabel={editLabel}
           placeholder={intl.formatMessage({
