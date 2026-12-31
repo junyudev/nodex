@@ -246,12 +246,10 @@ describe("ProviderKeyModelDiscovery", () => {
   );
 });
 
-describe("Responses gateway effort discovery", () => {
+describe("Gateway effort discovery", () => {
   const run = (request: typeof fetch) =>
     probeGatewayEfforts(
-      "https://gateway.example/v1",
-      "custom",
-      "test-key",
+      { api: "responses", baseUrl: "https://gateway.example/v1", model: "custom", key: "test-key" },
       new AbortController().signal,
       request,
     );
@@ -284,6 +282,38 @@ describe("Responses gateway effort discovery", () => {
       .mockResolvedValueOnce(metadata())
       .mockResolvedValueOnce(new Response(null, { status: 429 }));
     expect(await run(busy)).toBeUndefined();
+  });
+  /** A Messages gateway that answers in Chinese and never mentions effort, as some do. */
+  const messages = (accepts: (effort: string | undefined) => boolean) =>
+    vi.fn<typeof fetch>(async (url, init) => {
+      if (!String(url).endsWith("/v1/messages")) return new Response(null, { status: 404 });
+      const { output_config } = JSON.parse(String(init?.body)) as {
+        output_config?: { effort: string };
+      };
+      return accepts(output_config?.effort)
+        ? Response.json({ type: "message" })
+        : Response.json({ error: { message: "请使用 low、high 或 max" } }, { status: 400 });
+    });
+  const runMessages = (request: typeof fetch) =>
+    probeGatewayEfforts(
+      { api: "anthropic", baseUrl: "https://gateway.example", model: "custom", key: "test-key" },
+      new AbortController().signal,
+      request,
+    );
+  it("verifies Claude Code's own levels by behavior, whatever language a gateway refuses in", async () => {
+    const levels = [undefined, "low", "high", "max", "ultra"];
+    expect(await runMessages(messages((effort) => levels.includes(effort)))).toEqual({
+      requestEfforts: ["low", "high", "max"],
+    });
+    expect(await runMessages(messages(() => true))).toEqual({
+      requestEfforts: ["low", "medium", "high", "xhigh", "max"],
+      requestEffortsUnverified: true,
+    });
+  });
+  it("concludes nothing about levels when a model refuses every request", async () => {
+    const request = messages(() => false);
+    expect(await runMessages(request)).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(3);
   });
 });
 

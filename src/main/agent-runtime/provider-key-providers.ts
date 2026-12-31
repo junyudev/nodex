@@ -3,13 +3,20 @@ import type * as Redacted from "effect/Redacted";
 import { codexAgent } from "../../shared/agents/codex";
 import { claudeAgent } from "../../shared/agents/claude";
 import {
+  CLAUDE_EFFORT_LEVELS,
+  claudeEffortOption,
+  fitClaudeEffort,
+} from "../../shared/claude-models";
+import {
   providerKeyBaseUrl,
   providerKeyClaudeModelEnvironment,
+  providerKeyDiscoversEfforts,
   providerKeyModelName,
   providerKeyRecommendedModel,
   providerKeyRuntimeInstanceId,
   providerKeyTarget,
   type ProviderKeyConnection,
+  type ProviderKeyModel,
 } from "../../shared/provider-keys";
 import { managedClaudeProvider } from "./managed-claude-provider";
 import { managedCodexProvider, type ManagedCodexComponent } from "./managed-codex-provider";
@@ -26,6 +33,49 @@ export const providerKeyHome = (
   home: string,
   { id, agent }: Pick<ProviderKeyConnection, "id" | "agent">,
 ) => join(home, "account", "keys", id, agent === codexAgent.driver ? codexAgent.driver : "claude");
+
+/**
+ * How a model with discovered levels runs in Codex, which sends no effort until the person chooses
+ * one, so nothing automatic may pick a level.
+ */
+const codexEffort = ({ requestEfforts, requestEffortsUnverified }: ProviderKeyModel) =>
+  requestEfforts?.length
+    ? {
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select" as const,
+              manualOnly: true,
+              ...(requestEffortsUnverified ? { unverified: true } : {}),
+              options: requestEfforts.map((id) => ({ id, label: id })),
+            },
+          ],
+        },
+      }
+    : {};
+
+/**
+ * Claude Code always sends an effort, High for a model it does not know, so that is the default
+ * wherever the gateway takes it. It offers no Off: Claude Code turns thinking off for such a model
+ * by leaving it out of the request, and the model then thinks anyway.
+ */
+const claudeEffort = ({ requestEfforts, requestEffortsUnverified }: ProviderKeyModel) => {
+  const levels = CLAUDE_EFFORT_LEVELS.filter((level) => requestEfforts?.includes(level));
+  return levels.length
+    ? {
+        capabilities: {
+          optionDescriptors: [
+            {
+              ...claudeEffortOption(levels, fitClaudeEffort("high", levels)),
+              ...(requestEffortsUnverified ? { unverified: true } : {}),
+            },
+          ],
+        },
+      }
+    : {};
+};
 
 const codexKeyVariable = "CODEX_PROVIDER_API_KEY";
 
@@ -47,10 +97,12 @@ export function providerKeyProviders(
     const instanceId = providerKeyRuntimeInstanceId(connection);
     const homePath = providerKeyHome(input.home, connection);
     const baseUrl = providerKeyBaseUrl(providerKeyTarget(connection));
-    const named = models.map((model) => ({
-      slug: model.id,
-      name: providerKeyModelName(connection.preset, model),
-    }));
+    const entries = <Effort extends object>(effort: (model: ProviderKeyModel) => Effort) =>
+      models.map((model) => ({
+        slug: model.id,
+        name: providerKeyModelName(connection.preset, model),
+        ...(providerKeyDiscoversEfforts(connection, model) ? effort(model) : {}),
+      }));
     const defaultModel = providerKeyRecommendedModel(
       connection.preset,
       models.map((model) => model.id),
@@ -68,31 +120,7 @@ export function providerKeyProviders(
           homePath,
           displayName,
           defaultModel,
-          models: models.map((model, index) => {
-            const entry = named[index]!;
-            if (
-              connection.preset !== "custom" ||
-              model.reasoningEfforts !== undefined ||
-              model.defaultReasoningEffort ||
-              !model.requestEfforts?.length
-            )
-              return entry;
-            return {
-              ...entry,
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "reasoningEffort",
-                    label: "Reasoning",
-                    type: "select" as const,
-                    manualOnly: true,
-                    ...(model.requestEffortsUnverified ? { unverified: true } : {}),
-                    options: model.requestEfforts.map((id) => ({ id, label: id })),
-                  },
-                ],
-              },
-            };
-          }),
+          models: entries(codexEffort),
           key: catalog ? key : undefined,
           keyVariable: codexKeyVariable,
           providerId: "key_connection",
@@ -126,7 +154,7 @@ export function providerKeyProviders(
         homePath,
         displayName,
         defaultModel,
-        models: named,
+        models: entries(claudeEffort),
         key,
         baseUrl,
         settings: providerKeyClaudeModelEnvironment(models, connection.preset),

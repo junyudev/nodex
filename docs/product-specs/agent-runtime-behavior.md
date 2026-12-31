@@ -941,16 +941,25 @@ level it was entered from, else the highest one, and any level on the track leav
 and Persistent take the costly color on the model button. Moving to a model without Persistent
 keeps that model's highest level.
 
-Codex API key connections start at Provider default and can return to it to omit effort.
-When a custom Responses gateway omits effort metadata, Nodex checks its model group
-and, when necessary, sends short synthetic Responses requests in the background, starting
-with an invalid level. A gateway that rejects it offers the values it then accepts. A gateway
-that accepts it checks nothing, so the model offers Codex's standard levels with a note that
-some may have no effect: a model may still follow them, and many think only when asked.
-Discovered request values appear in a list, while a model's advertised ordered levels use the
-track. The connection stores results by model. Refreshing its catalog repeats discovery, and a
-model left without levels is asked again when Nodex starts or the connection changes. During
-discovery, or when the gateway takes no level, the model runs at Provider default.
+An API key connection asks its endpoint which effort levels a model takes when nothing lists
+them: for a custom endpoint on Codex that omits effort metadata, and for every connection on
+Claude Code, because no Messages endpoint describes them. Nodex checks the endpoint's model group
+and, when necessary, sends short synthetic requests in the background, in the API and shape the
+connection's Agent uses, starting with an invalid level. When the endpoint refuses that level but
+answers the same request without one, the model offers the levels the endpoint then accepts. The
+wording of a refusal decides nothing. An endpoint that accepts the invalid level checks nothing,
+so the model offers the Agent's standard levels with a note that some may have no effect: a model
+may still follow them, and many think only when asked. The connection stores results by model.
+Refreshing its catalog repeats discovery, and a model left without levels is asked again when
+Nodex starts or the connection changes.
+
+Codex API key connections start at Provider default and can return to it to omit effort; so does
+a model during discovery, or when the endpoint takes no level. Their discovered values appear in a
+list, while a model's advertised ordered levels use the track. Claude Code always sends an effort,
+so its connections offer only Claude Code's own levels, on the track, and start at High or the
+nearest level the endpoint takes. Levels the endpoint never checked appear in a list with their
+note. These models show no Off: Claude Code turns thinking off for a model it does not know only
+by leaving it out of the request, and the model may think anyway.
 The gateway decides which requests it accepts and how it maps each level. The composer shows
 the next message’s choice. Hovering over a Run’s opening message shows its recorded model,
 followed by the explicit effort when present.

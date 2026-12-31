@@ -16,6 +16,31 @@ export type ClaudeEffortSelection = ClaudeEffortLevel | "default";
 export const isClaudeEffortLevel = (value: unknown): value is ClaudeEffortLevel =>
   CLAUDE_EFFORT_LEVELS.some((level) => level === value);
 
+/** The level nearest to `effort` that is offered, preferring less over more. */
+export const fitClaudeEffort = (
+  effort: ClaudeEffortLevel,
+  offered: readonly string[] | undefined,
+): ClaudeEffortLevel | undefined => {
+  const supported = CLAUDE_EFFORT_LEVELS.filter((level) => offered?.includes(level));
+  const rank = CLAUDE_EFFORT_LEVELS.indexOf(effort);
+  return supported.findLast((level) => CLAUDE_EFFORT_LEVELS.indexOf(level) <= rank) ?? supported[0];
+};
+
+/** The execution catalog's effort option for a model Nodex does not describe itself. */
+export const claudeEffortOption = (
+  levels: readonly ClaudeEffortLevel[],
+  defaultLevel?: ClaudeEffortLevel,
+) => ({
+  id: "effort",
+  label: "Effort",
+  type: "select" as const,
+  options: levels.map((level) => ({
+    id: level,
+    label: level,
+    ...(level === defaultLevel ? { isDefault: true } : {}),
+  })),
+});
+
 /** User intent is durable; native routing and policy limits only change the observed selection. */
 export interface ClaudeModelSelection {
   readonly model: string;

@@ -5,8 +5,8 @@ import type {
 import {
   CLAUDE_EFFORT_LEVELS,
   claudeModelContext,
+  fitClaudeEffort,
   isClaudeEffortLevel,
-  type ClaudeEffortLevel,
   type ClaudeModelSelection,
   type ClaudeEffortSelection,
 } from "../../shared/claude-models";
@@ -41,20 +41,6 @@ export function resolveNativeIntelligenceSelection(
   };
 }
 
-const fitEffort = (
-  effort: ClaudeEffortLevel,
-  advertised: readonly string[] | undefined,
-): ClaudeEffortSelection => {
-  const supported = CLAUDE_EFFORT_LEVELS.filter((level) => advertised?.includes(level));
-  if (supported.includes(effort)) return effort;
-  const rank = CLAUDE_EFFORT_LEVELS.indexOf(effort);
-  return (
-    supported.findLast((level) => CLAUDE_EFFORT_LEVELS.indexOf(level) < rank) ??
-    supported[0] ??
-    "default"
-  );
-};
-
 /**
  * Applies durable intent to one model. Intent is never rewritten by a model change, so a
  * preference the current model cannot honor returns when the user switches back to a model that
@@ -66,8 +52,10 @@ export function fitNativeSelection(
 ): ClaudeModelSelection {
   if (!target) return intent;
   const { fast, ultracode, thinking, context, ...rest } = intent;
-  let effort =
-    rest.effort === "default" ? rest.effort : fitEffort(rest.effort, target.reasoningEfforts);
+  let effort: ClaudeEffortSelection =
+    rest.effort === "default"
+      ? rest.effort
+      : (fitClaudeEffort(rest.effort, target.reasoningEfforts) ?? "default");
   const appliedThinking =
     thinking === false
       ? target.disableThinking

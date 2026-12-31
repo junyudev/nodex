@@ -59,7 +59,7 @@ export interface ProviderKeyModel {
   readonly contextWindow?: number;
   /** The provider's own reasoning effort names, lightest first. */
   readonly reasoningEfforts?: readonly string[];
-  /** Unordered request values discovered on this Responses connection. */
+  /** Request values discovered by asking this connection, in no order the gateway confirmed. */
   readonly requestEfforts?: readonly string[];
   /** The gateway accepts any effort name, so `requestEfforts` are standard levels it never confirmed. */
   readonly requestEffortsUnverified?: boolean;
@@ -286,6 +286,17 @@ const BaseUrlSchema = text(2048).superRefine((value, context) => {
       message: PROVIDER_KEY_BASE_URL_PROBLEM_MESSAGES[problem].defaultMessage as string,
     });
 });
+/**
+ * Whether a model's effort levels come from asking the connection. Codex runs a preset's models, and
+ * those a custom endpoint describes, on the listed levels; no Messages endpoint describes its own.
+ */
+export const providerKeyDiscoversEfforts = (
+  { agent, preset }: Pick<ProviderKeyConnection, "agent" | "preset">,
+  model: ProviderKeyModel,
+): boolean =>
+  providerKeyApi(agent) === "anthropic" ||
+  (preset === "custom" && model.reasoningEfforts === undefined && !model.defaultReasoningEffort);
+
 /** A reasoning effort name as a provider may list it, such as `high` or `max`. */
 export const isProviderKeyReasoningEffort = (value: string): boolean =>
   /^[a-z][a-z0-9_-]{0,31}$/u.test(value);

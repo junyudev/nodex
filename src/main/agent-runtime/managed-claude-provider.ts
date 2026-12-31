@@ -1,5 +1,6 @@
 import * as Redacted from "effect/Redacted";
 import { claudeAgent } from "../../shared/agents/claude";
+import type { claudeEffortOption } from "../../shared/claude-models";
 import { declaredProviderEnvironment } from "./provider-environment";
 
 /**
@@ -9,7 +10,13 @@ import { declaredProviderEnvironment } from "./provider-environment";
 export function managedClaudeProvider(input: {
   readonly homePath: string;
   readonly displayName: string;
-  readonly models: readonly { readonly slug: string; readonly name: string }[];
+  readonly models: readonly {
+    readonly slug: string;
+    readonly name: string;
+    readonly capabilities?: {
+      readonly optionDescriptors: readonly ReturnType<typeof claudeEffortOption>[];
+    };
+  }[];
   /** The listed model to recommend, when the connection recommends one. */
   readonly defaultModel?: string | undefined;
   readonly key: Redacted.Redacted | undefined;

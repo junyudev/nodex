@@ -701,7 +701,11 @@ export function useAgentIntelligenceMenu(
     modelLabel,
     models: modelChoices(catalog, currentKey, intl),
     effort,
-    effortSlider: currentModel?.manualReasoningEffort ? null : effortSlider,
+    // A track promises that each step does more; levels nobody confirmed are a list with a note.
+    effortSlider:
+      currentModel?.manualReasoningEffort || currentModel?.unverifiedReasoningEffort
+        ? null
+        : effortSlider,
     speed,
     fast,
     ultracode,

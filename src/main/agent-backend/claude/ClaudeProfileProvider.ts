@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import type { ClaudeSettings } from "../../../../packages/agent-runtime/vendor/contracts/src/settings";
-import type { ClaudeCustomModel } from "../../../shared/claude-models";
+import { claudeEffortOption, type ClaudeCustomModel } from "../../../shared/claude-models";
 import { claudeAgent } from "../../../shared/agents/claude";
 import { profileProviderEnvironment, type ProfileProviderBuilder } from "../profile-provider-types";
 
@@ -11,16 +11,7 @@ function runtimeClaudeModels(customModels: readonly ClaudeCustomModel[]) {
     name: displayName,
     capabilities: {
       optionDescriptors: [
-        ...(traits.effortLevels?.length
-          ? [
-              {
-                id: "effort",
-                label: "Effort",
-                type: "select" as const,
-                options: traits.effortLevels.map((effort) => ({ id: effort, label: effort })),
-              },
-            ]
-          : []),
+        ...(traits.effortLevels?.length ? [claudeEffortOption(traits.effortLevels)] : []),
         ...(traits.fastMode ? [{ id: "fastMode", label: "Fast", type: "boolean" as const }] : []),
         ...(traits.adaptiveThinking || traits.disableThinking
           ? [{ id: "thinking", label: "Thinking", type: "boolean" as const }]

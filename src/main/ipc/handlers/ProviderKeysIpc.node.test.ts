@@ -15,6 +15,7 @@ import { AgentRuntimeProviderConfiguration } from "../../agent-runtime/AgentRunt
 import { testLayer as mainConfigLayer, testLayer } from "../../app/MainConfig";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { makeTestElectronIpc } from "../../platform/electron/ElectronIpc.test-support";
+import type { probeGatewayEfforts } from "../../platform/node/ProviderKeyEffortProbe";
 import { providerKeyModelDiscovery } from "../../platform/node/ProviderKeyModelDiscovery";
 import { ApplicationSettings, make as makeSettings } from "../../settings/ApplicationSettings";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
@@ -69,6 +70,7 @@ describe("ProviderKeysIpc", () => {
             },
           });
           const request = vi.fn<typeof fetch>();
+          const probe = vi.fn<typeof probeGatewayEfforts>(async () => undefined);
           const handlers = new Map<string, Handler>();
           const calls: unknown[] = [];
           const windows = [1, 2].map((id) => ({
@@ -90,7 +92,7 @@ describe("ProviderKeysIpc", () => {
             on: () => Effect.void,
           });
           yield* Layer.build(
-            make(providerKeyModelDiscovery(request)).pipe(
+            make(providerKeyModelDiscovery(request), probe).pipe(
               Layer.provide(
                 Layer.mergeAll(
                   mainConfigLayer(),
@@ -247,6 +249,30 @@ describe("ProviderKeysIpc", () => {
             [1, "provider-keys:changed", redrawn.settings],
             [2, "provider-keys:changed", redrawn.settings],
           ]);
+
+          // Turning the connection on asks its Messages endpoint for the levels its models take.
+          probe.mockResolvedValue({ requestEfforts: ["low", "high"] });
+          assert.isTrue((yield* invoke<ProviderKeyResult>("update", { id, enabled: true })).ok);
+          yield* Effect.promise(() =>
+            vi.waitFor(() =>
+              assert.deepInclude(calls.at(-1), {
+                connections: [
+                  {
+                    ...redrawn.settings.connections[0],
+                    enabled: true,
+                    models: [{ id: "model-2", requestEfforts: ["low", "high"] }],
+                  },
+                ],
+              }),
+            ),
+          );
+          assert.deepEqual(probe.mock.lastCall?.[0], {
+            api: "anthropic",
+            baseUrl: "https://gateway.example",
+            model: "model-2",
+            key: replacement,
+          });
+          calls.splice(0);
 
           assert.deepEqual(yield* invoke("remove", { id }), { connections: [] });
           assert.deepEqual(readdirSync(secretDir), []);

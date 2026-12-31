@@ -8,6 +8,9 @@ import type { z } from "zod";
 import {
   isProviderKeyMarkUpdate,
   providerKeyApi,
+  providerKeyBaseUrl,
+  providerKeyDiscoversEfforts,
+  providerKeyTarget,
   ProviderKeyConnectInputSchema,
   ProviderKeyIdInputSchema,
   ProviderKeyUpdateInputSchema,
@@ -26,7 +29,10 @@ import { makeProviderKeys } from "../../provider-keys/ProviderKeys";
 import { ApplicationSettings } from "../../settings/ApplicationSettings";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 
-export const make = (discover = providerKeyModelDiscovery()) =>
+export const make = (
+  discover = providerKeyModelDiscovery(),
+  probe: typeof probeGatewayEfforts = probeGatewayEfforts,
+) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const settings = yield* ApplicationSettings;
@@ -68,25 +74,20 @@ export const make = (discover = providerKeyModelDiscovery()) =>
       const schedule = Effect.fn("ProviderKeys.scheduleEffortDiscovery")(function* (
         connection: ProviderKeyConnection,
       ) {
-        const { id, baseUrl } = connection;
+        const { id } = connection;
         yield* FiberMap.remove(probes, id);
-        if (
-          !connection.enabled ||
-          connection.preset !== "custom" ||
-          providerKeyApi(connection.agent) !== "responses" ||
-          !baseUrl
-        )
-          return;
+        if (!connection.enabled) return;
         const pending = connection.models.filter(
           (model) =>
-            model.reasoningEfforts === undefined &&
-            !model.defaultReasoningEffort &&
+            providerKeyDiscoversEfforts(connection, model) &&
             // Finding no levels is cheap to ask again, and a gateway can start offering them.
             !model.requestEfforts?.length,
         );
         if (!pending.length) return;
+        const api = providerKeyApi(connection.agent);
+        const baseUrl = providerKeyBaseUrl(providerKeyTarget(connection));
         const discoverEfforts = Effect.gen(function* () {
-          const key = yield* settings.providerKeySecret(id);
+          const key = Redacted.value(yield* settings.providerKeySecret(id));
           // Publish per model so an extensive catalog never holds up the first composer.
           const retry: typeof pending = [];
           for (const pass of [pending, retry] as const) {
@@ -94,7 +95,7 @@ export const make = (discover = providerKeyModelDiscovery()) =>
             if (pass === retry) yield* Effect.sleep("30 seconds");
             for (const model of pass) {
               const found = yield* Effect.tryPromise((signal) =>
-                probeGatewayEfforts(baseUrl, model.id, Redacted.value(key), signal),
+                probe({ api, baseUrl, model: model.id, key }, signal),
               ).pipe(Effect.catch(() => Effect.succeed(undefined)));
               if (found === undefined) {
                 if (pass !== retry) retry.push(model);

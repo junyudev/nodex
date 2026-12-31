@@ -346,12 +346,12 @@ test("discovers and restores gateway reasoning effort @automatic", async ({}, te
             request.body.input === "Reply OK." && request.body.model === uncheckedId,
           respond: { chunks: [JSON.stringify({ object: "response", status: "completed" })] },
         },
-        ...["nodex_unknown_effort", "low", "xhigh"].map((effort) => ({
-          name: `probe ${effort}`,
+        ...[undefined, "nodex_unknown_effort", "low", "xhigh"].map((effort) => ({
+          name: `probe ${effort ?? "without an effort"}`,
           match: (request: ScriptedModelRequest) =>
             request.body.input === "Reply OK." &&
             request.body.model === id &&
-            (request.body.reasoning as { effort: string }).effort === effort,
+            (request.body.reasoning as { effort: string } | undefined)?.effort === effort,
           respond:
             effort === "nodex_unknown_effort"
               ? {

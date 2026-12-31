@@ -263,6 +263,62 @@ it("offers no invented reasoning levels for an unknown model", () => {
   });
 });
 
+it("offers discovered levels as each Agent sends them", () => {
+  const connection: ProviderKeyConnection = {
+    id: "codex",
+    preset: "custom",
+    agent: "codex",
+    endpoint: null,
+    baseUrl: "https://gateway.example",
+    displayName: "Gateway",
+    mark: "weave",
+    enabled: true,
+    keyHint: "cret",
+    models: [
+      { id: "checked", requestEfforts: ["max", "none", "low", "medium"] },
+      { id: "unchecked", requestEfforts: ["low", "high"], requestEffortsUnverified: true },
+      { id: "none", requestEfforts: [] },
+    ],
+  };
+  const { providers } = providerKeyProviders({
+    home: "profile",
+    connections: [connection, { ...connection, id: "claude", agent: "claudeAgent" }],
+    keys: new Map(),
+  });
+  const options = (instanceId: string) =>
+    providers[instanceId]!.config.customModels.map((model) =>
+      "capabilities" in model ? model.capabilities?.optionDescriptors[0] : undefined,
+    );
+  // Codex sends nothing until the person chooses.
+  expect(options("key_custom_codex")).toMatchObject([
+    { id: "reasoningEffort", manualOnly: true, options: [{}, { id: "none" }, {}, {}] },
+    { id: "reasoningEffort", manualOnly: true, unverified: true },
+    undefined,
+  ]);
+  // Claude Code sends High by default, which this gateway refuses for the first model.
+  const claude = options("key_custom_claude");
+  expect(claude).toEqual([
+    {
+      id: "effort",
+      label: "Effort",
+      type: "select",
+      options: [
+        { id: "low", label: "low" },
+        { id: "medium", label: "medium", isDefault: true },
+        { id: "max", label: "max" },
+      ],
+    },
+    expect.objectContaining({
+      unverified: true,
+      options: [
+        { id: "low", label: "low" },
+        { id: "high", label: "high", isDefault: true },
+      ],
+    }),
+    undefined,
+  ]);
+});
+
 it("requests components only for the Agents of enabled API key connections", () => {
   const codex = { agent: "codex", enabled: true } as const;
   const claude = { agent: "claudeAgent", enabled: true } as const;
