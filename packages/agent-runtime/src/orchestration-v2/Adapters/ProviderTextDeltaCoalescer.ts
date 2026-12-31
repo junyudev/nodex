@@ -1,6 +1,5 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
@@ -47,72 +46,48 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
     readonly flushIntervalMs: number;
     readonly emit: (update: ProviderTextDeltaUpdate) => Effect.Effect<void>;
   }): Effect.fn.Return<ProviderTextDeltaCoalescer, never, Scope.Scope> {
-    const buffered = yield* Ref.make(new Map<string, BufferedProviderText>());
-    const flushScheduled = yield* Ref.make(false);
+    // The permit spans emission too. A later delta cannot overtake a completion, and a
+    // failed emission leaves its exact suffix available for the next flush.
     const flushLock = yield* Semaphore.make(1);
     const coalescerScope = yield* Effect.scope;
+    const buffered = new Map<string, BufferedProviderText>();
+    let flushScheduled = false;
 
-    const drain = (options: {
-      readonly predicate: (message: BufferedProviderText) => boolean;
-      readonly completed: boolean;
-      readonly onlyDirty: boolean;
-      readonly releaseSchedule?: boolean;
-    }) =>
-      flushLock.withPermit(
-        Effect.gen(function* () {
-          const current = yield* Ref.get(buffered);
-          const updates: Array<ProviderTextDeltaUpdate> = [];
-          for (const message of current.values()) {
-            if (
-              !options.predicate(message) ||
-              (options.onlyDirty && message.pending.length === 0)
-            ) {
-              continue;
-            }
-            updates.push({
-              turnId: message.turnId,
-              itemId: message.itemId,
-              text: message.text,
-              completed: options.completed,
-              ...(options.completed
-                ? {}
-                : {
-                    textAppend: {
-                      offset: message.text.length - message.pending.length,
-                      text: message.pending,
-                    },
-                  }),
-            });
-          }
-          const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
-          yield* options.releaseSchedule === true
-            ? emitUpdates.pipe(Effect.ensuring(Ref.set(flushScheduled, false)))
-            : emitUpdates;
-          yield* Ref.update(buffered, (current) => {
-            const next = new Map(current);
-            for (const [key, message] of current) {
-              if (
-                !options.predicate(message) ||
-                (options.onlyDirty && message.pending.length === 0)
-              ) {
-                continue;
-              }
-              if (options.completed) {
-                next.delete(key);
-              } else {
-                next.set(key, { ...message, pending: "" });
-              }
-            }
-            return next;
+    const flushDirty = flushLock.withPermit(
+      Effect.gen(function* () {
+        flushScheduled = false;
+        for (const [key, message] of buffered) {
+          const { turnId, itemId, text, pending } = message;
+          if (!pending) continue;
+          yield* input.emit({
+            turnId,
+            itemId,
+            text,
+            completed: false,
+            textAppend: { offset: text.length - pending.length, text: pending },
           });
-        }),
-      );
-
-    const flushDirty = drain({
-      predicate: () => true,
-      completed: false,
-      onlyDirty: true,
-      releaseSchedule: true,
+          buffered.set(key, { ...message, pending: "" });
+        }
+      }),
+    );
+    const scheduledFlush = Effect.sleep(Duration.millis(Math.max(1, input.flushIntervalMs))).pipe(
+      Effect.andThen(flushDirty),
+      Effect.interruptible,
+      Effect.forkIn(coalescerScope),
+      Effect.asVoid,
+    );
+    const complete = Effect.fnUntraced(function* ({
+      turnId,
+      itemId,
+      finalText,
+      emitEmpty = true,
+    }: Parameters<ProviderTextDeltaCoalescer["complete"]>[0]) {
+      const key = providerTextBufferKey(turnId, itemId);
+      const text = finalText ?? buffered.get(key)?.text ?? "";
+      if (emitEmpty || text.length > 0)
+        yield* input.emit({ turnId, itemId, text, completed: true });
+      buffered.delete(key);
+      return text;
     });
 
     return {
@@ -120,64 +95,37 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
         delta.length === 0
           ? Effect.void
           : Effect.uninterruptible(
-              Effect.gen(function* () {
-                const shouldSchedule = yield* flushLock.withPermit(
-                  Effect.gen(function* () {
-                    yield* Ref.update(buffered, (current) => {
-                      const key = providerTextBufferKey(turnId, itemId);
-                      const existing = current.get(key);
-                      const next = new Map(current);
-                      next.set(key, {
-                        turnId,
-                        itemId,
-                        text: `${existing?.text ?? ""}${delta}`,
-                        pending: (existing?.pending ?? "") + delta,
-                      });
-                      return next;
-                    });
-                    return yield* Ref.modify(flushScheduled, (scheduled) => [!scheduled, true]);
-                  }),
-                );
-                if (shouldSchedule) {
-                  yield* Effect.sleep(Duration.millis(Math.max(1, input.flushIntervalMs))).pipe(
-                    Effect.andThen(flushDirty),
-                    Effect.interruptible,
-                    Effect.forkIn(coalescerScope),
-                  );
-                }
-              }),
+              flushLock.withPermit(
+                Effect.suspend(() => {
+                  const key = providerTextBufferKey(turnId, itemId);
+                  const existing = buffered.get(key);
+                  buffered.set(key, {
+                    turnId,
+                    itemId,
+                    text: (existing?.text ?? "") + delta,
+                    pending: (existing?.pending ?? "") + delta,
+                  });
+                  if (flushScheduled) return Effect.void;
+                  flushScheduled = true;
+                  return scheduledFlush;
+                }),
+              ),
             ),
       discard: ({ turnId, itemId }) =>
         flushLock.withPermit(
-          Ref.update(buffered, (current) => {
-            const next = new Map(current);
-            next.delete(providerTextBufferKey(turnId, itemId));
-            return next;
+          Effect.sync(() => {
+            buffered.delete(providerTextBufferKey(turnId, itemId));
           }),
         ),
-      complete: ({ turnId, itemId, finalText, emitEmpty = true }) =>
+      complete: (item) => flushLock.withPermit(complete(item)),
+      flushTurn: (turnId) =>
         flushLock.withPermit(
           Effect.gen(function* () {
-            const key = providerTextBufferKey(turnId, itemId);
-            const existing = (yield* Ref.get(buffered)).get(key);
-            const text = finalText !== undefined ? finalText : (existing?.text ?? "");
-            if (emitEmpty || text.length > 0) {
-              yield* input.emit({ turnId, itemId, text, completed: true });
+            for (const item of buffered.values()) {
+              if (item.turnId === turnId) yield* complete(item);
             }
-            yield* Ref.update(buffered, (current) => {
-              const next = new Map(current);
-              next.delete(key);
-              return next;
-            });
-            return text;
           }),
         ),
-      flushTurn: (turnId) =>
-        drain({
-          predicate: (message) => message.turnId === turnId,
-          completed: true,
-          onlyDirty: false,
-        }),
     };
   },
 );
