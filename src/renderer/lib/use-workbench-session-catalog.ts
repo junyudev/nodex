@@ -1,3 +1,7 @@
+import {
+  outgoingMessageOwner,
+  selectOutgoingMessage,
+} from "@/features/conversation-launch/outgoing-message-owner";
 import type { ChatSnoozeRequest } from "../../shared/chat-snooze";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import type { HomeScopeFilter } from "../../shared/home-scope";
@@ -53,6 +57,7 @@ import { librarySessionSummaryLaneInput } from "./session-summary-lanes";
 import { useReviewDecisions } from "./page-accept-undo";
 import type { ReviewDecisions } from "./review-decision";
 import {
+  createDraftSession,
   presentWorkbenchSession,
   projectSessionSummaryToDomain,
   type WorkbenchSessionPresentation,
@@ -168,6 +173,21 @@ interface WorkbenchSessionSummaryQueryState {
   readonly isFetching: boolean;
 }
 
+function isAvailableDraft(session: ProjectSession): boolean {
+  if (session.archived || session.executionRef || session.thread) return false;
+  return !selectOutgoingMessage(outgoingMessageOwner.getSnapshot(), {
+    sessionId: session.id,
+    projectId: session.projectId,
+    threadId: null,
+  });
+}
+
+interface OpeningDraft {
+  readonly session: ProjectSession;
+  readonly provisional: boolean;
+  readonly confirmation: Promise<ProjectSession>;
+}
+
 export interface WorkbenchSessionCatalog {
   readonly activeProject: Project | null;
   readonly activeProjectId: string | null;
@@ -228,6 +248,8 @@ export interface WorkbenchSessionCatalog {
    * lists catch up through Core's Session change events instead of a read the creator waits on.
    */
   readonly ensureThreadSession: (threadId: string) => Promise<ProjectSession | null>;
+  /** Shows a known draft or the proposed Session immediately, outside the durable lists. */
+  readonly openDefaultDraft: (projectId: string | null) => OpeningDraft;
   readonly ensureDefaultDraft: (projectId: string | null) => Promise<WorkbenchSessionPresentation>;
   readonly claimDraft: (sessionId: string, title: string) => Promise<WorkbenchSessionPresentation>;
   readonly createOrdinarySession: (
@@ -729,15 +751,18 @@ export function useWorkbenchSessionCatalog({
       window.setScene(owner, eligible, { recordHistory: false });
     }
   }, [known, window]);
+  const [openingDrafts, setOpeningDrafts] = useState<readonly OpeningDraft[]>([]);
+  const opening = openingDrafts.find((draft) => draft.session.id === activeSessionId);
   const selectedSummaryPresentation = activeSessionId
     ? (known.find((candidate) => candidate.domain.id === activeSessionId) ?? null)
     : null;
   const selectedDetailQuery = useQuery({
     ...projectSessionDetailQueryOptions(activeSessionId ?? ""),
-    enabled: activeSessionId !== null,
+    enabled: activeSessionId !== null && !opening,
   });
   const intents = useWorkspaceIntents();
   const active = useMemo<WorkbenchSessionPresentation | null>(() => {
+    if (opening) return { domain: opening.session, scene: resolveScene(opening.session) };
     const read = selectedDetailQuery.data;
     if (read === null) return null;
     const detail = read && presentChatDetail(read, intents);
@@ -748,12 +773,12 @@ export function useWorkbenchSessionCatalog({
         : detail,
       scene: resolveScene(detail),
     };
-  }, [intents, resolveScene, selectedDetailQuery.data, selectedSummaryPresentation]);
+  }, [intents, opening, resolveScene, selectedDetailQuery.data, selectedSummaryPresentation]);
 
   useEffect(() => {
-    if (!activeSessionId || selectedDetailQuery.data !== null) return;
+    if (!activeSessionId || opening || selectedDetailQuery.data !== null) return;
     window.reconcileMissingSession(activeSessionId);
-  }, [activeSessionId, selectedDetailQuery.data, window]);
+  }, [activeSessionId, opening, selectedDetailQuery.data, window]);
   const activeChatProjectId = active?.domain.projectId ?? null;
   useEffect(() => {
     if (!activeSessionId || activeChatProjectId === null || activeChatProjectId === activeProjectId)
@@ -828,20 +853,58 @@ export function useWorkbenchSessionCatalog({
     },
     [queryClient],
   );
+  // A threadless Session can also be a Page chat or someone else's draft. Only an ensure
+  // receipt identifies this Member's default. Always propose a fresh id in case it was claimed.
+  const defaultDrafts = useRef(new Map<string | null, { id: string; confirmed: boolean }>());
+  const confirmDraft = useCallback(
+    async (projectId: string | null, candidateSessionId?: string) => {
+      const domain = await workspaceSessionCommands.ensureDefaultDraft(
+        projectId,
+        candidateSessionId,
+      );
+      defaultDrafts.current.set(projectId, { id: domain.id, confirmed: true });
+      seedProjectSessionDetail(queryClient, domain);
+      return domain;
+    },
+    [queryClient],
+  );
   const ensureDefaultDraft = useCallback(
     async (projectId: string | null): Promise<WorkbenchSessionPresentation> => {
-      const domain = await workspaceSessionCommands.ensureDefaultDraft(projectId);
-      seedProjectSessionDetail(queryClient, domain);
-      return {
-        domain,
-        scene: resolveScene(domain),
-      };
+      const domain = await confirmDraft(projectId);
+      return { domain, scene: resolveScene(domain) };
     },
-    [queryClient, resolveScene],
+    [confirmDraft, resolveScene],
+  );
+  const openDefaultDraft = useCallback(
+    (projectId: string | null): OpeningDraft => {
+      const prior = defaultDrafts.current.get(projectId);
+      const listed = prior?.confirmed
+        ? known.find(({ domain }) => domain.id === prior.id)?.domain
+        : null;
+      // A first send takes its draft before a Thread appears in the catalog.
+      const existing =
+        listed && listed.projectId === projectId && isAvailableDraft(listed) ? listed : null;
+      // Reopening after a failed creation should recover whatever the person typed.
+      const candidate = prior?.confirmed === false ? prior.id : createUuidV7();
+      if (!existing) defaultDrafts.current.set(projectId, { id: candidate, confirmed: false });
+      const draft: OpeningDraft = {
+        session: existing ?? createDraftSession(projectId, candidate),
+        provisional: !existing,
+        confirmation: confirmDraft(projectId, candidate).finally(() => {
+          setOpeningDrafts((current) => current.filter((entry) => entry !== draft));
+        }),
+      };
+      setOpeningDrafts((current) => [...current, draft]);
+      return draft;
+    },
+    [confirmDraft, known, setOpeningDrafts],
   );
   const claimDraft = useCallback(
     async (sessionId: string, title: string): Promise<WorkbenchSessionPresentation> => {
       const domain = await workspaceSessionCommands.claimDraft(sessionId, title);
+      if (defaultDrafts.current.get(domain.projectId)?.id === sessionId) {
+        defaultDrafts.current.delete(domain.projectId);
+      }
       seedProjectSessionDetail(queryClient, domain);
       return { domain, scene: resolveScene(domain) };
     },
@@ -979,10 +1042,11 @@ export function useWorkbenchSessionCatalog({
     [window],
   );
 
-  const activeProjection = useMemo(
-    () => (active ? presentWorkbenchSession(active) : null),
-    [active],
-  );
+  const activeProjection = useMemo(() => {
+    if (!active) return null;
+    const session = presentWorkbenchSession(active);
+    return opening ? { ...session, draftConfirmation: opening.confirmation } : session;
+  }, [active, opening]);
   const selectedDetailQueryError = selectedDetailQuery.error;
   const selectedDetailError =
     selectedDetailQueryError instanceof Error
@@ -1027,6 +1091,7 @@ export function useWorkbenchSessionCatalog({
     archive,
     unarchive,
     ensureThreadSession,
+    openDefaultDraft,
     ensureDefaultDraft,
     claimDraft,
     createOrdinarySession,

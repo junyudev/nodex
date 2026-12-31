@@ -245,7 +245,7 @@ function SharedConnectedSessionThread({
   const summary = attachedSummary;
   const sessionStart = useSessionStart(session, {
     hasSummary: summary != null,
-    draft: projectDraftId != null,
+    draft: projectDraftId != null || !!session.draftConfirmation,
   });
   const threadStartProgress = null;
   const startInSelectorProject = summary ? project : selectedNewThreadProject;
@@ -651,8 +651,9 @@ function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
     sessionId: session.id,
     projectId: session.projectId,
     move: async (projectId) => {
-      await moveChatToProject(queryClient, session.id, projectId, () =>
-        moveRuntimeChat(session.id, projectId),
+      const target = session.draftConfirmation ? await session.draftConfirmation : session;
+      await moveChatToProject(queryClient, target.id, projectId, () =>
+        moveRuntimeChat(target.id, projectId),
       );
     },
   });
@@ -674,6 +675,7 @@ function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
     onRefresh: props.onRefreshProjectSessions,
     onOpenThread: props.onOpenThread,
     projectMoveLanded: chatProject.landed,
+    draftConfirmation: session.draftConfirmation,
     materializeDraft: props.onMaterializeProjectDraft,
     commitDraft: props.onCommitMaterializedProjectDraft,
   });

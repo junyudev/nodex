@@ -23,6 +23,7 @@ import {
   getConcretePersistedAtom,
   useScopeHandle,
   useSetPersistedAtom,
+  type MaitaiStore,
   type ScopeHandle,
 } from "@/lib/maitai";
 import {
@@ -210,6 +211,9 @@ export function buildComposerDraftAliases(
   const sessionAlias = rootSessionId?.trim()
     ? sessionComposerDraftAlias(rootSessionId.trim())
     : null;
+  // A new chat can change its Scene identity when Core confirms its Session. Keep one
+  // address for the unsent draft until the Thread supplies its own aliases.
+  if (sessionAlias && !localAlias) return [sessionAlias];
   if (sessionAlias && !aliases.includes(sessionAlias)) aliases.push(sessionAlias);
   return aliases;
 }
@@ -235,6 +239,33 @@ export function writeComposerDraft(
   const next = { ...drafts };
   for (const alias of aliases) delete next[alias];
   return next;
+}
+
+/** If another window took the draft, leave its original contents and carry the new edits on. */
+export function captureNewChatDraft(store: MaitaiStore, sessionId: string, provisional: boolean) {
+  const drafts = getConcretePersistedAtom(store, composerDraftsAtom);
+  const source = [sessionComposerDraftAlias(sessionId)];
+  const read = () => readComposerDraft(store.jotaiStore.get(drafts).value, source);
+  const before = provisional ? EMPTY_COMPOSER_DRAFT : read();
+  return (sessionId: string) => {
+    const edited = read();
+    if (edited === before) return;
+    const target = [sessionComposerDraftAlias(sessionId)];
+    // An ordinary arrival places the caret at the end. A replacement or a paste may
+    // instead have rewritten the prompt, in which case keep that whole edit.
+    const added = edited.prompt.startsWith(before.prompt)
+      ? edited.prompt.slice(before.prompt.length)
+      : edited.prompt;
+    return store.jotaiStore.set(drafts, (current) => {
+      const saved = readComposerDraft(current, target);
+      const restored = writeComposerDraft(current, source, before);
+      return writeComposerDraft(restored, target, {
+        ...saved,
+        ...changedComposerDraftParts(before, edited),
+        prompt: saved.prompt + added,
+      });
+    });
+  };
 }
 
 export function backfillComposerDraftAliases(

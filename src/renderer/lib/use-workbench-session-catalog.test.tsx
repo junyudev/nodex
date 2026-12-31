@@ -1449,7 +1449,7 @@ describe("useWorkbenchSessionCatalog", () => {
     }) as ProjectSession;
     invokeMock.mockImplementation((channel: string, ...args: unknown[]) => {
       if (channel === "workspace:tasks:list") {
-        return Promise.resolve(makeWindow([ordinary]));
+        return Promise.resolve(makeWindow([ordinary, ensured]));
       }
       if (channel === "project-sessions:ensure-default-draft") {
         expect(args).toEqual(["alpha"]);
@@ -1468,6 +1468,11 @@ describe("useWorkbenchSessionCatalog", () => {
       presentation = await hook.result.current.ensureDefaultDraft("alpha");
     });
 
+    await act(async () => {
+      const opening = hook.result.current.openDefaultDraft("alpha");
+      expect(opening.session.id).toBe(ensured.id);
+      await opening.confirmation;
+    });
     expect(presentation.domain.id).toBe("session:default");
     expect(
       client.getQueryData<ProjectSession>(queryKeys.projectSessions.detail("session:default"))?.id,

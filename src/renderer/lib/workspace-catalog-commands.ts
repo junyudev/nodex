@@ -14,6 +14,7 @@ import type {
   ProjectOrderInput,
   ProjectPinnedInput,
   ProjectPinnedOrderInput,
+  ProjectSession,
   ProjectSessionCreateInput,
   ProjectSessionPlacement,
   ProjectSessionPinnedInput,
@@ -332,6 +333,9 @@ export const workspaceProjectCommands = {
   },
 };
 
+// Navigation can reach a proposed Session before Core has a row to rank.
+const proposedSessions = new Map<string, Promise<ProjectSession>>();
+
 export const workspaceSessionCommands = {
   create: async (input: ProjectSessionCreateInput) =>
     (
@@ -340,13 +344,18 @@ export const workspaceSessionCommands = {
         payload: { sessionId: createUuidV7(), input },
       })
     ).value,
-  ensureDefaultDraft: async (projectId: string | null) =>
-    (
-      await invokeLocalCommitCommand(sessionEnsureDefaultDraftCommand, {
-        operationId: operation("session.ensure-default-draft"),
-        payload: { candidateSessionId: createUuidV7(), projectId },
-      })
-    ).value,
+  ensureDefaultDraft: (projectId: string | null, candidateSessionId = createUuidV7()) => {
+    const confirmation = invokeLocalCommitCommand(sessionEnsureDefaultDraftCommand, {
+      operationId: operation("session.ensure-default-draft"),
+      payload: { candidateSessionId, projectId },
+    })
+      .then(({ value }) => value)
+      .finally(() => {
+        proposedSessions.delete(candidateSessionId);
+      });
+    proposedSessions.set(candidateSessionId, confirmation);
+    return confirmation;
+  },
   claimDraft: async (sessionId: string, title: string) =>
     (
       await invokeLocalCommitCommand(sessionClaimDraftCommand, {
@@ -403,13 +412,14 @@ export const workspaceSessionCommands = {
         payload: { sessionId },
       }),
     ),
-  recordOpened: async (sessionId: string) =>
-    (
-      await invokeLocalCommitCommand(sessionRecordOpenedCommand, {
-        operationId: operation("session.record-opened"),
-        payload: { sessionId },
-      })
-    ).value,
+  recordOpened: async (sessionId: string) => {
+    const proposal = proposedSessions.get(sessionId);
+    if (proposal && (await proposal.catch(() => null))?.id !== sessionId) return;
+    await invokeLocalCommitCommand(sessionRecordOpenedCommand, {
+      operationId: operation("session.record-opened"),
+      payload: { sessionId },
+    });
+  },
   setSnooze: (sessionId: string, input: ProjectSessionSnoozeInput) =>
     commitReceipt(
       invokeLocalCommitCommand(sessionSetSnoozeCommand, {

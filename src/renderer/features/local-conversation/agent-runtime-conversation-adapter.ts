@@ -1335,6 +1335,7 @@ export function useAgentRuntimeConversationAdapter(input: {
   readonly onOpenThread: ThreadStageActions["onOpenThread"];
   /** Settles a move of this unstarted chat to the Project chosen for it, rejecting if it failed. */
   readonly projectMoveLanded?: () => Promise<void>;
+  readonly draftConfirmation?: Promise<{ readonly id: string }>;
   readonly materializeDraft?: import("./thread-stage-types").SessionThreadCommands["onMaterializeProjectDraft"];
   readonly commitDraft?: import("./thread-stage-types").SessionThreadCommands["onCommitMaterializedProjectDraft"];
 }) {
@@ -2243,7 +2244,9 @@ export function useAgentRuntimeConversationAdapter(input: {
                         draftId: request.projectDraftId,
                       })
                     ).id
-                  : request.sessionId;
+                  : input.draftConfirmation
+                    ? (await input.draftConfirmation).id
+                    : request.sessionId;
               outgoingMessageOwner.update(submission.launchId, {
                 targetSessionId: sessionId,
                 targetProjectId: request.projectId,

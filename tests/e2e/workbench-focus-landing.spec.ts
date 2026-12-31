@@ -148,9 +148,9 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
       await test.step("New chat and Archive run from inside a composer", async () => {
         const before = await sceneOnScreen();
         await page.keyboard.press("ControlOrMeta+n");
+        await page.keyboard.type("typed straight away");
         await expect.poll(sceneOnScreen).not.toBe(before);
         await documentFocus(composer).toBe(true);
-        await page.keyboard.insertText("typed straight away");
         await expect(composer).toContainText("typed straight away");
 
         await titled("Flow chat two").click();
