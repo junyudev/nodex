@@ -26,8 +26,8 @@ export function BrowserAnnotationEditorPlacement({
         1;
       const width = host.clientWidth / zoom;
       const height = host.clientHeight / zoom;
-      const scaleX = width / (anchor.viewportSize?.width ?? width);
-      const scaleY = height / (anchor.viewportSize?.height ?? height);
+      const scaleX = anchor.viewportSize?.width ? width / anchor.viewportSize.width : 1;
+      const scaleY = anchor.viewportSize?.height ? height / anchor.viewportSize.height : 1;
       setStyle(
         placeBrowserAnnotationEditor(
           {

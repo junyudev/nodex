@@ -2,7 +2,8 @@ import { act, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { WorkbenchTabProjection } from "@/lib/types";
 import { DEFAULT_BROWSER_LOCAL_SERVER_PREFERENCES } from "../../../shared/browser-sidebar";
-import { render, settleAsyncRender } from "../../test/dom";
+import { renderWithAppMaitai as render } from "../../test/app-maitai";
+import { settleAsyncRender } from "../../test/dom";
 import { browserSidebarRendererWebviewManager } from "./browser-sidebar-webview-manager";
 import type { BrowserAddressSuggestionsSource } from "./browser-sidebar-panel";
 

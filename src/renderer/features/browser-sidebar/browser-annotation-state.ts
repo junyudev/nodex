@@ -5,6 +5,7 @@ import type {
 } from "../../../shared/browser-annotation";
 
 export interface BrowserAnnotationDraftState {
+  editingAnnotationId?: string;
   anchors: BrowserAnnotationAnchor[];
   designChange: BrowserAnnotationDesignChange | null;
   intent: "comment" | "designChange";
@@ -102,6 +103,7 @@ export function resetBrowserAnnotationDraft(
 ): BrowserAnnotationDraftState {
   return {
     ...state,
+    editingAnnotationId: undefined,
     anchors: [],
     designChange: null,
     note: "",

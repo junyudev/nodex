@@ -530,8 +530,9 @@ control shows the saved count. A pin reopens its note for editing or removal.
 Leaving annotation mode, switching tabs or Scenes, and reopening the Browser
 panel retain saved notes. Pins follow their targets and appear only on their
 original page; a toolbar control hides or shows them. Discard asks for confirmation.
-Closing the Browser tab removes its annotations. A note that is still being written
-stays with its target when the page loads again or changes its own address, as pages
+Closing the Browser tab removes its annotations. An unfinished note returns at its
+mark when you come back to the tab in the same window, without taking the keyboard.
+It stays with its target when the page loads again or changes its own address, as pages
 do that name the section you have scrolled to, and is saved for the address the page
 has then. Opening another page drops it.
 
