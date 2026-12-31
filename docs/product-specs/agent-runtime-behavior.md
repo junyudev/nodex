@@ -1117,6 +1117,11 @@ conversation usage directly through `usage_update`; completion token totals do n
 replace that reading. Cached input counts toward occupancy. Compaction can
 lower the reading, and finishing a Turn preserves its last measurement.
 
+Measuring never holds up a reply. Where an Agent has to be asked, the question runs beside the
+reply, one at a time and for its newest usage, so an Agent too busy to answer delays only the
+ring. A Turn that the Agent ends waits a few seconds for a question still open, so its last
+measurement is kept; one that is cut short does not.
+
 For Claude Code, the ring's capacity is the window the conversation compacts at, as Claude
 Code reports it with each measurement, not the model's full capacity. By default that is
 400K tokens on models with a 1M window, and it can differ between conversations or change

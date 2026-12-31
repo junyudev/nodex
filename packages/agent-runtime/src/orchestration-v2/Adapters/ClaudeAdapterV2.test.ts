@@ -2513,6 +2513,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly uuid: string;
     readonly text: string;
     readonly model?: string;
+    readonly inputTokens?: number;
   }) =>
     claudeSdkFrame({
       type: "assistant",
@@ -2525,7 +2526,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         stop_reason: null,
         stop_sequence: null,
         usage: {
-          input_tokens: 1,
+          input_tokens: input.inputTokens ?? 1,
           output_tokens: 1,
           cache_creation_input_tokens: 0,
           cache_read_input_tokens: 0,
@@ -6907,6 +6908,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  const usageReadings = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+    events.flatMap((event) =>
+      event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
+        ? [[event.providerTurn.tokenUsage.usedTokens, event.providerTurn.tokenUsage.maxTokens]]
+        : [],
+    );
+
   it.effect("measures usage against the window Claude Code compacts at", () =>
     Effect.gen(function* () {
       // A long conversation resumes with the model's whole window and gets the
@@ -6932,6 +6940,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.offerAndWait(
         makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000000721", text: "Before." }),
       );
+      const readings = () => usageReadings(harness.events);
+      yield* awaitUntil(() => readings().length === 1, "the first usage reading");
       maxTokens = 400_000;
       yield* harness.offerAndWait(
         claudeSdkFrame({
@@ -6942,21 +6952,112 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           session_id: WAKE_NATIVE_SESSION,
         }),
       );
+      yield* awaitUntil(() => readings().length === 2, "the reading after compacting");
       yield* harness.offerAndWait(
         makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000000723", text: "After." }),
       );
-      const readings = () =>
-        harness.events.flatMap((event) =>
-          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
-            ? [[event.providerTurn.tokenUsage.usedTokens, event.providerTurn.tokenUsage.maxTokens]]
-            : [],
-        );
       yield* awaitUntil(() => readings().length === 3, "three usage readings");
       assert.deepEqual(readings(), [
         [2, 1_000_000],
         [400, 400_000],
         [2, 400_000],
       ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
+  it.effect("goes on with a reply while Claude Code is yet to say how full its context is", () =>
+    Effect.gen(function* () {
+      type Measured = { readonly usedTokens: number; readonly maxTokens: number };
+      const questions =
+        yield* Queue.unbounded<readonly ["summary" | "full", Deferred.Deferred<Measured>]>();
+      const harness = yield* makeWakeHarnessWithOptions({
+        readContextUsage: (detail) =>
+          Effect.gen(function* () {
+            const answer = yield* Deferred.make<Measured>();
+            yield* Queue.offer(questions, [detail, answer]);
+            return yield* Deferred.await(answer);
+          }),
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("claude-busy-context"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      const reply = (id: string, inputTokens: number) =>
+        harness.offerAndWait(
+          makeAssistantTextFrame({
+            uuid: `00000000-0000-4000-8000-000000000${id}`,
+            text: `Reply ${id}.`,
+            inputTokens,
+          }),
+        );
+      const replies = () =>
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+            ? [event.turnItem.text]
+            : [],
+        );
+      const compactions = () =>
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "compaction"
+            ? [event.turnItem.afterTokenCount]
+            : [],
+        );
+      const readings = () => usageReadings(harness.events);
+
+      yield* harness.offerAndWait(
+        claudeSdkFrame({ ...wakeTurnInit, user_message_uuids: [harness.promptUuid(0)] }),
+      );
+      yield* reply("731", 100);
+      yield* reply("732", 200);
+      yield* awaitUntil(() => replies().length === 2, "two replies");
+      assert.deepEqual(readings(), []);
+
+      // The answer from before compacting no longer counts, and Claude did not say what is left.
+      const [firstDetail, beforeCompacting] = yield* Queue.take(questions);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 973_835 },
+          uuid: "00000000-0000-4000-8000-000000000733",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const [secondDetail, afterCompacting] = yield* Queue.take(questions);
+      assert.deepEqual([firstDetail, secondDetail], ["summary", "full"]);
+      yield* Deferred.succeed(beforeCompacting, { usedTokens: 200, maxTokens: 1_000_000 });
+      yield* reply("734", 300);
+      yield* reply("735", 400);
+      yield* awaitUntil(() => replies().length === 4, "four replies");
+      assert.deepEqual(compactions(), [undefined]);
+      assert.deepEqual(readings(), []);
+
+      // The Turn's end waits until its newest usage is measured, once, against the window of now.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000736", result: "Done." }),
+      );
+      yield* awaitUntil(() => Queue.sizeUnsafe(harness.sdkMessages) === 0, "the result to arrive");
+      yield* Deferred.succeed(afterCompacting, { usedTokens: 350, maxTokens: 400_000 });
+      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+      assert.deepEqual(readings(), [[401, 400_000]]);
+      assert.deepEqual(compactions(), [undefined, 350]);
+      assert.equal(
+        harness.events.findLast((event) => event.type === "provider_turn.updated")?.providerTurn
+          .status,
+        "completed",
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(

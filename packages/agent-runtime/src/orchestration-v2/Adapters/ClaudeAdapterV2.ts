@@ -3428,6 +3428,18 @@ function formatClaudeUsageLimitWait(waitMs: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
 }
 
+interface ClaudeContextMeasurement {
+  readonly usedTokens: number | undefined;
+  readonly maxTokens: number | null;
+}
+
+/** A question to the process about its context, asked beside the reply. */
+interface ClaudeContextReading {
+  /** Tells the newest usage with the answer. Usage that arrives meanwhile replaces it. */
+  report: (measured: ClaudeContextMeasurement) => Effect.Effect<void>;
+  readonly reported: Deferred.Deferred<void>;
+}
+
 interface ActiveClaudeTurnContext {
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly nativeThreadId: string;
@@ -3440,6 +3452,7 @@ interface ActiveClaudeTurnContext {
   // here: a subagent resumed from another turn keeps its ordinal on the
   // session subagent registry.
   readonly itemOrdinals: Map<string, number>;
+  contextReading?: ClaudeContextReading | undefined;
   readonly requestedModel: string;
   readonly otherResponseModels: Set<string>;
   readonly announcedFallbackModels: Set<string>;
@@ -7737,6 +7750,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
           for (const decision of pendingApprovals)
             yield* Deferred.succeed(decision, { decision: "cancel" });
+          // A reply Claude ended keeps its last measurement. One cut short does not wait for it.
+          if (input.result !== undefined && input.context.contextReading !== undefined)
+            yield* Deferred.await(input.context.contextReading.reported);
+          input.context.contextReading = undefined;
           yield* reasoningDeltas.flushTurn(input.context.nativeTurnId);
           if (input.status === "completed") {
             for (const [taskId, registered] of yield* Ref.get(sessionSubagentsByTaskId)) {
@@ -8873,6 +8890,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
+        const emitContextUsage = (
+          context: ActiveClaudeTurnContext,
+          tokenUsage: NonNullable<OrchestrationV2ProviderTurn["tokenUsage"]>,
+        ) =>
+          emitProviderEvent({
+            type: "provider_turn.updated",
+            driver: CLAUDE_PROVIDER,
+            threadId: context.input.threadId,
+            providerTurn: {
+              id: context.providerTurnId,
+              providerThreadId: context.input.providerThread.id,
+              nodeId: context.input.rootNodeId,
+              runAttemptId: context.input.attemptId,
+              nativeTurnRef: {
+                driver: CLAUDE_PROVIDER,
+                nativeId: context.nativeTurnId,
+                strength: "strong",
+              },
+              ordinal: context.providerTurnOrdinal,
+              status: "running",
+              startedAt: context.startedAt,
+              completedAt: null,
+              tokenUsage,
+            },
+          });
+
         // Claude Code settles the window once it starts a prompt, and moves it when it
         // compacts or resumes a long conversation, so every measurement reads it again.
         // The model's capacity stands in only when the process cannot answer.
@@ -8907,6 +8950,48 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? Math.floor(reported.maxTokens)
                 : claudeContextWindow(subagentModelCatalog, context.input.modelSelection),
           };
+        });
+
+        // A busy process can take seconds to say how full its context is, and a reply must not
+        // wait for that. One question at a time runs beside it and answers for the newest usage.
+        const measureContext = Effect.fnUntraced(function* (input: {
+          readonly query: ClaudeAgentSdkQuerySession;
+          readonly context: ActiveClaudeTurnContext;
+          readonly report: ClaudeContextReading["report"];
+          /** Compacting moves the window, so an answer from before it no longer counts. */
+          readonly compacted?: boolean;
+          /** Learns how much is in the context when Claude did not say what compacting left. */
+          readonly count?: (usedTokens: number) => Effect.Effect<void>;
+        }) {
+          const { context } = input;
+          if (context.contextReading !== undefined && input.compacted !== true) {
+            context.contextReading.report = input.report;
+            return;
+          }
+          const reading: ClaudeContextReading = {
+            report: input.report,
+            reported: yield* Deferred.make<void>(),
+          };
+          context.contextReading = reading;
+          yield* Effect.gen(function* () {
+            const measured = yield* readNativeContext(
+              input.query,
+              context,
+              input.count === undefined ? "summary" : "full",
+            );
+            const isCurrent = () => context.contextReading === reading;
+            if (isCurrent() && input.count !== undefined && measured.usedTokens !== undefined)
+              yield* input.count(measured.usedTokens);
+            let told: ClaudeContextReading["report"] | undefined;
+            while (isCurrent() && told !== reading.report) {
+              told = reading.report;
+              yield* told(measured);
+            }
+            if (isCurrent()) context.contextReading = undefined;
+          }).pipe(
+            Effect.ensuring(Deferred.succeed(reading.reported, undefined)),
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+          );
         });
 
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
@@ -9186,70 +9271,56 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               typeof postTokens === "number" && Number.isFinite(postTokens) && postTokens > 0
                 ? Math.round(postTokens)
                 : undefined;
-            const measured = yield* readNativeContext(
-              input.query,
-              context,
-              reportedPostTokens === undefined ? "full" : "summary",
-            );
-            const afterTokenCount = reportedPostTokens ?? measured.usedTokens;
-            if (afterTokenCount !== undefined) {
-              yield* emitProviderEvent({
-                type: "provider_turn.updated",
+            const ordinal = yield* resolveItemOrdinal(context, nativeItemId);
+            const emitCompaction = (afterTokenCount: number | undefined) =>
+              emitProviderEvent({
+                type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
-                threadId: context.input.threadId,
-                providerTurn: {
-                  id: context.providerTurnId,
-                  providerThreadId: context.input.providerThread.id,
-                  nodeId: context.input.rootNodeId,
-                  runAttemptId: context.input.attemptId,
-                  nativeTurnRef: {
+                turnItem: {
+                  id: idAllocator.derive.turnItemFromProviderItem({
                     driver: CLAUDE_PROVIDER,
-                    nativeId: context.nativeTurnId,
+                    nativeItemId,
+                  }),
+                  threadId: context.input.threadId,
+                  runId: context.input.runId,
+                  nodeId: context.input.rootNodeId,
+                  providerThreadId: context.input.providerThread.id,
+                  providerTurnId: context.providerTurnId,
+                  nativeItemRef: {
+                    driver: CLAUDE_PROVIDER,
+                    nativeId: nativeItemId,
                     strength: "strong",
                   },
-                  ordinal: context.providerTurnOrdinal,
-                  status: "running",
-                  startedAt: context.startedAt,
-                  completedAt: null,
-                  tokenUsage: {
-                    usedTokens: afterTokenCount,
-                    maxTokens: measured.maxTokens,
-                    updatedAt: DateTime.formatIso(now),
-                  },
+                  parentItemId: null,
+                  ordinal,
+                  type: "compaction",
+                  driver: CLAUDE_PROVIDER,
+                  status: "completed",
+                  title: "Context compacted",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  ...(message.compact_metadata.pre_tokens === undefined
+                    ? {}
+                    : { beforeTokenCount: message.compact_metadata.pre_tokens }),
+                  ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
                 },
               });
-            }
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CLAUDE_PROVIDER,
-              turnItem: {
-                id: idAllocator.derive.turnItemFromProviderItem({
-                  driver: CLAUDE_PROVIDER,
-                  nativeItemId,
-                }),
-                threadId: context.input.threadId,
-                runId: context.input.runId,
-                nodeId: context.input.rootNodeId,
-                providerThreadId: context.input.providerThread.id,
-                providerTurnId: context.providerTurnId,
-                nativeItemRef: {
-                  driver: CLAUDE_PROVIDER,
-                  nativeId: nativeItemId,
-                  strength: "strong",
-                },
-                parentItemId: null,
-                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                type: "compaction",
-                driver: CLAUDE_PROVIDER,
-                status: "completed",
-                title: "Context compacted",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                ...(message.compact_metadata.pre_tokens === undefined
-                  ? {}
-                  : { beforeTokenCount: message.compact_metadata.pre_tokens }),
-                ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+            yield* emitCompaction(reportedPostTokens);
+            yield* measureContext({
+              query: input.query,
+              context,
+              compacted: true,
+              ...(reportedPostTokens === undefined ? { count: emitCompaction } : {}),
+              report: (measured) => {
+                const usedTokens = reportedPostTokens ?? measured.usedTokens;
+                return usedTokens === undefined
+                  ? Effect.void
+                  : emitContextUsage(context, {
+                      usedTokens,
+                      maxTokens: measured.maxTokens,
+                      updatedAt: DateTime.formatIso(now),
+                    });
               },
             });
             return;
@@ -9353,31 +9424,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message.message.usage !== undefined &&
               message.message.model !== "<synthetic>"
             ) {
-              const { maxTokens } = yield* readNativeContext(input.query, context, "summary");
-              yield* emitProviderEvent({
-                type: "provider_turn.updated",
-                driver: CLAUDE_PROVIDER,
-                threadId: context.input.threadId,
-                providerTurn: {
-                  id: context.providerTurnId,
-                  providerThreadId: context.input.providerThread.id,
-                  nodeId: context.input.rootNodeId,
-                  runAttemptId: context.input.attemptId,
-                  nativeTurnRef: {
-                    driver: CLAUDE_PROVIDER,
-                    nativeId: context.nativeTurnId,
-                    strength: "strong",
-                  },
-                  ordinal: context.providerTurnOrdinal,
-                  status: "running",
-                  startedAt: context.startedAt,
-                  completedAt: null,
-                  tokenUsage: claudeProviderTurnTokenUsage(
-                    message.message.usage,
-                    maxTokens,
-                    DateTime.formatIso(now),
+              const { usage } = message.message;
+              yield* measureContext({
+                query: input.query,
+                context,
+                report: ({ maxTokens }) =>
+                  emitContextUsage(
+                    context,
+                    claudeProviderTurnTokenUsage(usage, maxTokens, DateTime.formatIso(now)),
                   ),
-                },
               });
             }
             const parentToolUseId = message.parent_tool_use_id;
