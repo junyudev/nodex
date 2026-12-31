@@ -2033,8 +2033,10 @@ function LocalConversationVirtualizedTurnListCore({
     visibleRange.startIndex,
   ]);
 
+  // Measure the new Turn before placement. Its ResizeObserver owns subsequent growth,
+  // including appends that change the entry list but leave this element mounted.
   useLayoutEffect(() => {
-    if (latestTurnSynchronousMeasurementKey == null || entries.length === 0) return;
+    if (latestTurnSynchronousMeasurementKey == null) return;
     const latestTurnKey = latestNativeTurnKey;
     if (!latestTurnKey) return;
     const latestTurnElement = turnElementsByKeyRef.current.get(latestTurnKey);
@@ -2042,7 +2044,7 @@ function LocalConversationVirtualizedTurnListCore({
     const measuredHeightPx = readElementBlockSizePx(latestTurnElement);
     if (measuredHeightPx <= 0) return;
     const heightPx = normalizeMeasuredHeightPx(measuredHeightPx);
-    applyTurnMeasurements(
+    measurementCallbacksRef.current.applyTurnMeasurements(
       new Map([
         [
           latestTurnKey,
@@ -2054,7 +2056,7 @@ function LocalConversationVirtualizedTurnListCore({
       ]),
       false,
     );
-  }, [applyTurnMeasurements, entries, latestNativeTurnKey, latestTurnSynchronousMeasurementKey]);
+  }, [latestNativeTurnKey, latestTurnSynchronousMeasurementKey]);
 
   // A render-layout change must reconcile the live cache, including imperative row commits.
   /* eslint-disable react/exhaustive-effect-dependencies */

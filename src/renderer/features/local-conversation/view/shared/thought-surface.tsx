@@ -116,7 +116,7 @@ export function ThoughtLivePreview({
       data-thread-find-skip
       aria-hidden={!visible}
     >
-      <div ref={elementRef} className="pt-1">
+      <div ref={rendered ? elementRef : null} className="pt-1">
         {rendered ? (
           <ThoughtScroll
             markdown={markdown}
