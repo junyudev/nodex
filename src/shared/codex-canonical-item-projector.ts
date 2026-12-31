@@ -710,6 +710,7 @@ function projectCommandActions(
       processId: item.processId,
       commandActions: [action],
       aggregatedOutput: outputExists ? (item.aggregatedOutput ?? "") : null,
+      ...(item.outputOmitted ? { outputOmitted: true } : {}),
       exitCode: outputExists ? item.exitCode : null,
       durationMs: item.durationMs,
       startedAtMs: context.commandExecutionStartedAtMsById?.[item.id],

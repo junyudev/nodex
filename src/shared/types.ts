@@ -3379,6 +3379,8 @@ export interface CodexCommandExecutionAttachmentFields {
   processId?: ProtocolCommandExecutionItem["processId"];
   commandActions?: ProtocolCommandExecutionItem["commandActions"];
   aggregatedOutput?: ProtocolCommandExecutionItem["aggregatedOutput"];
+  /** The command has output available through an item detail read. */
+  outputOmitted?: boolean;
   exitCode?: ProtocolCommandExecutionItem["exitCode"];
   durationMs?: ProtocolCommandExecutionItem["durationMs"];
   startedAtMs?: number;

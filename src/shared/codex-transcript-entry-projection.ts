@@ -48,6 +48,7 @@ export function projectCodexItemViewToTranscriptEntry(
     processId: item.processId,
     commandActions: item.commandActions,
     aggregatedOutput: item.aggregatedOutput,
+    outputOmitted: item.outputOmitted,
     exitCode: item.exitCode,
     durationMs: item.durationMs,
     startedAtMs: item.startedAtMs,

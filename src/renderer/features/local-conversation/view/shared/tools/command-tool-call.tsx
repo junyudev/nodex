@@ -39,7 +39,7 @@ import {
   ToolErrorDetail,
 } from "./tool-primitives";
 import { ThreadExecShellContainer } from "./thread-command-shell-block";
-import { useConversationRuntimeOverride } from "../../../conversation-runtime";
+import { useToolCallOutputDetail } from "./use-tool-call-output-detail";
 import { wasToolExecutionDeclinedByAutomaticReview } from "../../../projection/tool-metadata/automatic-approval-review";
 
 interface CommandToolCallProps {
@@ -809,15 +809,11 @@ export function CommandToolCall({
   const [viewState, setViewState] = useState<CommandViewState>("collapsed");
 
   const isExpanded = !hideRawCommand && viewState === "expanded";
-  // Opening a finished command reads output its live projection withheld, once per open.
-  const runtime = useConversationRuntimeOverride();
-  const outputItemId = item.commandExecutionItemId ?? item.rawItemId ?? item.itemId;
-  const needsOutputDetail =
-    isExpanded && !isInProgress && output.length === 0 && Boolean(runtime?.readItemDetail);
-  useEffect(() => {
-    if (!needsOutputDetail) return;
-    void runtime?.readItemDetail?.(item.threadId, outputItemId).catch(() => undefined);
-  }, [needsOutputDetail, runtime, item.threadId, outputItemId]);
+  const { error, pendingOutput } = useToolCallOutputDetail(
+    item,
+    isExpanded && !isInProgress && !isExploration,
+    item.outputOmitted,
+  );
   if (shouldHideForProse || shouldHideUnfinishedParsedAction) return null;
   if (singleExplorationAction) {
     return (
@@ -911,6 +907,9 @@ export function CommandToolCall({
       <ThreadExecShellContainer
         command={command}
         output={output}
+        outputPlaceholder={
+          pendingOutput ? <span role={error ? "alert" : "status"}>{pendingOutput}</span> : null
+        }
         cwd={item.cwd ?? undefined}
         isInProgress={isInProgress}
         footer={

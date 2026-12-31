@@ -659,6 +659,13 @@ interface CodexCanonicalToolResultImages {
   readonly resultImageSources?: readonly string[];
 }
 
+export type CodexCanonicalCommandExecutionItem = Extract<
+  ThreadItem,
+  { type: "commandExecution" }
+> & {
+  readonly outputOmitted?: boolean;
+};
+
 export type CodexCanonicalDynamicToolCallItem = Omit<
   Extract<ThreadItem, { type: "dynamicToolCall" }>,
   "contentItems"
@@ -721,9 +728,11 @@ export type CodexCanonicalGeneratedItem =
           | "imageView"
           | "dynamicToolCall"
           | "mcpToolCall"
+          | "commandExecution"
           | "fileChange";
       }
     >
+  | CodexCanonicalCommandExecutionItem
   | CodexCanonicalFileChangeItem
   | CodexCanonicalReasoningItem
   | CodexCanonicalUserMessageItem
