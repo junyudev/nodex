@@ -47,6 +47,9 @@ Each Wait has a deadline the Agent may choose from a minute to a week: by defaul
 CI, a day for a review and a week for a merge. A chat holds at most eight live Waits; asking
 again for a condition it already waits on returns the same Wait.
 
+A delegated task can wait too. Its Wait belongs to the chat, so the wake goes to the Agent that
+leads the chat, which sends the task on; `wait_for` tells the task so.
+
 `wait_for` looks once before it commits. When Nodex cannot watch the condition now, such as a
 repository whose GitHub connection is missing or signed out, it refuses with the reason so the
 Agent can check for itself or report that it is blocked. When the pull request's CI already
