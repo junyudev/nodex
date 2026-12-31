@@ -45,11 +45,11 @@ import {
   applyWireItemPatch,
   LiveWireItems,
   READER_LIVE_ITEM_LIMIT,
-  type ItemPatch,
   type WireItem,
 } from "@nodex/agent-runtime/item-patch";
 import type {
   AgentRuntimeConversation,
+  AgentRuntimeSessionEvent,
   AgentRuntimeSessionTarget,
   AgentRuntimeQueuePage,
   AgentRuntimeRunMessage,
@@ -341,6 +341,55 @@ export function agentRuntimeQueueHoldPause(
   };
 }
 
+/** What an Agent writes and the steps it takes come many to a frame, and only drawing needs them. */
+function isOutput(notification: AgentRuntimeSessionEvent): boolean {
+  if (notification.type === "item-patch") return true;
+  if (notification.type !== "event") return false;
+  const { event } = notification.event;
+  if (event.type === "message.updated") return event.payload.role === "assistant";
+  return event.type === "turn-item.updated" || event.type === "node.updated";
+}
+
+/**
+ * Collects output until the next frame. Anything else decides what a person or the window does
+ * next, such as a reset or a change of Agent, so it applies at once, after the output before it.
+ * A hidden window can stop receiving animation frames; its reader still has to advance.
+ */
+function conversationFrames(deliver: (events: readonly AgentRuntimeSessionEvent[]) => void) {
+  let pending: AgentRuntimeSessionEvent[] = [];
+  let frame: number | undefined;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+    globalThis.document?.removeEventListener("visibilitychange", scheduleFallback);
+    clearTimeout(fallback);
+    pending = [];
+  };
+  const flush = () => {
+    const events = pending;
+    cancel();
+    deliver(events);
+  };
+  // A long visible frame must not race a timer and publish a second revision.
+  function scheduleFallback() {
+    clearTimeout(fallback);
+    if (globalThis.document?.hidden) fallback = setTimeout(flush, 100);
+  }
+  return {
+    cancel,
+    receive(event: AgentRuntimeSessionEvent) {
+      if (typeof requestAnimationFrame !== "function") return deliver([event]);
+      pending.push(event);
+      if (!isOutput(event)) return flush();
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(flush);
+      globalThis.document?.addEventListener("visibilitychange", scheduleFallback);
+      scheduleFallback();
+    },
+  };
+}
+
 export class AgentRuntimeConversationOwner {
   readonly readOwner: CodexTranscriptReadOwner;
   readonly #transport: AgentRuntimeReadTransport;
@@ -382,6 +431,8 @@ export class AgentRuntimeConversationOwner {
     historyLoading: false,
   };
   #children: readonly CodexConversationChildMembership[] = emptyChildren;
+  #publishingFrame = false;
+  #viewChanged = false;
   #leases = 0;
   /** Leases held for someone looking at the chat, rather than to keep it current unseen. */
   #attended = 0;
@@ -1214,6 +1265,9 @@ export class AgentRuntimeConversationOwner {
           this.readOwner.readStructure() !== null,
       };
       this.#installConversation(conversation, transcript, restored ? "restored" : "ready");
+      const frames = conversationFrames((events) => {
+        if (generation === this.#generation && !this.#disposed) this.#deliver(events);
+      });
       const release = await this.#transport.subscribe(
         {
           ...this.#request("observe"),
@@ -1232,27 +1286,19 @@ export class AgentRuntimeConversationOwner {
           this.#record(
             `renderer.event:${notification.type === "event" ? notification.event.event.type : notification.type}`,
           );
-          if (notification.type === "reset-required" && notification.reason === "host-refresh") {
-            this.#restart(true);
-            return;
-          }
-          if (notification.type === "reset-required") {
-            this.#recoverDelivery(notification.reason !== "runtime-restarted");
-            return;
-          }
-          if (notification.type === "resume") return this.#resumeTranscript(notification.resume);
-          if (notification.type === "item-patch")
-            this.#acceptPatch(notification.sequence, notification.patch);
-          else this.#accept(notification.event);
-          this.#settleObservers();
+          frames.receive(notification);
         },
         { background: this.#attended === 0 },
       );
       if (generation !== this.#generation || this.#disposed) {
+        frames.cancel();
         release();
         return;
       }
-      this.#releaseEvents = release;
+      this.#releaseEvents = () => {
+        frames.cancel();
+        release();
+      };
       this.#patch({ connection: "ready" });
       this.#resetAttachmentRetry();
     };
@@ -2435,22 +2481,84 @@ export class AgentRuntimeConversationOwner {
     if (restored) this.#patch({ connection: "restored" });
   }
 
-  #acceptPatch(sequence: number, patch: ItemPatch): void {
-    if (sequence <= this.#sequence) return;
-    const previous = this.#liveItems.get(patch.itemId);
-    const item = previous === undefined ? null : applyWireItemPatch(previous, patch);
-    // A patch against a copy this reader does not hold means the two ends diverged.
-    if (item === null) return this.#recoverDelivery();
-    this.#sequence = sequence;
-    this.#acceptItem(item as unknown as AgentTurnItem);
+  /** Apply wire revisions in order, but expose only the final state at the frame boundary. */
+  #deliver(events: readonly AgentRuntimeSessionEvent[]): void {
+    this.readOwner.batch(() => {
+      this.#publishingFrame = true;
+      try {
+        this.#applyFrame(events);
+      } finally {
+        this.#publishingFrame = false;
+        if (this.#viewChanged) {
+          this.#viewChanged = false;
+          this.#publishView();
+        }
+      }
+    });
+    this.#settleObservers();
   }
 
-  #accept(stored: AgentEvent): void {
-    if (stored.sequence <= this.#sequence) return;
-    this.#sequence = stored.sequence;
-    const event = stored.event;
-    if (event.type === "turn-item.updated") return this.#acceptItem(event.payload);
-    this.#acceptEvent(event);
+  #applyFrame(events: readonly AgentRuntimeSessionEvent[]): void {
+    // Patches need every intermediate wire base. Ordinary output needs only the newest body
+    // at each address, in first appearance order. Flush before anything that can act on it.
+    const output = new Map<string, AgentTurnItem>();
+    const flush = () => {
+      if (!output.size) return;
+      this.#applyOutput([...output.values()]);
+      output.clear();
+    };
+    for (const notification of events) {
+      if (notification.type === "reset-required") {
+        flush();
+        if (notification.reason !== "host-refresh")
+          return this.#recoverDelivery(notification.reason !== "runtime-restarted");
+        this.#restart(true);
+        continue;
+      }
+      if (notification.type === "resume") {
+        flush();
+        const generation = this.#generation;
+        this.#resumeTranscript(notification.resume);
+        if (this.#generation !== generation) return;
+        continue;
+      }
+      const sequence =
+        notification.type === "event" ? notification.event.sequence : notification.sequence;
+      if (sequence <= this.#sequence) continue;
+      let item: AgentTurnItem;
+      if (notification.type === "item-patch") {
+        const previous = this.#liveItems.get(notification.patch.itemId);
+        const next = previous && applyWireItemPatch(previous, notification.patch);
+        if (!next) {
+          flush();
+          return this.#recoverDelivery();
+        }
+        item = next as unknown as AgentTurnItem;
+      } else {
+        const event = notification.event.event;
+        if (event.type !== "turn-item.updated") {
+          if (event.type !== "node.updated") flush();
+          this.#sequence = sequence;
+          this.#acceptEvent(event);
+          continue;
+        }
+        item = event.payload;
+      }
+      this.#sequence = sequence;
+      this.#liveItems.remember(item as unknown as WireItem);
+      const earlier = output.get(item.id);
+      if (earlier && earlier.runId !== item.runId) flush();
+      output.set(item.id, item);
+      if (
+        item.type === "user_message" ||
+        item.type === "approval_request" ||
+        item.type === "user_input_request"
+      ) {
+        flush();
+        this.#acceptRequest(item);
+      }
+    }
+    flush();
   }
 
   /** Install a whole catch-up in one publication. Live text still takes the single-leaf path. */
@@ -2527,9 +2635,7 @@ export class AgentRuntimeConversationOwner {
     if (changes.length) this.#applyChanges(changes);
   }
 
-  #acceptItem(item: AgentTurnItem): void {
-    this.#liveItems.remember(item as unknown as WireItem);
-    this.#applyOutput([item]);
+  #acceptRequest(item: AgentTurnItem): void {
     const arrived = isAgentRuntimeAsyncQuestion(item) && !this.#asyncQuestions.has(item.requestId);
     if (
       this.#captureRequest(item, true) ||
@@ -3026,6 +3132,10 @@ export class AgentRuntimeConversationOwner {
     return this.#editableUserTurnIds;
   }
   #publishView(): void {
+    if (this.#publishingFrame) {
+      this.#viewChanged = true;
+      return;
+    }
     const conversation = this.#state.conversation;
     if (!conversation) return;
     const projection = retainAgentRuntimeContextMetadata(conversation.snapshot.projection);
