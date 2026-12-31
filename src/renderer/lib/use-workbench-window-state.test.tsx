@@ -17,6 +17,7 @@ import type {
 } from "../../shared/window-session";
 import { makeBrowserPageFixture } from "../test/browser-page-fixture";
 import { createMaitaiStore, MaitaiProvider } from "./maitai";
+import { useNewTabSearch } from "./workbench-tab-draft";
 import { useWorkbenchWindowOwner, useWorkbenchWindowState } from "./use-workbench-window-state";
 import { useWorkbenchPanelController } from "./use-workbench-panel-controller";
 import { WorkbenchPresentationConflict, type WorkbenchWindowOwner } from "./workbench-window-owner";
@@ -82,6 +83,38 @@ afterEach(() => {
 });
 
 describe("Workbench synchronous Window owner", () => {
+  test("keeps a New tab search offscreen only while the same blank tab exists", async () => {
+    const options = { wrapper: wrapper() };
+    const view = renderHook(() => useWorkbenchWindowState(), options);
+    const owner = view.result.current.owner;
+    await act(async () => openChatWithPage(owner));
+    const search = () => renderHook(() => useNewTabSearch(chat, "tab"), options);
+    const first = search();
+    const before = owner.read();
+    await act(async () => first.result.current[1]("a half-written search"));
+    expect(owner.read()).toBe(before);
+    first.unmount();
+    await act(async () => {
+      owner.selectLibrary();
+      owner.navigateBack();
+    });
+    const again = search();
+    expect(again.result.current[0]).toBe("a half-written search");
+    again.unmount();
+
+    await act(async () => {
+      renamePage(owner, "Reading");
+      owner.followBrowserPages([makeBrowserPageFixture({ url: "about:blank", title: "New tab" })]);
+    });
+    const empty = search();
+    expect(empty.result.current[0]).toBeNull();
+    await act(async () => empty.result.current[1]("another search"));
+    expect(empty.result.current[0]).toBe("another search");
+    empty.unmount();
+    await act(async () => owner.removeScene(chat));
+    expect(search().result.current[0]).toBeNull();
+  });
+
   test("keeps Home scope across navigation and remembers the last narrowed scope", async () => {
     const view = renderHook(() => useWorkbenchWindowState(), { wrapper: wrapper() });
     const muted = homeScope([], ["beta", "alpha", null]);

@@ -21,10 +21,11 @@ import {
   GitHubReactionsBar,
   type GitHubReactionToggle,
 } from "./github-thread-reactions";
-import type { GitHubThreadCommandRunner } from "./github-thread-surface-types";
+import type { GitHubThreadCommandRunner, GitHubThreadTab } from "./github-thread-surface-types";
 
 /** Title, where it stands, what it says, and what happened since: the thread in reading order. */
 export function GitHubThreadOverview({
+  tab,
   detail,
   links,
   run,
@@ -32,6 +33,7 @@ export function GitHubThreadOverview({
   onAddToChat,
   revealChecks,
 }: {
+  readonly tab: GitHubThreadTab;
   readonly detail: GitHubThreadDetail;
   readonly links: GitHubThreadLinks | null;
   readonly run: GitHubThreadCommandRunner;
@@ -56,7 +58,7 @@ export function GitHubThreadOverview({
         <div className="flex flex-col gap-6">
           <GitHubThreadDescription detail={detail} run={run} />
           <GitHubThreadActivity detail={detail} run={run} onAddToChat={onAddToChat} />
-          <GitHubThreadComposer detail={detail} run={run} />
+          <GitHubThreadComposer tab={tab} detail={detail} run={run} />
         </div>
       }
     />

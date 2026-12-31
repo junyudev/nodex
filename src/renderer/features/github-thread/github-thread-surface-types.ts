@@ -1,5 +1,10 @@
 import type { GitHubThreadCommand, GitHubThreadDetail } from "../../../shared/github-thread";
 
+export interface GitHubThreadTab {
+  readonly sceneKey: string;
+  readonly surfaceId: string;
+}
+
 export interface GitHubThreadCommandOptions {
   /** How the thread reads once the change applies, shown until GitHub answers. */
   readonly optimistic?: (detail: GitHubThreadDetail) => GitHubThreadDetail;

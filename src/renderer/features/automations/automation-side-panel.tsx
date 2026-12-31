@@ -23,10 +23,18 @@ import {
 } from "@/components/workbench/workbench-automation-draft";
 import type { AutomationChatOption } from "./automation-fields";
 import { AutomationForm } from "./automation-form";
+import { tabDrafts, useWorkbenchTabDraft } from "@/lib/workbench-tab-draft";
 import { useLocalMember } from "@/lib/members-runtime";
 import { useAutomations } from "./use-automations";
 
+const automationEdits = tabDrafts<{ draft: WorkbenchAutomationDraft; saving: boolean }>(
+  "automation-tab-edits",
+);
+
 export interface AutomationSidePanelProps {
+  readonly sessionId: string;
+  readonly tabId: string;
+  readonly stateKey: number;
   readonly automationId?: string | null;
   readonly createInput?: AutomationCreateInput | null;
   /** `open` edits a saved task; the suggested modes review a draft before it is saved: an Agent's
@@ -88,6 +96,9 @@ function seedDraft(input: {
  * task to adjust without leaving the Chat. Nothing is saved until the user confirms.
  */
 export function AutomationSidePanel({
+  sessionId,
+  tabId,
+  stateKey,
   automationId,
   createInput,
   mode = "open",
@@ -107,16 +118,22 @@ export function AutomationSidePanel({
   const task = targetId
     ? (tasks.tasks.find((candidate) => candidate.id === targetId) ?? null)
     : null;
-  const [draft, setDraft] = useState<WorkbenchAutomationDraft | null>(() =>
-    seedDraft({ mode, createInput, updateInput, task }),
+  const [edits, setEdits, updateEdits] = useWorkbenchTabDraft(
+    automationEdits,
+    JSON.stringify([sessionId, tabId, stateKey]),
+    ({ ephemeralPanels }) =>
+      ephemeralPanels.automationTabsBySession[sessionId]?.some(
+        (tab) => tab.id === tabId && tab.stateKey === stateKey,
+      ) ?? false,
   );
-  const [saving, setSaving] = useState(false);
-  const lastTitleRef = useRef<string | null>(null);
-
+  const [initial, setInitial] = useState(() => seedDraft({ mode, createInput, updateInput, task }));
   // A saved task may arrive after the panel opens.
-  if (draft === null && mode === "open" && task) {
-    setDraft(createWorkbenchAutomationDraft({ automation: task }));
+  if (initial === null && mode === "open" && task) {
+    setInitial(createWorkbenchAutomationDraft({ automation: task }));
   }
+  const draft = initial && (edits?.draft ?? initial);
+  const saving = edits?.saving ?? false;
+  const lastTitleRef = useRef<string | null>(null);
 
   const name = draft?.name.trim() ?? "";
   useEffect(() => {
@@ -165,7 +182,7 @@ export function AutomationSidePanel({
   });
   const save = async () => {
     if (!canSave) return;
-    setSaving(true);
+    setEdits({ draft, saving: true });
     return runWithCleanup(
       async () => {
         const saved = creates
@@ -184,7 +201,7 @@ export function AutomationSidePanel({
       },
       {
         cleanup: () => {
-          setSaving(false);
+          updateEdits((current) => current && { ...current, saving: false });
         },
       },
     );
@@ -211,13 +228,10 @@ export function AutomationSidePanel({
             kindLocked={!creates}
             draft={draft}
             onDraftChange={(update) =>
-              setDraft((current) =>
-                current === null
-                  ? current
-                  : typeof update === "function"
-                    ? update(current)
-                    : update,
-              )
+              updateEdits((current) => ({
+                draft: typeof update === "function" ? update(current?.draft ?? draft) : update,
+                saving: current?.saving ?? false,
+              }))
             }
             projects={projects}
             chats={chats}
