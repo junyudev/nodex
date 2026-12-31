@@ -85,7 +85,7 @@ export function createSessionLinkedPageStore(
       if (!entry?.listeners.size) continue;
       entry.generation += 1;
       pending.add(sessionId);
-      if (event.changeType !== "archive" && !deleted?.has(sessionId)) continue;
+      if (!deleted?.has(sessionId)) continue;
       const wasResolved = entry.cursor !== null;
       entry.cursor = null;
       if (!wasResolved && entry.page === null) continue;

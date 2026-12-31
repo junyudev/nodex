@@ -613,9 +613,7 @@ export async function invalidateProjectSessionScope(
   }
 
   const everyPage =
-    everyId ||
-    (unversioned && event.changeType === "link") ||
-    (structural && sessionIds.size === 0 && event.summaryScopes.length > 0);
+    everyId || (structural && sessionIds.size === 0 && event.summaryScopes.length > 0);
   // Without complete rows, any Page's counts may include a changed chat.
   const unknownPages = (readRows && !rows) || rows?.rows.some((row) => row.hasMorePages);
   const linkedPages = new Set(rows?.rows.flatMap((row) => row.pageIds) ?? []);

@@ -75,7 +75,6 @@ describe("host session observation", () => {
     try {
       for (let i = 0; i < 20; i++)
         invalidate?.({
-          changeType: "update",
           summaryScopes: [],
           detailInvalidation: { kind: "sessions", sessionIds: ["alice"] },
         });

@@ -1176,7 +1176,6 @@ describe("RemoteSpaceProjection", () => {
             catalog: { kind: "structure", revision: 9, pageIds: [], threadIds: [] },
             summaryScopes: [{ kind: "project", projectId: "project:host" }],
             detailInvalidation: { kind: "sessions", sessionIds: ["session:host"] },
-            changeType: "update",
           },
         ]);
         assert.equal(projectRefreshes, 0);
@@ -1199,7 +1198,6 @@ describe("RemoteSpaceProjection", () => {
           summaryScopes: [{ kind: "all" }],
           deletedSessionIds: ["session:host"],
           detailInvalidation: { kind: "all" },
-          changeType: "update",
         });
       }),
     ),

@@ -85,7 +85,6 @@ test("a new hosted chat offers Edit and Stop once Core attributes its first Run"
       await invalidateProjectSessionScope(client, {
         summaryScopes: [],
         detailInvalidation: { kind: "sessions", sessionIds: ["chat"] },
-        changeType: "update",
       });
     });
     await waitFor(() =>

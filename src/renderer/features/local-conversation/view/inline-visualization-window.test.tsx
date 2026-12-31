@@ -345,7 +345,6 @@ describe("window-owned interactive responses", () => {
     const notify = (deletedSessionIds?: readonly string[]) => {
       for (const listener of boundary.sessions)
         listener({
-          changeType: "update",
           summaryScopes: [{ kind: "projectless" }],
           detailInvalidation: { kind: "sessions", sessionIds: ["chat", "other"] },
           deletedSessionIds,

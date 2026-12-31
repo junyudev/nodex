@@ -144,7 +144,6 @@ test("each Page keeps its activity: more Pages read only the new ones, a chat's 
         catalog: { kind: "rows", revision: 2, pageIds: ["page:0"], threadIds: [] },
         summaryScopes: [{ kind: "projectless" }],
         detailInvalidation: { kind: "sessions", sessionIds: ["chat:one"] },
-        changeType: "update",
       });
     });
     await waitFor(() =>
@@ -203,7 +202,6 @@ test("a chat's change patches the Page chats shown in place and never waits on a
       catalog: { kind: "rows", revision: 3, pageIds: [], threadIds: [] },
       summaryScopes: [{ kind: "project", projectId: "alpha" }],
       detailInvalidation: { kind: "sessions", sessionIds: ["chat:one"] },
-      changeType: "update",
     });
     const shown = client.getQueryData<{ pages: PageChatWindow[] }>(chats.queryKey)!;
     expect(

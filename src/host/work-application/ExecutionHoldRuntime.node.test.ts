@@ -40,7 +40,6 @@ it.effect("keeps a 600-binding Runtime idle after hold changes", () =>
     );
     const sessionChanged = (sessionId: string) =>
       notifications.notifyProjectSessionInvalidation({
-        changeType: "update",
         summaryScopes: [{ kind: "project", projectId: "project-a" }],
         detailInvalidation: { kind: "sessions", sessionIds: [sessionId] },
       });

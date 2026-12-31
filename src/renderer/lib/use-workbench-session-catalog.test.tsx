@@ -1767,7 +1767,6 @@ describe("live chat catalog repairs", () => {
         catalog: { kind: "structure", revision: 2, pageIds: [], threadIds: [] },
         summaryScopes: [{ kind: "projectless" }, { kind: "project", projectId: "beta" }],
         detailInvalidation: { kind: "sessions", sessionIds: [moved.id] },
-        changeType: "update",
       });
       expect(client.getQueryData(departing)).toMatchObject({
         items: [anchor, tail],
@@ -1823,7 +1822,6 @@ describe("live chat catalog repairs", () => {
       catalog: { kind: "rows", revision: 2, pageIds: [], threadIds: [] },
       summaryScopes: [{ kind: "project", projectId: "alpha" }],
       detailInvalidation: { kind: "sessions", sessionIds: [side.id] },
-      changeType: "update",
     } as const;
     for (const shown of [true, false]) {
       const client = new QueryClient();
@@ -1881,7 +1879,6 @@ describe("live chat catalog repairs", () => {
           catalog: { kind: "rows", revision: index + 2, pageIds: [], threadIds: [] },
           summaryScopes: [{ kind: "project", projectId: "alpha" }],
           detailInvalidation: { kind: "sessions", sessionIds: [row.id] },
-          changeType: "update",
         })),
       );
       expect(invokeMock.mock.calls).toEqual([
@@ -1952,7 +1949,6 @@ describe("live chat catalog repairs", () => {
         catalog: { kind: "structure", revision: 2, pageIds: [], threadIds: [] },
         summaryScopes: [{ kind: "project", projectId: "alpha" }],
         detailInvalidation: { kind: "sessions", sessionIds: ["alpha:0"] },
-        changeType: "delete",
       });
       expect(invokeMock.mock.calls).toEqual([
         ["workspace:tasks:rows", ["alpha:0"], 2],

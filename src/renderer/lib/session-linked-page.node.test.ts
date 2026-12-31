@@ -331,7 +331,6 @@ describe("session linked page", () => {
           listener({
             summaryScopes: [],
             detailInvalidation: { kind: "sessions", sessionIds },
-            changeType: "update",
             deletedSessionIds,
           });
       },

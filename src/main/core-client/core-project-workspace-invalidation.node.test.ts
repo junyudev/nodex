@@ -33,7 +33,6 @@ describe("Core Workspace notification planning", () => {
         kind: "sessions",
         sessionIds: ["session:one"],
       },
-      changeType: "update",
     });
     expect(plan.invalidateStandaloneRoots).toBe(false);
   });
@@ -102,7 +101,6 @@ describe("Core Workspace notification planning", () => {
     expect(allProjectSessionInvalidation()).toEqual({
       summaryScopes: [{ kind: "all" }],
       detailInvalidation: { kind: "all" },
-      changeType: "update",
     });
   });
 });
