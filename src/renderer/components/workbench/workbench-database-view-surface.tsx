@@ -1,3 +1,4 @@
+import { tabDrafts, useWorkbenchTabDraft } from "@/lib/workbench-tab-draft";
 import { viewLabel } from "@/lib/database-labels";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
@@ -6,7 +7,10 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ContentRoutingContext } from "../../../shared/content-routing-context";
-import type { WorkbenchDbViewSurfaceConfig } from "../../../shared/workbench-scene";
+import {
+  makeWorkbenchSceneKey,
+  type WorkbenchDbViewSurfaceConfig,
+} from "../../../shared/workbench-scene";
 import type {
   DatabaseViewGroupScopeInput,
   DatabaseViewGroupsSnapshot,
@@ -38,7 +42,10 @@ import { useDatabaseViewMutationHistory } from "./database-view-mutation-history
 import type { DatabaseViewPageActionPort } from "./database-view-page-actions";
 import type { DatabaseViewPageOpenHandler } from "./database-view-page-open";
 import { useWorkbenchDatabaseViewPresentation } from "@/lib/use-workbench-database-view-presentation";
-import type { WorkbenchDatabaseViewPresentationRegistration } from "@/lib/workbench-database-view-presentation";
+import {
+  databaseViewPresentationIdentity,
+  type WorkbenchDatabaseViewPresentationRegistration,
+} from "@/lib/workbench-database-view-presentation";
 import { useApplicationPending } from "@/bootstrap/application-surface";
 import { deletePage } from "@/lib/page-delete-command";
 
@@ -166,6 +173,8 @@ const mergeWindows = (
   };
 };
 
+const viewSearches = tabDrafts<string>("database-view-search");
+
 export function WorkbenchDatabaseViewSurface({
   isActivePanelTab = true,
   workbenchPresentation,
@@ -208,8 +217,25 @@ export function WorkbenchDatabaseViewSurface({
     scopes: new Set<string>(),
   });
   const requiredMinimumCommitSeqRef = useRef(0);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
+  const sceneKey = workbenchPresentation && makeWorkbenchSceneKey(workbenchPresentation.sceneOwner);
+  const surface = workbenchPresentation?.surface;
+  const identity = surface && databaseViewPresentationIdentity(surface);
+  const [queryDraft, writeSearch] = useWorkbenchTabDraft(
+    viewSearches,
+    JSON.stringify([sceneKey, identity]),
+    ({ windowState }) => {
+      if (!sceneKey || !surface) return false;
+      const scene = windowState.scenesByOwnerKey[sceneKey];
+      const tab =
+        scene?.primary?.id === surface.id ? scene.primary : scene?.panelSurfacesById[surface.id];
+      return tab?.kind === "db_view" && databaseViewPresentationIdentity(tab) === identity;
+    },
+  );
+  // An empty string is an open field. Closing the field releases the draft.
+  const [localSearch, setLocalSearch] = useState<string | null>(null);
+  const field = workbenchPresentation ? queryDraft : localSearch;
+  const setSearchQuery = workbenchPresentation ? writeSearch : setLocalSearch;
+  const searchQuery = field ?? "";
   const [selectedPageIds, setSelectedPageIds] = useState<ReadonlySet<string>>(() => new Set());
   const [continuations, setContinuations] = useState<ReadonlyMap<string, ContinuationState>>(
     new Map(),
@@ -293,8 +319,7 @@ export function WorkbenchDatabaseViewSurface({
     setPreviousTargetIdentity(resourceIdentity);
     setAccepted({ data: query.data, generation: accepted.generation + 1 });
     setContinuations(new Map());
-    setSearchQuery("");
-    setSearchOpen(false);
+    setLocalSearch(null);
   }
 
   const windowsByScope = useMemo(
@@ -514,7 +539,7 @@ export function WorkbenchDatabaseViewSurface({
   };
 
   const openSearch = (selectQuery = false) => {
-    setSearchOpen(true);
+    setSearchQuery(searchQuery);
     requestAnimationFrame(() => {
       const input = searchInputRef.current;
       input?.focus();
@@ -619,12 +644,13 @@ export function WorkbenchDatabaseViewSurface({
                 },
               ],
               activeSearchQuery: searchQuery,
-              taskSearchOpen: searchOpen,
+              taskSearchOpen: field !== null,
               searchShortcutLabel,
               taskSearchInputRef: searchInputRef,
               onSearchQueryChange: setSearchQuery,
               onOpenTaskSearch: openSearch,
-              onCloseTaskSearch: () => setSearchOpen(false),
+              // Words still filter the View, and keep their field.
+              onCloseTaskSearch: () => setSearchQuery(searchQuery || null),
             }}
           >
             {boardSearchQuery && query.error ? (

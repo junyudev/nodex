@@ -1,4 +1,5 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { renderWithAppMaitai as render } from "@/test/app-maitai";
+import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 import {

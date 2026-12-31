@@ -172,6 +172,10 @@ match across multiple Blocks even when its excerpt shows only one. The View repo
 when indexing is still in progress or when search omits some matches. Opening a Page
 from search uses the same interaction as opening any other row.
 
+A View tab keeps its search field open with the text you entered when you
+work elsewhere in the window. Returning to the tab leaves keyboard focus alone.
+Clearing the words and closing the field, or closing the tab, ends the search.
+
 The Relation value and filter pickers rank eligible target Page titles with the
 same rules.
 
