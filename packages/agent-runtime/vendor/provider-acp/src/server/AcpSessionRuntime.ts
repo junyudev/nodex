@@ -677,9 +677,11 @@ function makeLinuxProcessTreeController(): AcpPosixProcessTreeController {
       }),
     identity: readLinuxProcessIdentity,
     snapshot: () =>
-      NodeFS.readdirSync("/proc", { withFileTypes: true }).flatMap((entry) => {
-        if (!entry.isDirectory() || !/^[1-9][0-9]*$/.test(entry.name)) return [];
-        const identity = readLinuxProcessIdentity(Number(entry.name));
+      // Names only: asking for file types looks at each entry again, which throws when any
+      // process on the computer exits in between.
+      NodeFS.readdirSync("/proc").flatMap((name) => {
+        if (!/^[1-9][0-9]*$/.test(name)) return [];
+        const identity = readLinuxProcessIdentity(Number(name));
         return identity === undefined ? [] : [identity];
       }),
     signalProcess: (pid, signal) => process.kill(pid, signal),
