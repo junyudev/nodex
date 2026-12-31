@@ -281,14 +281,11 @@ export function AutomationForm({
         : current,
     );
   // Switching When keeps the other trigger's edits, so switching back restores them.
-  const [parkedTriggers, setParkedTriggers] = useState<
-    Partial<Record<WorkbenchAutomationTriggerDraft["kind"], WorkbenchAutomationTriggerDraft>>
-  >({});
-  const { trigger } = draft;
+  const { trigger, parkedTriggers = {} } = draft;
   const switchTrigger = (kind: WorkbenchAutomationTriggerDraft["kind"]) => {
     if (kind === trigger.kind) return;
-    setParkedTriggers((current) => ({ ...current, [trigger.kind]: trigger }));
     patch({
+      parkedTriggers: { ...parkedTriggers, [trigger.kind]: trigger },
       trigger: parkedTriggers[kind] ?? defaultWorkbenchAutomationTrigger(kind),
       mode: kind === "event" ? "dry_run" : draft.mode,
     });
