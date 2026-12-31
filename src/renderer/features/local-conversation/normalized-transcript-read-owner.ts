@@ -116,7 +116,10 @@ function transcriptMetadata(value: CodexTranscriptMetadata): CodexTranscriptMeta
   };
 }
 
-function validateSlots(slots: CodexTranscriptItemSlots): void {
+function validateSlots(
+  slots: CodexTranscriptItemSlots,
+  existing?: ReadonlyMap<string, number>,
+): void {
   if (!Number.isSafeInteger(slots.length) || slots.length < 0)
     throw new Error("Invalid transcript slot length");
   const indices = new Set<number>();
@@ -127,6 +130,7 @@ function validateSlots(slots: CodexTranscriptItemSlots): void {
       index < 0 ||
       index >= slots.length ||
       indices.has(index) ||
+      existing?.has(itemId) ||
       itemIds.has(itemId)
     )
       throw new Error("Invalid transcript slot address");
@@ -891,7 +895,18 @@ export class CodexTranscriptReadOwner {
               change.entries.some(({ index }) => index >= change.length - change.previousLength))
           )
             throw new Error("Transcript slot prepend is out of order");
-          validateSlots(slots);
+          // The installed prefix is valid, and append indices cannot overlap it. A batch
+          // that also moved or replaced slots has no committed index for that prefix yet.
+          if (
+            change.type === "item-slots-append" &&
+            !replacementSlots.has(entityKey) &&
+            !prependedSlots.has(entityKey)
+          ) {
+            validateSlots(
+              { length: change.length, entries: appendedSlots.get(entityKey)! },
+              this.itemSlotIndices.get(entityKey),
+            );
+          } else validateSlots(slots);
           this.turns.set(entityKey, { ...turn, itemSlots: slots });
           changedTurns.add(entityKey);
           structureChanged = true;

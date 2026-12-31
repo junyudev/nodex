@@ -1350,26 +1350,44 @@ export class AgentRuntimeConversationOwner {
   /** Publish each touched Turn's phases atomically with its bodies, slots and lifecycle. */
   #applyChanges(
     changes: readonly CodexTranscriptChange[],
-    reset?: Omit<CodexTranscriptSnapshot, "itemsByKey">,
+    {
+      reset,
+      outputOnly,
+    }: {
+      reset?: Omit<CodexTranscriptSnapshot, "itemsByKey">;
+      /** Only suffixes and body replacements that preserve item role and start time. */
+      outputOnly?: boolean;
+    } = {},
   ): void {
     const corrected = [...changes];
     const turnsByKey = reset ? { ...reset.turnsByKey } : undefined;
     const touched = new Set<string>();
+    const suffixes = new Map<string, string[]>();
     const itemChanges = new Map<string, number>();
     changes.forEach((change, index) => {
       if (!("key" in change)) return;
-      touched.add(change.key.entityKey);
+      if (!outputOnly || change.type !== "item") touched.add(change.key.entityKey);
+      if (outputOnly && change.type === "item-slots-append")
+        suffixes.set(
+          change.key.entityKey,
+          change.entries.map(({ itemId }) => itemId),
+        );
       if (change.type === "item")
         itemChanges.set(codexTranscriptItemAddress(change.key.entityKey, change.key.itemId), index);
     });
     for (const entityKey of touched) {
       const turn = this.#turns.get(entityKey);
       if (!turn) continue;
+      // A running Turn has only commentary. Appending cannot change any earlier phase,
+      // and only a new assistant message can move the response clock.
+      const running = turn.details.status === "inProgress";
+      const suffix = running ? suffixes.get(entityKey) : undefined;
+      const ids = suffix ?? turn.itemIds;
       const phases = resolveAgentReplyPhases(
-        turn.itemIds.map((itemId) => replyItemRole(this.#items.get(itemId)?.type)),
-        turn.details.status === "inProgress",
+        ids.map((itemId) => replyItemRole(this.#items.get(itemId)?.type)),
+        running,
       );
-      turn.itemIds.forEach((itemId, index) => {
+      ids.forEach((itemId, index) => {
         // Async questions use message presentation, but remain work rather than a reply.
         const phase =
           phases[index] ??
@@ -1389,8 +1407,9 @@ export class AgentRuntimeConversationOwner {
         if (changeIndex === undefined) corrected.push(replacement);
         else corrected[changeIndex] = replacement;
       });
+      if (suffix && !phases.includes("commentary")) continue;
       const finalAssistantStartedAtMs = resolveAssistantResponseStartedAtMs({
-        items: turn.itemIds.map((id) => {
+        items: ids.map((id) => {
           const source = this.#items.get(id);
           return {
             id,
@@ -1467,13 +1486,15 @@ export class AgentRuntimeConversationOwner {
         },
       };
     this.#applyChanges(changes, {
-      resumeState: "resumed",
-      historyComplete: !snapshot.hasMoreHistory,
-      timeline: this.#timeline(),
-      itemTimeline: null,
-      turnEntityKeys: this.#turnKeys,
-      turnsByKey,
-      realtimeItems: {},
+      reset: {
+        resumeState: "resumed",
+        historyComplete: !snapshot.hasMoreHistory,
+        timeline: this.#timeline(),
+        itemTimeline: null,
+        turnEntityKeys: this.#turnKeys,
+        turnsByKey,
+        realtimeItems: {},
+      },
     });
     this.#transcriptHydrated = true;
     this.#scheduleHistoryWindow();
@@ -2427,19 +2448,6 @@ export class AgentRuntimeConversationOwner {
     if (changedTasks.size > 0) this.#updateChildren(changedTasks);
     this.#publishView();
   }
-  /** Replace one item whose Turn derivations are unchanged, keeping the phase it was given. */
-  #replaceItem(
-    key: Extract<CodexTranscriptChange, { type: "item" }>["key"],
-    value: CodexCanonicalItem,
-  ): void {
-    const current = this.readOwner.readItem(key.entityKey, key.itemId);
-    const kept =
-      current?.type === "agentMessage" && value.type === "agentMessage"
-        ? { ...value, phase: current.phase }
-        : value;
-    this.readOwner.applyEvent({ type: "changes", changes: [{ type: "item", key, value: kept }] });
-  }
-
   /**
    * Once a Run settles, its chat's stored copy is replaced by one fresh snapshot read in the
    * background, so the next open after a restart shows the chat as it ended rather than as it was
@@ -2566,12 +2574,14 @@ export class AgentRuntimeConversationOwner {
     if (!this.#transcriptActive || !this.#transcriptHydrated) return;
     const changes: CodexTranscriptChange[] = [];
     const added: AgentRuntimeProjectedItem[] = [];
+    let outputOnly = true;
     for (const item of items) {
       const resident = this.#items.get(item.id);
       const previousTurn =
         resident && resident.runId !== item.runId ? this.#turns.get(resident.entityKey) : undefined;
 
       if (resident && previousTurn) {
+        outputOnly = false;
         // A steer that starts a fresh Run keeps its item identity and changes its Turn address.
         const itemIds = previousTurn.itemIds.filter((id) => id !== item.id);
         this.#turns.set(resident.entityKey, { ...previousTurn, itemIds });
@@ -2609,8 +2619,19 @@ export class AgentRuntimeConversationOwner {
         this.#rememberItem(current, item);
         if (value) {
           const key = { ...this.readOwner.key, entityKey: current.entityKey, itemId: item.id };
-          if (local && items.length === 1) this.#replaceItem(key, value);
-          else changes.push({ type: "item", key, value });
+          outputOnly &&= local;
+          const previous =
+            local && value.type === "agentMessage"
+              ? this.readOwner.readItem(current.entityKey, item.id)
+              : null;
+          changes.push({
+            type: "item",
+            key,
+            value:
+              previous?.type === "agentMessage" && value.type === "agentMessage"
+                ? { ...value, phase: previous.phase }
+                : value,
+          });
         }
         if (settled) this.#scheduleHistoryWindow();
       } else if (!this.#precedesResidentHistory(item)) {
@@ -2632,7 +2653,9 @@ export class AgentRuntimeConversationOwner {
       });
       this.#scheduleHistoryWindow();
     }
-    if (changes.length) this.#applyChanges(changes);
+    if (!changes.length) return;
+    if (outputOnly && !added.length) this.readOwner.applyEvent({ type: "changes", changes });
+    else this.#applyChanges(changes, { outputOnly });
   }
 
   #acceptRequest(item: AgentTurnItem): void {
