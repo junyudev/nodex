@@ -152,7 +152,9 @@ allowBuilds:
   electron-winstaller: true
   esbuild: true
   msgpackr-extract: false
-  node-pty: true
+  # `electron-builder install-app-deps` compiles it for Electron once every patch is in place. Its own
+  # script would first compile it for Node, at times before the patched node-gyp it needs is ready.
+  node-pty: false
   sharp: false
   # `wrangler dev` runs the landing Worker in the local runtime; its install script checks the platform binary.
   workerd: true
