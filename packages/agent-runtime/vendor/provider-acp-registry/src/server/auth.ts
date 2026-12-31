@@ -248,7 +248,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       );
     const exited = yield* Deferred.make<number>();
     const output = yield* Queue.sliding<string>(64);
-    const process = yield* pty.value
+    const spawn = pty.value
       .spawn({
         shell: resolved.spawn.command,
         args: [...resolved.spawn.args, ...(method.args ?? [])],
@@ -268,25 +268,32 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         ),
       );
     const redactor = makeAuthOutputRedactor(options.secretValues ?? []);
-    const detachData = process.onData((data) => {
-      const safe = redactor.push(data);
-      if (safe) Queue.offerUnsafe(output, safe.slice(-16_384));
-    });
-    const detachExit = process.onExit(({ exitCode }) => {
-      const remaining = redactor.finish();
-      if (remaining) Queue.offerUnsafe(output, remaining);
-      Deferred.doneUnsafe(exited, Effect.succeed(exitCode));
-    });
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        detachData();
-        detachExit();
-        try {
-          process.kill("SIGKILL");
-        } catch {
-          /* The login process may already have exited. */
-        }
+    const { process } = yield* Effect.acquireRelease(
+      Effect.map(spawn, (process) => {
+        const detachData = process.onData((data) => {
+          const safe = redactor.push(data);
+          if (safe) Queue.offerUnsafe(output, safe.slice(-16_384));
+        });
+        const detachExit = process.onExit(({ exitCode }) => {
+          const remaining = redactor.finish();
+          if (remaining) Queue.offerUnsafe(output, remaining);
+          Deferred.doneUnsafe(exited, Effect.succeed(exitCode));
+        });
+        return { process, detachData, detachExit };
       }),
+      ({ process, detachData, detachExit }) =>
+        Effect.gen(function* () {
+          detachData();
+          try {
+            process.kill("SIGKILL");
+          } catch {
+            /* The login process may already have exited. */
+          }
+          // Keep the native exit callback alive through cancellation, including ConPTY's output flush.
+          yield* Deferred.await(exited).pipe(Effect.timeoutOption("1250 millis"));
+          detachExit();
+        }),
+      { interruptible: true },
     );
     let transcript = "";
     let outputOffset = 0;
