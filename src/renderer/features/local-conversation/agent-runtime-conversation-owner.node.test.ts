@@ -824,6 +824,110 @@ describe("Agent Runtime reply phases", () => {
       },
     });
 
+  test("tail changes keep earlier messages and settled activities intact, including Find order", async () => {
+    const prefix = [message("first", 0), command(1), command(2), message("second", 3)];
+    const live = assistant("abc");
+    const { owner, wire, release } = await open(conversation([...prefix, live]));
+    const render = (source: AgentRuntimeConversationOwner) =>
+      buildTurnRenderModel({
+        turn: source.readOwner.readTurn(entityKey)!,
+        requests: [],
+        isLatestTurn: true,
+        isStreamingTurn: true,
+      });
+    try {
+      const before = render(owner);
+      const changed = { ...live, text: "new text" };
+      wire.emit(event(changed));
+      wire.emit(event(command(20_001), 3));
+      const after = render(owner);
+      const group = before.agentBodyUnits.find((unit) => unit.kind === "agentActivityGroup");
+      expect(group).toBeDefined();
+      expect(after.agentBodyUnits.find((unit) => unit.kind === "agentActivityGroup")).toBe(group);
+      expect(after.turn!.items[0]).toBe(before.turn!.items[0]);
+      const cold = await open(conversation([...prefix, changed, command(20_001)]));
+      try {
+        const rebuilt = render(cold.owner);
+        expect(after.turn!.items).toEqual(rebuilt.turn!.items);
+        expect(after.searchUnits).toEqual(rebuilt.searchUnits);
+        expect(after.agentBodyUnits).toEqual(rebuilt.agentBodyUnits);
+      } finally {
+        cold.release();
+        cold.owner.dispose();
+      }
+    } finally {
+      release();
+      owner.dispose();
+    }
+  });
+
+  test("a reply that grows in any order reads the same as one opened at that point", async () => {
+    const texts = ["", "words", "## Head\n\ntext", "![a](https://example.com/a.png)"];
+    for (let seed = 0; seed < 60; seed++) {
+      let state = seed * 7919 + 17;
+      const pick = (count: number) => {
+        state = (state * 1_103_515_245 + 12_345) & 0x7fffffff;
+        return (state >> 8) % count;
+      };
+      const item = (index: number): AgentTurnItem => {
+        const streaming = pick(2) === 0;
+        const common = {
+          ...base(`item:${index}`, index + 1),
+          status: streaming ? ("running" as const) : ("completed" as const),
+          completedAt: streaming ? null : at,
+        };
+        const text = texts[pick(texts.length)]!;
+        switch (pick(7)) {
+          case 0:
+          case 1:
+            return { ...message(common.id, index + 1), ...common, streaming, text };
+          case 2:
+            return { ...common, type: "reasoning", streaming, text };
+          case 3:
+            return { ...common, type: "web_search", patterns: ["parks"] };
+          case 4:
+            return { ...common, type: "file_change", fileName: "a.ts", outputOmitted: true };
+          default:
+            return { ...command(index + 1), ...common };
+        }
+      };
+      const items = Array.from({ length: 1 + pick(4) }, (_, index) => item(index));
+      const read = (owner: AgentRuntimeConversationOwner) => {
+        const turn = owner.readOwner.readTurn(entityKey)!;
+        const model = buildTurnRenderModel({
+          turn,
+          requests: [],
+          isLatestTurn: true,
+          isStreamingTurn: true,
+        });
+        return { items: turn.items, units: model.agentBodyUnits, search: model.searchUnits };
+      };
+      const live = await open(conversation([...items]));
+      try {
+        for (let sequence = 2; sequence < 40; sequence++) {
+          const index = [items.length, pick(items.length), items.length - 1][pick(3)]!;
+          const old = items[index];
+          const next: AgentTurnItem = !old
+            ? item(index)
+            : old.type === "assistant_message" || old.type === "reasoning"
+              ? { ...old, text: `${old.text} more` }
+              : { ...old, status: "completed", completedAt: at };
+          items[index] = next;
+          live.wire.emit(event(next, sequence));
+          // A window can draw several changes at once.
+          if (pick(3) > 0) continue;
+          const opened = await open(conversation([...items]));
+          expect(read(live.owner), `seed ${seed}, change ${sequence}`).toEqual(read(opened.owner));
+          opened.release();
+          opened.owner.dispose();
+        }
+      } finally {
+        live.release();
+        live.owner.dispose();
+      }
+    }
+  });
+
   test("publishes a burst of items, patches and settlement as one ordered revision", async () => {
     const initial = conversation([command(0)]);
     const { owner, wire, release } = await open(initial);
@@ -975,6 +1079,7 @@ describe("Agent Runtime reply phases", () => {
       const live = { ...message("live", length + 1), status: "running" as const, streaming: true };
       const { owner, wire, release } = await open(conversation([...earlier, live]));
       try {
+        owner.readOwner.readTurn(entityKey);
         const reads = vi.spyOn(owner.readOwner, "readItem");
         for (let update = 1; update <= 4; update++)
           wire.emit(event({ ...live, text: `${live.text} ${"more ".repeat(update)}` }, update + 1));
@@ -985,6 +1090,7 @@ describe("Agent Runtime reply phases", () => {
         wire.emit(event(command(length + 2), 6));
         wire.emit(event(message("next", length + 3), 7));
         expect(phases(owner, ["live", "next"])).toEqual(["commentary", "commentary"]);
+        expect(owner.readOwner.readTurn(entityKey)?.items.at(-1)?.rawItemId).toBe("next");
         return reads.mock.calls.length;
       } finally {
         release();

@@ -24,6 +24,7 @@ import {
   isCodexStartupToolPrewarmText,
   projectCodexCanonicalTurnItemViews,
   projectCodexCanonicalTurnViews,
+  projectCodexCanonicalVisibleTurnItemViews,
   resolveCodexCanonicalTurnOpeningUserMessageId,
   type ProjectCodexCanonicalTurnViewsInput,
 } from "../../../shared/codex-canonical-item-projector";
@@ -176,6 +177,81 @@ function isTextOnlyReplacement(
   );
 }
 
+interface RunningProjection {
+  /** First raw position touched since this projection, across any number of text updates. */
+  unchanged: number;
+  readonly canonical: CodexCanonicalTurnState;
+  readonly items: CodexConversationItem[];
+}
+
+/** Ordinary output can change the last item and append more. Anything affecting the
+ * opening, image runs, the last web search or the lifecycle uses the full projector. */
+function projectRunningTail(
+  threadId: string,
+  before: RunningProjection,
+  turn: CodexCanonicalTurnState,
+): { items: CodexConversationItem[]; rawStart: number; viewStart: number } | null {
+  const previous = before.canonical;
+  if (
+    turn.status !== "inProgress" ||
+    turn.turnId !== previous.turnId ||
+    turn.turnStartedAtMs !== previous.turnStartedAtMs ||
+    turn.params !== previous.params ||
+    turn.hookRuns !== previous.hookRuns ||
+    turn.itemsPagination !== previous.itemsPagination ||
+    turn.commandExecutionStartedAtMsById !== previous.commandExecutionStartedAtMsById ||
+    turn.lifecycleStatusByItemId !== previous.lifecycleStatusByItemId ||
+    turn.interruptedCommandExecutionItemIds !== previous.interruptedCommandExecutionItemIds ||
+    turn.items.length < previous.items.length
+  )
+    return null;
+  const start = before.unchanged;
+  if (start < previous.items.length - 1 || start === 0) return null;
+  const replaced = previous.items[start];
+  if (
+    replaced &&
+    (replaced.id !== turn.items[start]?.id || replaced.type !== turn.items[start]?.type)
+  )
+    return null;
+  // A web search at the old work boundary now counts as completed.
+  if (
+    previous.items.findLast((item) => item && isCodexCanonicalWorkItem(item))?.type === "webSearch"
+  )
+    return null;
+  const tail = turn.items.slice(start);
+  for (const item of tail) {
+    if (
+      item?.type !== "agentMessage" &&
+      item?.type !== "commandExecution" &&
+      item?.type !== "fileChange" &&
+      item?.type !== "reasoning"
+    )
+      return null;
+  }
+  let end = before.items.length;
+  if (replaced) {
+    while (end && before.items[end - 1]?.rawItemId === replaced.id) end--;
+  }
+  const items = before.items.slice(0, end);
+  const views = projectCodexCanonicalVisibleTurnItemViews({
+    threadId,
+    turnId: turn.turnId,
+    items: tail,
+    params: turn.params,
+    openingUserMessageId: null,
+    hasVisibleTurnParamsUserMessage: false,
+    observedAtMs: turn.turnStartedAtMs ?? 0,
+    turnStatus: turn.status,
+    commandExecutionStartedAtMsById: turn.commandExecutionStartedAtMsById,
+    lifecycleStatusByItemId: turn.lifecycleStatusByItemId,
+    interruptedCommandExecutionItemIds: turn.interruptedCommandExecutionItemIds,
+    isBackgroundSubagentsEnabled: true,
+  });
+  for (const view of views)
+    items.push(projectCodexItemViewToTranscriptEntry(view, "live", items.length));
+  return { items, rawStart: start, viewStart: end };
+}
+
 /** Window-scoped, read-only query owner. Subscription lifetime owns all retained references. */
 export class CodexTranscriptReadOwner {
   private metadata: CodexTranscriptMetadata | null = null;
@@ -194,6 +270,7 @@ export class CodexTranscriptReadOwner {
   private readonly realtimeListeners = new Map<string, Set<Listener>>();
   private readonly turnVersions = new Map<string, number>();
   private readonly materializedTurns = new Map<string, CodexConversationTurn>();
+  private readonly runningProjections = new Map<string, RunningProjection>();
   private readonly canonicalTurns = new Map<string, CodexCanonicalTurnState>();
   private readonly projectedItems = new Map<string, readonly CodexConversationItem[]>();
   private readonly projectedItemsByStatus = new Map<
@@ -344,10 +421,21 @@ export class CodexTranscriptReadOwner {
     if (cached) return cached;
     const turn = this.turns.get(entityKey);
     if (!turn) return null;
-    const items = Array<CodexCanonicalItem>(turn.itemSlots.length);
-    for (const { index, itemId } of turn.itemSlots.entries) {
-      const item = this.readItem(entityKey, itemId);
-      if (item) items[index] = item;
+    const row = this.structureRows.get(entityKey)?.row;
+    const previous = row?.value === turn ? this.runningProjections.get(entityKey) : undefined;
+    const items = previous ? previous.canonical.items.slice(0, previous.unchanged) : [];
+    items.length = turn.itemSlots.length;
+    if (previous && row) {
+      for (let index = previous.unchanged; index < items.length; index++) {
+        const itemId = row.itemIds[index];
+        const item = itemId === undefined ? null : this.readItem(entityKey, itemId);
+        if (item) items[index] = item;
+      }
+    } else {
+      for (const { index, itemId } of turn.itemSlots.entries) {
+        const item = this.readItem(entityKey, itemId);
+        if (item) items[index] = item;
+      }
     }
     const value = { ...turn.details, items };
     this.canonicalTurns.set(entityKey, value);
@@ -548,28 +636,41 @@ export class CodexTranscriptReadOwner {
     > & { readonly includeInput: boolean; readonly isBackgroundSubagentsEnabled?: boolean },
   ): CodexConversationTurn {
     const turnKey = canonical.entityKey ?? canonical.turnId ?? entityKey;
-    const items = projectCodexCanonicalTurnViews({
-      threadId: this.options.threadId,
-      turn: canonical,
-      turnKey,
-      observedAtMs: canonical.turnStartedAtMs ?? 0,
-      isBackgroundSubagentsEnabled: options.isBackgroundSubagentsEnabled ?? true,
-      lastNonUserWorkItemId: options.lastNonUserWorkItemId,
-      openingUserMessageId: options.openingUserMessageId,
-      preserveServerUserMessages: options.preserveServerUserMessages,
-    })
-      .filter((view) => options.includeInput || view.itemId !== `${turnKey}:input`)
-      .map((view, sequence) => projectCodexItemViewToTranscriptEntry(view, "live", sequence));
+    const whole = this.canonicalTurns.get(entityKey) === canonical;
+    const previous = whole ? this.runningProjections.get(entityKey) : null;
+    const tail = previous && projectRunningTail(this.options.threadId, previous, canonical);
+    const items =
+      tail?.items ??
+      projectCodexCanonicalTurnViews({
+        threadId: this.options.threadId,
+        turn: canonical,
+        turnKey,
+        observedAtMs: canonical.turnStartedAtMs ?? 0,
+        isBackgroundSubagentsEnabled: options.isBackgroundSubagentsEnabled ?? true,
+        lastNonUserWorkItemId: options.lastNonUserWorkItemId,
+        openingUserMessageId: options.openingUserMessageId,
+        preserveServerUserMessages: options.preserveServerUserMessages,
+      })
+        .filter((view) => options.includeInput || view.itemId !== `${turnKey}:input`)
+        .map((view, sequence) => projectCodexItemViewToTranscriptEntry(view, "live", sequence));
+    if (whole && canonical.status === "inProgress")
+      this.runningProjections.set(entityKey, {
+        canonical,
+        items,
+        unchanged: canonical.items.length,
+      });
     // Hidden assistant prefixes have no leaf subscriber. Reuse the row's actual projection so
     // their first visible content can wake the row without parsing ordinary stream text twice.
     const assistantViews = new Map<string, CodexConversationItem[]>();
-    for (const item of items) {
+    for (let i = tail?.viewStart ?? 0; i < items.length; i++) {
+      const item = items[i]!;
       if (item.rawItemType !== "agentMessage" || !item.rawItemId) continue;
       const views = assistantViews.get(item.rawItemId) ?? [];
       views.push(item);
       assistantViews.set(item.rawItemId, views);
     }
-    for (const item of canonical.items) {
+    for (let i = tail?.rawStart ?? 0; i < canonical.items.length; i++) {
+      const item = canonical.items[i];
       if (item?.type !== "agentMessage") continue;
       const address = codexTranscriptItemAddress(entityKey, item.id);
       if (
@@ -921,6 +1022,12 @@ export class CodexTranscriptReadOwner {
               ? applyCodexTranscriptTextChange(previous, change)
               : null;
         if (!next && change.type !== "item") throw new Error("Transcript text update has no item");
+        // Appends start past the old prefix. Reorders and prepends drop it at commit.
+        const projected = this.runningProjections.get(entityKey);
+        if (projected) {
+          const index = this.itemSlotIndices.get(entityKey)?.get(change.key.itemId);
+          if (index !== undefined) projected.unchanged = Math.min(projected.unchanged, index);
+        }
         rememberItem(address, entityKey);
         if (next) this.items.set(address, next);
         else this.items.delete(address);
@@ -1048,6 +1155,12 @@ export class CodexTranscriptReadOwner {
       if (this.publishGeneratedImages()) this.notify(this.generatedImageListeners);
     }
     for (const entityKey of previousTurns.keys()) {
+      if (
+        this.turns.get(entityKey)?.details.status !== "inProgress" ||
+        replacementSlots.has(entityKey) ||
+        prependedSlots.has(entityKey)
+      )
+        this.runningProjections.delete(entityKey);
       this.canonicalTurns.delete(entityKey);
       this.materializedTurns.delete(entityKey);
     }
@@ -1290,6 +1403,7 @@ export class CodexTranscriptReadOwner {
     this.realtimeItems.clear();
     this.staged = null;
     this.structure = null;
+    this.runningProjections.clear();
     this.canonicalTurns.clear();
     this.materializedTurns.clear();
     this.projectedItems.clear();

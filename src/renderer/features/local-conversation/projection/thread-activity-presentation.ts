@@ -1,3 +1,4 @@
+import { getIntl } from "@/lib/i18n";
 import type { ProtocolAppInfo, ProtocolListMcpServerStatusResponse } from "../../../lib/types";
 import {
   attachAutomaticApprovalReviewsToToolTargets,
@@ -25,6 +26,7 @@ import {
 import type {
   ThreadAgentItemModel,
   ThreadAgentRenderUnit,
+  ThreadAgentActivityUnit,
   ThreadLiveActivityPresentation,
   ThreadTranscriptBlockModel,
   ThreadWorkedForBlockModel,
@@ -89,6 +91,35 @@ function toTranscriptEntries(
   });
 }
 
+const entriesByBlock = new WeakMap<ThreadClassifiableActivityItem, ThreadAgentRenderUnit>();
+function standalone(
+  item: ThreadClassifiableActivityItem,
+  key: string,
+  unit: ThreadAgentActivityUnit<ThreadClassifiableActivityItem>,
+): ThreadAgentRenderUnit {
+  const cached = entriesByBlock.get(item);
+  if (cached?.block.renderKey === key) return cached;
+  const result: ThreadAgentRenderUnit = {
+    kind: "entry",
+    targetAttributes: buildThreadAgentActivityTargetAttribute(unit),
+    block: { ...item, renderKey: key },
+  };
+  entriesByBlock.set(item, result);
+  return result;
+}
+
+// A group's label and membership can change even when its first item stays put. Reuse
+// only a settled summary with the same inputs, keeping the live tail independent.
+const summaries = new WeakMap<
+  ThreadClassifiableActivityItem,
+  {
+    readonly apps: ProjectThreadActivityPresentationInput["mcpApps"];
+    readonly cancelled: boolean;
+    readonly intl: ReturnType<typeof getIntl>;
+    readonly unit: Extract<ThreadAgentRenderUnit, { kind: "agentActivityGroup" }>;
+  }
+>();
+
 export function projectThreadActivityPresentation(
   input: ProjectThreadActivityPresentationInput,
 ): ThreadActivityPresentation {
@@ -135,14 +166,7 @@ export function projectThreadActivityPresentation(
   });
   const projectedUnits = unitContexts.map((context): ThreadAgentRenderUnit => {
     const { unit, unitIndex } = context;
-    const targetAttributes = buildThreadAgentActivityTargetAttribute(unit);
-    if (unit.kind === "standalone") {
-      return {
-        kind: "entry",
-        targetAttributes,
-        block: { ...unit.item.item, renderKey: unit.key },
-      };
-    }
+    if (unit.kind === "standalone") return standalone(unit.item.item, unit.key, unit);
 
     const state = resolveThreadActivityGroupState({
       unit,
@@ -153,13 +177,24 @@ export function projectThreadActivityPresentation(
       isExploring,
     });
     const renderUnit = demoteSettledThreadAgentActivitySingleton(unit, state);
-    if (renderUnit.kind === "standalone") {
-      return {
-        kind: "entry",
-        targetAttributes,
-        block: { ...renderUnit.item.item, renderKey: renderUnit.key },
-      };
-    }
+    if (renderUnit.kind === "standalone")
+      return standalone(renderUnit.item.item, renderUnit.key, unit);
+
+    const seed = renderUnit.items[0].item;
+    const cached = state.kind === "summary" ? summaries.get(seed) : undefined;
+    const apps = renderUnit.items.some(({ item }) => item.type === "mcpToolCall")
+      ? input.mcpApps
+      : undefined;
+    if (
+      cached &&
+      cached.apps === apps &&
+      cached.cancelled === input.isTurnCancelled &&
+      cached.intl === getIntl() &&
+      cached.unit.block.renderKey === renderUnit.key &&
+      cached.unit.block.entries.length === renderUnit.items.length &&
+      renderUnit.items.every(({ item }, index) => cached.unit.block.entries[index] === item)
+    )
+      return cached.unit;
 
     const body = filterThreadAgentActivityGroupBodyItems(renderUnit.items, input.isTurnCancelled);
     const block = buildV2AgentActivityGroupBlock(
@@ -177,7 +212,19 @@ export function projectThreadActivityPresentation(
           liveActivity.fallback.owner === "group" ? liveActivity.fallback.message : null,
       },
     );
-    return { kind: "agentActivityGroup", targetAttributes, block };
+    const result = {
+      kind: "agentActivityGroup" as const,
+      targetAttributes: buildThreadAgentActivityTargetAttribute(unit),
+      block,
+    };
+    if (state.kind === "summary")
+      summaries.set(seed, {
+        unit: result,
+        apps,
+        cancelled: input.isTurnCancelled,
+        intl: getIntl(),
+      });
+    return result;
   });
   const workedForUnits: ThreadAgentRenderUnit[] = workedForItems.map((item) => ({
     kind: "entry",
