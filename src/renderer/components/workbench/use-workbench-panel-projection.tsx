@@ -716,6 +716,9 @@ export function useWorkbenchPanelProjection({
             return (
               <ApplicationSurface key={`${session.id}:${tab.id}:${tab.stateKey}`} resetKey={null}>
                 <AutomationSidePanel
+                  sessionId={tab.sessionId}
+                  tabId={tab.id}
+                  stateKey={tab.stateKey}
                   automationId={tab.automationId}
                   createInput={tab.createInput}
                   mode={tab.mode}

@@ -1,5 +1,5 @@
 import { useIntl } from "@/lib/i18n";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import {
   ComposerAdaptiveFooter,
   ComposerInput,
@@ -14,38 +14,50 @@ import {
 import { UpArrowIcon } from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { GitHubThreadDetail } from "../../../shared/github-thread";
+import { tabDrafts, useWorkbenchTabDraft } from "@/lib/workbench-tab-draft";
+import { gitHubThreadKey, type GitHubThreadDetail } from "../../../shared/github-thread";
 import { gitHubThreadKindLabel } from "./github-thread-copy";
-import type { GitHubThreadCommandRunner } from "./github-thread-surface-types";
+import type { GitHubThreadCommandRunner, GitHubThreadTab } from "./github-thread-surface-types";
+
+const comments = tabDrafts<{ text: string; posting: boolean }>("github-thread-comment");
 
 /**
  * Writing back on the thread, as the connected account. The draft stays until GitHub has it, so
  * a failed post loses nothing.
  */
 export function GitHubThreadComposer({
+  tab: { sceneKey, surfaceId },
   detail,
   run,
   onPosted,
 }: {
+  readonly tab: GitHubThreadTab;
   readonly detail: GitHubThreadDetail;
   readonly run: GitHubThreadCommandRunner;
   readonly onPosted?: () => void;
 }) {
   const intl = useIntl();
-  const [draft, setDraft] = useState("");
-  const [posting, setPosting] = useState(false);
+  const thread = gitHubThreadKey(detail.ref);
+  const [comment, setComment] = useWorkbenchTabDraft(
+    comments,
+    JSON.stringify([sceneKey, surfaceId, thread, detail.viewer.login]),
+    ({ windowState }) => {
+      const surface = windowState.scenesByOwnerKey[sceneKey]?.panelSurfacesById[surfaceId];
+      return surface?.kind === "github_thread" && gitHubThreadKey(surface.config.thread) === thread;
+    },
+  );
+  const draft = comment?.text ?? "";
+  const posting = comment?.posting ?? false;
   const locked = !detail.viewer.canComment;
   const canSend = !locked && !posting && draft.trim().length > 0;
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!canSend) return;
-    setPosting(true);
-    const posted = await run
-      .run({ type: "comment", body: draft.trim() })
-      .finally(() => setPosting(false));
+    setComment({ text: draft, posting: true });
+    const posted = await run.run({ type: "comment", body: draft.trim() });
+    setComment(posted ? null : { text: draft, posting: false });
     if (!posted) return;
-    setDraft("");
     onPosted?.();
   };
 
@@ -94,7 +106,10 @@ export function GitHubThreadComposer({
                       { login: detail.viewer.login },
                     )
               }
-              onChange={(event) => setDraft(event.currentTarget.value)}
+              onChange={(event) => {
+                const text = event.currentTarget.value;
+                setComment(text ? { text, posting: false } : null);
+              }}
               onKeyDown={handleKeyDown}
               className={cn(
                 COMPOSER_PROMPT_TEXT_CLASS_NAME,

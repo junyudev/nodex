@@ -304,6 +304,7 @@ export function BrowserSidebarPanel({
   activeForContentSearch = false,
   isVisible,
   renderNewTabPage,
+  newTabSearch,
   addressSuggestions = EMPTY_ADDRESS_SUGGESTIONS,
 }: {
   tab: WorkbenchTabProjection;
@@ -316,6 +317,7 @@ export function BrowserSidebarPanel({
   isVisible: boolean;
   /** Composes a blank tab with the Browser's search field and local servers. */
   renderNewTabPage?: (sections: BrowserNewTabSections) => ReactNode;
+  newTabSearch?: readonly [string | null, (draft: string | null) => void];
   addressSuggestions?: BrowserAddressSuggestionsSource;
 }) {
   const intl = useIntl();
@@ -340,8 +342,7 @@ export function BrowserSidebarPanel({
   );
   // What the person typed and has not opened. Without it the field shows the page's own address,
   // wherever the page goes meanwhile, so leaving an untouched field never takes a page back.
-  const [addressDraft, setAddressDraft] = useState<string | null>(null);
-  const addressValue = addressDraft ?? readBrowserAddressValue(snapshot.url);
+  const [pageAddress, setPageAddress] = useState<string | null>(null);
   const [addressFocused, setAddressFocused] = useState(false);
   const [addressSuggestionsDismissed, setAddressSuggestionsDismissed] = useState(false);
   const [highlightedAddressSuggestionId, setHighlightedAddressSuggestionId] = useState<
@@ -725,6 +726,9 @@ export function BrowserSidebarPanel({
     if (fetchesFile) setDownloadsOpen(true);
   }
   const showsNewTabPage = !downloadsOpen && !snapshot.failure && !shouldMountWebview;
+  const [addressDraft, setAddressDraft] =
+    showsNewTabPage && newTabSearch ? newTabSearch : ([pageAddress, setPageAddress] as const);
+  const addressValue = addressDraft ?? readBrowserAddressValue(snapshot.url);
   const workspaceAddressCandidates = addressSuggestions.useWorkspaceSuggestions(
     showsNewTabPage ? addressValue : null,
   );
@@ -1291,7 +1295,7 @@ export function BrowserSidebarPanel({
   if (addressOnNewTabPage !== showsNewTabPage) {
     setAddressOnNewTabPage(showsNewTabPage);
     setAddressFocused(false);
-    setAddressDraft(null);
+    setPageAddress(null);
   }
 
   const navigateTo = useCallback(
@@ -1368,7 +1372,7 @@ export function BrowserSidebarPanel({
     isCombobox: !shouldMountWebview,
     suggestions: addressSuggestionRows,
     onChange: (value: string) => {
-      setAddressDraft(value);
+      setAddressDraft(showsNewTabPage && !value ? null : value);
       resetAddressSuggestions();
     },
     onFocusChange: (focused: boolean) => {

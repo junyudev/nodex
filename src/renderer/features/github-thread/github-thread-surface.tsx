@@ -56,7 +56,7 @@ import {
   gitHubThreadStateOf,
   unknownGitHubThreadState,
 } from "./github-thread-state";
-import type { GitHubThreadCommandRunner } from "./github-thread-surface-types";
+import type { GitHubThreadCommandRunner, GitHubThreadTab } from "./github-thread-surface-types";
 import {
   gitHubChatContextPromptInput,
   useGitHubThread,
@@ -65,6 +65,7 @@ import {
 } from "./use-github-thread";
 
 export interface GitHubThreadSurfaceProps {
+  readonly tab: GitHubThreadTab;
   readonly thread: GitHubThreadRef;
   /** What the link said the thread is; GitHub's answer replaces it. */
   readonly kindHint: GitHubThreadKind;
@@ -215,6 +216,7 @@ export function GitHubThreadSurface(props: GitHubThreadSurfaceProps) {
         <GitHubPullRequestFilesView pr={result.detail} run={run} onAddToChat={addToChat} />
       ) : (
         <GitHubThreadOverview
+          tab={props.tab}
           detail={result.detail}
           links={links.data ?? null}
           run={run}

@@ -108,7 +108,8 @@ comments and replies join it with **Add to review**, as GitHub requires.
 ## Acting on the thread
 
 - **Comment** posts the composer's Markdown as the connected account (`Cmd/Ctrl+Enter`). The draft
-  stays until GitHub accepts it. A locked conversation says so.
+  stays with that account in the open tab, even while you work elsewhere in the window,
+  until GitHub accepts it or you clear it. A locked conversation says so.
 - **Merge** uses the repository's allowed methods, its default first; the chevron chooses another.
   The first press arms the button for four seconds and the second merges. A merge names the head
   the reader saw, and when new commits arrived meanwhile it does not merge and says so.

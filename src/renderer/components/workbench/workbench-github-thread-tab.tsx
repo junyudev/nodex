@@ -150,6 +150,7 @@ export function WorkbenchGitHubThreadSurface({
       }
     >
       <GitHubThreadSurface
+        tab={{ sceneKey, surfaceId }}
         thread={config.thread}
         kindHint={config.kind}
         titleSnapshot={titleSnapshot}

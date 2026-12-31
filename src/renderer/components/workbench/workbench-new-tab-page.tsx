@@ -42,6 +42,7 @@ import {
 import { presentWorkbenchPanelTabTitle } from "@/lib/workbench-panel-tab-title";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { presentPageTitle } from "@/lib/page-title-projection-store";
+import { useNewTabSearch } from "@/lib/workbench-tab-draft";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import {
   formatNewTabRecentTime,
@@ -438,7 +439,7 @@ function toContentOption(
 export function WorkbenchBrowserSidebarPanel(
   binding: Omit<
     ComponentProps<typeof BrowserSidebarPanel>,
-    "addressSuggestions" | "renderNewTabPage"
+    "addressSuggestions" | "renderNewTabPage" | "newTabSearch"
   > & {
     readonly owner: WorkbenchSceneOwner;
     readonly surfaceId: string;
@@ -446,10 +447,12 @@ export function WorkbenchBrowserSidebarPanel(
   },
 ) {
   const { owner, surfaceId, panelId, ...props } = binding;
+  const searchDraft = useNewTabSearch(owner, surfaceId);
   return (
     <WorkbenchNewTabAddressContext.Provider value={binding}>
       <BrowserSidebarPanel
         {...props}
+        newTabSearch={searchDraft}
         addressSuggestions={WORKBENCH_ADDRESS_SUGGESTIONS}
         renderNewTabPage={({ search, suggestions, localServers }) => (
           <WorkbenchNewTabSurface

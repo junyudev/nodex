@@ -429,6 +429,8 @@ runbook controls. Mode offers Dry run, Ask first and Run. Owner appears when the
 Space has more than one Member. The timezone is explicit and retained when the
 Host changes local zone. Advanced holds the Page it keeps up to date and its runbook. Changing Project clears incompatible folder and
 Environment choices. The continued-Session choice is fixed once an Automation exists.
+In a chat, the Automation tab keeps unsaved edits when you switch tabs or leave the chat
+and return in the same window. Saving or closing the tab ends the draft.
 Create remains disabled with the missing requirement until valid. Save is
 explicit; changed drafts ask before discard, and deletion asks for confirmation.
 
