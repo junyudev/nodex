@@ -17,32 +17,20 @@ const build = (
 ) => Layer.build(live(native).pipe(Layer.provide(mainConfigLayer(overrides))));
 
 describe("ApplicationHostRuntime", () => {
-  it.effect("registers the development protocol handler from immutable Main config", () =>
+  it.effect.each([
+    { platform: "darwin", isPackaged: true, claims: [["nodex"]] },
+    { platform: "linux", isPackaged: true, claims: [["nodex"]] },
+    // The installer claims the scheme there.
+    { platform: "win32", isPackaged: true, claims: [] },
+    { platform: "darwin", isPackaged: false, claims: [] },
+    { platform: "win32", isPackaged: false, claims: [] },
+  ])("claims nodex links for an installed app only (%o)", ({ platform, isPackaged, claims }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const native = makeNative();
-        yield* build(native, {
-          argv: ["electron", "./entry.js"],
-          isDefaultApp: true,
-          platform: "win32",
-          runtimeBinaryPath: "/runtime/electron",
-        });
+        yield* build(native, { platform, isPackaged });
 
-        expect(native.setDefaultProtocolClient).toHaveBeenCalledWith("nodex", "/runtime/electron", [
-          expect.stringMatching(/entry\.js$/),
-        ]);
-        expect(native.setDevelopmentDockIcon).not.toHaveBeenCalled();
-      }),
-    ),
-  );
-
-  it.effect("leaves packaged Windows protocol registration with the installer", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const native = makeNative();
-        yield* build(native, { platform: "win32", isPackaged: true });
-
-        expect(native.setDefaultProtocolClient).not.toHaveBeenCalled();
+        expect(vi.mocked(native.setDefaultProtocolClient).mock.calls).toEqual(claims);
       }),
     ),
   );

@@ -602,7 +602,6 @@ describe("ChromeControlSettingsIpc", () => {
                   homeDirectory: "/tmp",
                   projectsDirectory: null,
                   isolatedRunId: null,
-                  isDefaultApp: false,
                   isPackaged: false,
                   markdownModulePath: "/tmp/nodex_markdown_bg.wasm",
                   nodexHome: "/tmp/nodex-test",

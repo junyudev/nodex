@@ -388,7 +388,6 @@ function launchMainApplication(): void {
     homeDirectory: app.getPath("home"),
     projectsDirectory: bootstrapConfig.environment.NODEX_PROJECTS_DIR ?? null,
     isolatedRunId: primaryIsolatedRunId,
-    isDefaultApp: process.defaultApp === true,
     isPackaged: app.isPackaged,
     markdownModulePath: markdownWasmPath,
     nodexHome,
