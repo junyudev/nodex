@@ -1,1 +1,0 @@
-Replies no longer stay at Thinking after an Agent's start was interrupted. This could happen when you sent a message in the moment Nodex was getting the Agent ready, for example right after opening the app, and it then affected every Codex chat until the app was restarted: Codex had answered, but its replies only appeared minutes later.

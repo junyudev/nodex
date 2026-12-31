@@ -1,1 +1,0 @@
-Command rows no longer say “No output” while the result is loading or when it can’t be read. If you open a tool result while a chat is catching up after a restart, the result now appears without having to close and reopen the row.

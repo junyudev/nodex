@@ -1,1 +1,0 @@
-A chat you are watching keeps up with a busy Agent. When many messages and commands arrived in quick succession, the window could fall minutes behind and keep a processor core busy; it now shows them as they come.

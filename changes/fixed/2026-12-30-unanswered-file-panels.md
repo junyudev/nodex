@@ -1,1 +1,0 @@
-Closing a window or quitting while Nodex asks where to save a file no longer saves it. On a Mac, the file could be written under the suggested name, in place of a file of that name that was already there. A panel for choosing files is now left the same way, without choosing any.

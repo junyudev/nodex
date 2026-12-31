@@ -2,6 +2,56 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [1.0.2] - 2026-12-31
+
+Clearer usage limits and faster startup
+
+### Added
+
+- See whether you are spending a usage limit too fast. In the usage card, a small upright mark on each limit's bar shows how much would be left now if you had used it evenly since it last reset. A bar that reaches past the mark has some to spare; one that stops short of it will run out early if you keep going like this. Hover the bar for the percentage.
+
+### Changed
+
+- Usage rings now tell your 5-hour and weekly limits apart by shape. The short arc over the top is the 5-hour window and the long arc around the bottom is the week, in the same order as the usage card, and each empties from its right end. Colors and dotted readings mean what they did before, and Nodex Mobile draws the same rings.
+- Nodex opens its workspace sooner. It no longer waits for the browsers it can control to answer, which took about half a second, and several seconds on a busy computer.
+
+### Fixed
+
+- Find no longer takes you out of the field you are typing in when a web page does not have the words. Once it stops at a link, closing it and pressing `Enter` opens that link, in an embedded part of the page too, and every new search starts at the page's first match.
+- Web pages get the keyboard back where you were typing. After the command palette, a Terminal or Find closed over a page, a field in an embedded part of it, such as a comment box or a payment form, had lost the cursor, and beside a second page your next letters could go into the wrong one. The first click into such a field and answering a page's own message now leave you typing there too. If a menu opens just as you tap another field, you can type there as soon as it closes. After a click in an embedded frame, you can keep typing or scroll with Space when the page reloads, follows a link or removes the frame, and Find chosen in the command palette over a page takes what you type.
+- Models you connect with an API key now get all of Nodex's tools when they run on Codex. Behind some providers and gateways, chats could run commands but not read Pages, open tabs or delegate tasks, and the Agent could not tell why.
+- Pins and custom sidebar Sections sync with Codex again when you have thousands of chats. Unpinning a chat now also stays unpinned: before, the copy in Codex pinned it again.
+- Closing a window or quitting while Nodex asks where to save a file no longer saves it. On a Mac, the file could be written under the suggested name, in place of a file of that name that was already there. A panel for choosing files is now left the same way, without choosing any.
+- Nodex frees the undo history of closed windows again. After some upgrades, one record from before the upgrade stopped this cleanup, so the history kept taking up space.
+- An Agent can type into a field embedded from another site. Previously, typing a whole string could appear to succeed while leaving the field empty.
+- Answers to an Agent's optional questions show the question they answer again. A chat showed only the answer, and several answers sent together appeared as code with internal ids. The question now stays with its answer everywhere you read the message, including search, previews and your phone, and chats you already have are put right too. If you rewrite an answer that is still waiting its turn, the Agent gets your new words instead of the first ones.
+- Agents no longer lose what they have set up when one of your browsers opens, quits or answers slowly. Their next message used to start with an empty JavaScript session, without the tabs and variables they were working with. An Agent can now also use a browser you open while its chat is running.
+- On Windows, a browser you open while Nodex is already running connects by itself. Before, **Settings > Browser** kept waiting for its extension until you restarted Nodex.
+- Archiving or deleting a chat ends everything its subagents were still doing. A command that a Codex subagent had left running, such as a development server, and a subagent still working after the reply had ended both went on unseen and kept using your plan. Commands that OpenCode 2.6.6 or later runs in the background for a subagent now end with the chat as well.
+- Models on an API key connection that runs on Claude Code now let you choose their effort. Nodex asks the endpoint which levels each model takes and offers those, as it already did for custom endpoints on Codex. It also recognizes more endpoints on Codex, including ones that refuse a level without mentioning effort.
+- Command rows no longer say “No output” while the result is loading or when it can’t be read. If you open a tool result while a chat is catching up after a restart, the result now appears without having to close and reopen the row.
+- Permanently deleting a chat now stops its interactive responses and frees the memory they used, even after you switch to another chat.
+- An edit you have just made goes through even if you switch tabs or close the Page right after it. Copying or cutting blocks and moving to another tab at once could cancel the copy, leave Pages out of what you pasted, or, when you closed the tab, lose what you had cut. A Page you cut also stays the same Page wherever you paste it, even after you close its tab or restart Nodex, instead of becoming a copy that existing links do not lead to.
+- Nodex says why it can’t open a link you follow from another app. When a Page, View or chat had been deleted, or the link named no Space or one you haven’t joined, Nodex only came to the front and left you guessing.
+- A chat you are watching keeps up with a busy Agent. When many messages and commands arrived in quick succession, the window could fall minutes behind and keep a processor core busy; it now shows them as they come.
+- `nodex open page` and `nodex open view` open your Page or View in the app again. Nodex follows a link from outside only when it says which Space it belongs to, and these commands left that out, so nothing happened. The link they print with `--print`, and the one `nodex import` shows for what it imported, now also work wherever you paste them.
+- Fixed a crash or hang when quitting Nodex with a Terminal open.
+- Desktop error messages now show why an action failed without the internal command name. For example, if a subagent can’t be stopped, the explanation appears directly in the chat or subagent list.
+- Nodex says at once why it can't make an edit, instead of silently trying again and again. Pasting a Page into itself, for example, did nothing at all, and edits after it, such as duplicating a Page in the text, could wait behind it without a word.
+- After you stop a page before it first appears, Reload or Enter in the address bar now tries that address again.
+- A chat you open again while your computer is busy no longer looks empty. Nodex could say “No messages yet” in a chat whose first reply was still running, and after a restart it showed none of a chat's messages until it had caught up. A chat now shows what Nodex has of it right away, and says when it is still checking for new messages.
+- You can make the same move or copy again. Nodex refused to repeat one it had already made and showed a database error instead: dropping a card into a Page again after Undo, moving a block to another Page, back and there again, or copying the same block or card to the same place twice.
+- Replies no longer stay at Thinking after an Agent's start was interrupted. This could happen when you sent a message in the moment Nodex was getting the Agent ready, for example right after opening the app, and it then affected every Codex chat until the app was restarted: Codex had answered, but its replies only appeared minutes later.
+- Claude's replies no longer stall while Claude Code is busy. Nodex asked how full the chat's context was after every message and waited up to five seconds for the answer before showing the next one, so a long, busy reply could crawl. It now measures alongside the reply, and only the context ring can lag behind.
+- **Stop** on a single subagent works in Codex and OpenCode chats. It answered with an error while the subagent went on working. Stopping a subagent now also ends the commands and subagents it started, the chat's own reply goes on, and a Codex Agent learns that you stopped it. OpenCode 2 can do this from version 2.6.6. Agents that can't end a subagent on its own no longer offer the button; use **Stop** in the chat to end everything there.
+- A subagent's later answers no longer go missing. When an Agent gave new work to a subagent it had started before Nodex was restarted, the answer was not shown in Codex chats and appeared as another subagent in OpenCode chats. It now continues the conversation of the original subagent, which keeps its place in the list. The same goes for Codex subagents that were started by another subagent.
+- Switching tabs or chats now keeps unfinished notes on web pages and images, GitHub comments and reviews, Inbox dispatch prompts, Automation edits, and searches in New tabs and Database Views. A commit message also stays with its chat when you close the dialog, until the commit succeeds.
+- You can start typing as soon as you open **New chat**. Your first letters used to disappear or end up in the previous chat’s draft.
+- Undo takes back a block you dragged from a Page onto a Board or List. Right after the drop, Undo did nothing, or undid something older in the Page instead. Undo also puts cards dragged into a Page back in their original groups and order. Pages and Boards in a window now share one undo history, so Undo always takes back what you did last. It keeps what you did on a Board while you look at something else, and says what it changed when that is not on screen. An edit that cannot be undone no longer blocks the ones before it: Undo says so once, then goes on.
+- On Windows, an Agent that checks which tools it has now learns that it can use the Browser and Computer Use. Before, it was always told that they were not available in its chat, so it could give up on a browser task, above all right after Nodex had opened.
+- A chat no longer loses steps when its Agent sends a burst of results faster than Nodex can record them. This could leave gaps in a reply, especially in a side chat where the Agent keeps no history to read back.
+- On Linux, stopping an Agent connected over ACP no longer fails when an unrelated program happens to exit at the same moment. The chat could not continue after such a failed stop.
+
 ## [1.0.1] - 2026-12-30
 
 Formatted messages and a steadier Browser

@@ -1,1 +1,0 @@
-Switching tabs or chats now keeps unfinished notes on web pages and images, GitHub comments and reviews, Inbox dispatch prompts, Automation edits, and searches in New tabs and Database Views. A commit message also stays with its chat when you close the dialog, until the commit succeeds.
