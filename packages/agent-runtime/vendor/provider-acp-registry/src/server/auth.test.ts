@@ -4,6 +4,8 @@ import { ProviderInstanceId, type ProviderAuthState } from "@nodex/runtime-contr
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -317,8 +319,12 @@ it.effect("cancels the login PTY and rejects further terminal input", () =>
     const h = yield* makeHarness(terminalMethod);
     const flow = yield* h.controller.start("owner");
     yield* h.phase("waiting");
-    yield* h.controller.cancel("owner", flow.flowId!);
+    const cancel = yield* h.controller.cancel("owner", flow.flowId!).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 millis");
     assert.isTrue(h.killed());
+    assert.isUndefined(cancel.pollUnsafe());
+    h.exit(137);
+    yield* Fiber.join(cancel);
     assert.deepEqual(h.started, []);
     assert.deepEqual(h.changed, []);
     assert.strictEqual(
