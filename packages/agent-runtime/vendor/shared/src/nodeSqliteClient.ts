@@ -779,7 +779,11 @@ const makeReader = Effect.fnUntraced(function* (options: SqliteClientConfig) {
   };
 
   yield* Effect.addFinalizer(() =>
-    Effect.promise(() => Promise.all(Array.from(threads, (thread) => thread.terminate()))),
+    Effect.promise(() => {
+      // A read that comes later must not open the file again on a thread that nothing ends.
+      unavailable = true;
+      return Promise.all(Array.from(threads, (thread) => thread.terminate()));
+    }),
   );
 
   const startupTimeout = startupTimeoutOf(options);
