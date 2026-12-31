@@ -132,7 +132,6 @@ export function useSidebarThreadSyncModel(input: { projects: readonly Project[] 
             kind: "sessions",
             sessionIds: result.materializedSessionIds,
           },
-          changeType: "update",
         }).catch(() => undefined);
       }
     },

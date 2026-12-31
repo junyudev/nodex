@@ -543,5 +543,5 @@ export const makeMobileCatalog = Effect.gen(function* () {
         ),
       );
     });
-  return { projects, agents, chats, unread, agentChoice, observeActivity, memberActivity };
+  return { projects, agents, chats, unread, agentChoice, observeActivity };
 });

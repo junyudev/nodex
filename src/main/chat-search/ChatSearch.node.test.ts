@@ -427,7 +427,6 @@ describe("ChatSearch", () => {
         yield* PubSub.publish(changed, {
           summaryScopes: [],
           detailInvalidation: { kind: "sessions", sessionIds: ["second"] },
-          changeType: "update",
         });
         yield* titles("revision").pipe(Effect.repeat({ until: (found) => found.length > 0 }));
 
@@ -480,7 +479,6 @@ describe("ChatSearch", () => {
         yield* PubSub.publish(changed, {
           summaryScopes: [],
           detailInvalidation: { kind: "sessions", sessionIds: ["first", "second"] },
-          changeType: "update",
         });
         yield* found("second").pipe(Effect.repeat({ until: ({ ids }) => ids.length > 0 }));
         assert.deepEqual(yield* found("kickoff"), { ids: ["first"], complete: false });
@@ -505,7 +503,6 @@ describe("ChatSearch", () => {
             yield* publish(changes, {
               summaryScopes: [],
               detailInvalidation: { kind: "sessions", sessionIds: ["first"] },
-              changeType: "update",
             });
             yield* TestClock.adjust("1 millis");
           });
@@ -1151,7 +1148,6 @@ describe("NativeChatSearchIndex", () => {
       const changed = publish(invalidations, {
         summaryScopes: [{ kind: "project", projectId: "project" }],
         detailInvalidation: { kind: "sessions", sessionIds: ["native"] },
-        changeType: "update",
       }).pipe(Effect.andThen(round));
       const connection = (value: CodexEndpointEvent & { kind: "connection" }) =>
         publish(endpointEvents, value).pipe(Effect.andThen(round));

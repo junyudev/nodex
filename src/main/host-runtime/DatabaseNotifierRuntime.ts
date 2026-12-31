@@ -133,7 +133,6 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
               .map((scope) => (scope.kind === "project" ? scope.projectId : scope.kind))
               .join(","),
             summaryScopeCount: event.summaryScopes.length,
-            changeType: event.changeType,
             catalogKind: event.catalog?.kind,
             detailScope: event.detailInvalidation.kind,
             detailSessionCount:

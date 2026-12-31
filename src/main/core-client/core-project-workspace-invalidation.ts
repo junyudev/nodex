@@ -61,7 +61,6 @@ export function planCoreWorkspaceNotifications(
             kind: "sessions",
             sessionIds: event.sessionDetailIds,
           },
-          changeType: "update",
           ...(event.operationKind === "delete_session" &&
             event.sessionDetailIds.length > 0 && {
               deletedSessionIds: event.sessionDetailIds,
@@ -91,5 +90,4 @@ export const allProjectSessionInvalidation = (revision?: number): ProjectSession
   }),
   summaryScopes: [{ kind: "all" }],
   detailInvalidation: { kind: "all" },
-  changeType: "update",
 });

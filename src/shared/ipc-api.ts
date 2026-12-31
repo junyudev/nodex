@@ -626,19 +626,6 @@ export interface ComposerPickedFile {
   imageDataUrl?: string;
 }
 
-export type ProjectSessionChangeType =
-  | "create"
-  | "update"
-  | "delete"
-  | "move"
-  | "reorder"
-  | "pin"
-  | "archive"
-  | "unarchive"
-  | "unread"
-  | "link"
-  | "thread";
-
 export type ProjectSessionInvalidationScope =
   | { readonly kind: "project"; readonly projectId: string }
   | { readonly kind: "projectless" }
@@ -660,7 +647,6 @@ export interface ProjectSessionsChangeEvent {
   readonly detailInvalidation: ProjectSessionDetailInvalidation;
   /** Chats this change removed for good. */
   readonly deletedSessionIds?: readonly string[];
-  readonly changeType: ProjectSessionChangeType;
 }
 
 export interface ProjectsChangeEvent {

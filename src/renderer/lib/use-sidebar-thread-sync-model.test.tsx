@@ -267,7 +267,6 @@ describe("useSidebarThreadSyncModel", () => {
           kind: "sessions",
           sessionIds: ["session-beta"],
         },
-        changeType: "update",
       });
       await Promise.resolve();
     });
@@ -331,7 +330,6 @@ describe("useSidebarSectionsCatalog", () => {
           listener({
             summaryScopes: [{ kind: "all" }],
             detailInvalidation: { kind: "sessions", sessionIds: [] },
-            changeType: "update",
             ...event,
           });
         await Promise.resolve();

@@ -104,7 +104,6 @@ describe("transcript", () => {
           Effect.gen(function* () {
             title = next;
             yield* Queue.offer(invalidations, {
-              changeType: "update",
               summaryScopes: [],
               detailInvalidation: { kind: "sessions", sessionIds: [sessionId] },
             });
@@ -277,14 +276,12 @@ describe("transcript", () => {
       yield* TestClock.adjust("1 millis");
       refreshing = true;
       yield* PubSub.publish(invalidations, {
-        changeType: "update",
         summaryScopes: [],
         detailInvalidation: { kind: "sessions", sessionIds: ["slow"] },
       });
       yield* TestClock.adjust("80 millis");
       expect(yield* Deferred.isDone(reading)).toBe(true);
       yield* PubSub.publish(invalidations, {
-        changeType: "update",
         summaryScopes: [],
         detailInvalidation: { kind: "sessions", sessionIds: ["fast"] },
       });
@@ -602,7 +599,6 @@ describe("transcript", () => {
       let title = "Investigate";
       const changed = Effect.gen(function* () {
         yield* PubSub.publish(invalidations, {
-          changeType: "update",
           summaryScopes: [],
           detailInvalidation: { kind: "sessions", sessionIds: [sessionId] },
         });
@@ -773,7 +769,6 @@ describe("transcript", () => {
         read = { ...read, canStop: true };
         run = { ...run, status: "running" };
         yield* Queue.offer(invalidations, {
-          changeType: "update",
           summaryScopes: [],
           detailInvalidation: { kind: "sessions", sessionIds: [sessionId] },
         });

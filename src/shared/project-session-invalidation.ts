@@ -23,9 +23,6 @@ export function mergeProjectSessionChanges(
   const deletedSessionIds = [...new Set(events.flatMap((event) => event.deletedSessionIds ?? []))];
   const allDetails = events.some(({ detailInvalidation }) => detailInvalidation.kind === "all");
   return {
-    changeType: events.every((event) => event.changeType === events[0]?.changeType)
-      ? (events[0]?.changeType ?? "update")
-      : "update",
     summaryScopes: scopes.has("all") ? [{ kind: "all" }] : [...scopes.values()],
     detailInvalidation: allDetails ? { kind: "all" } : { kind: "sessions", sessionIds },
     ...(deletedSessionIds.length > 0 && { deletedSessionIds }),

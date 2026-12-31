@@ -19,7 +19,6 @@ import { makeMobilePushEvents } from "./push-events";
 import { PhoneUsage } from "./PhoneUsage";
 import { MobileRpc, PhoneMember, requireCompanionInvocation } from "./rpc";
 import { makeMobileTranscript } from "./transcript";
-import { nativeActivity } from "./transcript-projection";
 
 type Topic = MobileEventData<"changed">["topics"][number];
 
@@ -102,33 +101,6 @@ export const live = Layer.effect(
               Stream.runForEach((accounts) => push("usage", { accounts: [...accounts] })),
               Effect.forkScoped({ startImmediately: true }),
             );
-          // Native Thread status is projected into Core's Session invalidations.
-          yield* database.projectSessionInvalidations.pipe(
-            Stream.filter((change) => change.changeType === "thread"),
-            Stream.runForEach(({ detailInvalidation }) => {
-              if (detailInvalidation.kind === "all") return Effect.void;
-              return Effect.forEach(
-                detailInvalidation.sessionIds,
-                (sessionId) =>
-                  Effect.gen(function* () {
-                    const row = yield* commands.session(sessionId);
-                    if (row.executionRef || !row.thread) return;
-                    yield* push(
-                      "chat.activity",
-                      yield* catalog.memberActivity(
-                        nativeActivity(
-                          sessionId,
-                          row.thread.statusType,
-                          row.thread.statusActiveFlags,
-                        ),
-                      ),
-                    );
-                  }).pipe(Effect.ignore),
-                { discard: true, concurrency: 2 },
-              );
-            }),
-            Effect.forkScoped({ startImmediately: true }),
-          );
           return {
             handlers: {
               ...fileHandlers,
