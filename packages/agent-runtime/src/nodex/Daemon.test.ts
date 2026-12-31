@@ -11,7 +11,7 @@ import type { AgentRuntimeBootstrap } from "./Bootstrap.ts";
 import type { AgentRuntimeNotification, AgentRuntimeResponse } from "./Interface.ts";
 import type { AgentRuntimeStartupFailureFrame } from "./ProcessLifecycle.ts";
 import { makeRequestAdmission, type RequestOrigin } from "./RequestAdmission.ts";
-import { READER_CLOSE, type ReaderServerFrame } from "./ReaderProtocol.ts";
+import { READER_CLOSE, READER_THREAD_MISSING, type ReaderServerFrame } from "./ReaderProtocol.ts";
 
 async function startProcess(
   home: string,
@@ -814,6 +814,19 @@ it("reads only for the window holding a grant, from its origin, until the Host r
     expect(
       await window.until((frame) => frame.type === "response" && frame.id === "read"),
     ).toMatchObject({ type: "response", id: "read" });
+    // A window can ask for a new chat just before its Thread exists, and tells that apart from
+    // a chat it may not read.
+    for (const method of ["thread.snapshot", "thread.control"])
+      await window.send({
+        type: "request",
+        id: method,
+        method,
+        input: { threadId: "thread:absent" },
+      });
+    for (const method of ["thread.snapshot", "thread.control"])
+      expect(
+        await window.until((frame) => frame.type === "response" && frame.id === method),
+      ).toMatchObject({ success: false, error: { code: READER_THREAD_MISSING } });
 
     // Writes, Host-only methods and Host frames never reach dispatch from a window.
     for (const frame of [

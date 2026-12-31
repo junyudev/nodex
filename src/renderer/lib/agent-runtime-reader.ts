@@ -3,6 +3,7 @@ import {
   isAgentRuntimeWatchedRead,
   READER_CLOSE,
   READER_HELLO_TIMEOUT_MS,
+  READER_THREAD_MISSING,
   type ReaderClientFrame,
   type ReaderGrant,
   type ReaderMethod,
@@ -15,7 +16,7 @@ import { createUuidV7 } from "../../shared/uuid-v7";
 export class AgentRuntimeReaderError extends Error {
   constructor(
     message: string,
-    readonly reason: "unavailable" | "closed" | "refused",
+    readonly reason: "unavailable" | "closed" | "refused" | "missing",
     readonly retryable: boolean,
   ) {
     super(message);
@@ -173,7 +174,7 @@ export function createAgentRuntimeReader(options: AgentRuntimeReaderOptions): Ag
         pending.reject(
           new AgentRuntimeReaderError(
             frame.error.message,
-            "refused",
+            frame.error.code === READER_THREAD_MISSING ? "missing" : "refused",
             frame.error.retryable ?? false,
           ),
         );

@@ -183,6 +183,9 @@ export class Readers extends Context.Service<
                         error: {
                           message: response.error.message,
                           ...(response.error.tag === undefined ? {} : { tag: response.error.tag }),
+                          ...(response.error.code === undefined
+                            ? {}
+                            : { code: response.error.code }),
                           ...(response.error.retryable === undefined
                             ? {}
                             : { retryable: response.error.retryable }),

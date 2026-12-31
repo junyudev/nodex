@@ -3,6 +3,7 @@ import type { ReaderGrant, ReaderServerFrame } from "@nodex/agent-runtime/reader
 import type { AgentEvent } from "@nodex/agent-runtime/contracts";
 import type { AgentRuntimeSessionEvent } from "../../shared/agent-runtime-api";
 import {
+  AgentRuntimeReaderError,
   createAgentRuntimeReader,
   type AgentRuntimeReader,
   type ReaderSocket,
@@ -288,6 +289,27 @@ describe("Agent Runtime direct reads", () => {
     await expect(direct.read(target, false)).resolves.toBeNull();
     expect(request).toHaveBeenCalledOnce();
     expect(observe).not.toHaveBeenCalled();
+  });
+
+  test("a new chat asked for before its Thread exists is read directly once it does", async () => {
+    const observe = vi.fn(async () => () => {});
+    const refusal = (reason: "missing" | "refused") => {
+      const request = vi
+        .fn(async () => snapshot("thread"))
+        .mockRejectedValueOnce(
+          new AgentRuntimeReaderError("No such Thread", reason, false) as never,
+        );
+      return reads({ request: request as never, observe });
+    };
+    const early = refusal("missing");
+    await expect(early.read(target, true)).resolves.toBeNull();
+    await expect(early.read(target, true)).resolves.not.toBeNull();
+    await expect(early.subscribe(target, () => {})).resolves.not.toBeNull();
+    const refused = refusal("refused");
+    await expect(refused.read(target, true)).resolves.toBeNull();
+    await expect(refused.read(target, true)).resolves.toBeNull();
+    await expect(refused.subscribe(target, () => {})).resolves.toBeNull();
+    expect(observe).toHaveBeenCalledOnce();
   });
 
   test("a read composes the chat as the Host would, and an unknown Project asks the Host", async () => {

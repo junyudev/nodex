@@ -50,6 +50,13 @@ export const READER_CLOSE = {
   revoked: 4403,
 } as const;
 
+/**
+ * The error code of a read whose Thread the Runtime does not hold. Core names a new chat's
+ * Thread just before the Runtime creates it, so a window can ask in between: the chat is
+ * readable a moment later, and the Host answers this read once it is.
+ */
+export const READER_THREAD_MISSING = "thread-missing";
+
 export type ReaderClientFrame =
   | { readonly type: "hello"; readonly token: string }
   | {
@@ -95,6 +102,7 @@ export type ReaderServerFrame =
       readonly error: {
         readonly message: string;
         readonly tag?: string;
+        readonly code?: string;
         readonly retryable?: boolean;
       };
     }

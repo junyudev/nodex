@@ -76,11 +76,13 @@ export function createAgentRuntimeDirectReads(
     threadId && !hosted.has(threadId) ? options.reader() : null;
 
   /**
-   * A refusal hands the chat to the Host from then on; a lost connection only sends this one
-   * read there, and the next one connects again.
+   * A refusal hands the chat to the Host from then on. A lost connection, or a new chat whose
+   * Thread is not there yet, only sends this one read there; the next one asks the Runtime again.
    */
   const miss = (threadId: string, cause: unknown) => {
-    if (!(cause instanceof AgentRuntimeReaderError) || !cause.retryable) hosted.add(threadId);
+    if (cause instanceof AgentRuntimeReaderError && (cause.retryable || cause.reason === "missing"))
+      return;
+    hosted.add(threadId);
   };
 
   /** Runs one direct read; null asks the Host instead. */
