@@ -771,8 +771,12 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
       // Chromium answers a guest's Page.reload, from the page or any of its frames, by
       // reloading the outermost page: the whole app window, with every chat and Browser tab
       // in it. The page's own reload is the same request scoped to this tab.
-      if (params.commandParams?.ignoreCache === true) contents.reloadIgnoringCache();
-      else contents.reload();
+      const result = await this.applyCommand({
+        type: "reload",
+        ...toIdentity(this.route, tab.browserTabId),
+        ignoreCache: params.commandParams?.ignoreCache === true,
+      });
+      if (!result.ok) throw new Error(result.message);
       return {};
     }
     const targetSessionId =

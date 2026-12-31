@@ -1332,7 +1332,11 @@ export function BrowserSidebarPanel({
   };
 
   const submitAddress = () => {
-    if (commitAddress() || shouldMountWebview) focusPage();
+    if (!commitAddress()) {
+      if (!shouldMountWebview) return;
+      if (addressValue.trim() && (snapshot.failure || snapshot.stoppedBeforeFirstPage)) reload();
+    }
+    focusPage();
   };
 
   const acceptAddressSuggestion = (
