@@ -40,3 +40,20 @@ it.effect("retries SQL defects as well as typed persistence failures", () =>
     assert.equal(count, 3);
   }),
 );
+
+it.effect("returns the last transient failure after exhausting the observation budget", () =>
+  Effect.gen(function* () {
+    let attempts = 0;
+    const failed = yield* retryObservation(
+      Effect.suspend(() =>
+        Effect.fail(
+          new SqlError({
+            reason: new LockTimeoutError({ cause: ++attempts }),
+          }),
+        ),
+      ),
+    ).pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("2 minutes");
+    assert.equal((yield* Fiber.join(failed)).reason.cause, 18);
+  }),
+);
