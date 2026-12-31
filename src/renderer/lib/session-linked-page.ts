@@ -74,13 +74,18 @@ export function createSessionLinkedPageStore(
     scheduled = true;
     queueMicrotask(flush);
   };
-  const invalidate = (sessionIds: Iterable<string> = entries.keys(), clear = false) => {
+  const invalidate = (event: ProjectSessionsChangeEvent) => {
+    if (event.catalog?.kind === "observation") return;
+    const { detailInvalidation, deletedSessionIds } = event;
+    const sessionIds =
+      detailInvalidation.kind === "all" ? entries.keys() : detailInvalidation.sessionIds;
+    const deleted = deletedSessionIds && new Set(deletedSessionIds);
     for (const sessionId of sessionIds) {
       const entry = entries.get(sessionId);
       if (!entry?.listeners.size) continue;
       entry.generation += 1;
       pending.add(sessionId);
-      if (!clear) continue;
+      if (event.changeType !== "archive" && !deleted?.has(sessionId)) continue;
       const wasResolved = entry.cursor !== null;
       entry.cursor = null;
       if (!wasResolved && entry.page === null) continue;
@@ -195,15 +200,7 @@ export function createSessionLinkedPageStore(
       };
       entries.set(sessionId, entry);
       entry.listeners.add(listener);
-      stopSessions ??= source.subscribeSessions((event) => {
-        if (event.catalog?.kind === "observation") return;
-        invalidate(
-          event.detailInvalidation.kind === "all"
-            ? entries.keys()
-            : event.detailInvalidation.sessionIds,
-          event.changeType === "archive" || event.changeType === "delete",
-        );
-      });
+      stopSessions ??= source.subscribeSessions(invalidate);
       if (!entry.cursor && !entry.loading) {
         pending.add(sessionId);
         schedule();

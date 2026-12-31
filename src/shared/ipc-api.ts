@@ -658,6 +658,8 @@ export interface ProjectSessionsChangeEvent {
   };
   readonly summaryScopes: readonly ProjectSessionInvalidationScope[];
   readonly detailInvalidation: ProjectSessionDetailInvalidation;
+  /** Chats this change removed for good. */
+  readonly deletedSessionIds?: readonly string[];
   readonly changeType: ProjectSessionChangeType;
 }
 

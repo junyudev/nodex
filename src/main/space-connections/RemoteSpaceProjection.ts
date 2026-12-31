@@ -98,8 +98,13 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
             Effect.andThen(notifier.notifyExecutionHoldPolicyChanged()),
             Effect.andThen(
               Effect.sync(() => {
+                // A full refresh replaces pending reads, but cannot tell a window which chats were deleted.
+                const deletedSessionIds = sessions.get("structure")?.deletedSessionIds;
                 sessions.clear();
-                sessions.set("structure", allProjectSessionInvalidation(commitSeq));
+                sessions.set("structure", {
+                  ...allProjectSessionInvalidation(commitSeq),
+                  ...(deletedSessionIds && { deletedSessionIds }),
+                });
                 inbox = true;
               }),
             ),

@@ -15,6 +15,8 @@ import { createInlineVisualizationStandby } from "./inline-visualization-standby
 
 export interface InlineVisualizationFrameIdentity {
   readonly surfaceId: string;
+  /** The chat displaying this response, shared by its Agent execution and subagents. */
+  readonly sessionId?: string;
   readonly hostId: string;
   readonly readHostId: string;
   readonly threadId: string;
@@ -26,6 +28,7 @@ export interface InlineVisualizationFrameIdentity {
 export const inlineVisualizationFrameKey = (identity: InlineVisualizationFrameIdentity) =>
   JSON.stringify([
     identity.surfaceId,
+    identity.sessionId,
     identity.hostId,
     identity.readHostId,
     identity.threadId,
@@ -393,6 +396,13 @@ export function createInlineVisualizationFrameOwner(
       const submit = requireBinding(id).input.submitAnnotations;
       if (!submit) throw new Error("The conversation is unavailable");
       return submit(message);
+    },
+    releaseSessions: (sessionIds: readonly string[]) => {
+      const deleted = new Set(sessionIds);
+      for (const frame of frames.values()) {
+        const { sessionId } = frame.snapshot.identity;
+        if (sessionId && deleted.has(sessionId)) release(frame);
+      }
     },
     releaseThread: (hostId: string, threadId: string) => {
       for (const frame of [...frames.values()]) {

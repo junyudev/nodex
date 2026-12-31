@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import { mergeProjectSessionChanges } from "../../shared/project-session-invalidation";
 import {
   allProjectSessionInvalidation,
   planCoreWorkspaceNotifications,
@@ -35,6 +36,32 @@ describe("Core Workspace notification planning", () => {
       changeType: "update",
     });
     expect(plan.invalidateStandaloneRoots).toBe(false);
+  });
+
+  test("a batch keeps every deletion distinct from chats that only moved", () => {
+    const change = (revision: number, operationKind: string, ...sessionIds: string[]) =>
+      planCoreWorkspaceNotifications({
+        revision,
+        operationKind,
+        inboxChanged: false,
+        projectIds: ["project:a"],
+        threadIds: [],
+        sessionIds,
+        sessionSummaryScopes: [{ kind: "project", projectId: "project:a" }],
+        sessionDetailIds: sessionIds,
+      }).sessions!;
+    const deleted = change(1, "delete_session", "root", "side");
+    const moved = change(2, "move_session", "other");
+    const batch = mergeProjectSessionChanges([deleted, moved]);
+    expect(batch.detailInvalidation).toEqual({
+      kind: "sessions",
+      sessionIds: ["root", "side", "other"],
+    });
+    expect(batch.deletedSessionIds).toEqual(["root", "side"]);
+    expect(
+      mergeProjectSessionChanges([batch, deleted, change(3, "delete_session", "last")])
+        .deletedSessionIds,
+    ).toEqual(["root", "side", "last"]);
   });
 
   test("maps catalog semantics without collapsing them to a generic update", () => {

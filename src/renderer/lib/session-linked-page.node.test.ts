@@ -326,15 +326,13 @@ describe("session linked page", () => {
       registry,
       sessionListeners,
       projectionListeners,
-      sessionChange(
-        sessionIds: string[],
-        changeType: ProjectSessionsChangeEvent["changeType"] = "update",
-      ) {
+      sessionChange(sessionIds: string[], deletedSessionIds?: string[]) {
         for (const listener of sessionListeners)
           listener({
             summaryScopes: [],
             detailInvalidation: { kind: "sessions", sessionIds },
-            changeType,
+            changeType: "update",
+            deletedSessionIds,
           });
       },
       projection(message: ProjectionStreamMessage) {
@@ -433,6 +431,24 @@ describe("session linked page", () => {
       await settle();
       expect(f.read.mock.calls.map(([input]) => input.sessionIds.length)).toEqual([200, 1]);
       expect(f.store.read("session:200")).toEqual(page());
+      releases.forEach((release) => release());
+      await settle();
+      f.registry.dispose();
+    });
+
+    test("a mixed change clears only the deleted chat’s linked Page before the next read", async () => {
+      const f = fixture();
+      const sessions = ["session:a", "session:b"];
+      const releases = sessions.map((id) => f.store.subscribeSession(id, () => {}));
+      await settle();
+      expect(f.store.read("session:a")).toEqual(page());
+      f.read.mockRejectedValueOnce(new Error("Unavailable"));
+      f.sessionChange(sessions, ["session:a"]);
+      expect(f.store.read("session:a")).toBeNull();
+      expect(f.store.read("session:b")).toEqual(page());
+      await settle();
+      expect(f.store.read("session:a")).toBeNull();
+      expect(f.store.read("session:b")).toEqual(page());
       releases.forEach((release) => release());
       await settle();
       f.registry.dispose();

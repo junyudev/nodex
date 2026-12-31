@@ -1,6 +1,8 @@
 import { act, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { ProjectSessionsChangeEvent } from "../../../../shared/ipc-api";
+import { ConversationRuntimeContext, type ConversationRuntime } from "../conversation-runtime";
 import { createTestNodexReferenceRouter } from "@/test/nodex-reference-router";
 import type {
   CodexConversationResumeState,
@@ -28,6 +30,7 @@ const boundary = vi.hoisted(() => ({
   query: vi.fn<() => Promise<CodexVisualizationReadResult>>(),
   registry: vi.fn(),
   events: new Set<(event: CodexEvent) => void>(),
+  sessions: new Set<(event: ProjectSessionsChangeEvent) => void>(),
   close: null as ((...args: unknown[]) => void) | null,
   acknowledgeClose: vi.fn(async (_webContentsId: number) => {}),
 }));
@@ -49,6 +52,10 @@ vi.mock("../../../lib/renderer-command", async (importOriginal) => ({
 }));
 vi.mock("../local-conversation-store", () => ({ useCodexAppServerRegistry: boundary.registry }));
 vi.mock("../local-conversation-deps", () => ({
+  subscribeProjectSessionChanges: (listener: (event: ProjectSessionsChangeEvent) => void) => {
+    boundary.sessions.add(listener);
+    return () => boundary.sessions.delete(listener);
+  },
   subscribeCodexEvents: (listener: (event: CodexEvent) => void) => {
     boundary.events.add(listener);
     return () => boundary.events.delete(listener);
@@ -61,6 +68,7 @@ const clients: QueryClient[] = [];
 beforeEach(() => {
   instances.length = 0;
   boundary.events.clear();
+  boundary.sessions.clear();
   boundary.acknowledgeClose.mockClear();
   boundary.query.mockReset().mockResolvedValue(fragment);
   boundary.create.mockReset().mockImplementation((input) => {
@@ -331,6 +339,47 @@ describe("window-owned interactive responses", () => {
     });
     expect(remote.runtime.dispose).toHaveBeenCalledOnce();
   });
+
+  test("deleting an Agent chat releases its parked response and its subagent’s visible response", async () => {
+    const client = queryClient();
+    const notify = (deletedSessionIds?: readonly string[]) => {
+      for (const listener of boundary.sessions)
+        listener({
+          changeType: "update",
+          summaryScopes: [{ kind: "projectless" }],
+          detailInvalidation: { kind: "sessions", sessionIds: ["chat", "other"] },
+          deletedSessionIds,
+        });
+    };
+    const tree = (away: boolean) => (
+      <QueryClientProvider client={client}>
+        <InlineVisualizationWindowProvider>
+          <InlineVisualizationWindowLifecycle />
+          <ConversationRuntimeContext
+            value={{ sessionId: away ? "other" : "chat" } as ConversationRuntime}
+          >
+            <Thread threadId={away ? "nodex:thread:other" : "nodex:thread:root"} />
+          </ConversationRuntimeContext>
+          <ConversationRuntimeContext value={{ sessionId: "chat" } as ConversationRuntime}>
+            <Thread threadId="child" surfaceId="floating" />
+          </ConversationRuntimeContext>
+        </InlineVisualizationWindowProvider>
+      </QueryClientProvider>
+    );
+    const view = render(tree(false));
+    const root = await view.findByText((_, node) => node === instances[0]?.runtime.element);
+    const child = await view.findByText((_, node) => node === instances[1]?.runtime.element);
+    view.rerender(tree(true));
+    const other = await view.findByText((_, node) => node === instances[2]?.runtime.element);
+    await act(async () => notify());
+    expect(root.isConnected).toBe(true);
+    expect(child.isConnected).toBe(true);
+    await act(async () => notify(["chat"]));
+    expect(root.isConnected).toBe(false);
+    expect(child.isConnected).toBe(false);
+    expect(other.isConnected).toBe(true);
+  });
+
   test("A-B-A survives real query garbage collection and a pending file reload without restarting the document", async () => {
     const client = queryClient();
     const tree = (threadId: string) => (

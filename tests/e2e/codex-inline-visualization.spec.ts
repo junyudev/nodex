@@ -19,6 +19,7 @@ import {
   sendAgentFollowUp,
   sendAgentPrompt,
 } from "./support/agent-smoke-harness";
+import { selectNativeContextMenuItem } from "./support/native-context-menu";
 
 const widgetDocument = (id: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;font:16px sans-serif;background:white;color:#222}.content{padding:20px;min-height:140px}button{font:inherit}section{height:540px;background:#eef2f6;margin-top:16px}</style></head><body><main class="content" id="fixture-${id}"><button id="toggle-${id}">Show details</button><button id="increment-${id}">Increment</button><button id="tool-${id}">Try tool</button><output id="counter-${id}" aria-label="Interaction count">0</output><div role="status" id="tool-result-${id}" aria-label="Tool result">Pending</div><section id="details-${id}" hidden>Expanded content</section></main><script>let count=0;document.getElementById('increment-${id}').addEventListener('click',()=>{document.getElementById('counter-${id}').textContent=String(++count)});document.getElementById('toggle-${id}').addEventListener('click',()=>{const detail=document.getElementById('details-${id}');detail.hidden=!detail.hidden});document.getElementById('tool-${id}').addEventListener('click',async()=>{const result=document.getElementById('tool-result-${id}');if(typeof window.openai?.callTool!=='function'){result.textContent='API unavailable';return}try{await window.openai.callTool('ungranted_tool',{});result.textContent='Tool accepted'}catch(error){result.textContent=String(error?.message??error)}});</script></body></html>`;
@@ -179,7 +180,14 @@ async function clickGuestButton(
   if (options.click !== false) await guest.click({ position });
 }
 
-test("restores interactive HTML responses, retains guests during navigation and releases them on window close", async ({}, testInfo) => {
+function liveGuestIds(application: ElectronApplication, ids: number[]) {
+  return application.evaluate(
+    ({ webContents }, ids) => ids.filter((id) => webContents.fromId(id)?.isDestroyed() === false),
+    ids,
+  );
+}
+
+test("restores interactive HTML responses, retains guests during navigation and releases them on window close or chat deletion", async ({}, testInfo) => {
   test.setTimeout(180_000);
   const artifactDirectory = path.resolve(
     process.env.NODEX_TRANSCRIPT_REVIEW_DIR ?? testInfo.outputPath(),
@@ -830,19 +838,15 @@ test("restores interactive HTML responses, retains guests during navigation and 
     expect((await turnInputs()).at(-1)).not.toContain("nodex-app-context");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     const idsBeforeRelease = await guestIds(page);
-    await expect(page.locator('webview[data-inline-visualization-standby="ready"]')).toHaveCount(
-      1,
-      { timeout: 30_000 },
-    );
+    page.on("console", (message) => {
+      if (message.type() === "error") rendererErrors.push(message.text());
+    });
+    const standby = page.locator('webview[data-inline-visualization-standby="ready"]');
+    await expect(standby).toHaveCount(1, { timeout: 30_000 });
     expect(await page.locator("webview[data-inline-visualization-standby]").count()).toBe(1);
-    const unusedStandbyIds = await page
-      .locator('webview[data-inline-visualization-standby="ready"]')
-      .evaluateAll((elements) =>
-        elements.map((element) =>
-          (element as unknown as { getWebContentsId(): number }).getWebContentsId(),
-        ),
-      );
-    expect(unusedStandbyIds).toHaveLength(1);
+    const unusedStandbyId = await standby.evaluate((element) =>
+      (element as unknown as { getWebContentsId(): number }).getWebContentsId(),
+    );
     await page
       .getByRole("button", { name: "Start new chat in Interactive responses", exact: true })
       .click();
@@ -852,15 +856,16 @@ test("restores interactive HTML responses, retains guests during navigation and 
     expect((await guestIds(page)).sort((left, right) => left - right)).toEqual(
       [...idsBeforeRelease].sort((left, right) => left - right),
     );
+    const retainedIds = [...idsBeforeRelease, unusedStandbyId];
+    expect(await liveGuestIds(harness.application, retainedIds)).toEqual(retainedIds);
     expect(
       await harness.application.evaluate(
-        ({ webContents }, ids) =>
-          ids.every((id) => webContents.fromId(id)?.isDestroyed() === false),
-        idsBeforeRelease,
+        ({ webContents }, id) => webContents.fromId(id)?.getType(),
+        unusedStandbyId,
       ),
-    ).toBe(true);
+    ).toBe("webview");
     // Another window keeps the app running while this one closes.
-    await openNodexWindow(harness.application, async () => {
+    const second = await openNodexWindow(harness.application, async () => {
       expect(
         await invokeIpc(page, "window:new", {
           activeProjectId: draft.projectId,
@@ -870,20 +875,37 @@ test("restores interactive HTML responses, retains guests during navigation and 
     });
     const closed = page.waitForEvent("close");
     const ownerWindow = await harness.application.browserWindow(page);
+    // Native close runs the renderer flush handshake that window.close() in the page bypasses.
     await ownerWindow.evaluate((window) => window.close());
     await closed;
-    await expect
-      .poll(() =>
-        harness.application.evaluate(
-          ({ webContents }, ids) =>
-            ids.every((id) => {
-              const guest = webContents.fromId(id);
-              return !guest || guest.isDestroyed();
-            }),
-          [...idsBeforeRelease, ...unusedStandbyIds, directoryGuest, workspaceGuest, liveGuest],
-        ),
-      )
-      .toBe(true);
+    const closedWindowIds = [
+      ...new Set([...retainedIds, directoryGuest, workspaceGuest, liveGuest]),
+    ];
+    await expect.poll(() => liveGuestIds(harness.application, closedWindowIds)).toEqual([]);
+    expect(second.isClosed()).toBe(false);
+
+    // Archiving leaves the history available. Permanent deletion must retire even parked guests.
+    second.on("pageerror", (error) => rendererErrors.push(error.stack ?? error.message));
+    const row = second.locator(`[data-app-action-sidebar-thread-id="${threadId}"]`);
+    await row.click();
+    await expect(second.locator('[data-visualization-status="ready"]')).toHaveCount(3);
+    const archivedIds = await guestIds(second);
+    expect(archivedIds).toHaveLength(3);
+    await selectNativeContextMenuItem(harness.application, "archive-thread", () =>
+      row.click({ button: "right" }),
+    );
+    await second
+      .locator('[data-slot="toast-item"]')
+      .filter({ hasText: "Archived chat" })
+      .getByRole("button", { name: "View" })
+      .click();
+    await second.getByRole("button", { name: /^Delete archived chat / }).click();
+    const confirmation = second.getByRole("dialog", { name: "Delete archived chat?" });
+    await expect(confirmation).toBeVisible();
+    expect(await liveGuestIds(harness.application, archivedIds)).toEqual(archivedIds);
+    await confirmation.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(second.getByText("Deleted archived chat", { exact: true })).toBeVisible();
+    await expect.poll(() => liveGuestIds(harness.application, archivedIds)).toEqual([]);
     expect(rendererErrors).toEqual([]);
     await writeFile(
       path.join(artifactDirectory, "widget-native-result.json"),
@@ -906,16 +928,9 @@ test("restores interactive HTML responses, retains guests during navigation and 
           retainedGuestIdsAfterNavigation: idsBeforeRelease,
           releasedOnWindowClose: true,
           rendererErrors,
-          releasedGuestIds: [
-            ...new Set([
-              ...idsBeforeRelease,
-              ...unusedStandbyIds,
-              directoryGuest,
-              workspaceGuest,
-              liveGuest,
-            ]),
-          ],
-          releasedUnusedStandbyIds: unusedStandbyIds,
+          releasedGuestIds: closedWindowIds,
+          releasedOnChatDeletion: archivedIds,
+          releasedUnusedStandbyIds: [unusedStandbyId],
           sameGuestFullscreenAndCompletion: true,
           defaultHelpers: ["calendar", "tabs", "carousel", "tooltip", "icons"],
         },

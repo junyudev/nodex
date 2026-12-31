@@ -23,6 +23,7 @@ import {
   type InlineVisualizationFrameInput,
   type InlineVisualizationFrameOwner,
 } from "../../../lib/inline-visualization/inline-visualization-frame-owner";
+import { useConversationRuntimeOverride } from "../conversation-runtime";
 import { ConversationVisualizationContext } from "./inline-visualization-context";
 import {
   InlineVisualizationSurfaceContext,
@@ -42,6 +43,7 @@ export function LocalConversationInlineVisualization({
   readonly mode?: InlineVisualizationMode;
 }) {
   const context = useContext(ConversationVisualizationContext);
+  const sessionId = useConversationRuntimeOverride()?.sessionId;
   const owner = useInlineVisualizationFrameOwner();
   const surfaceId = useContext(InlineVisualizationSurfaceContext);
   const instanceId = useId();
@@ -81,6 +83,7 @@ export function LocalConversationInlineVisualization({
       owner={owner}
       identity={{
         surfaceId,
+        sessionId,
         hostId: context.hostId,
         readHostId: context.hostId,
         threadId: context.threadId,

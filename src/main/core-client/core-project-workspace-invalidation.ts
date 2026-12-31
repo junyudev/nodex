@@ -53,22 +53,26 @@ export function planCoreWorkspaceNotifications(
         ...(event.projectIds.length === 1 ? { projectId: event.projectIds[0] } : {}),
       }
     : undefined;
-  const sessions =
+  const sessions: ProjectSessionsChangeEvent | undefined =
     event.sessionSummaryScopes.length > 0 || event.sessionDetailIds.length > 0
       ? {
           summaryScopes: event.sessionSummaryScopes,
           detailInvalidation: {
-            kind: "sessions" as const,
+            kind: "sessions",
             sessionIds: event.sessionDetailIds,
           },
-          changeType: "update" as const,
+          changeType: "update",
+          ...(event.operationKind === "delete_session" &&
+            event.sessionDetailIds.length > 0 && {
+              deletedSessionIds: event.sessionDetailIds,
+            }),
           ...(event.revision !== undefined && {
             catalog: {
               kind: observationOperations.has(event.operationKind ?? "")
-                ? ("observation" as const)
+                ? "observation"
                 : rowOperations.has(event.operationKind ?? "")
-                  ? ("rows" as const)
-                  : ("structure" as const),
+                  ? "rows"
+                  : "structure",
               revision: event.revision,
               pageIds: event.pageIds ?? [],
               threadIds: event.threadIds,
