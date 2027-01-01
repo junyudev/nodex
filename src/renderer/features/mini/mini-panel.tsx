@@ -29,7 +29,7 @@ import {
   type MiniCard as MiniCardModel,
 } from "./mini-model";
 import { MINI_BASE_FOLD, MINI_BASE_OPEN, MINI_FADE, MINI_STACK_SPRING } from "./mini-motion";
-import { readbackVisibleDuration, usePausableTimeout } from "../readback/readback-timing";
+import { usePausableTimeout } from "../readback/readback-timing";
 import { MiniStack } from "./mini-stack";
 import { CENTERED_ON_DOCK, MINI_SURFACE_CLASS, miniDrawnSurface } from "./mini-surface";
 import { useMiniDockLayout } from "./use-mini-dock-layout";
@@ -39,6 +39,7 @@ import { startMiniDrag } from "./mini-drag";
 /** Cards that follow their chat live; the rest show how they stand. */
 const FOLLOWED_CARDS = 3;
 const NOTICE_MS = 2_600;
+const GLANCE_MS = 5_000;
 
 type Presentation =
   | { readonly kind: "hidden" }
@@ -432,7 +433,6 @@ export function MiniPanel() {
         {activity.glances.map((glance) => (
           <GlanceClock
             key={glance.id}
-            text={glance.text}
             running={glance.id === glancing}
             onExpire={() => activity.expireGlance(glance.id)}
           />
@@ -460,20 +460,15 @@ export function MiniPanel() {
   );
 }
 
-/**
- * How long a glance stays: as long as a Readback stays in a window, by how much it says, counted
- * only while it is in front and nobody is reading the cards.
- */
+/** Each glance keeps its own remaining time while another card is in front. */
 function GlanceClock({
-  text,
   running,
   onExpire,
 }: {
-  readonly text: string | null;
   readonly running: boolean;
   readonly onExpire: () => void;
 }) {
-  usePausableTimeout(readbackVisibleDuration(text ?? ""), !running, onExpire);
+  usePausableTimeout(GLANCE_MS, !running, onExpire);
   return null;
 }
 

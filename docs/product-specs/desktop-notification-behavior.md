@@ -474,9 +474,9 @@ chat with the side chat's tab selected, and sends Stop and Reply to the side cha
 on another host have no Readback.
 
 **Where.** Main sends it to exactly one surface. While [Mini](#mini) stands in for the chat, it
-shows there as one of Mini's [glances](mini-behavior.md#glances), which keep the time on screen
-below, Stop and a Reply that redirects the Run. Otherwise it goes to one window, chosen as a
-notification's [target renderer](#target-renderer-and-focus). Cards stack at the window's trailing
+shows there as a [five-second glance](mini-behavior.md#glances) with Stop and a Reply that
+redirects the Run. Otherwise it goes to one window, chosen as a notification's
+[target renderer](#target-renderer-and-focus). Cards stack at the window's trailing
 edge under the titlebar, newest first and at most three: a newer Readback of the same chat
 replaces its card, and the oldest card leaves when a fourth chat's arrives. Cards float above the
 workspace and below menus, tooltips and dialogs.
@@ -487,10 +487,10 @@ clamped to five lines. Pointing at or focusing the card shows the whole statemen
 chat as its notification would; links in the text open as links. Escape leaves a reply first,
 then dismisses the card.
 
-**Time on screen.** Eight to twenty seconds, by the statement's length. The clock runs only while
-the window is focused and no card in the stack is pointed at or focused, and at least two seconds
-remain once attention leaves. A card being replied to stays while its reply holds text or has
-focus; moving on from an empty reply lets the clock run again.
+**Time on screen.** In a window, a Readback stays for eight to twenty seconds depending on the
+statement's length. The clock runs only while the window is focused and no card in the stack is
+pointed at or focused. At least two seconds remain once attention leaves. A card being replied to
+stays while its reply holds text or has focus. Moving on from an empty reply lets the clock run again.
 
 **Stop and Reply.** Stop interrupts exactly the Run the card describes, never a later Run of the
 same chat, then opens Reply. Reply sends to the chat that spoke without opening it. While the Run

@@ -85,12 +85,11 @@ misunderstanding before the agent acts on it, without having to keep watching it
   [Readback](desktop-notification-behavior.md#readback) shows on Mini as the chat's card instead
   of in a Nodex window: the agent's opening statement for a Run you started, as plain text over at
   most four lines.
-- It stays as long as a Readback stays in a window, eight to twenty seconds by its length, counted
-  only while it is the front card of a folded, shown stack and nothing on the cards is pointed at
-  or being replied to; then it leaves and the chat waits in the list until it has news.
-- A chat you start from Mini shows `Starting chat…`, then `Working…` until it says what it will
-  do, for at most eight seconds before it moves to the list; what it says then comes as a glance
-  of its own.
+- A glance stays for five seconds regardless of the statement's length, then the chat waits in
+  the list until it has news. Only the front card of a visible, folded stack counts down.
+  Pointing at the cards or replying pauses the clock. At least two seconds remain when it resumes.
+- A chat you start from Mini shows `Starting chat…`, then a `Working…` glance for up to five
+  seconds. The agent's opening statement gets its own five seconds when it arrives.
 - `Stop` stops exactly the Run that spoke, and `Reply` redirects it now, as a Readback's do.
   A sent reply, opening the chat or `Dismiss` lets the glance go. When the Run ends, the card
   becomes how it ended, in place; seeing the chat, archiving it, or turning Readback off takes the
