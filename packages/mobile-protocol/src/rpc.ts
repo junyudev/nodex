@@ -197,7 +197,21 @@ export const mobileMethods = {
   ),
   "chat.markRead": define(z.looseObject({ sessionId: z.string() }), z.looseObject({})),
   "chat.setSettled": define(
-    z.looseObject({ operationId: z.string(), sessionId: z.string().min(1), settled: z.boolean() }),
+    z.looseObject({
+      operationId: z.string(),
+      sessionId: z.string().min(1),
+      settled: z.boolean(),
+      /** Reopening as Undo can restore the unread mark the settlement cleared. */
+      restoreUnread: z.boolean().optional(),
+    }),
+    z.looseObject({}),
+  ),
+  "chat.snooze": define(
+    z.looseObject({
+      operationId: z.string(),
+      sessionId: z.string().min(1),
+      until: z.iso.datetime({ offset: true }).nullable(),
+    }),
     z.looseObject({}),
   ),
   "chat.setArchived": define(

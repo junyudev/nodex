@@ -412,6 +412,8 @@ export const InboxDecisionSchema = z.discriminatedUnion("type", [
   z.looseObject({ type: z.literal("keep") }),
   z.looseObject({
     type: z.literal("snooze"),
+    /** A Turn card binds its choice to the episode it actually displayed. */
+    episode: z.string().min(1).optional(),
     /** Null waits until its Member wakes it, which only a Turn with a chat can. */
     until: z.iso.datetime({ offset: true }).nullable(),
   }),
@@ -471,6 +473,10 @@ export const ChatSummarySchema = z.looseObject({
   pinned: z.boolean(),
   settledAt,
   archived: z.boolean(),
+  /** Last time the chat came back to its Member, including an Agent asking or finishing. */
+  attentionAt: z.number().int().optional(),
+  /** Core holds a pending snooze until it comes due, is woken, or a new request breaks it. */
+  snoozed: z.boolean().optional(),
   /** Epoch milliseconds of the last activity the list sorts by. */
   activityAt: z.number().nullable(),
   /** False for a conversation only its desktop owner can continue. */

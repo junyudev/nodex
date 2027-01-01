@@ -17,7 +17,11 @@ import { createUuidV7 } from "../../../shared/uuid-v7";
 import { companion } from "./mini-host";
 import { pageTurnAskOfReader } from "@/lib/page-turn-phrase";
 import type { MiniPreviewVisibility } from "../../../shared/mini";
-import type { MiniCard as MiniCardModel, MiniTurnReason } from "./mini-model";
+import {
+  canSettleMiniCard,
+  type MiniCard as MiniCardModel,
+  type MiniTurnReason,
+} from "./mini-model";
 import { sendToChat, stopChat, useMiniChatState } from "./use-mini-chat";
 
 const CARD_ACTION_CLASS =
@@ -43,10 +47,12 @@ export function MiniCard({
   replying,
   onReply,
   onOpen,
-  onDismiss,
+  onHide,
+  onSettle,
   onActed,
   onRetryStart,
   onTakeBackStart,
+  onDiscardStart,
   preview,
   onPreview,
 }: {
@@ -57,13 +63,15 @@ export function MiniCard({
   /** Opens or closes this card's reply, which needs the keyboard. */
   readonly onReply: (open: boolean) => void;
   readonly onOpen: () => void;
-  readonly onDismiss: () => void;
+  readonly onHide: () => void;
+  readonly onSettle: () => Promise<void>;
   /** The person replied from the card, or stopped its Run. */
   readonly onActed: (action: "replied" | "stopped") => void;
   /** For a chat Mini could not start: send it again as it was. */
   readonly onRetryStart: () => void;
   /** For a chat Mini could not start: put its message back in the composer. */
   readonly onTakeBackStart: () => void;
+  readonly onDiscardStart: () => void;
   /** Whether this chat's live preview shows, while its agent has one. */
   readonly preview: MiniPreviewVisibility | null;
   readonly onPreview: (visibility: MiniPreviewVisibility) => void;
@@ -85,6 +93,10 @@ export function MiniCard({
       .catch(() => undefined)
       .finally(() => setBusy(false));
   };
+  const hideLabel =
+    card.kind === "chat" && card.glance
+      ? intl.formatMessage({ id: "mini.card.hideGlance", defaultMessage: "Hide" })
+      : intl.formatMessage({ id: "mini.card.hide", defaultMessage: "Hide and keep unread" });
   const canReply = card.kind === "turn" ? card.canReply : card.kind !== "starting" && card.canSend;
   // A Readback's Stop reaches exactly the Run that spoke, never a later one.
   const runId = (card.kind === "chat" ? card.glance?.runId : null) ?? state?.activeRunId ?? null;
@@ -106,6 +118,21 @@ export function MiniCard({
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
     >
+      {!compact && card.kind !== "starting" ? (
+        <NodexTooltip tooltipContent={hideLabel} side="top">
+          <button
+            type="button"
+            aria-label={hideLabel}
+            onClick={onHide}
+            className={cn(
+              CARD_ICON_CLASS,
+              "absolute -top-2 -left-2 hidden bg-background-composer-surface shadow-sm ring-1 ring-token-foreground/10 group-hover/card:flex hover:bg-background-composer-surface hover:brightness-95",
+            )}
+          >
+            <CloseIcon className="icon-2xs" />
+          </button>
+        </NodexTooltip>
+      ) : null}
       <div className="flex min-w-0 items-start gap-2.5">
         <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center">
           <CardGlyph tone={card.tone} />
@@ -176,14 +203,17 @@ export function MiniCard({
                 />
               </CardIcon>
             ) : null}
-            {compact ? null : (
+            {canSettleMiniCard(card) ? (
               <CardIcon
-                label={intl.formatMessage({ id: "mini.card.dismiss", defaultMessage: "Dismiss" })}
-                onClick={onDismiss}
+                label={intl.formatMessage({
+                  id: "workbench.sessionContextMenuModel.settle",
+                  defaultMessage: "Settle",
+                })}
+                onClick={() => run(onSettle)}
               >
-                <CloseIcon className="icon-2xs" />
+                <CheckmarkIcon className="icon-xs" />
               </CardIcon>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -194,6 +224,9 @@ export function MiniCard({
           </button>
           <button type="button" className={CARD_ACTION_CLASS} onClick={onTakeBackStart}>
             {intl.formatMessage({ id: "mini.start.edit", defaultMessage: "Edit" })}
+          </button>
+          <button type="button" className={CARD_ACTION_CLASS} onClick={onDiscardStart}>
+            {intl.formatMessage({ id: "mini.start.discard", defaultMessage: "Discard" })}
           </button>
         </CardActions>
       ) : front && !compact ? (
@@ -236,7 +269,7 @@ function CardGlyph({ tone }: { readonly tone: MiniCardModel["tone"] }) {
     case "failed":
       return <PermissionFullAccessWarningIcon className="icon-xs text-warning" />;
     case "done":
-      return <CheckmarkIcon className="icon-xs text-token-charts-green" />;
+      return <span className="size-2 rounded-full bg-chart-blue" />;
     case "starting":
     case "working":
       return <ActivitySpinnerIcon className="icon-xs text-token-text-secondary" />;

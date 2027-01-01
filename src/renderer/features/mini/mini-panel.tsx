@@ -17,17 +17,13 @@ import type { InboxScope } from "../../../shared/inbox";
 import { useComposerDictationCapabilityState } from "../dictation/use-composer-dictation-capability-state";
 import { supportsComposerDictation } from "../local-conversation/view/composer/use-composer-dictation";
 import { MiniCard, miniCardTitle } from "./mini-card";
+import { MiniCardMenu } from "./mini-card-menu";
 import { MiniComposer, useRestoreMiniDraft } from "./mini-composer";
 import { MiniDock } from "./mini-dock";
 import { MiniFlightCard, type MiniFlight } from "./mini-flight";
 import { useChooseMiniLocation } from "./mini-location-menu";
 import { miniHost } from "./mini-host";
-import {
-  miniAttentionCount,
-  miniCoverage,
-  miniStatus,
-  type MiniCard as MiniCardModel,
-} from "./mini-model";
+import { miniCoverage, miniStatus, type MiniCard as MiniCardModel } from "./mini-model";
 import { MINI_BASE_FOLD, MINI_BASE_OPEN, MINI_FADE, MINI_STACK_SPRING } from "./mini-motion";
 import { usePausableTimeout } from "../readback/readback-timing";
 import { MiniStack } from "./mini-stack";
@@ -40,6 +36,11 @@ import { startMiniDrag } from "./mini-drag";
 const FOLLOWED_CARDS = 3;
 const NOTICE_MS = 2_600;
 const GLANCE_MS = 5_000;
+
+type Notice =
+  | { readonly kind: "saved"; readonly scope: InboxScope }
+  | { readonly kind: "settled"; readonly sessionId: string; readonly unread: boolean }
+  | { readonly kind: "failed" };
 
 type Presentation =
   | { readonly kind: "hidden" }
@@ -60,20 +61,20 @@ type FocusTarget = { readonly kind: "composer" } | { readonly kind: "reply"; rea
 export function MiniPanel() {
   const intl = useIntl();
   const activity = useMiniActivity();
-  const { cards, working } = activity;
+  const { cards, hidden, working } = activity;
   const [presentation, setPresentation] = useState<Presentation>({ kind: "hidden" });
   const [vertical, setVertical] = useState<MiniAnchor["vertical"]>("bottom");
   const [focusTarget, setFocusTarget] = useState<FocusTarget>({ kind: "composer" });
   const intended = useRef<FocusTarget | null>(null);
-  const [cardsShown, setCardsShown] = useState(true);
   const [expanded, setExpanded] = useState(false);
   // With nothing left to list, the next card arrives folded.
   if (expanded && cards.length === 0 && working.length === 0) setExpanded(false);
   const [overCards, setOverCards] = useState(false);
   const [dictateToken, setDictateToken] = useState(0);
-  const [notice, setNotice] = useState<{ readonly scope: InboxScope; readonly at: number } | null>(
-    null,
-  );
+  const [notice, setNotice] = useState<(Notice & { sequence: number }) | null>(null);
+  const announce = (value: Notice) =>
+    setNotice((previous) => ({ ...value, sequence: (previous?.sequence ?? 0) + 1 }));
+  const failed = () => announce({ kind: "failed" });
   // A message just sent, on its way into its chat's card.
   const [flight, setFlight] = useState<MiniFlight | null>(null);
   const reducedMotion = useResolvedReducedMotion();
@@ -128,9 +129,13 @@ export function MiniPanel() {
   const { chats, inbox } = activity;
   // Chats at work show only in the list the person opened.
   const listing = expanded && working.length > 0;
+  const hasHidden = hidden.length > 0;
   useEffect(
-    () => miniHost.activity(miniCoverage({ chats, inbox, cards, notice: showingNotice, listing })),
-    [chats, inbox, cards, showingNotice, listing],
+    () =>
+      miniHost.activity(
+        miniCoverage({ chats, inbox, cards, notice: showingNotice, listing, hasHidden }),
+      ),
+    [chats, inbox, cards, showingNotice, listing, hasHidden],
   );
 
   useEffect(() => {
@@ -163,12 +168,6 @@ export function MiniPanel() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [focusedGeneration]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
   const requestFocus = (target: FocusTarget) => {
     intended.current = target;
     setFocusTarget(target);
@@ -196,7 +195,14 @@ export function MiniPanel() {
   const composing = presentation.kind === "focused" && focusTarget.kind === "composer";
   const replyKey =
     presentation.kind === "focused" && focusTarget.kind === "reply" ? focusTarget.key : null;
-  const showCards = cardsShown && (cards.length > 0 || listing) && presentation.kind !== "hidden";
+  // A reply can disappear after a menu action or an update from another window.
+  useEffect(() => {
+    if (focusedGeneration === null || replyKey === null) return;
+    if (cards.some((card) => card.key === replyKey)) return;
+    if (listing && working.some((card) => card.key === replyKey)) return;
+    miniHost.release(focusedGeneration);
+  }, [focusedGeneration, replyKey, cards, listing, working]);
+  const showCards = (cards.length > 0 || listing) && presentation.kind !== "hidden";
   // Cards that leave from under the pointer never report it leaving.
   if (overCards && !showCards) setOverCards(false);
   // A glance's clock runs while it is the front card and nobody is reading the cards.
@@ -213,8 +219,12 @@ export function MiniPanel() {
   const dockWidth = miniDockWidth(canDictate);
   useMiniDockLayout(frameRef, presentation.kind !== "hidden", dockWidth);
   const stacked = !expanded && cards.length > 1;
-  // Clearing never discards a chat Mini is still starting or could not start: those hold a message.
-  const clearable = cards.filter((card) => card.kind !== "starting");
+  // Hiding never discards a chat Mini is still starting or could not start: those hold a message.
+  const hideable = cards.filter((card) => card.kind !== "starting");
+  const hideAll = () => {
+    activity.hide(hideable);
+    setExpanded(false);
+  };
   const bottom = vertical === "bottom";
   const halfDock = MINI_DOCK_HEIGHT / 2;
   const outerInset = bottom
@@ -239,9 +249,20 @@ export function MiniPanel() {
       }
       // A stack unfolds first, as a stack of notifications does; a card on its own opens in Nodex.
       onOpen={() => (stacked ? setExpanded(true) : openCard(card))}
-      onDismiss={() => activity.dismiss(card)}
+      onHide={() => {
+        if (hideable.length === 1) setExpanded(false);
+        activity.hide([card]);
+      }}
+      onSettle={async () => {
+        const settled = await activity.settle(card).catch(failed);
+        if (!settled) return;
+        announce({ kind: "settled", ...settled });
+      }}
       onActed={(action) => activity.acted(card, action)}
       onRetryStart={() => activity.retryStart(card.sessionId ?? "")}
+      onDiscardStart={() => {
+        if (card.kind === "starting") void activity.takeBackStart(card.sessionId).catch(failed);
+      }}
       onTakeBackStart={() =>
         void activity.takeBackStart(card.sessionId ?? "").then(async (start) => {
           if (!start) return;
@@ -283,24 +304,19 @@ export function MiniPanel() {
               dock={
                 <MiniDock
                   canDictate={canDictate}
-                  cardCount={cards.length + working.length}
-                  attentionCount={miniAttentionCount(cards)}
-                  cardsShown={cards.length > 0 ? cardsShown : listing}
-                  status={miniStatus({ cards, working })}
+                  cardCount={hideable.length + hidden.length + working.length}
+                  hiddenCount={hidden.length}
+                  cardsShown={hideable.length > 0 || listing}
+                  status={miniStatus(activity)}
                   onNewChat={() => requestFocus({ kind: "composer" })}
                   onDictate={() => {
                     setDictateToken((token) => token + 1);
                     requestFocus({ kind: "composer" });
                   }}
                   onToggleCards={() => {
-                    // Chats at work alone are a list the mark opens and closes.
-                    if (cards.length === 0) {
-                      setCardsShown(true);
-                      setExpanded((open) => !open);
-                      return;
-                    }
-                    setCardsShown((shown) => !shown);
-                    setExpanded(false);
+                    if (hideable.length || listing) return hideAll();
+                    if (hidden.length) activity.reveal();
+                    setExpanded(hidden.length !== 1);
                   }}
                 />
               }
@@ -312,57 +328,26 @@ export function MiniPanel() {
                 // The message is on its way before its card can show, so the card never shows
                 // ahead of it.
                 setFlight(reducedMotion ? null : departing);
-                setCardsShown(true);
                 return activity.start(start);
               }}
               onStarted={release}
               // Saving keeps the composer and the keyboard, so several thoughts go in one after
               // another.
-              onSaved={(scope) => setNotice({ scope, at: Date.now() })}
+              onSaved={(scope) => announce({ kind: "saved", scope })}
             />
           </div>
           <AnimatePresence initial={false} mode="popLayout">
             {notice ? (
-              <motion.div
-                key="notice"
-                className={cn(CENTERED_ON_DOCK, "shrink-0")}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={MINI_FADE}
-              >
-                <motion.button
-                  type="button"
-                  data-mini-drawn
-                  data-mini-content
-                  initial={{ scale: 0.92 }}
-                  animate={{ scale: 1 }}
-                  transition={MINI_STACK_SPRING}
-                  className={cn(
-                    "cursor-interaction inline-flex h-8 max-w-[calc(100vw-24px)] items-center gap-1.5 rounded-full px-3 text-xs",
-                    MINI_SURFACE_CLASS,
-                  )}
-                  onClick={() => open({ kind: "inbox", scope: notice.scope })}
-                >
-                  {/* Each save lands with its own check, so saving again reads as saved again. */}
-                  <motion.span
-                    key={notice.at}
-                    className="inline-flex"
-                    initial={{ scale: 0.4, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={MINI_STACK_SPRING}
-                  >
-                    <CheckmarkIcon className="icon-2xs text-token-charts-green" />
-                  </motion.span>
-                  {intl.formatMessage({
-                    id: "mini.notice.saved",
-                    defaultMessage: "Saved to Inbox",
-                  })}
-                  <span className="text-token-text-secondary">
-                    {intl.formatMessage({ id: "mini.notice.open", defaultMessage: "Open" })}
-                  </span>
-                </motion.button>
-              </motion.div>
+              <MiniNotice
+                key={notice.sequence}
+                notice={notice}
+                onExpire={() => setNotice(null)}
+                onAction={() => {
+                  setNotice(null);
+                  if (notice.kind === "saved") open({ kind: "inbox", scope: notice.scope });
+                  if (notice.kind === "settled") void activity.undoSettle(notice).catch(failed);
+                }}
+              />
             ) : null}
           </AnimatePresence>
           <AnimatePresence initial={false}>
@@ -387,17 +372,23 @@ export function MiniPanel() {
                   onPointerEnter={() => setOverCards(true)}
                   onPointerLeave={() => setOverCards(false)}
                 >
-                  <MiniStack
+                  <MiniCardMenu
                     cards={cards}
-                    working={working}
-                    expanded={expanded}
-                    bottom={bottom}
-                    hidden={flightKey}
-                    maxHeight={`min(504px, max(0px, calc(100vh - ${outerInset} - 16px - var(--mini-base-height, ${MINI_DOCK_HEIGHT}px))))`}
-                    renderCard={(card, { index }) =>
-                      renderCard(card, index < FOLLOWED_CARDS && (expanded || index === 0))
-                    }
-                  />
+                    onRead={(card) => void activity.markRead(card).catch(failed)}
+                    onSnooze={(card, until) => void activity.snooze(card, until).catch(failed)}
+                  >
+                    <MiniStack
+                      cards={cards}
+                      working={working}
+                      expanded={expanded}
+                      bottom={bottom}
+                      hidden={flightKey}
+                      maxHeight={`min(504px, max(0px, calc(100vh - ${outerInset} - 16px - var(--mini-base-height, ${MINI_DOCK_HEIGHT}px))))`}
+                      renderCard={(card, { index }) =>
+                        renderCard(card, index < FOLLOWED_CARDS && (expanded || index === 0))
+                      }
+                    />
+                  </MiniCardMenu>
                 </motion.div>
               </motion.div>
             ) : null}
@@ -416,14 +407,9 @@ export function MiniPanel() {
                 <StackControl onClick={() => setExpanded(false)}>
                   {intl.formatMessage({ id: "mini.stack.showLess", defaultMessage: "Show less" })}
                 </StackControl>
-                {clearable.length > 0 ? (
-                  <StackControl
-                    onClick={() => {
-                      for (const card of clearable) activity.dismiss(card);
-                      setExpanded(false);
-                    }}
-                  >
-                    {intl.formatMessage({ id: "mini.stack.clearAll", defaultMessage: "Clear all" })}
+                {hideable.length > 0 ? (
+                  <StackControl onClick={hideAll}>
+                    {intl.formatMessage({ id: "mini.stack.hideAll", defaultMessage: "Hide all" })}
                   </StackControl>
                 ) : null}
               </motion.div>
@@ -457,6 +443,65 @@ export function MiniPanel() {
         ) : null}
       </div>
     </MotionConfig>
+  );
+}
+
+function MiniNotice({
+  notice,
+  onExpire,
+  onAction,
+}: {
+  readonly notice: Notice;
+  readonly onExpire: () => void;
+  readonly onAction: () => void;
+}) {
+  const intl = useIntl();
+  const [hovered, setHovered] = useState(false);
+  usePausableTimeout(notice.kind === "settled" ? 8000 : NOTICE_MS, hovered, onExpire);
+  const saved = notice.kind === "saved";
+  const failed = notice.kind === "failed";
+  const label = failed
+    ? intl.formatMessage({
+        id: "mini.notice.failed",
+        defaultMessage: "Couldn’t update this reminder",
+      })
+    : saved
+      ? intl.formatMessage({ id: "mini.notice.saved", defaultMessage: "Saved to Inbox" })
+      : intl.formatMessage({ id: "mini.notice.settled", defaultMessage: "Settled" });
+  return (
+    <motion.div
+      className={cn(CENTERED_ON_DOCK, "shrink-0")}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={MINI_FADE}
+    >
+      <motion.button
+        type="button"
+        data-mini-drawn
+        data-mini-content
+        initial={{ scale: 0.92 }}
+        animate={{ scale: 1 }}
+        transition={MINI_STACK_SPRING}
+        className={cn(
+          "cursor-interaction inline-flex h-8 max-w-[calc(100vw-24px)] items-center gap-1.5 rounded-full px-3 text-xs",
+          MINI_SURFACE_CLASS,
+        )}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onClick={onAction}
+      >
+        {saved ? <CheckmarkIcon className="icon-2xs text-token-charts-green" /> : null}
+        {label}
+        {!failed ? (
+          <span className="text-token-text-link-foreground">
+            {saved
+              ? intl.formatMessage({ id: "mini.notice.open", defaultMessage: "Open" })
+              : intl.formatMessage({ id: "inbox.useInboxActions.undo", defaultMessage: "Undo" })}
+          </span>
+        ) : null}
+      </motion.button>
+    </motion.div>
   );
 }
 

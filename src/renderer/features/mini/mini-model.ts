@@ -1,5 +1,6 @@
 import type { ChatActivity, ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
 import { chatAsks, chatHasNews } from "@nodex/mobile-protocol/chat-news";
+import { isSettleableTurnReason } from "../../../shared/inbox";
 import { projectCodexMarkdownLabel } from "../../../shared/codex-markdown-text";
 import type { MiniCoverage, MiniTurnRef } from "../../../shared/mini";
 import type { InboxDraft } from "../inbox/inbox-capture-state";
@@ -113,10 +114,21 @@ export interface MiniStart {
   readonly error: string | null;
 }
 
-/** A card the person dismissed, as it stood then. */
-export interface MiniDismissal {
-  readonly key: string;
-  readonly version: string;
+export type MiniReminder = Extract<MiniCard, { kind: "chat" | "turn" }>;
+
+export function isMiniReminder(card: MiniCard): card is MiniReminder {
+  return card.kind === "turn" || (card.kind === "chat" && !card.glance);
+}
+
+/** A Turn must still have the chat that will be reopened on Undo. */
+export function canSettleMiniCard(card: MiniCard): card is MiniReminder & { sessionId: string } {
+  if (card.kind === "turn") return card.sessionId !== null && isSettleableTurnReason(card.reason);
+  return card.kind === "chat" && (card.tone === "done" || card.tone === "failed");
+}
+
+/** A card as it stood when hidden or seen. Only hidden reminders can be recalled from the dock. */
+export interface MiniDismissal extends CardIdentity {
+  readonly hidden?: boolean;
 }
 
 const TONE_ORDER: Readonly<Record<MiniCardTone, number>> = {
@@ -184,6 +196,7 @@ export function miniStartSettled(
 
 /** What Mini has to show: its cards, and the chats at work its list adds when opened. */
 export interface MiniActivity {
+  readonly hidden: readonly MiniReminder[];
   readonly cards: readonly MiniCard[];
   readonly working: readonly Extract<MiniCard, { kind: "working" }>[];
 }
@@ -214,8 +227,11 @@ export function miniCards(input: {
   const glances = new Map(input.glances.map((glance) => [glance.sessionId, glance]));
   const leading = new Set<string>();
   const turnSessions = new Set<string>();
+  const snoozed = new Set(input.chats.filter((chat) => chat.snoozed).map((chat) => chat.sessionId));
   for (const [entry, turnReason] of miniTurns(input.inbox)) {
     if (entry.turn.chatSessionId) turnSessions.add(entry.turn.chatSessionId);
+    if (entry.snooze || (entry.turn.chatSessionId && snoozed.has(entry.turn.chatSessionId)))
+      continue;
     cards.push({
       kind: "turn",
       ...turnIdentity(entry, turnReason),
@@ -235,7 +251,8 @@ export function miniCards(input: {
   }
   const carded = new Set<string>();
   for (const chat of input.chats) {
-    if (chat.archived || turnSessions.has(chat.sessionId)) continue;
+    if (chat.archived || chat.snoozed || chat.settledAt != null || turnSessions.has(chat.sessionId))
+      continue;
     const tone = chatTone(chat);
     if (!tone) continue;
     // A start and the chat it becomes are one card, as are a glance and how its Run ends.
@@ -257,11 +274,12 @@ export function miniCards(input: {
       continue;
     }
     if (glance) leading.add(key);
+    // Autonomous Runs can finish again without changing the conversation's activity time.
+    const attentionAt = chat.attentionAt ?? chat.activityAt ?? 0;
     cards.push({
       kind: "chat",
       key,
-      // A glance is new with each statement; anything else is new when the chat's activity is.
-      version: glance ? `glance:${glance.id}` : `${tone}:${chat.activityAt ?? 0}`,
+      version: glance ? `glance:${glance.id}` : `${tone}:${attentionAt}`,
       sessionId: chat.sessionId,
       tone,
       title: chat.title,
@@ -275,7 +293,7 @@ export function miniCards(input: {
           : progressOf(chat),
       glance: glance ? { id: glance.id, runId: glance.runId } : null,
       canSend: chat.canSend,
-      activityAt: chat.activityAt ?? 0,
+      activityAt: attentionAt,
     });
   }
   for (const start of input.starts) {
@@ -295,17 +313,24 @@ export function miniCards(input: {
       activityAt: start.startedAt,
     });
   }
-  const dismissed = new Map(input.dismissed.map((entry) => [entry.key, entry.version]));
+  const dismissed = new Map(input.dismissed.map((entry) => [entry.key, entry]));
   const unseen = (card: MiniCard) => !(card.sessionId !== null && input.seen.has(card.sessionId));
+  const hidden: MiniReminder[] = [];
+  const visible = cards.filter((card) => {
+    if (!unseen(card)) return false;
+    const kept = dismissed.get(card.key);
+    if (kept?.version !== card.version) return true;
+    if (kept.hidden && isMiniReminder(card)) hidden.push(card);
+    return false;
+  });
   return {
-    cards: cards
-      .filter((card) => dismissed.get(card.key) !== card.version && unseen(card))
-      .sort(
-        (left, right) =>
-          Number(leading.has(right.key)) - Number(leading.has(left.key)) ||
-          TONE_ORDER[left.tone] - TONE_ORDER[right.tone] ||
-          right.activityAt - left.activityAt,
-      ),
+    hidden,
+    cards: visible.sort(
+      (left, right) =>
+        Number(leading.has(right.key)) - Number(leading.has(left.key)) ||
+        TONE_ORDER[left.tone] - TONE_ORDER[right.tone] ||
+        right.activityAt - left.activityAt,
+    ),
     working: working.filter(unseen).sort((left, right) => right.activityAt - left.activityAt),
   };
 }
@@ -339,23 +364,23 @@ export function miniRememberDismissals(
   limit: number,
 ): readonly MiniDismissal[] {
   const fresh = entries.filter(
-    (entry) => !current.some((kept) => kept.key === entry.key && kept.version === entry.version),
+    (entry) =>
+      !current.some(
+        (kept) =>
+          kept.key === entry.key && kept.version === entry.version && kept.hidden === entry.hidden,
+      ),
   );
   if (fresh.length === 0) return current;
   const replaced = new Set(fresh.map((entry) => entry.key));
   return [...current.filter((kept) => !replaced.has(kept.key)), ...fresh]
     .slice(-limit)
-    .map(({ key, version }) => ({ key, version }));
+    .map(({ key, version, hidden }) => ({ key, version, hidden }));
 }
 
 function firstLine(text: string): string | null {
   const line = text.trim().split(/\r?\n/u)[0]?.trim();
   return line ? line : null;
 }
-
-/** The dock's count: what is waiting on the person, never what is merely running. */
-export const miniAttentionCount = (cards: readonly MiniCard[]): number =>
-  cards.filter((card) => card.tone === "attention" || card.tone === "failed").length;
 
 /** A chat started from Mini is named by its first line until it has a title of its own. */
 export function miniStartTitle(draft: InboxDraft): string {
@@ -367,7 +392,7 @@ export function miniStartTitle(draft: InboxDraft): string {
  * What Mini tells Main. Mini shows a chat's news and Readbacks itself, so while it rests it stands
  * in for the system notifications of every chat it lists and every Page Turn it would show, also
  * one whose card steps aside for now: its next news brings the card back. A Mini that rests
- * `When active` stays on screen while it has a card or a passing notice to show, or while the
+ * `When active` stays on screen while it has a card, hidden count or passing notice, or while the
  * person has its list open; work under way alone never keeps it there.
  */
 export function miniCoverage(input: {
@@ -377,6 +402,7 @@ export function miniCoverage(input: {
   readonly notice: boolean;
   /** The person has the list open, with chats at work in it. */
   readonly listing: boolean;
+  readonly hasHidden: boolean;
 }): MiniCoverage {
   const chats = new Set(input.chats.flatMap((chat) => (chat.archived ? [] : [chat.sessionId])));
   for (const card of input.cards) if (card.kind === "starting") chats.add(card.sessionId);
@@ -387,7 +413,7 @@ export function miniCoverage(input: {
   return {
     chats: [...chats],
     turns,
-    showing: input.cards.length > 0 || input.notice || input.listing,
+    showing: input.cards.length > 0 || input.notice || input.listing || input.hasHidden,
   };
 }
 
@@ -396,7 +422,7 @@ export type MiniStatus = "idle" | "working" | "attention" | "failed";
 
 /** What needs the person, else what failed, else work under way, else nothing to say. */
 export function miniStatus({ cards, working }: MiniActivity): MiniStatus {
-  if (cards.some((card) => card.tone === "attention")) return "attention";
+  if (cards.some((card) => card.tone === "attention" || card.tone === "done")) return "attention";
   if (cards.some((card) => card.tone === "failed")) return "failed";
   if (
     working.length > 0 ||
