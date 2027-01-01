@@ -98,8 +98,7 @@ import {
   readAgentRuntimeServiceTier,
 } from "../../../shared/agent-runtime-provider";
 import {
-  agentRuntimeAgentSwitchRefusalMessage,
-  AGENT_RUNTIME_AGENT_SWITCH_MESSAGES,
+  agentRuntimeAgentSwitchRefusal,
   agentRuntimePendingSelection,
   agentRuntimeSelectionRefusal,
 } from "../../../shared/agent-runtime-agent-switch";
@@ -161,6 +160,10 @@ import { threadWorkspaceAvailabilityQuery } from "@/lib/managed-worktree-runtime
 import { queryKeys } from "@/lib/query-keys";
 import type { ThreadWorkspaceAvailability } from "../../../shared/types";
 import { spaceQueryKey } from "@/lib/renderer-space";
+import { readChatSystemPrompt } from "@/lib/chat-system-prompt";
+import { systemPromptTitle } from "@/features/instructions/system-prompt-presentation";
+import { systemPromptToWrite, useSystemPrompts } from "@/features/instructions/use-agent-guidance";
+import { isSystemPromptReady } from "../../../shared/system-prompts";
 import { subscribeComposerSkillInvalidation } from "@/lib/skill-inventory-adapter";
 import { refreshWorkBuddyCatalog, subscribeAgentCatalogRefresh } from "@/lib/agent-catalog-refresh";
 import { agentTeammate } from "@/lib/agent-team";
@@ -1507,6 +1510,15 @@ export function useAgentRuntimeConversationAdapter(input: {
     targetSessionId !== null && targetThreadId !== null
       ? { sessionId: targetSessionId, threadId: targetThreadId }
       : null;
+  const unstartedKey = agentRuntimeChoiceKey.unstarted(input.sessionId);
+  const systemPrompts = useSystemPrompts();
+  const readySystemPrompts = systemPrompts.items.filter(isSystemPromptReady);
+  const chosenSystemPrompt =
+    (target === null &&
+      readySystemPrompts.find(({ id }) => id === choices[unstartedKey]?.systemPromptId)) ||
+    null;
+  const chooseSystemPrompt = (systemPromptId: string | null) =>
+    void writeChoice(unstartedKey, { systemPromptId: systemPromptId ?? undefined });
   const acquired = useMemo(
     () =>
       targetSessionId && targetThreadId
@@ -1632,8 +1644,19 @@ export function useAgentRuntimeConversationAdapter(input: {
         ...(setup ? { unavailableReason: setup.title, unavailableLabel: setup.hint } : {}),
       }));
     });
-  const draftSelectionFor = (providers: readonly AgentRuntimeProvider[]): AgentModelSelection => {
-    if (draft.selection) return draft.selection;
+  const draftSelectionFor = (catalog: readonly AgentRuntimeProvider[]): AgentModelSelection => {
+    // A system prompt chosen for the chat decides which Agents it can start on.
+    const providers = chosenSystemPrompt
+      ? catalog.filter(({ replacesSystemPrompt }) => replacesSystemPrompt)
+      : catalog;
+    const chosen = draft.selection?.binding.instanceId;
+    if (
+      draft.selection &&
+      (providers.length === catalog.length ||
+        !catalog.some(({ instanceId }) => instanceId === chosen) ||
+        providers.some(({ instanceId }) => instanceId === chosen))
+    )
+      return draft.selection;
     const selected = defaultAgentRuntimeModelSelection(providers, {
       remembered: newChatChoice,
       codexServiceTier: savedServiceTier.serviceTier,
@@ -1716,7 +1739,7 @@ export function useAgentRuntimeConversationAdapter(input: {
   // the chat is open, the unstarted draft it launched from has nothing left to choose.
   const spentChoice = Boolean(choiceKey && choice && observed && !nextSelection);
   const spentMode = Boolean(choiceKey && choiceMode && observed && !nextMode);
-  const spentDraft = Boolean(observed && choices[draftKey]);
+  const spentDraft = Boolean(observed && (choices[draftKey] ?? choices[unstartedKey]));
   useEffect(() => {
     if (!spentChoice && !spentMode && !spentDraft) return;
     void setChoices((current) => {
@@ -1728,14 +1751,18 @@ export function useAgentRuntimeConversationAdapter(input: {
             })
           : current;
       return spentDraft
-        ? withAgentRuntimeComposerChoice(unspent, draftKey, {
-            selection: undefined,
-            interactionMode: undefined,
-            runtimeMode: undefined,
-          })
+        ? withAgentRuntimeComposerChoice(
+            withAgentRuntimeComposerChoice(unspent, draftKey, {
+              selection: undefined,
+              interactionMode: undefined,
+              runtimeMode: undefined,
+            }),
+            unstartedKey,
+            { systemPromptId: undefined },
+          )
         : unspent;
     });
-  }, [spentChoice, spentMode, spentDraft, choiceKey, draftKey, setChoices]);
+  }, [spentChoice, spentMode, spentDraft, choiceKey, draftKey, unstartedKey, setChoices]);
   // Only a loaded catalog can say the remembered choice is gone, so until then it shows as chosen.
   const provisionalChoice =
     !target && !draft.selection && (catalogState.loading || catalogState.error !== null)
@@ -1767,26 +1794,34 @@ export function useAgentRuntimeConversationAdapter(input: {
       ? provider.instanceId
       : null,
   );
-  const agentSwitchMessage = projection ? agentRuntimeAgentSwitchRefusalMessage(projection) : null;
-  const refusalFor = (candidate: Pick<AgentWire<ModelSelection>, "instanceId" | "model">) =>
-    observed
-      ? agentRuntimeSelectionRefusal({
-          current: observed.modelSelection,
-          next: candidate,
-          agentSwitchRefusal: agentSwitchMessage?.defaultMessage ?? null,
-          providers: catalogState.providers,
-        })
-      : null;
+  const agentSwitchRefusal = projection ? agentRuntimeAgentSwitchRefusal(projection) : null;
   const displayRefusalFor = (
     candidate: Pick<AgentWire<ModelSelection>, "instanceId" | "model">,
     formatter: IntlShape,
   ) => {
-    if (!refusalFor(candidate)) return null;
-    const message =
-      observed?.modelSelection.instanceId === candidate.instanceId
-        ? AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.modelLocked
-        : agentSwitchMessage;
-    return message ? formatter.formatMessage(message) : null;
+    if (observed) {
+      const refusal = agentRuntimeSelectionRefusal({
+        chat: observed,
+        next: candidate,
+        agentSwitchRefusal,
+        providers: catalogState.providers,
+      });
+      return refusal && formatter.formatMessage(refusal);
+    }
+    return chosenSystemPrompt &&
+      catalogState.providers.some(
+        (provider) =>
+          provider.instanceId === candidate.instanceId && !provider.replacesSystemPrompt,
+      )
+      ? formatter.formatMessage(
+          {
+            id: "conversation.agentRuntimeConversationAdapter.systemPromptUnsupported",
+            defaultMessage:
+              "Can’t use the system prompt “{name}”. Remove it from this chat to use this model.",
+          },
+          { name: systemPromptTitle(chosenSystemPrompt, formatter) },
+        )
+      : null;
   };
   const allEntries = entriesFor(catalogState.providers).map((entry) => {
     const candidate = modelOf(entry.selection);
@@ -2280,6 +2315,10 @@ export function useAgentRuntimeConversationAdapter(input: {
                 request.prompt,
                 request.promptInput,
               );
+              const systemPrompt = await readChatSystemPrompt(
+                queryClient,
+                choices[unstartedKey]?.systemPromptId,
+              );
               const result = await handOver({ sessionId }, () =>
                 agentRuntimeRuntime.launch({
                   sessionId,
@@ -2292,6 +2331,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                   interactionMode:
                     resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,
                   runtimeMode: draft.runtimeMode,
+                  systemPrompt,
                   runInTarget:
                     request.runInTarget === "newWorktree" ? "newWorktree" : "localProject",
                   runInEnvironmentPath: request.runInEnvironmentPath,
@@ -2812,6 +2852,7 @@ export function useAgentRuntimeConversationAdapter(input: {
       ...tipFacts,
       started: observed !== undefined,
       teammate: teammate ? agentRuntimeProviderLabel(teammate, input.instances) : null,
+      canHandOver: observed?.systemPrompt?.nodex !== false,
       canConnectAgent: !hosted,
     },
     connectAgent: () => void connectAgent(),
@@ -3060,6 +3101,31 @@ export function useAgentRuntimeConversationAdapter(input: {
       else refreshCatalog();
     },
     notice: composerNotice,
+    systemPrompt: observed?.systemPrompt ?? null,
+    systemPromptChoice:
+      target === null && systemPrompts.ready
+        ? {
+            prompts: readySystemPrompts,
+            selected: chosenSystemPrompt,
+            unavailableReason:
+              provider && !provider.replacesSystemPrompt
+                ? intl.formatMessage(
+                    {
+                      id: "conversation.agentRuntimeConversationAdapter.systemPromptUnavailable",
+                      defaultMessage:
+                        "{agent} always starts from its own prompt. Choose another Agent to use yours.",
+                    },
+                    { agent: agentRuntimeProviderLabel(provider, input.instances) },
+                  )
+                : null,
+            choose: chooseSystemPrompt,
+            create: () => {
+              const { id } = systemPromptToWrite(systemPrompts);
+              chooseSystemPrompt(id);
+              return id;
+            },
+          }
+        : null,
     // A started chat holds for its Component only once its snapshot names the Agent it runs on.
     sendGate:
       (observed || targetThreadId === null) &&

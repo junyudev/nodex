@@ -56,7 +56,10 @@ import {
 } from "./workbench-settings-sections";
 
 export interface CustomizePaletteResult {
-  readonly item: Extract<CustomizeItem, { kind: "skill" | "instruction" | "instruction_file" }>;
+  readonly item: Extract<
+    CustomizeItem,
+    { kind: "skill" | "instruction" | "system_prompt" | "instruction_file" }
+  >;
   readonly title: string;
   readonly subtitle?: string;
   readonly description?: string;
@@ -304,7 +307,9 @@ function CommandPaletteContents({
             ? ["skills"]
             : item.kind === "instruction_file"
               ? ["instructions", "CLAUDE.md", "AGENTS.md", "GEMINI.md"]
-              : ["instructions"],
+              : item.kind === "system_prompt"
+                ? ["instructions", "system prompt"]
+                : ["instructions"],
         group: item.kind === "skill" ? "Skills" : "Instructions",
         priority: 100,
       }),

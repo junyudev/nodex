@@ -61,12 +61,19 @@ import {
   projectNormalizedTimelineEntries,
 } from "./projection/normalized-timeline-entries";
 
-vi.mock("../../lib/agent-runtime-settings", () => ({
-  agentRuntimeSettingsQueryOptions: () => ({
-    queryKey: ["settings", "agent-runtime"],
-    queryFn: async () => ({ defaultRuntimeMode: "approval-required" as const }),
-  }),
-}));
+vi.mock("../../lib/agent-runtime-settings", async () => {
+  const { DEFAULT_AGENT_RUNTIME_SETTINGS } = await import("../../../shared/agent-runtime-settings");
+  const readSettings = async () => ({
+    ...DEFAULT_AGENT_RUNTIME_SETTINGS,
+    defaultRuntimeMode: "approval-required" as const,
+  });
+  return {
+    agentRuntimeSettingsQueryOptions: () => ({
+      queryKey: ["settings", "agent-runtime"],
+      queryFn: readSettings,
+    }),
+  };
+});
 
 it("keeps the queued message across lag or read failure until the page proves its admission", async () => {
   const target = { sessionId: "queue-receipt-session", threadId: "queue-receipt-thread" };

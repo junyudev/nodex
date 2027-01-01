@@ -63,6 +63,11 @@ export function isSystemPromptReady({
   return main === "agent" || text.trim() !== "";
 }
 
+/** Whether the person has yet to write anything in it. */
+export function isSystemPromptBlank(prompt: SavedSystemPrompt): boolean {
+  return prompt.name.trim() === "" && !isSystemPromptReady(prompt);
+}
+
 /** The copy a chat starts with, under the name the person reads it by. */
 export function chatSystemPrompt(
   { main, text, nodex, instructions }: SavedSystemPrompt,

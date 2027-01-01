@@ -41,7 +41,7 @@ export function WorkbenchCustomizeItemSurface({
 }) {
   const windowOwner = useWorkbenchWindowOwner();
   const context =
-    surface.kind === "instruction"
+    surface.kind === "instruction" || surface.kind === "system_prompt"
       ? { hostId, projectId: navigation.projectId }
       : { hostId: surface.config.hostId, projectId: surface.config.projectId };
   // An item opened from this one reads from where this one does, whatever the Home shows now.

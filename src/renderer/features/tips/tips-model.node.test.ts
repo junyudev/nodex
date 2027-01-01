@@ -19,6 +19,7 @@ const rested: TipMoment = {
   finishedRuns: 1,
   pageOpened: false,
   teammate: "Claude Code",
+  canHandOver: true,
   teamedUp: false,
   canConnectAgent: true,
   notificationsUndecided: true,
@@ -65,6 +66,11 @@ describe("timelyTips", () => {
     {
       situation: "no additional Agent can be connected",
       facts: { teammate: null, canConnectAgent: false },
+      tips: ["notifications"],
+    },
+    {
+      situation: "the chat’s system prompt leaves out the tools that hand work over",
+      facts: { canHandOver: false },
       tips: ["notifications"],
     },
     {

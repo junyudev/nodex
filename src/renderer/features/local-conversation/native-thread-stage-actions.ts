@@ -19,6 +19,7 @@ export function composeNativeThreadStageActions(
     onRefreshNewThreadStartInEnvironments: host.onRefreshNewThreadStartInEnvironments,
     onOpenNewThreadLocalEnvironmentsSettings: host.onOpenNewThreadLocalEnvironmentsSettings,
     onOpenVoiceSettings: host.onOpenVoiceSettings,
+    onOpenSystemPrompt: host.onOpenSystemPrompt,
     onOpenSummaryBrowserRow: host.onOpenSummaryBrowserRow,
     onOpenSummaryAutomation: host.onOpenSummaryAutomation,
     onAddSummaryHeartbeat: host.onAddSummaryHeartbeat,

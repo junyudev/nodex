@@ -144,6 +144,24 @@ describe("composer slash command filtering", () => {
     expect(matches[0]!.score).toBeGreaterThan(matches[1]!.score);
   });
 
+  test("lists a title-only command just for a search of its title, after an equal match", () => {
+    const named = (id: string, title: string) =>
+      command({ id: `system-prompt:${id}`, title, titleSearchOnly: true });
+    const commands = [
+      named("1", "Plain translator"),
+      named("2", "Draft"),
+      command({ id: "system-prompt", title: "System prompt" }),
+      command({ id: "draft", title: "Draft" }),
+    ];
+    const search = (query: string) =>
+      ids(filterComposerSlashCommands({ query, composerText: `/${query}`, commands }));
+
+    expect(search("")).toEqual(["draft", "system-prompt"]);
+    expect(search("plain")).toEqual(["system-prompt:1"]);
+    expect(search("system")).toEqual(["system-prompt"]);
+    expect(search("draft")).toEqual(["draft", "system-prompt:2"]);
+  });
+
   test("finds a skill by its folder and a command by its ID", () => {
     expect(
       ids(

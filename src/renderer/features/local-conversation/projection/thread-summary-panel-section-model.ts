@@ -6,6 +6,7 @@ export type ThreadSummaryPanelSectionKind =
   | "automations"
   | "environment"
   | "folder"
+  | "systemPrompt"
   | "plan"
   | "outputs"
   | "followUps"
@@ -36,6 +37,8 @@ export interface ThreadSummaryPanelSectionModelInput {
   hasEnvironment: boolean;
   /** A chat in no Project shows the Chat folder it works in. */
   hasFolder?: boolean;
+  /** The chat started with a system prompt of the person's own. */
+  hasSystemPrompt?: boolean;
   hasPlan: boolean;
   outputCount: number;
   /** Inbox messages the chat's Agents left, and how many still wait for a decision. */
@@ -130,6 +133,19 @@ export function buildThreadSummaryPanelSectionModel(
           title: getIntl().formatMessage({
             id: "conversation.threadSummaryPanelSectionModel.folder",
             defaultMessage: "Folder",
+          }),
+          mode: "accordion",
+          count: null,
+          autoCollapse: false,
+        }
+      : null,
+    input.hasSystemPrompt
+      ? {
+          kind: "systemPrompt",
+          sectionKey: "system-prompt",
+          title: getIntl().formatMessage({
+            id: "systemPrompts.label",
+            defaultMessage: "System prompt",
           }),
           mode: "accordion",
           count: null,

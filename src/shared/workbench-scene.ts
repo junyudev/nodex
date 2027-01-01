@@ -1,6 +1,7 @@
 import type {
   WorkbenchCustomizeSurfaceConfig,
   WorkbenchInstructionSurfaceConfig,
+  WorkbenchSystemPromptSurfaceConfig,
   WorkbenchInstructionFileSurfaceConfig,
   WorkbenchAgentInstructionsSurfaceConfig,
   WorkbenchPluginSurfaceConfig,
@@ -198,6 +199,7 @@ export type WorkbenchSurfaceKind =
   | "page_file"
   | "customize"
   | "instruction"
+  | "system_prompt"
   | "instruction_file"
   | "agent_instructions"
   | "plugin"
@@ -304,6 +306,7 @@ export interface WorkbenchSurfaceConfigByKind {
   readonly page_file: WorkbenchPageFileSurfaceConfig;
   readonly customize: WorkbenchCustomizeSurfaceConfig;
   readonly instruction: WorkbenchInstructionSurfaceConfig;
+  readonly system_prompt: WorkbenchSystemPromptSurfaceConfig;
   readonly instruction_file: WorkbenchInstructionFileSurfaceConfig;
   readonly agent_instructions: WorkbenchAgentInstructionsSurfaceConfig;
   readonly plugin: WorkbenchPluginSurfaceConfig;
@@ -395,6 +398,7 @@ export type WorkbenchSurfaceDescriptorV3 =
           | "skill"
           | "customize"
           | "instruction"
+          | "system_prompt"
           | "instruction_file"
           | "agent_instructions"
           | "plugin";
@@ -706,6 +710,7 @@ export function isLibrarySceneSurfaceAllowed(surface: WorkbenchSurfaceDescriptor
 
 export type WorkbenchCustomizeItemKind =
   | "instruction"
+  | "system_prompt"
   | "instruction_file"
   | "skill"
   | "agent_instructions"
@@ -714,6 +719,7 @@ export type WorkbenchCustomizeItemKind =
 export function isWorkbenchCustomizeItemKind(kind: unknown): kind is WorkbenchCustomizeItemKind {
   return (
     kind === "instruction" ||
+    kind === "system_prompt" ||
     kind === "instruction_file" ||
     kind === "skill" ||
     kind === "agent_instructions" ||
@@ -1548,6 +1554,8 @@ export function getWorkbenchSurfaceReuseKey(
       return JSON.stringify(["customize"]);
     case "instruction":
       return JSON.stringify(["instruction", surface.config.instructionId]);
+    case "system_prompt":
+      return JSON.stringify(["system_prompt", surface.config.systemPromptId]);
     case "instruction_file":
       return JSON.stringify(["instruction_file", surface.config.hostId, surface.config.fileId]);
     case "agent_instructions":
@@ -1556,6 +1564,7 @@ export function getWorkbenchSurfaceReuseKey(
         surface.config.hostId,
         surface.config.projectId,
         surface.config.agentId,
+        ...(surface.config.systemPromptId ? [surface.config.systemPromptId] : []),
       ]);
     case "plugin": {
       const { hostId, target } = surface.config;

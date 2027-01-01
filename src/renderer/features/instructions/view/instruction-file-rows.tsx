@@ -20,6 +20,22 @@ export function readsFile(file: InstructionFileEntry, instanceId: string): boole
   );
 }
 
+/** The files Agents read even in a chat whose system prompt leaves files out. */
+export function alwaysReadFiles(
+  files: readonly InstructionFileEntry[],
+): { readonly agent: string; readonly instanceId: string; readonly path: string }[] {
+  return files.flatMap((file) =>
+    file.scope !== "user"
+      ? []
+      : file.readers.flatMap(({ agent, instanceId }) => {
+          const { label, instructionFiles } = agentDefinition(agent);
+          return instructionFiles?.homeAlwaysRead && readsFile(file, instanceId)
+            ? [{ agent: label, instanceId, path: file.displayPath }]
+            : [];
+        }),
+  );
+}
+
 /** The file every reader of this one reads in its place, if they all read another. */
 export function setAsideFor(file: InstructionFileEntry): InstructionFileId | null {
   const instead = file.readers.map(({ readsInstead }) => readsInstead);

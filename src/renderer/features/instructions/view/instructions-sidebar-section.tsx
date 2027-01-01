@@ -6,7 +6,7 @@ import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import { cn } from "@/lib/utils";
 import type { AgentInstruction } from "../../../../shared/agent-instructions-settings";
 import { instructionTitle, targetProblem } from "../instruction-presentation";
-import { useAgentInstructions } from "../use-agent-instructions";
+import { useAgentInstructions } from "../use-agent-guidance";
 import { InstructionGlyph } from "./instruction-glyph";
 
 const ROW_CLASS =
@@ -99,8 +99,7 @@ export function InstructionsSidebarSection({
   const intl = useIntl();
   const model = useAgentInstructions();
   const providers = useAgentRuntimeProviders().data ?? [];
-  const { instructions } = model.settings;
-  if (!model.ready || instructions.length === 0) return null;
+  if (!model.ready || model.items.length === 0) return null;
   const label = intl.formatMessage({
     id: "instructions.sidebar.yourInstructions",
     defaultMessage: "Your instructions",
@@ -111,7 +110,7 @@ export function InstructionsSidebarSection({
         {label}
       </div>
       <div role="list" aria-label={label} className="flex flex-col gap-px">
-        {instructions.map((instruction) => (
+        {model.items.map((instruction) => (
           <InstructionSidebarRow
             key={instruction.id}
             instruction={instruction}

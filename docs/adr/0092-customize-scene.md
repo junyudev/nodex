@@ -22,7 +22,7 @@ browse state. Customize's sidebar changes what the Home shows; the Home obeys th
 invariants: it is the first, non-closable tab of the full-width right stack and never moves to the
 bottom panel. The Scene owns no Agent Dock and no floating composer.
 
-Every item a Customize page lists is a panel surface of its own: `instruction`,
+Every item a Customize page lists is a panel surface of its own: `instruction`, `system_prompt`,
 `instruction_file`, `skill`, `plugin`, and `agent_instructions` for what one Agent receives. A
 Home opens its items beside itself, as a preview in the group to its right, created when the
 Home's group is alone. The next item replaces the preview until the person works in it or pins
@@ -31,7 +31,7 @@ of the active tab beside it.
 
 These surfaces are resources, not routes: each has one identity per Scene, and opening it again
 focuses the existing tab. Back and Forward record the Home's pages, never the Scene's tabs, so
-history never takes away an item the person kept open. `instruction`, `instruction_file` and `skill` also open beside a chat in
+history never takes away an item the person kept open. `instruction`, `system_prompt`, `instruction_file` and `skill` also open beside a chat in
 a Session Scene. Customize's former detail paths remain addresses: opening one shows its list as
 the Home and opens the item beside it. Customize has one detail presentation, the panel surface.
 

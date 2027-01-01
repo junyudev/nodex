@@ -31,6 +31,8 @@ import {
   ComposerPlanModeIcon,
   CheckmarkIcon,
   ChatIcon,
+  ChevronRightIcon,
+  InstructionsIcon,
   PlusIcon,
 } from "@/components/shared/icons";
 import { toast } from "@/components/ui/toast";
@@ -51,6 +53,7 @@ import { useFileSearch } from "../../../../lib/use-file-search";
 import { COMPOSER_FOOTER_GHOST_ICON_BUTTON_CLASS_NAME } from "@/components/composer/composer-footer-controls";
 import type {
   NewChatProjectSelectorModel,
+  SystemPromptChoice,
   ThreadComposerShellBackgroundAgentRowModel,
 } from "../../thread-stage-types";
 import { composerContextOperations } from "../../composer-context-operations";
@@ -67,6 +70,7 @@ import {
   type ComposerPromptMentionInput,
 } from "./composer-prompt-mentions";
 import type { ComposerSuggestionState } from "./composer-suggestion-state";
+import { systemPromptChoiceHint } from "./composer-system-prompt";
 import { ComposerSuggestionRow, ComposerSuggestionSurface } from "./composer-suggestion-surface";
 import {
   buildComposerSkillMention,
@@ -91,6 +95,8 @@ interface ComposerContextItemView {
   /** A mention shows the icon it has in the message, so only other rows bring their own. */
   readonly icon?: ReactNode;
   readonly active: boolean;
+  /** Choosing the row lists what it holds instead of acting. */
+  readonly opensList?: boolean;
   readonly plugin?: CodexComposerPlugin;
   readonly pluginName?: string;
   readonly appName?: string;
@@ -128,11 +134,14 @@ interface ComposerAddContextMenuProps {
   readonly goalAvailable: boolean;
   readonly planModeAvailable: boolean;
   readonly planModeActive: boolean;
+  /** The system prompts the chat can still start with. */
+  readonly systemPromptChoice: SystemPromptChoice | null;
   readonly onClose: () => void;
   readonly onDismiss: () => void;
   readonly onPickFiles: () => Promise<void>;
   readonly onActivateGoal: () => void;
   readonly onTogglePlanMode: () => void;
+  readonly onOpenSystemPrompts: () => void;
   readonly onCaptureAppshot: (target: CodexComposerAppshotTarget) => Promise<void>;
   readonly onProjectChange: (projectId: string | null) => void;
   readonly onStartNewChatWithPrompt?: (input: {
@@ -440,6 +449,9 @@ function ComposerContextRow({
             className="icon-xs ml-auto shrink-0 text-token-text-link-foreground"
           />
         ) : null}
+        {item.opensList ? (
+          <ChevronRightIcon className="icon-xs ml-auto shrink-0 text-token-description-foreground" />
+        ) : null}
       </span>
     </ComposerSuggestionRow>
   );
@@ -677,11 +689,13 @@ const ComposerAddContextRootMenuContent = forwardRef<
     goalAvailable,
     planModeAvailable,
     planModeActive,
+    systemPromptChoice,
     onClose,
     onDismiss,
     onPickFiles,
     onActivateGoal,
     onTogglePlanMode,
+    onOpenSystemPrompts,
     onCaptureAppshot,
     onOpenProject,
     onStartNewChatWithPrompt,
@@ -862,6 +876,7 @@ const ComposerAddContextRootMenuContent = forwardRef<
               },
               icon: <SplitIcon className="size-4 shrink-0" />,
               active: false,
+              opensList: true,
             },
           ]
         : []),
@@ -911,6 +926,27 @@ const ComposerAddContextRootMenuContent = forwardRef<
               },
               icon: <ComposerPlanModeIcon className="size-4 shrink-0" />,
               active: planModeActive,
+            },
+          ]
+        : []),
+      // Most people write none, so the row waits until there is one to choose.
+      ...(systemPromptChoice && systemPromptChoice.prompts.length > 0
+        ? [
+            {
+              candidate: {
+                id: "system-prompt",
+                section: "Add" as const,
+                label: intl.formatMessage({
+                  id: "systemPrompts.label",
+                  defaultMessage: "System prompt",
+                }),
+                description: systemPromptChoiceHint(systemPromptChoice, intl),
+                searchTerms: ["prompt"],
+                value: { kind: "action" as const, run: onOpenSystemPrompts },
+              },
+              icon: <InstructionsIcon className="size-4 shrink-0" />,
+              active: false,
+              opensList: true,
             },
           ]
         : []),

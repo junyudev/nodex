@@ -6,6 +6,7 @@ import type { PluginRouteTarget } from "../../../shared/codex-plugin-management"
  */
 export type CustomizeItem =
   | { readonly kind: "instruction"; readonly instructionId: string }
+  | { readonly kind: "system_prompt"; readonly systemPromptId: string }
   | {
       readonly kind: "instruction_file";
       readonly fileId: string;
@@ -14,13 +15,20 @@ export type CustomizeItem =
     }
   | { readonly kind: "skill"; readonly skillId: string; readonly manifestPath: string | null }
   | { readonly kind: "plugin"; readonly target: PluginRouteTarget }
-  | { readonly kind: "agent_instructions"; readonly agentId: string | null };
+  | {
+      readonly kind: "agent_instructions";
+      readonly agentId: string | null;
+      /** Shows a chat started with this system prompt, or a standard one when absent. */
+      readonly systemPromptId?: string;
+    };
 
 /** One identity per item, the same one its tab has, so lists can mark the item on screen. */
 export function customizeItemKey(item: CustomizeItem): string {
   switch (item.kind) {
     case "instruction":
       return `instruction:${item.instructionId}`;
+    case "system_prompt":
+      return `system_prompt:${item.systemPromptId}`;
     case "instruction_file":
       return `instruction_file:${item.fileId}`;
     case "skill":
@@ -28,7 +36,7 @@ export function customizeItemKey(item: CustomizeItem): string {
     case "plugin":
       return `plugin:${item.target.pluginId}`;
     case "agent_instructions":
-      return `agent_instructions:${item.agentId ?? ""}`;
+      return `agent_instructions:${item.agentId ?? ""}:${item.systemPromptId ?? ""}`;
   }
 }
 
@@ -75,8 +83,11 @@ export interface CustomizeNavigation {
   readonly openItem: (item: CustomizeItem, options?: CustomizeOpenOptions) => void;
   /** The item whose tab is active beside the Home, which the Home's list and sidebar mark. */
   readonly activeItem: CustomizeItem | null;
-  /** Opens a new chat with an unsent draft, such as a plugin mention and a starter prompt. */
-  readonly onStartChat: (prompt: string) => void;
+  /**
+   * Opens a new chat with an unsent draft, such as a plugin mention and a starter prompt, or with
+   * a system prompt already chosen.
+   */
+  readonly onStartChat: (prompt: string, options?: { readonly systemPromptId?: string }) => void;
   /** Opens Settings › Plugins, or one installed plugin's settings there. */
   readonly onOpenSettings: (target?: PluginRouteTarget) => void;
   readonly onOpenAgentsSettings: () => void;

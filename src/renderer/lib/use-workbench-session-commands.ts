@@ -1,6 +1,11 @@
 import { flushSync } from "react-dom";
 import { captureNewChatDraft } from "@/features/local-conversation/view/composer/composer-draft-state";
-import { useMaitaiStore } from "./maitai";
+import { getConcretePersistedAtom, preloadPersistedAtom, useMaitaiStore } from "./maitai";
+import {
+  agentRuntimeChoiceKey,
+  agentRuntimeComposerChoicesAtom,
+  withAgentRuntimeComposerChoice,
+} from "@/features/local-conversation/agent-runtime-composer-choices";
 import { OutgoingMessageWithdrawnError } from "@/features/conversation-launch/outgoing-message-owner";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
@@ -1011,6 +1016,18 @@ export function useWorkbenchSessionCommands({
       if (input.isSourceCurrent?.() === false) return null;
       const session = await ensureDefaultDraftSessionForProject(input.projectId, { select: false });
       if (input.isSourceCurrent?.() === false) return null;
+      const { systemPromptId } = input;
+      if (systemPromptId) {
+        await preloadPersistedAtom(store, agentRuntimeComposerChoicesAtom);
+        await store.jotaiStore.set(
+          getConcretePersistedAtom(store, agentRuntimeComposerChoicesAtom),
+          (current) =>
+            withAgentRuntimeComposerChoice(current, agentRuntimeChoiceKey.unstarted(session.id), {
+              systemPromptId,
+            }),
+        );
+        if (input.isSourceCurrent?.() === false) return null;
+      }
       selectSession(session);
       setSettingsPath(null);
       setAutomationsPath(null);
@@ -1028,7 +1045,13 @@ export function useWorkbenchSessionCommands({
         });
       return session;
     },
-    [ensureDefaultDraftSessionForProject, selectSession, setAutomationsPath, setSettingsPath],
+    [
+      ensureDefaultDraftSessionForProject,
+      selectSession,
+      setAutomationsPath,
+      setSettingsPath,
+      store,
+    ],
   );
 
   /** Appends a GitHub discussion to one chat's draft and focuses it, started or not. */

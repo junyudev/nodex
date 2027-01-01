@@ -1719,6 +1719,7 @@ function ConnectedThreadStageContent({
       turns,
       sessionId: input.sessionId ?? null,
       canForkSession: runtimeSession,
+      systemPrompt: input.provider?.systemPrompt ?? null,
       backgroundTasks:
         input.provider?.backgroundTasks ??
         createCodexBackgroundTerminalTasks(activeThreadId, backgroundTerminalRows, actions, intl),
@@ -1758,6 +1759,7 @@ function ConnectedThreadStageContent({
       intl,
       backgroundTerminalRows,
       input.provider?.backgroundTasks,
+      input.provider?.systemPrompt,
       backgroundAgentRows,
       childMemberships,
       input.summaryComputerUsePip,

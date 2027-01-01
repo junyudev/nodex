@@ -1,6 +1,7 @@
 import {
   WorkbenchCustomizeSurfaceConfigSchema,
   WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchSystemPromptSurfaceConfigSchema,
   WorkbenchInstructionFileSurfaceConfigSchema,
   WorkbenchAgentInstructionsSurfaceConfigSchema,
   WorkbenchPluginSurfaceConfigSchema,
@@ -213,6 +214,11 @@ export const WorkbenchSessionViewTabSchema = z
       ...tabBaseSchema,
       kind: z.literal("instruction"),
       config: WorkbenchInstructionSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...tabBaseSchema,
+      kind: z.literal("system_prompt"),
+      config: WorkbenchSystemPromptSurfaceConfigSchema,
     }),
     z.strictObject({
       ...tabBaseSchema,

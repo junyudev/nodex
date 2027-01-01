@@ -131,6 +131,7 @@ function toLegacySurface(surface: WorkbenchSurfaceDescriptor): WorkbenchSurfaceD
     surface.kind === "skill" ||
     surface.kind === "customize" ||
     surface.kind === "instruction" ||
+    surface.kind === "system_prompt" ||
     surface.kind === "instruction_file" ||
     surface.kind === "agent_instructions" ||
     surface.kind === "plugin"

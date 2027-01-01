@@ -90,6 +90,7 @@ function SharedConnectedSessionThread({
   onOpenLocalEnvironmentsSettings,
   onOpenHooksSettings,
   onOpenVoiceSettings,
+  onOpenSystemPrompt,
   composerEnterBehavior,
   threadQueueFollowUpsEnabled,
   onQueueingEnabledChange,
@@ -169,6 +170,7 @@ function SharedConnectedSessionThread({
   }) => void;
   onOpenHooksSettings: NonNullable<ThreadStageActions["onOpenHooksSettings"]>;
   onOpenVoiceSettings?: ThreadStageActions["onOpenVoiceSettings"];
+  onOpenSystemPrompt?: ThreadStageActions["onOpenSystemPrompt"];
   threadQueueFollowUpsEnabled: boolean;
   composerEnterBehavior: ComposerEnterBehavior;
   onQueueingEnabledChange: ThreadStageActions["onQueueingEnabledChange"];
@@ -458,6 +460,7 @@ function SharedConnectedSessionThread({
           configPath: configPath ?? null,
         }),
       onOpenVoiceSettings,
+      onOpenSystemPrompt,
       onOpenSummaryBrowserRow,
       onOpenSummaryAutomation,
       onAddSummaryHeartbeat,
@@ -931,6 +934,7 @@ export function ProjectSessionThreadComposerDock({
   onOpenLocalEnvironmentsSettings,
   onOpenHooksSettings,
   onOpenVoiceSettings,
+  onOpenSystemPrompt,
   threadQueueFollowUpsEnabled,
   composerEnterBehavior,
   onQueueingEnabledChange,
@@ -958,6 +962,7 @@ export function ProjectSessionThreadComposerDock({
   readonly onOpenLocalEnvironmentsSettings: ConnectedSessionThreadProps["onOpenLocalEnvironmentsSettings"];
   readonly onOpenHooksSettings: ConnectedSessionThreadProps["onOpenHooksSettings"];
   readonly onOpenVoiceSettings?: ConnectedSessionThreadProps["onOpenVoiceSettings"];
+  readonly onOpenSystemPrompt?: ConnectedSessionThreadProps["onOpenSystemPrompt"];
   readonly threadQueueFollowUpsEnabled: boolean;
   readonly composerEnterBehavior: ComposerEnterBehavior;
   readonly onQueueingEnabledChange: ConnectedSessionThreadProps["onQueueingEnabledChange"];
@@ -985,6 +990,7 @@ export function ProjectSessionThreadComposerDock({
       onOpenLocalEnvironmentsSettings={onOpenLocalEnvironmentsSettings}
       onOpenHooksSettings={onOpenHooksSettings}
       onOpenVoiceSettings={onOpenVoiceSettings}
+      onOpenSystemPrompt={onOpenSystemPrompt}
       threadQueueFollowUpsEnabled={threadQueueFollowUpsEnabled}
       composerEnterBehavior={composerEnterBehavior}
       onQueueingEnabledChange={onQueueingEnabledChange}

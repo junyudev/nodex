@@ -1,7 +1,11 @@
 import { useLibraryImportLauncher } from "@/features/library-import/library-import-launcher";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { displaySkillDirectory, inventorySkills } from "@/features/skills/skill-presentation";
-import { useAgentInstructions } from "@/features/instructions/use-agent-instructions";
+import {
+  systemPromptSummary,
+  systemPromptTitle,
+} from "@/features/instructions/system-prompt-presentation";
+import { useAgentInstructions, useSystemPrompts } from "@/features/instructions/use-agent-guidance";
 import { fileName, useInstructionFiles } from "@/features/instructions/instruction-files";
 import {
   instructionTitle,
@@ -536,18 +540,24 @@ function LocalCommandPalette({
   const intl = useIntl();
   const providers = useAgentRuntimeProviders().data ?? [];
   const instructions = useAgentInstructions();
+  const systemPrompts = useSystemPrompts();
   const localHost = customizeContext.hostId === "local";
   const skills = useSkillInventory(customizeContext, props.open && localHost);
   const files = useInstructionFiles(customizeContext, props.open && localHost);
   const customizeResults: CustomizePaletteResult[] = props.open
     ? [
         ...(instructions.ready
-          ? instructions.settings.instructions.map((instruction): CustomizePaletteResult => ({
+          ? instructions.items.map((instruction): CustomizePaletteResult => ({
               item: { kind: "instruction", instructionId: instruction.id },
               title: instructionTitle(instruction, providers, intl),
               description: instructionSummary(instruction, intl),
             }))
           : []),
+        ...systemPrompts.items.map((prompt): CustomizePaletteResult => ({
+          item: { kind: "system_prompt", systemPromptId: prompt.id },
+          title: systemPromptTitle(prompt, intl),
+          description: systemPromptSummary(prompt, intl),
+        })),
         ...(localHost && files.data?.status === "ok"
           ? files.data.value.files.map((file): CustomizePaletteResult => ({
               item: { kind: "instruction_file", fileId: file.id, path: file.path },

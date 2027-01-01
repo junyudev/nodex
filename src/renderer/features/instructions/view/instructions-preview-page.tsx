@@ -12,15 +12,20 @@ import { PageEmptyState, PageSection } from "@/components/ui/section-header";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
 import { cn } from "@/lib/utils";
-import { describeInstructionTarget } from "../../../../shared/agent-instruction-targets";
+import {
+  describeInstructionTarget,
+  instructionAgentLabel,
+} from "../../../../shared/agent-instruction-targets";
 import { buildCodexDesktopDeveloperInstructions } from "../../../../shared/codex-developer-instructions";
 import type { InstructionFilesContext } from "../../../../shared/instruction-files";
 import type { CustomizeItemHost } from "../../plugins/customize-navigation";
 import { instructionTargetAgents } from "../instruction-catalog";
 import { fileName, useInstructionFiles } from "../instruction-files";
-import { useAgentInstructions } from "../use-agent-instructions";
+import { useAgentInstructions, useSystemPrompts } from "../use-agent-guidance";
 import { agentInstructionsTitle } from "../instruction-presentation";
-import { readsFile } from "./instruction-file-rows";
+import { standardSystemPromptTitle, systemPromptTitle } from "../system-prompt-presentation";
+import { GuidanceText } from "./guidance-text";
+import { alwaysReadFiles, readsFile } from "./instruction-file-rows";
 import { codexAgent } from "../../../../shared/agents/codex";
 
 /**
@@ -35,9 +40,6 @@ const REPRESENTATIVE_CODEX_THREAD = {
   includeProseDetailLevelInstructions: false,
   isNonGitWorkspace: false,
 } as const;
-
-const TEXT_CLASS =
-  "overflow-x-auto rounded-lg bg-token-foreground/[0.035] px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-token-text-secondary ring-[0.5px] ring-token-border ring-inset";
 
 /** A quiet line under a section's title. */
 function SectionNote({ children }: { readonly children: ReactNode }) {
@@ -81,30 +83,39 @@ function Layer({
       }
     >
       <SectionNote>{note}</SectionNote>
-      {open ? <div className={TEXT_CLASS}>{text}</div> : null}
+      {open ? <GuidanceText>{text}</GuidanceText> : null}
     </PageSection>
   );
 }
 
 /**
- * Everything one Agent receives in a chat it directs, in the order it reads it: the files from
- * its home and the Project's folders, Nodex's guidance, and the person's own instructions as
- * Nodex writes them for that Agent.
+ * Everything one Agent receives in a chat it directs, in the order it reads it: its main prompt,
+ * the files from its home and the Project's folders, Nodex's guidance, and the person's own
+ * instructions as Nodex writes them for that Agent. A system prompt shows the chat it would start.
  */
 export function InstructionsPreviewPage({
   context,
   agentId,
+  systemPromptId,
   host,
 }: {
   readonly context: InstructionFilesContext;
   readonly agentId: string | null;
+  /** The system prompt the chat would start with, or null for a standard chat. */
+  readonly systemPromptId: string | null;
   readonly host: CustomizeItemHost;
 }) {
   const intl = useIntl();
   const { navigation, onTitleChange } = host;
   const model = useAgentInstructions();
+  const systemPrompts = useSystemPrompts();
   const providers = useCurrentAgentRuntimeProviders().data ?? [];
-  const agents = instructionTargetAgents(providers);
+  const systemPrompt = systemPrompts.items.find(({ id }) => id === systemPromptId) ?? null;
+  // Only the Agents a chat could start with: a system prompt of the person's needs one that
+  // accepts it.
+  const agents = instructionTargetAgents(
+    systemPrompt ? providers.filter(({ replacesSystemPrompt }) => replacesSystemPrompt) : providers,
+  );
   const files = useInstructionFiles(context);
   const agent = agents.find(({ instanceId }) => instanceId === agentId) ?? agents[0];
   const title = agentInstructionsTitle(agent?.label ?? null, intl);
@@ -123,18 +134,48 @@ export function InstructionsPreviewPage({
       </div>
     );
   }
-  const read =
-    files.data?.status === "ok"
-      ? files.data.value.files.filter((file) => readsFile(file, agent.instanceId))
-      : [];
-  const personal = renderPersonalInstructions(model.settings, {
-    providerInstanceId: agent.instanceId,
-    directsWork: true,
-    describeTarget: describeInstructionTarget(providers),
+  const nodex = systemPrompt?.nodex ?? true;
+  const instructions = systemPrompt?.instructions ?? true;
+  const allFiles = files.data?.status === "ok" ? files.data.value.files : [];
+  const alwaysRead = alwaysReadFiles(allFiles).filter(
+    ({ instanceId }) => instanceId === agent.instanceId,
+  );
+  const read = allFiles.filter(
+    (file) =>
+      readsFile(file, agent.instanceId) &&
+      (instructions || alwaysRead.some(({ path }) => path === file.displayPath)),
+  );
+  const personal = renderPersonalInstructions(
+    { instructions: [...model.items] },
+    {
+      providerInstanceId: agent.instanceId,
+      guidance: { nodex, personal: instructions, directsWork: nodex },
+      describeTarget: describeInstructionTarget(providers),
+    },
+  );
+  const leftOut = intl.formatMessage({
+    id: "instructions.skip.systemPrompt",
+    defaultMessage: "Left out by this system prompt",
   });
+  const retarget = (next: { agentId?: string; systemPromptId?: string | undefined }) => {
+    const target = { agentId: agent.instanceId, systemPromptId: systemPrompt?.id, ...next };
+    const chosen = providers.find(({ instanceId }) => instanceId === target.agentId);
+    host.onRetarget(
+      { kind: "agent_instructions", ...target },
+      { title: agentInstructionsTitle(chosen ? instructionAgentLabel(chosen) : null, intl) },
+    );
+  };
   const yoursTitle = intl.formatMessage({
     id: "instructions.section.yours",
     defaultMessage: "Your instructions",
+  });
+  const mainTitle = intl.formatMessage({
+    id: "systemPrompts.main",
+    defaultMessage: "Main prompt",
+  });
+  const guidanceTitle = intl.formatMessage({
+    id: "instructions.nodex.guidance",
+    defaultMessage: "Nodex guidance",
   });
   const icon = (
     <AgentInstanceIcon
@@ -146,10 +187,12 @@ export function InstructionsPreviewPage({
   if (read.length === 0) {
     filesContent = (
       <SectionNote>
-        {intl.formatMessage({
-          id: "instructions.preview.noFiles",
-          defaultMessage: "It reads no instruction files.",
-        })}
+        {instructions
+          ? intl.formatMessage({
+              id: "instructions.preview.noFiles",
+              defaultMessage: "It reads no instruction files.",
+            })
+          : leftOut}
       </SectionNote>
     );
   } else {
@@ -195,37 +238,91 @@ export function InstructionsPreviewPage({
             "In a chat it directs, in the order it reads them. Each chat also receives its runtime details and its work role when it starts.",
         })}
         headerAction={
-          <NodexOptionPicker
-            search="none"
-            align="end"
-            value={agent.instanceId}
-            options={agents.map((candidate) => ({
-              value: candidate.instanceId,
-              label: candidate.label,
-              leftSlot: (
-                <AgentInstanceIcon
-                  binding={{ driver: candidate.driver, instanceId: candidate.instanceId }}
-                  className="size-3.5"
-                />
-              ),
-            }))}
-            onValueChange={(next) => {
-              const chosen = agents.find(({ instanceId }) => instanceId === next);
-              host.onRetarget(
-                { kind: "agent_instructions", agentId: next },
-                { title: agentInstructionsTitle(chosen?.label ?? null, intl) },
-              );
-            }}
-            triggerButton={
-              <ToolbarButton color="ghost">
-                {icon}
-                <span>{agent.label}</span>
-                <ChevronDownMdIcon />
-              </ToolbarButton>
-            }
-          />
+          <>
+            {systemPrompts.items.length > 0 ? (
+              <NodexOptionPicker
+                search="none"
+                align="end"
+                value={systemPrompt?.id ?? ""}
+                options={[
+                  { value: "", label: standardSystemPromptTitle(intl) },
+                  ...systemPrompts.items.map((prompt) => ({
+                    value: prompt.id,
+                    label: systemPromptTitle(prompt, intl),
+                  })),
+                ]}
+                onValueChange={(next) => retarget({ systemPromptId: next || undefined })}
+                triggerButton={
+                  <ToolbarButton
+                    color="ghost"
+                    aria-label={intl.formatMessage({
+                      id: "systemPrompts.label",
+                      defaultMessage: "System prompt",
+                    })}
+                  >
+                    <span className="max-w-40 truncate">
+                      {systemPrompt
+                        ? systemPromptTitle(systemPrompt, intl)
+                        : standardSystemPromptTitle(intl)}
+                    </span>
+                    <ChevronDownMdIcon />
+                  </ToolbarButton>
+                }
+              />
+            ) : null}
+            <NodexOptionPicker
+              search="none"
+              align="end"
+              value={agent.instanceId}
+              options={agents.map((candidate) => ({
+                value: candidate.instanceId,
+                label: candidate.label,
+                leftSlot: (
+                  <AgentInstanceIcon
+                    binding={{ driver: candidate.driver, instanceId: candidate.instanceId }}
+                    className="size-3.5"
+                  />
+                ),
+              }))}
+              onValueChange={(next) => retarget({ agentId: next })}
+              triggerButton={
+                <ToolbarButton color="ghost">
+                  {icon}
+                  <span>{agent.label}</span>
+                  <ChevronDownMdIcon />
+                </ToolbarButton>
+              }
+            />
+          </>
         }
       >
+        {systemPrompt?.main === "yours" ? (
+          <Layer
+            title={mainTitle}
+            note={intl.formatMessage(
+              {
+                id: "instructions.preview.mainYours",
+                defaultMessage:
+                  "Yours, in place of {agent}’s own. {agent} adds its environment, permissions and tools itself.",
+              },
+              { agent: agent.label },
+            )}
+            text={systemPrompt.text}
+            initiallyOpen
+          />
+        ) : (
+          <PageSection title={mainTitle}>
+            <SectionNote>
+              {intl.formatMessage(
+                {
+                  id: "instructions.preview.mainAgent",
+                  defaultMessage: "{agent}’s own, as its maker ships it.",
+                },
+                { agent: agent.label },
+              )}
+            </SectionNote>
+          </PageSection>
+        )}
         <PageSection
           title={intl.formatMessage({
             id: "instructions.preview.files",
@@ -235,25 +332,28 @@ export function InstructionsPreviewPage({
         >
           {filesContent}
         </PageSection>
-        <Layer
-          title={intl.formatMessage({
-            id: "instructions.nodex.guidance",
-            defaultMessage: "Nodex guidance",
-          })}
-          note={intl.formatMessage({
-            id: "instructions.preview.nodexNote",
-            defaultMessage:
-              "Attached to chats that have Nodex tools. Nodex owns it, so it can’t be edited.",
-          })}
-          text={orchestrationInstructions({
-            stepList:
-              providers.find(({ instanceId }) => instanceId === agent.instanceId)?.listsOwnSteps ===
-              false
-                ? "nodex"
-                : "provider",
-          }).trim()}
-          initiallyOpen={false}
-        />
+        {nodex ? (
+          <Layer
+            title={guidanceTitle}
+            note={intl.formatMessage({
+              id: "instructions.preview.nodexNote",
+              defaultMessage:
+                "Attached to chats that have Nodex tools. Nodex owns it, so it can’t be edited.",
+            })}
+            text={orchestrationInstructions({
+              stepList:
+                providers.find(({ instanceId }) => instanceId === agent.instanceId)
+                  ?.listsOwnSteps === false
+                  ? "nodex"
+                  : "provider",
+            }).trim()}
+            initiallyOpen={false}
+          />
+        ) : (
+          <PageSection title={guidanceTitle}>
+            <SectionNote>{leftOut}</SectionNote>
+          </PageSection>
+        )}
         {personal ? (
           <Layer
             title={yoursTitle}
@@ -267,14 +367,16 @@ export function InstructionsPreviewPage({
         ) : (
           <PageSection title={yoursTitle}>
             <SectionNote>
-              {intl.formatMessage({
-                id: "instructions.preview.noneOfYours",
-                defaultMessage: "None of your instructions are sent to it.",
-              })}
+              {instructions
+                ? intl.formatMessage({
+                    id: "instructions.preview.noneOfYours",
+                    defaultMessage: "None of your instructions are sent to it.",
+                  })
+                : leftOut}
             </SectionNote>
           </PageSection>
         )}
-        {agent.driver === codexAgent.driver ? (
+        {agent.driver === codexAgent.driver && !systemPrompt ? (
           <Layer
             title={intl.formatMessage({
               id: "instructions.preview.codexApp",

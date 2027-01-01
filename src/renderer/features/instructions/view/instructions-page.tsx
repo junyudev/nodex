@@ -28,6 +28,7 @@ import type {
   InstructionFileEntry,
   InstructionFilesContext,
 } from "../../../../shared/instruction-files";
+import { isSystemPromptReady, type SavedSystemPrompt } from "../../../../shared/system-prompts";
 import {
   isActiveCustomizeItem,
   type CustomizeNavigation,
@@ -50,7 +51,8 @@ import {
 } from "../instruction-presentation";
 import { deliveryFor, skipReasonLabel } from "../instruction-delivery-presentation";
 import { fileName, useInstructionFiles } from "../instruction-files";
-import { useAgentInstructions } from "../use-agent-instructions";
+import { systemPromptSummary, systemPromptTitle } from "../system-prompt-presentation";
+import { systemPromptToWrite, useAgentInstructions, useSystemPrompts } from "../use-agent-guidance";
 import {
   InstructionFileLinks,
   InstructionFileReaderMarks,
@@ -197,16 +199,21 @@ function LensPicker({
   );
 }
 
-/** Add: a hand-off or a review for any Agent that can run, or the person's own words. */
+/**
+ * Add: a hand-off or a review for any Agent that can run, the person's own words, or a system
+ * prompt to start chats with.
+ */
 function AddInstructionMenu({
   agents,
   disabled,
   onAdd,
+  onAddSystemPrompt,
 }: {
   readonly agents: readonly InstructionTargetAgent[];
   /** Until the person's instructions have loaded, there is nothing to add to. */
   readonly disabled: boolean;
   readonly onAdd: (instruction: AgentInstruction) => void;
+  readonly onAddSystemPrompt: () => void;
 }) {
   const intl = useIntl();
   const add = intl.formatMessage({ id: "instructions.add", defaultMessage: "Add" });
@@ -276,6 +283,16 @@ function AddInstructionMenu({
         {intl.formatMessage({
           id: "instructions.add.text",
           defaultMessage: "Your own instruction",
+        })}
+      </NodexDropdownItem>
+      <NodexDropdownSeparator />
+      <NodexDropdownItem
+        leftSlot={<InstructionsIcon className="icon-xs" />}
+        onSelect={onAddSystemPrompt}
+      >
+        {intl.formatMessage({
+          id: "instructions.add.systemPrompt",
+          defaultMessage: "System prompt",
         })}
       </NodexDropdownItem>
     </NodexDropdownMenu>
@@ -369,12 +386,13 @@ export function InstructionsPage({
 }) {
   const intl = useIntl();
   const model = useAgentInstructions();
+  const systemPrompts = useSystemPrompts();
   const providers = useCurrentAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
   const files = useInstructionFiles(context);
   const [lens, setLens] = useState<string | null>(null);
   const lensAgent = agents.find(({ instanceId }) => instanceId === lens) ?? null;
-  const { instructions } = model.settings;
+  const instructions = model.items;
   const defaultModel = intl.formatMessage(DEFAULT_MODEL_LABEL);
   const fileEntries = files.data?.status === "ok" ? files.data.value.files : [];
 
@@ -392,6 +410,11 @@ export function InstructionsPage({
     navigation.openItem(
       { kind: "instruction", instructionId: instruction.id },
       { title: instructionTitle(instruction, providers, intl), mode },
+    );
+  const openSystemPrompt = (prompt: SavedSystemPrompt, mode?: "durable") =>
+    navigation.openItem(
+      { kind: "system_prompt", systemPromptId: prompt.id },
+      { title: systemPromptTitle(prompt, intl), mode },
     );
   const agentItem = (agent: InstructionTargetAgent | null) =>
     ({ kind: "agent_instructions", agentId: agent?.instanceId ?? null }) as const;
@@ -420,6 +443,9 @@ export function InstructionsPage({
             onAdd={(instruction) => {
               void model.add(instruction);
               openInstruction(instruction, "durable");
+            }}
+            onAddSystemPrompt={() => {
+              openSystemPrompt(systemPromptToWrite(systemPrompts), "durable");
             }}
           />
         </>
@@ -511,6 +537,32 @@ export function InstructionsPage({
           </div>
         </PageSection>
 
+        {systemPrompts.items.length > 0 ? (
+          <PageSection
+            title={intl.formatMessage({
+              id: "instructions.section.systemPrompts",
+              defaultMessage: "System prompts to start a chat with",
+            })}
+          >
+            <div className="-mt-2 flex flex-col">
+              {systemPrompts.items.map((prompt) => (
+                <ListRow
+                  key={prompt.id}
+                  icon={<InstructionsIcon className="icon-xs" />}
+                  label={systemPromptTitle(prompt, intl)}
+                  detail={systemPromptSummary(prompt, intl)}
+                  muted={!isSystemPromptReady(prompt)}
+                  selected={isActiveCustomizeItem(navigation, {
+                    kind: "system_prompt",
+                    systemPromptId: prompt.id,
+                  })}
+                  onOpen={() => openSystemPrompt(prompt)}
+                />
+              ))}
+            </div>
+          </PageSection>
+        ) : null}
+
         <PageSection
           title={intl.formatMessage({
             id: "instructions.section.files",
@@ -579,7 +631,10 @@ export function InstructionsPage({
                 defaultMessage:
                   "How Agents use Nodex’s tools, Automations and heartbeats · read only",
               })}
-              selected={navigation.activeItem?.kind === "agent_instructions"}
+              selected={
+                navigation.activeItem?.kind === "agent_instructions" &&
+                navigation.activeItem.systemPromptId === undefined
+              }
               onOpen={() => openAgent(lensAgent)}
             />
           </div>

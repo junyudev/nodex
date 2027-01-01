@@ -1,6 +1,7 @@
 import {
   WorkbenchCustomizeSurfaceConfigSchema,
   WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchSystemPromptSurfaceConfigSchema,
   WorkbenchInstructionFileSurfaceConfigSchema,
   WorkbenchAgentInstructionsSurfaceConfigSchema,
   WorkbenchPluginSurfaceConfigSchema,
@@ -342,6 +343,11 @@ export const WorkbenchSurfaceDescriptorSchema = z
       ...surfaceBaseSchema,
       kind: z.literal("instruction"),
       config: WorkbenchInstructionSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...surfaceBaseSchema,
+      kind: z.literal("system_prompt"),
+      config: WorkbenchSystemPromptSurfaceConfigSchema,
     }),
     z.strictObject({
       ...surfaceBaseSchema,

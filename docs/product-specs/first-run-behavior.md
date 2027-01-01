@@ -219,6 +219,9 @@ tabs look exactly as they do without it.
 - **One per rest.** A chat speaks only when its Agent is at rest, and each rest between Runs has
   room for one tip, the first in the table's order that still applies. Settling a tip leaves that
   rest quiet instead of bringing up the next.
+- **Only what the chat can do.** A chat whose [system prompt](agent-instructions-behavior.md#system-prompts)
+  leaves out the Nodex tools cannot hand work to another Agent, so it offers no second opinion or
+  second Agent.
 - **Once.** A tip is settled for good when the person acts on it, dismisses it with its `×`,
   or carries on past it by sending their next message. It never returns, in any window.
 - **Never in the way.** A tip gives way to every condition that holds the Composer (an Agent to sign

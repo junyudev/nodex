@@ -47,6 +47,8 @@ export interface ComposerSlashCommand {
   section?: ComposerSlashCommandSection;
   /** Other words that find the command. */
   searchAliases?: readonly string[];
+  /** Listed only when a search finds its title, as a choice another command already holds is. */
+  titleSearchOnly?: boolean;
   /** Agent command names this command stands for, so the Agent's entry is not listed twice. */
   supersedes?: readonly string[];
   icon: ReactNode;

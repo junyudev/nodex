@@ -175,6 +175,7 @@ export function makePreviewWorkbenchTabProjection(
     case "side_chat":
     case "skill":
     case "instruction":
+    case "system_prompt":
     case "instruction_file":
     case "agent_instructions":
     case "plugin":
@@ -260,6 +261,7 @@ export function makePinnedPreviewTabCreateInput(
     case "side_chat":
     case "skill":
     case "instruction":
+    case "system_prompt":
     case "instruction_file":
     case "agent_instructions":
     case "plugin":

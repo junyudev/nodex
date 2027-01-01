@@ -3,13 +3,19 @@ import type { AgentIntelligenceModelChoice } from "@/components/shared/agent-run
 import type { CodexComposerSkill } from "@/lib/types";
 import { buildComposerActions } from "@/test/composer-actions-fixture";
 import { render } from "@/test/dom";
+import type { SavedSystemPrompt } from "../../../../../../shared/system-prompts";
 import type {
   ConversationProviderPresentation,
+  SystemPromptChoice,
   ThreadFooterModel,
   ThreadStageActions,
 } from "../../../thread-stage-types";
 import { createTestIntelligenceMenu } from "../composer-intelligence.test-support";
-import { filterComposerSlashCommands, filterComposerSlashSubmenu } from "./slash-command-filter";
+import {
+  filterComposerSlashCommands,
+  filterComposerSlashSubmenu,
+  selectableComposerSlashSubmenuItems,
+} from "./slash-command-filter";
 import { buildComposerSlashCommands } from "./slash-command-registry";
 import type { ComposerSlashCommand } from "./slash-command-types";
 
@@ -344,6 +350,69 @@ describe("buildComposerSlashCommands", () => {
       turnId: "turn_1",
       message: "",
     });
+  });
+
+  test("offers system prompts only while the chat can still take one", async () => {
+    const prompt: SavedSystemPrompt = {
+      id: "plain",
+      name: "Plain translator",
+      main: "yours",
+      text: "Translate what I send.",
+      nodex: false,
+      instructions: false,
+    };
+    const systemPrompts = (
+      choice: Partial<SystemPromptChoice>,
+      {
+        model = buildNewThreadModel(),
+        actions = buildActions({ onOpenSystemPrompt: vi.fn() }),
+      } = {},
+    ) =>
+      buildCommands({
+        model: {
+          ...model,
+          provider: {
+            kind: "claudeAgent",
+            label: "Claude",
+            selection: "claude",
+            commands: [],
+            systemPromptChoice: {
+              prompts: [prompt],
+              selected: null,
+              unavailableReason: null,
+              choose: vi.fn(),
+              create: () => "new-prompt",
+              ...choice,
+            },
+          },
+        },
+        actions,
+      }).filter(({ id }) => id.startsWith("system-prompt"));
+    const choosable = (commands: readonly ComposerSlashCommand[]) =>
+      selectableComposerSlashSubmenuItems(
+        filterComposerSlashSubmenu(getSubmenu(commands, "system-prompt"), ""),
+      ).map(({ id }) => id);
+
+    expect(choosable(systemPrompts({}))).toEqual(["plain", "new"]);
+    expect(choosable(systemPrompts({ selected: prompt }))).toEqual(["plain", "standard", "new"]);
+
+    // With none to choose from, the command itself starts the first.
+    const onOpenSystemPrompt = vi.fn();
+    const first = systemPrompts({ prompts: [] }, { actions: buildActions({ onOpenSystemPrompt }) });
+    await runCommand(getCommand(first, "system-prompt"));
+    expect(onOpenSystemPrompt).toHaveBeenCalledExactlyOnceWith("new-prompt");
+
+    // The Agent takes none: the prompts stay listed with the reason, by name too.
+    const unavailable = systemPrompts({ unavailableReason: "Uses its own prompt" });
+    expect(choosable(unavailable)).toEqual([]);
+    expect(getCommand(unavailable, "system-prompt:plain")).toMatchObject({
+      isEnabled: false,
+      description: "Uses its own prompt",
+    });
+
+    // Nothing to choose or write, or a chat that has started.
+    expect(systemPrompts({ prompts: [] }, { actions: buildActions() })).toEqual([]);
+    expect(systemPrompts({}, { model: buildModel() })).toEqual([]);
   });
 
   test("routes native Status and MCP commands to the live runtime inspector", async () => {

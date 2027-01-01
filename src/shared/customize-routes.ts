@@ -4,6 +4,7 @@ export const PLUGINS_ROOT_PATH = "/plugins";
 export const SKILLS_ROOT_PATH = "/skills";
 export const INSTRUCTIONS_ROOT_PATH = "/instructions";
 const INSTRUCTION_FILES_PATH = `${INSTRUCTIONS_ROOT_PATH}/files`;
+const SYSTEM_PROMPTS_PATH = `${INSTRUCTIONS_ROOT_PATH}/system-prompts`;
 const INSTRUCTIONS_PREVIEW_PATH = `${INSTRUCTIONS_ROOT_PATH}/preview`;
 
 /** The plugin directory's tabs. `openai` is the public directory. */
@@ -30,6 +31,7 @@ export type PluginsRouteState =
     }
   | { readonly page: "instructions" }
   | { readonly page: "instruction"; readonly instructionId: string }
+  | { readonly page: "system-prompt"; readonly systemPromptId: string }
   | { readonly page: "instruction-file"; readonly fileId: string }
   /** What one Agent receives, or the first Agent that can run when none is named. */
   | { readonly page: "instructions-preview"; readonly agentId: string | null }
@@ -157,6 +159,10 @@ function resolveInstructionsRoute(
     const fileId = normalize(safeDecode(pathname.slice(INSTRUCTION_FILES_PATH.length + 1)));
     return fileId ? { page: "instruction-file", fileId } : { page: "instructions" };
   }
+  if (pathname.startsWith(`${SYSTEM_PROMPTS_PATH}/`)) {
+    const systemPromptId = normalize(safeDecode(pathname.slice(SYSTEM_PROMPTS_PATH.length + 1)));
+    return systemPromptId ? { page: "system-prompt", systemPromptId } : { page: "instructions" };
+  }
   if (!pathname.startsWith(`${INSTRUCTIONS_ROOT_PATH}/`)) return null;
   const instructionId = normalize(safeDecode(pathname.slice(INSTRUCTIONS_ROOT_PATH.length + 1)));
   return instructionId ? { page: "instruction", instructionId } : { page: "instructions" };
@@ -230,6 +236,11 @@ export function resolveCustomizeAddress(path: string) {
       return {
         home: INSTRUCTIONS_ROOT_PATH,
         item: { kind: "instruction" as const, instructionId: state.instructionId },
+      };
+    case "system-prompt":
+      return {
+        home: INSTRUCTIONS_ROOT_PATH,
+        item: { kind: "system_prompt" as const, systemPromptId: state.systemPromptId },
       };
     case "instruction-file":
       return {

@@ -13,6 +13,8 @@ import {
   FastModeIcon,
   GoalTargetIcon,
   ForkIcon,
+  InstructionsIcon,
+  PlusIcon,
   SlashFeedbackIcon,
   SlashMcpIcon,
   SlashMemoriesIcon,
@@ -49,6 +51,11 @@ import {
   type ComposerSkillSlashCommandsInput,
 } from "./slash-command-skills";
 import { hasPlanMode, resolveNextComposerPlanMode } from "../composer-plan-mode";
+import { composerSystemPromptChoice, systemPromptChoiceHint } from "../composer-system-prompt";
+import {
+  systemPromptReceives,
+  systemPromptTitle,
+} from "@/features/instructions/system-prompt-presentation";
 import type { CodexSpeed } from "../../../../../../shared/codex-service-tier";
 
 /** This desktop's MCP servers, read once their submenu opens. */
@@ -72,6 +79,9 @@ interface BuildSlashCommandsInput {
 }
 
 const iconClassName = "icon-xs shrink-0";
+
+/** The command whose choices are the person's system prompts, which the add menu opens too. */
+export const SYSTEM_PROMPT_SLASH_COMMAND_ID = "system-prompt";
 
 function canStartNewThreadGoalDraft(
   model: ThreadFooterModel,
@@ -445,6 +455,7 @@ export function buildComposerSlashCommands(
       ),
       action: { kind: "submenu", submenu: buildProjectSubmenu(model, actions, intl) },
     },
+    ...buildSystemPromptCommands(model, actions, intl),
     {
       id: "reasoning",
       title: "Reasoning",
@@ -763,6 +774,114 @@ function buildProjectSubmenu(
       },
     ],
   };
+}
+
+/**
+ * What a new chat is told from its first message on. Each of the person's prompts also answers a
+ * search for its own name, so a known one takes one step.
+ */
+function buildSystemPromptCommands(
+  model: ThreadFooterModel,
+  actions: ThreadStageActions,
+  intl: IntlShape,
+): ComposerSlashCommand[] {
+  const choice = composerSystemPromptChoice(model);
+  const openPrompt = actions.onOpenSystemPrompt;
+  if (!choice || (choice.prompts.length === 0 && !openPrompt)) return [];
+  const { prompts, selected, unavailableReason } = choice;
+  const icon = <InstructionsIcon className={iconClassName} />;
+  const write = () => openPrompt?.(choice.create());
+  const command = {
+    id: SYSTEM_PROMPT_SLASH_COMMAND_ID,
+    title: "System prompt",
+    titleMessage: defineMessage({ id: "systemPrompts.label", defaultMessage: "System prompt" }),
+    description: systemPromptChoiceHint(choice, intl),
+    icon,
+  };
+  // With none to choose from, choosing the command starts the first.
+  if (prompts.length === 0)
+    return [
+      {
+        ...command,
+        description: unavailableReason ?? command.description,
+        isEnabled: unavailableReason === null,
+        action: { kind: "run", run: write },
+      },
+    ];
+  return [
+    {
+      ...command,
+      action: {
+        kind: "submenu",
+        submenu: {
+          sections: [
+            {
+              id: "prompts",
+              items: prompts.map((prompt) => ({
+                id: prompt.id,
+                title: systemPromptTitle(prompt, intl),
+                description: systemPromptReceives(prompt, intl),
+                current: prompt.id === selected?.id,
+                disabled: unavailableReason !== null,
+                run: () => choice.choose(prompt.id),
+              })),
+            },
+            { id: "unavailable", items: [], emptyState: unavailableReason },
+            {
+              id: "standard",
+              items: selected
+                ? [
+                    {
+                      id: "standard",
+                      title: intl.formatMessage({
+                        id: "systemPrompts.useStandard",
+                        defaultMessage: "Use the standard prompt",
+                      }),
+                      icon: <CloseIcon className={iconClassName} />,
+                      run: () => choice.choose(null),
+                    },
+                  ]
+                : [],
+            },
+            {
+              id: "new",
+              items:
+                openPrompt && unavailableReason === null
+                  ? [
+                      {
+                        id: "new",
+                        title: intl.formatMessage({
+                          id: "systemPrompts.new",
+                          defaultMessage: "New system prompt…",
+                        }),
+                        icon: <PlusIcon className={iconClassName} />,
+                        run: write,
+                      },
+                    ]
+                  : [],
+            },
+          ],
+        },
+      },
+    },
+    ...prompts.map((prompt): ComposerSlashCommand => ({
+      id: `${SYSTEM_PROMPT_SLASH_COMMAND_ID}:${prompt.id}`,
+      title: systemPromptTitle(prompt, intl),
+      titleSearchOnly: true,
+      description:
+        unavailableReason ??
+        intl.formatMessage(
+          {
+            id: "systemPrompts.foundByName",
+            defaultMessage: "System prompt · {receives}",
+          },
+          { receives: systemPromptReceives(prompt, intl) },
+        ),
+      icon,
+      isEnabled: unavailableReason === null,
+      action: { kind: "run", run: () => choice.choose(prompt.id) },
+    })),
+  ];
 }
 
 /** The chat's memory setting is written, not read back, so each row says what it does. */

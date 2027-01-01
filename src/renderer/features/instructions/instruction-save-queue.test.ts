@@ -2,9 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
   newTextInstruction,
-  type AgentInstructionsSettings,
 } from "../../../shared/agent-instructions-settings";
-import { createInstructionSaveQueue, type InstructionsChange } from "./instruction-save-queue";
+import {
+  createInstructionSaveQueue,
+  type AgentGuidance,
+  type GuidanceChange,
+} from "./instruction-save-queue";
+
+const INITIAL: AgentGuidance = {
+  instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+  systemPrompts: [],
+};
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -17,22 +25,24 @@ function deferred<T>() {
 }
 
 const titled =
-  (title: string): InstructionsChange =>
-  (settings) => ({
-    ...settings,
-    instructions: [...settings.instructions, { ...newTextInstruction(title), title }],
+  (title: string): GuidanceChange =>
+  ({ instructions: { instructions }, ...guidance }) => ({
+    ...guidance,
+    instructions: {
+      instructions: [...instructions, { ...newTextInstruction(title), title }],
+    },
   });
-const titles = (settings: AgentInstructionsSettings | undefined) =>
-  settings?.instructions.flatMap((instruction) =>
+const titles = (guidance: AgentGuidance | undefined) =>
+  guidance?.instructions.instructions.flatMap((instruction) =>
     instruction.kind === "text" ? [instruction.title] : [],
   );
 
 /** Main's copy, the page's copy, and writes that settle when the test says so. */
-function harness(initial: AgentInstructionsSettings | undefined) {
-  let main = DEFAULT_AGENT_INSTRUCTIONS_SETTINGS;
+function harness(initial: AgentGuidance | undefined) {
+  let main = INITIAL;
   let screen = initial;
   const writes: {
-    settings: AgentInstructionsSettings;
+    settings: AgentGuidance;
     settle: ReturnType<typeof deferred<void>>;
   }[] = [];
   const queue = createInstructionSaveQueue({
@@ -55,7 +65,7 @@ function harness(initial: AgentInstructionsSettings | undefined) {
     writes,
     screen: () => screen,
     main: () => main,
-    setMain: (settings: AgentInstructionsSettings) => {
+    setMain: (settings: AgentGuidance) => {
       main = settings;
     },
   };
@@ -74,7 +84,7 @@ describe("instruction save queue", () => {
   });
 
   it("saves edits made during a save next, over what Main holds then", async () => {
-    const run = harness(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS);
+    const run = harness(INITIAL);
     const first = run.queue.apply(titled("a"));
     await flush();
     const second = run.queue.apply(titled("b"));
@@ -96,7 +106,7 @@ describe("instruction save queue", () => {
   });
 
   it("still saves later edits when an earlier save fails", async () => {
-    const run = harness(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS);
+    const run = harness(INITIAL);
     const first = run.queue.apply(titled("a"));
     await flush();
     const second = run.queue.apply(titled("b"));

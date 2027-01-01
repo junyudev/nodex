@@ -10,7 +10,8 @@ export const COMPOSER_PRIMARY_ACTION_BUTTON_CLASS_NAME =
 export const COMPOSER_FOOTER_COMPACT_GHOST_BUTTON_CLASS_NAME =
   "border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full text-token-text-tertiary enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background border-transparent h-token-button-composer-sm px-1.5 py-0 text-sm leading-[18px] min-w-0";
 
-export const COMPOSER_FOOTER_PLAN_ACCESSORY_BUTTON_CLASS_NAME = `${COMPOSER_FOOTER_GHOST_BUTTON_CLASS_NAME} group flex items-center gap-1 text-token-text-link-foreground`;
+/** What is on for the chat, such as Plan mode; a click turns it off. */
+export const COMPOSER_FOOTER_MODE_CHIP_CLASS_NAME = `${COMPOSER_FOOTER_GHOST_BUTTON_CLASS_NAME} group`;
 
 export const COMPOSER_FOOTER_LABEL_CLASS_NAME = "truncate";
 

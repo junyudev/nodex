@@ -50,6 +50,8 @@ export interface TipMoment {
   readonly pageOpened: boolean;
   /** Another Agent this chat's Agent could hand work to, by name. */
   readonly teammate: string | null;
+  /** The chat's Agent has the Nodex tools that hand work over; its system prompt may leave them out. */
+  readonly canHandOver: boolean;
   /** Another Agent has already worked in this chat. */
   readonly teamedUp: boolean;
   readonly canConnectAgent: boolean;
@@ -61,11 +63,11 @@ export interface TipMoment {
 /** The Composer tips this moment has a use for, most timely first. */
 export function timelyTips(moment: TipMoment): readonly ComposerTipId[] {
   const rested = moment.started && moment.finishedRuns > 0;
+  const couldTeamUp = rested && moment.canHandOver && !moment.teamedUp;
   const use: Record<ComposerTipId, boolean> = {
     page: rested && moment.pageOpened,
-    "second-opinion": rested && !moment.teamedUp && moment.teammate !== null,
-    "second-agent":
-      rested && !moment.teamedUp && moment.teammate === null && moment.canConnectAgent,
+    "second-opinion": couldTeamUp && moment.teammate !== null,
+    "second-agent": couldTeamUp && moment.teammate === null && moment.canConnectAgent,
     notifications: rested && moment.notificationsUndecided,
     inbox: !moment.started && moment.otherChatWorking,
   };

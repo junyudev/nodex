@@ -3,6 +3,7 @@ import { useRoutedWebLink } from "@/lib/web-link-navigation";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { toastFailure } from "@/lib/failure-toast";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
+import type { ChatSystemPrompt } from "../../../../../shared/system-prompts";
 import type { CodexSubagentRow } from "../../../../../shared/codex-subagent-row-model";
 import { PictureInPicture2, Slash } from "@/components/shared/icons/generic-icons";
 import {
@@ -116,6 +117,7 @@ import {
 import { ThreadSummaryCreatePullRequestDialog } from "./thread-summary-create-pull-request-dialog";
 import { ThreadSummaryBackgroundSection } from "./thread-summary-background-section";
 import { ThreadSummaryFollowUpsSection } from "./thread-summary-follow-ups-section";
+import { ThreadSummarySystemPromptSection } from "./thread-summary-system-prompt-section";
 import { ThreadSummaryWaitsSection } from "./thread-summary-waits-section";
 import { ThreadSummaryHeartbeatsSection } from "./thread-summary-heartbeats-section";
 import { NO_HEARTBEATS } from "../../projection/thread-summary-panel-automation-model";
@@ -164,6 +166,8 @@ export interface ThreadSummaryPanelContentProps {
   sessionId?: string | null;
   /** Whether the chat can be forked, which a follow-up can be handed to. */
   canForkSession?: boolean;
+  /** The person's system prompt this chat started with, or null for the standard one. */
+  systemPrompt?: ChatSystemPrompt | null;
   /** Live background work the conversation's Agents left running, with Stop and output. */
   backgroundTasks?: ConversationBackgroundTasks | null;
   backgroundAgentRows?: readonly CodexSubagentRow[];
@@ -1008,6 +1012,7 @@ export function ThreadSummaryPanelSurface({
   turns,
   sessionId = null,
   canForkSession = false,
+  systemPrompt = null,
   backgroundTasks = null,
   backgroundAgentRows: projectedBackgroundAgentRows,
   childMemberships = EMPTY_CHILD_MEMBERSHIPS,
@@ -1279,6 +1284,7 @@ export function ThreadSummaryPanelSurface({
         heartbeatCount: heartbeats.length,
         hasEnvironment,
         hasFolder: chatFolderPath !== null,
+        hasSystemPrompt: systemPrompt !== null,
         hasPlan: planRow !== null,
         outputCount: outputRows.length,
         followUpCount: followUps?.items.length ?? 0,
@@ -1304,6 +1310,7 @@ export function ThreadSummaryPanelSurface({
       sessionWaits.live.length,
       sessionWaits.stranded.length,
       planRow,
+      systemPrompt,
       heartbeats.length,
       sideChatRows.length,
       sourceModel.count,
@@ -1540,6 +1547,15 @@ export function ThreadSummaryPanelSurface({
                       ) : null}
                     </ThreadSummaryPanelSection>
                   );
+
+                case "systemPrompt":
+                  return systemPrompt ? (
+                    <ThreadSummarySystemPromptSection
+                      key={section.kind}
+                      title={section.title ?? ""}
+                      systemPrompt={systemPrompt}
+                    />
+                  ) : null;
 
                 case "environment":
                   // A chat whose folder is gone has no repository to show, only where it runs.
