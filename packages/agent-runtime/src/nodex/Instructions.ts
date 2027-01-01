@@ -1,5 +1,9 @@
-import type { StepList } from "@nodex/provider-core/server/ExecutionHost";
-import type { OrchestrationV2AppThread, OrchestrationV2PlanStep } from "@nodex/runtime-contracts";
+import type { StepList, ThreadGuidance } from "@nodex/provider-core/server/ExecutionHost";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2PlanStep,
+  OrchestrationV2SystemPrompt,
+} from "@nodex/runtime-contracts";
 import {
   directsWork,
   type AgentInstruction,
@@ -147,22 +151,28 @@ const WORK_PHRASES: Record<InstructionWorkKind, string> = {
   review: "final review",
 };
 
-/**
- * Whether a chat directs work, and so receives hand-offs and reviews: tasks it delegated and side
- * chats do their own part instead.
- */
-export function threadDirectsWork(
-  thread: Pick<OrchestrationV2AppThread, "lineage" | "sideChat">,
-): boolean {
-  return thread.lineage.relationshipToParent !== "subagent" && thread.sideChat === undefined;
+export function threadGuidance(
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "sideChat"> & {
+    readonly systemPrompt?:
+      | Pick<OrchestrationV2SystemPrompt, "nodex" | "instructions">
+      | null
+      | undefined;
+  },
+): ThreadGuidance {
+  const nodex = thread.systemPrompt?.nodex !== false;
+  return {
+    nodex,
+    personal: thread.systemPrompt?.instructions !== false,
+    directsWork:
+      nodex && thread.lineage.relationshipToParent !== "subagent" && thread.sideChat === undefined,
+  };
 }
 
 /** Who receives a turn's instructions, and which targets can run for it now. */
 export interface InstructionRecipient {
   /** The provider instance running the turn. */
   readonly providerInstanceId: string;
-  /** Whether to deliver hand-offs and independent reviews to this chat. */
-  readonly directsWork: boolean;
+  readonly guidance: ThreadGuidance;
   /**
    * The display name of a target that can run now, or null when it cannot: the Agent is not set
    * up or is off, or the model is off.
@@ -173,6 +183,7 @@ export interface InstructionRecipient {
 /** Why a recipient does not receive an instruction. */
 export type InstructionSkipReason =
   | "off"
+  | "system-prompt"
   | "audience"
   | "not-directing-work"
   | "self"
@@ -257,6 +268,7 @@ export function deliverInstruction(
 ): InstructionDelivery {
   const skip = (reason: InstructionSkipReason) => ({ status: "skipped", reason }) as const;
   if (!instruction.enabled) return skip("off");
+  if (!recipient.guidance.personal) return skip("system-prompt");
   if (
     instruction.audience !== "all" &&
     !instruction.audience.includes(recipient.providerInstanceId)
@@ -264,7 +276,8 @@ export function deliverInstruction(
     return skip("audience");
   let label = "";
   if (directsWork(instruction)) {
-    if (!recipient.directsWork) return skip("not-directing-work");
+    if (!recipient.guidance.nodex) return skip("system-prompt");
+    if (!recipient.guidance.directsWork) return skip("not-directing-work");
     if (instruction.target.providerInstanceId === recipient.providerInstanceId) return skip("self");
     const described = recipient.describeTarget(instruction.target);
     if (described === null) return skip("unavailable");
@@ -289,7 +302,9 @@ export function renderPersonalInstructions(
   if (sections.length === 0) return "";
   return [
     "## Your instructions",
-    "These come from the person who owns this Nodex. Follow them over other Nodex guidance where they conflict.",
+    recipient.guidance.nodex
+      ? "These come from the person who owns this Nodex. Follow them over other Nodex guidance where they conflict."
+      : "These come from the person you work for.",
     ...sections,
   ].join("\n\n");
 }

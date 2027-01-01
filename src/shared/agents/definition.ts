@@ -148,6 +148,8 @@ export interface AgentSkillFolders {
 export interface AgentInstructionFiles {
   readonly home: AgentInstructionFileLayout;
   readonly project: AgentInstructionFileLayout;
+  /** The Agent cannot start without its home files, even in a chat that leaves files out. */
+  readonly homeAlwaysRead?: true;
 }
 
 export interface AgentDefinition {

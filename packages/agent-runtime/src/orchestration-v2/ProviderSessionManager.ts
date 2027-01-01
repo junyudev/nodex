@@ -4,7 +4,7 @@ import { DesktopTools } from "../desktopTools/DesktopTools.ts";
 import type { McpProviderSessionConfig } from "@nodex/provider-core/server/mcpSession";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "../nodex/SideChat.ts";
-import { stepsReminder, subagentInstructions, threadDirectsWork } from "../nodex/Instructions.ts";
+import { stepsReminder, subagentInstructions, threadGuidance } from "../nodex/Instructions.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { AgentScope } from "@nodex/runtime-shared/AgentScope";
 import * as KeyedLock from "@nodex/runtime-shared/KeyedLock";
@@ -519,11 +519,12 @@ export const layerWithOptions = (
         const instructions = thread.sideChat
           ? [host?.instructions, SIDE_CHAT_DEVELOPER_INSTRUCTIONS].filter(Boolean).join("\n\n")
           : host?.instructions;
-        const orchestration = thread.sideChat
-          ? undefined
-          : executionHost.orchestrationInstructions?.({
-              stepList: yield* stepListFor(thread, providerInstanceId),
-            });
+        const orchestration =
+          thread.sideChat || !threadGuidance(thread).nodex
+            ? undefined
+            : executionHost.orchestrationInstructions?.({
+                stepList: yield* stepListFor(thread, providerInstanceId),
+              });
         const context: ProviderAdapter.ProviderAdapterV2LaunchContext = {
           ...(instructions === undefined ? {} : { hostInstructions: instructions }),
           ...(orchestration === undefined
@@ -772,6 +773,13 @@ export const layerWithOptions = (
           : mcpPrepareLock.withLock(
               threadId,
               Effect.gen(function* () {
+                const thread = yield* projectionStore
+                  .getThread(threadId)
+                  .pipe(Effect.orElseSucceed(() => undefined));
+                if (thread !== undefined && !threadGuidance(thread).nodex) {
+                  yield* mcpSessions.clear(threadId, providerInstanceId);
+                  return { mcpCredentialId: undefined, issued: false };
+                }
                 const hostPreparation = yield* (
                   executionHost
                     .prepareThread?.({
@@ -798,11 +806,9 @@ export const layerWithOptions = (
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
                 if (decisionRun) capabilities.add("decision");
-                const keepsSteps = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.flatMap((thread) => stepListFor(thread, providerInstanceId)),
-                  Effect.map((stepList) => stepList === "nodex"),
-                  Effect.orElseSucceed(() => false),
-                );
+                const keepsSteps =
+                  thread !== undefined &&
+                  (yield* stepListFor(thread, providerInstanceId)) === "nodex";
                 if (keepsSteps) capabilities.add("steps");
                 const existing = yield* mcpSessions.read(threadId, providerInstanceId);
                 if (existing !== undefined) {
@@ -3218,7 +3224,7 @@ export const layerWithOptions = (
                 cwd: input.runtimePolicy.cwd,
                 prewarm: {
                   rootThreadId: input.appThread.lineage.rootThreadId,
-                  directsWork: threadDirectsWork(input.appThread),
+                  guidance: threadGuidance(input.appThread),
                 },
               }) ?? Effect.succeed(undefined)
             );

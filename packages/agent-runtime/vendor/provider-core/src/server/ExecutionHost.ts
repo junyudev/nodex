@@ -197,6 +197,19 @@ type MessageAdmissionHost =
     }
   | { readonly threadCreationOwner?: "execution"; readonly admitMessage?: undefined };
 
+/** Which guidance a chat receives beside its Agent's main prompt. */
+export interface ThreadGuidance {
+  /** Nodex's tools, and how to use them. */
+  readonly nodex: boolean;
+  /** The person's own instructions. */
+  readonly personal: boolean;
+  /**
+   * Hand-offs and reviews, for a chat that directs work: tasks it delegated and side chats do their
+   * own part instead, and a chat without Nodex's tools cannot delegate.
+   */
+  readonly directsWork: boolean;
+}
+
 /** Where an Agent keeps the steps the person follows: its provider's own list, or `update_steps`. */
 export type StepList = "provider" | "nodex";
 
@@ -242,7 +255,12 @@ export class ExecutionHost extends Context.Reference<{
     /** Resolve the MCP credential scope before provisioning native tools or launch resources. */
     readonly forMcp?: true;
     /** The thread a prewarmed native session will serve, which decides what it launches with. */
-    readonly prewarm?: { readonly rootThreadId: ThreadId; readonly directsWork: boolean };
+    readonly prewarm?: {
+      readonly rootThreadId: ThreadId;
+      readonly guidance: ThreadGuidance;
+    };
+    /** The chat's system prompt leaves Nodex's tools out, desktop tools among them. */
+    readonly nodexTools?: false;
     /** The provider instance's models that hear audio, which tools that record may serve. */
     readonly audioModels?: readonly string[];
   }) => Effect.Effect<HostThreadPreparation, ExecutionHostError>;

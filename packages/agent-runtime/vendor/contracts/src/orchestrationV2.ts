@@ -312,6 +312,8 @@ export const OrchestrationV2ContextCapabilities = Schema.Struct({
   supportsDeltaHandoff: Schema.Boolean,
   supportsFullThreadHandoff: Schema.Boolean,
   maxRecommendedHandoffChars: Schema.NullOr(PositiveInt),
+  /** A chat's own system prompt replaces the Agent's entirely. Omitted when it cannot. */
+  replacesSystemPrompt: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ContextCapabilities = typeof OrchestrationV2ContextCapabilities.Type;
 
@@ -421,6 +423,21 @@ export const OrchestrationV2SideChat = Schema.Struct({
 export const RuntimeChatGrant = Schema.Literal("desktop-tools-javascript");
 export type RuntimeChatGrant = typeof RuntimeChatGrant.Type;
 
+/**
+ * The system prompt a chat starts with, kept whole so that later edits to the saved prompt never
+ * change a chat that already runs on it. Permissions and approvals do not depend on it.
+ */
+export const OrchestrationV2SystemPrompt = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  /** Replaces the Agent's own main prompt; null keeps the Agent's. */
+  text: Schema.NullOr(Schema.String),
+  /** Whether the chat has Nodex's tools and the guidance for using them. */
+  nodex: Schema.Boolean,
+  /** Whether the chat reads the person's instructions and files such as CLAUDE.md and AGENTS.md. */
+  instructions: Schema.Boolean,
+});
+export type OrchestrationV2SystemPrompt = typeof OrchestrationV2SystemPrompt.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -467,6 +484,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   subagentsMayDelegate: Schema.optional(Schema.Boolean),
   /** On a subagent: false when the Agent that delegated it kept it from delegating. */
   mayDelegate: Schema.optional(Schema.Boolean),
+  /** Chosen as the chat is created and never changed. Absent is the standard prompt. */
+  systemPrompt: Schema.optional(OrchestrationV2SystemPrompt),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
@@ -3533,6 +3552,7 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(TrimmedNonEmptyString),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     executionLocation: Schema.optional(OrchestrationV2ExecutionLocation),
+    systemPrompt: Schema.optional(OrchestrationV2SystemPrompt),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({

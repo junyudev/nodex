@@ -59,12 +59,16 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
 /**
  * IMPLEMENTATIONS
  */
+const systemPromptOf = ({ systemPrompt }: OrchestrationV2AppThread) =>
+  systemPrompt === undefined ? {} : { systemPrompt };
+
 export const layer: Layer.Layer<RuntimePolicyV2> = Layer.succeed(RuntimePolicyV2, {
   resolve: (input) =>
     Effect.succeed({
       runtimeMode: input.thread.runtimeMode,
       interactionMode: input.thread.interactionMode,
       cwd: input.thread.worktreePath,
+      ...systemPromptOf(input.thread),
     }),
 });
 
@@ -131,6 +135,7 @@ export const layerFromProjectStore: Layer.Layer<
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
+          ...systemPromptOf(input.thread),
         });
       }),
     });

@@ -185,6 +185,7 @@ import {
 } from "./runSteps.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
+import { requireSystemPromptSupport } from "./SystemPromptSupport.ts";
 import { isRuntimeDeliveryRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimeDeliveryMessage, queuedMessageKind } from "./QueuedRunKind.ts";
 import { joinsRunningReply, runtimeNoticeSource } from "./RuntimeNotice.ts";
@@ -2988,6 +2989,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.thread_id": command.threadId,
       "orchestration_v2.driver": command.modelSelection.instanceId,
     });
+    if (command.systemPrompt !== undefined)
+      yield* providerAdapters
+        .get(command.modelSelection.instanceId)
+        .pipe(Effect.flatMap(requireSystemPromptSupport), mapDispatchError(command));
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -3006,6 +3011,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.executionLocation === undefined
         ? {}
         : { executionLocation: command.executionLocation }),
+      ...(command.systemPrompt === undefined ? {} : { systemPrompt: command.systemPrompt }),
       activeProviderThreadId: null,
       ...(command.importedNativeThread === undefined
         ? {}

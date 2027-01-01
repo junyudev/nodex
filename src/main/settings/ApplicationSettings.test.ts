@@ -50,6 +50,7 @@ import {
   newTextInstruction,
   type AgentInstructionsSettings,
 } from "../../shared/agent-instructions-settings";
+import { newSystemPrompt, type SavedSystemPrompt } from "../../shared/system-prompts";
 
 const roots: string[] = [];
 
@@ -1189,6 +1190,7 @@ it.effect("persists the Profile's default native execution mode and rejects inva
       automaticWorkAtOnce: 4,
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+      systemPrompts: [],
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1265,6 +1267,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       defaultRuntimeMode: "auto",
       writingModel,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+      systemPrompts: [],
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1275,6 +1278,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       defaultRuntimeMode: "auto",
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+      systemPrompts: [],
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1289,6 +1293,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       defaultRuntimeMode: "auto",
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+      systemPrompts: [],
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1340,6 +1345,38 @@ it.effect("round trips ordered Agent instruction cards and an explicitly empty l
       (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime.instructions,
       empty,
     );
+  }),
+);
+
+it.effect("keeps every system prompt's words, and reads past one it can't", () =>
+  Effect.gen(function* () {
+    const { root, settingsPath } = fixture("");
+    const source = { environment: {}, hostHomeDirectory: root, settingsPath };
+    const settings = yield* makeApplicationSettings(source);
+    const systemPrompts: SavedSystemPrompt[] = [
+      {
+        ...newSystemPrompt(),
+        name: "翻译",
+        text: '  # Role\n\nReply with """only""" the translation.\r\n\t\\n stays as written.\n',
+        nodex: false,
+        instructions: false,
+      },
+      { ...newSystemPrompt(), main: "agent", text: "Kept for later", nodex: false },
+    ];
+    const reopened = Effect.fnUntraced(function* () {
+      return (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime
+        .systemPrompts;
+    });
+    yield* settings.update({ type: "update-agent-runtime", input: { systemPrompts } });
+    assert.deepEqual(yield* reopened(), systemPrompts);
+
+    writeFileSync(
+      settingsPath,
+      stringifyToml({
+        server: { system_prompts: [{ ...systemPrompts[0], main: "other" }, ...systemPrompts] },
+      }),
+    );
+    assert.deepEqual(yield* reopened(), systemPrompts);
   }),
 );
 
@@ -1429,6 +1466,7 @@ it.effect(
           automaticWorkAtOnce,
           writingModel: null,
           instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+          systemPrompts: [],
           subagentsMayDelegate: true,
           continueAfterUsageLimits: true,
         });

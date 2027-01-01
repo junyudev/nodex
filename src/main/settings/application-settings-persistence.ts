@@ -83,6 +83,11 @@ import {
   type AgentInstructionsSettings,
 } from "../../shared/agent-instructions-settings";
 import {
+  SavedSystemPromptSchema,
+  SYSTEM_PROMPTS_MAX_COUNT,
+  type SavedSystemPrompt,
+} from "../../shared/system-prompts";
+import {
   UsageMeterSettingsSchema,
   DEFAULT_USAGE_METER_SETTINGS,
   type UsageMeterSettings,
@@ -219,6 +224,7 @@ interface ServerTomlConfig {
   writing_model?: AgentRuntimeWritingModel;
   title_model?: AgentRuntimeWritingModel;
   agent_instructions?: unknown;
+  system_prompts?: unknown;
   usage_meters?: Partial<UsageMeterSettings>;
   model_policy?: ModelPolicy;
   open_link_in_target?: LinkOpeningSettings["openLinkInTarget"];
@@ -1813,6 +1819,7 @@ export function getAgentRuntimeSettings(
       AgentRuntimeWritingModelSchema.safeParse(config.writing_model ?? config.title_model).data ??
       null,
     instructions: readAgentInstructionsSettings(config.agent_instructions),
+    systemPrompts: readStoredSystemPrompts(config.system_prompts),
     subagentsMayDelegate:
       AgentRuntimeSettingsSchema.shape.subagentsMayDelegate.safeParse(config.subagents_may_delegate)
         .data ?? DEFAULT_AGENT_RUNTIME_SETTINGS.subagentsMayDelegate,
@@ -1844,16 +1851,31 @@ function readStoredInstructions(record: Record<string, unknown>): AgentInstructi
     return legacy.success ? [...defaults, legacy.data] : defaults;
   }
 
-  const instructions: AgentInstruction[] = [];
-  const ids = new Set<string>();
-  for (const stored of record.instructions as unknown[]) {
-    const instruction = AgentInstructionSchema.safeParse(restoreInstructionNulls(stored));
-    if (!instruction.success || ids.has(instruction.data.id)) continue;
-    ids.add(instruction.data.id);
-    instructions.push(instruction.data);
-    if (instructions.length === AGENT_INSTRUCTIONS_MAX_COUNT) break;
+  return readStoredEntries(record.instructions, AGENT_INSTRUCTIONS_MAX_COUNT, (stored) =>
+    AgentInstructionSchema.safeParse(restoreInstructionNulls(stored)),
+  );
+}
+
+/** Reads a kept list one entry at a time: each that still decodes, once, up to the list's limit. */
+function readStoredEntries<Entry extends { readonly id: string }>(
+  stored: readonly unknown[],
+  limit: number,
+  decode: (stored: unknown) => { readonly data?: Entry | undefined },
+): Entry[] {
+  const entries = new Map<string, Entry>();
+  for (const value of stored) {
+    const entry = decode(value).data;
+    if (entry && !entries.has(entry.id)) entries.set(entry.id, entry);
+    if (entries.size === limit) break;
   }
-  return instructions;
+  return [...entries.values()];
+}
+
+function readStoredSystemPrompts(stored: unknown): SavedSystemPrompt[] {
+  if (!Array.isArray(stored)) return [];
+  return readStoredEntries(stored as unknown[], SYSTEM_PROMPTS_MAX_COUNT, (entry) =>
+    SavedSystemPromptSchema.safeParse(entry),
+  );
 }
 
 function restoreInstructionNulls(stored: unknown): unknown {
@@ -1884,6 +1906,8 @@ export function updateAgentRuntimeSettings(
   if (settings.writingModel) server.writing_model = settings.writingModel;
   else delete server.writing_model;
   server.agent_instructions = settings.instructions;
+  if (settings.systemPrompts.length > 0) server.system_prompts = settings.systemPrompts;
+  else delete server.system_prompts;
   writeProfileServerTomlConfig(source, server);
   return settings;
 }

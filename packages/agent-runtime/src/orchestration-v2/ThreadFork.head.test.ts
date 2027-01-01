@@ -32,7 +32,7 @@ import {
   OpenCodeOrchestratorReplayHarness,
   type OpenCodeOrchestratorReplayHarnessError,
 } from "./Adapters/OpenCodeAdapterV2.testkit.ts";
-import { threadDirectsWork } from "../nodex/Instructions.ts";
+import { threadGuidance } from "../nodex/Instructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { readTreeSessionAttention } from "./SessionAttention.ts";
 import * as EventSink from "./EventSink.ts";
@@ -792,7 +792,7 @@ it.effect.each(["switch Agent", "open as chat"] as const)(
         promoted ? sourceSelection : targetSelection,
       );
       const switched = yield* orchestrator.getThreadProjection(child);
-      assert.equal(threadDirectsWork(switched.thread), promoted);
+      assert.equal(threadGuidance(switched.thread).directsWork, promoted);
       if (promoted) {
         assert.isUndefined(switched.thread.sideChat);
         assert.isTrue(switched.providerThreads.some((provider) => provider.status === "closed"));

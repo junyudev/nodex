@@ -5,6 +5,8 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
+  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2SystemPrompt,
   type OrchestrationV2ThreadProjection,
 } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
@@ -69,13 +71,14 @@ function layerTest(
   metadata: Readonly<Record<string, { continuationKey: string }>>,
   planSelectionTransition: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"] = () =>
     Effect.succeed({ type: "restart_session" }),
+  capabilities: OrchestrationV2ProviderCapabilities = capabilitiesWithoutModelSwitch,
 ) {
   const adapter = (
     instanceId: ProviderInstanceId,
   ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(capabilitiesWithoutModelSwitch),
+    getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition,
     openSession: () => Effect.die("ProviderSwitchService tests do not open sessions."),
   });
@@ -97,7 +100,7 @@ function layerTest(
             driver,
             continuationKey: value.continuationKey,
             enabled: true,
-            capabilities: capabilitiesWithoutModelSwitch,
+            capabilities,
           });
     },
   });
@@ -195,6 +198,35 @@ it.effect("creates a fresh session with handoff when every recorded session is d
   }).pipe(
     Effect.provide(
       layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
+    ),
+  ),
+);
+
+it.effect("keeps a chat with its own system prompt off Agents that would ignore it", () =>
+  Effect.gen(function* () {
+    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+    const thread = projection();
+    const plan = (systemPrompt?: OrchestrationV2SystemPrompt) =>
+      service
+        .plan({
+          projection: {
+            ...thread,
+            thread: { ...thread.thread, ...(systemPrompt ? { systemPrompt } : {}) },
+          },
+          targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
+        })
+        .pipe(Effect.result);
+    assert.equal((yield* plan())._tag, "Success");
+    assert.equal(
+      (yield* plan({ name: "Mine", text: "Mine", nodex: true, instructions: true }))._tag,
+      "Failure",
+    );
+  }).pipe(
+    Effect.provide(
+      layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }, undefined, {
+        ...capabilitiesWithoutModelSwitch,
+        context: { ...capabilitiesWithoutModelSwitch.context, replacesSystemPrompt: false },
+      }),
     ),
   ),
 );

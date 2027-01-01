@@ -423,6 +423,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     readonly cwd: string | null;
     readonly forMcp?: true;
     readonly prewarm?: AgentHostThreadPrewarm;
+    readonly nodexTools?: false;
     readonly audioModels?: readonly string[];
   }) {
     if (configuration.host === undefined) return {};
@@ -439,6 +440,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
       cwd: input.cwd,
       ...(input.forMcp ? { forMcp: input.forMcp } : {}),
       ...(input.prewarm === undefined ? {} : { prewarm: input.prewarm }),
+      ...(input.nodexTools === undefined ? {} : { nodexTools: input.nodexTools }),
       ...(input.audioModels === undefined ? {} : { audioModels: input.audioModels }),
     }).pipe(
       // Desktop tools may install on first use; a host that cannot answer leaves them out.

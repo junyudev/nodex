@@ -452,6 +452,7 @@ export const CodexProviderCapabilitiesV2 = {
     supportsDeltaHandoff: true,
     supportsFullThreadHandoff: true,
     maxRecommendedHandoffChars: null,
+    replacesSystemPrompt: true,
   },
   checkpointing: {
     appCanCheckpointFilesystem: true,
@@ -912,10 +913,15 @@ export function buildCodexTurnStartParams(input: {
       input.omitServiceTier === true
         ? undefined
         : getCodexServiceTierOptionValue(input.modelSelection);
+    const { interactionMode, systemPrompt } = input.runtimePolicy;
+    // Codex keeps a chat's last mode, so a chat without Nodex's guidance still says when Plan ends,
+    // with no words of its own; Plan then has the ones Codex ships.
     const developerInstructions =
       input.hasAppTools === true
-        ? buildCodexDeveloperInstructions(input.runtimePolicy.interactionMode)
-        : undefined;
+        ? buildCodexDeveloperInstructions(interactionMode)
+        : systemPrompt?.nodex === false && interactionMode !== "plan"
+          ? ""
+          : undefined;
     // An app's context is text an MCP server wrote, so it goes in as untrusted
     // context: Codex renders it as quoted user-side input, never as developer
     // instructions. Codex resends it only when it changes.
@@ -945,10 +951,10 @@ export function buildCodexTurnStartParams(input: {
         ? undefined
         : { ...orchestrationContext, ...appContext, ...hostContext };
     const collaborationMode: CodexSchema.ClientRequest__CollaborationMode | undefined =
-      input.runtimePolicy.interactionMode !== "plan" && developerInstructions === undefined
+      interactionMode !== "plan" && developerInstructions === undefined
         ? undefined
         : {
-            mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "default",
+            mode: interactionMode === "plan" ? "plan" : "default",
             settings: {
               model: input.modelSelection.model,
               reasoning_effort: effort ?? null,
@@ -1714,13 +1720,24 @@ export class CodexAppServerClientFactory extends Context.Service<
 >()("nodex/runtime/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
 
 /**
- * Config overrides sent with every `thread/start`, `thread/resume` and `thread/fork`.
+ * Config overrides for threads that have Nodex's tools.
  * Codex Agents list their steps with `update_steps`; the `update_plan` checklist stays off even
  * where a `config.toml` turns it on, so one Turn has one list. Codex layers these above the
  * user's and project's `config.toml`.
  */
 export const CODEX_THREAD_CONFIG = { "tools.update_plan.enabled": false } as const;
 
+/**
+ * Keeps a project's AGENTS.md files out of a thread. Codex reads the account's own AGENTS.md from
+ * its home for every thread and has no setting that leaves it out.
+ */
+const CODEX_WITHOUT_PROJECT_INSTRUCTIONS = { project_doc_max_bytes: 0 } as const;
+
+/**
+ * Params sent with every `thread/start`, `thread/resume` and `thread/fork`. Codex compares
+ * `baseInstructions` with what the thread recorded and appends a replacement notice when they
+ * differ, or when they are left out, so a chat's own prompt goes with every one of them.
+ */
 export function codexThreadRuntimeParams(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly modelSelection?: { readonly model: string };
@@ -1730,16 +1747,20 @@ export function codexThreadRuntimeParams(input: {
 }): {
   readonly cwd?: string;
   readonly model?: string;
+  readonly baseInstructions?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const systemPrompt = input.runtimePolicy?.systemPrompt;
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+    ...(systemPrompt?.text == null ? {} : { baseInstructions: systemPrompt.text }),
     // Keys are config paths, so a server added here leaves the user's own servers in place.
     config: {
       ...input.hostConfig,
-      ...CODEX_THREAD_CONFIG,
+      ...(systemPrompt?.nodex === false ? {} : CODEX_THREAD_CONFIG),
+      ...(systemPrompt?.instructions === false ? CODEX_WITHOUT_PROJECT_INSTRUCTIONS : {}),
       ...(mcpSession === undefined
         ? {}
         : {
@@ -2141,7 +2162,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
       ? Effect.succeed(undefined)
       : mcpSessions.read(threadId, adapterOptions.instanceId);
   // A host that cannot contribute its tools leaves the thread usable without them.
-  const readHostThreadConfig = (threadId: ThreadId | null, cwd: string | null | undefined) =>
+  const readHostThreadConfig = (
+    threadId: ThreadId | null,
+    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+  ) =>
     threadId === null || executionHost.prepareThread === undefined
       ? Effect.succeed(undefined)
       : (adapterOptions.audioModels ?? Effect.succeed([])).pipe(
@@ -2150,7 +2174,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               threadId,
               providerInstanceId: adapterOptions.instanceId,
               nativeDriver: CODEX_PROVIDER,
-              cwd: cwd ?? null,
+              cwd: policy?.cwd ?? null,
+              ...(policy?.systemPrompt?.nodex === false ? { nodexTools: false as const } : {}),
               ...(audioModels.length ? { audioModels } : {}),
             }),
           ),
@@ -2186,7 +2211,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   ) =>
     Effect.all([
       readMcpSession(threadId),
-      readHostThreadConfig(threadId, options.runtimePolicy?.cwd),
+      readHostThreadConfig(threadId, options.runtimePolicy),
       disabledPlugins(threadId, sourceThreadId),
     ]).pipe(
       Effect.map(([mcpSession, hostConfig, disabled]) =>
@@ -9222,19 +9247,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
           );
 
+        // Chats of one Agent share this app-server, so what it opened with may belong to another.
+        const threadLaunchOptions = (request: ProviderAdapter.ProviderAdapterV2ThreadLaunch) => ({
+          modelSelection: request.modelSelection ?? input.modelSelection,
+          runtimePolicy: request.runtimePolicy ?? input.runtimePolicy,
+        });
+
         const controlGoal = Effect.fn("CodexAdapterV2.controlGoal")(
           function* (
             threadId: string,
-            providerThread: OrchestrationV2ProviderThread,
-            action: "pause" | "clear",
+            request: Parameters<
+              NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["controlGoal"]>
+            >[0],
           ) {
+            const { providerThread, action } = request;
             yield* ensureInitialized;
             const { loaded } = yield* readCodexThreadHistoryMetadata(client.raw, threadId);
             if (!loaded) {
               yield* client.raw.request("thread/resume", {
                 threadId,
                 excludeTurns: true,
-                ...(yield* threadRuntimeParams(providerThread.appThreadId, input)),
+                ...(yield* threadRuntimeParams(
+                  providerThread.appThreadId,
+                  threadLaunchOptions(request),
+                )),
               });
             }
             if (!rootProviderThreads.has(threadId))
@@ -10065,13 +10101,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
               ),
             ),
-          controlGoal: ({ providerThread, action }) =>
+          controlGoal: (request) =>
             Effect.gen(function* () {
-              const threadId = yield* getNativeThreadId(providerThread);
-              return yield* goalWrites.withLock(
-                threadId,
-                controlGoal(threadId, providerThread, action),
-              );
+              const threadId = yield* getNativeThreadId(request.providerThread);
+              return yield* goalWrites.withLock(threadId, controlGoal(threadId, request));
             }),
           interruptTurn: (requestedInput) =>
             Effect.gen(function* () {
@@ -10728,7 +10761,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* client.raw.request("thread/resume", {
                   threadId,
                   excludeTurns: true,
-                  ...(yield* threadRuntimeParams(threadInput.providerThread.appThreadId, input)),
+                  ...(yield* threadRuntimeParams(
+                    threadInput.providerThread.appThreadId,
+                    threadLaunchOptions(threadInput),
+                  )),
                 });
               }
               const boundaryOrdinal =

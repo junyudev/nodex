@@ -3,7 +3,10 @@ import type { AgentProviderInstallationManagementOperations } from "./ProviderIn
 import type { ItemPatch } from "./ItemPatch.ts";
 import type { GitDraft } from "../textGeneration/GitDraft.ts";
 import type { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
-import type { DesktopTurnObservation } from "@nodex/provider-core/server/ExecutionHost";
+import type {
+  DesktopTurnObservation,
+  ThreadGuidance,
+} from "@nodex/provider-core/server/ExecutionHost";
 import type { ModelPolicy } from "../../../../src/shared/model-policy.ts";
 import type { AgentProviderManagementOperations } from "./ProviderManagementContract.ts";
 import type { AgentAcpManagementOperations } from "./AcpManagementContract.ts";
@@ -255,8 +258,8 @@ export type AgentThreadAuthority = AgentHostTurnIdentity & {
   readonly userMessageId: string;
   readonly runMessageRequiresAdmission?: boolean | null;
   readonly rootThreadId: string;
-  /** Whether this chat receives guidance for directing work, independently of its observation root. */
-  readonly directsWork: boolean;
+  /** What this chat is told beside its Agent's main prompt. */
+  readonly guidance: ThreadGuidance;
   readonly status: OrchestrationV2Run["status"];
   readonly archived: boolean;
   /** Native Turn observed in history. Live tool calls are verified from their source registration. */
@@ -852,6 +855,8 @@ export interface AgentRuntimeOperations
     readonly input: {
       readonly modelSelection: AgentWire<ModelSelection>;
       readonly origin: "person" | "nodex-agent" | "agent" | "automatic";
+      /** The chat brings its own system prompt, which its Agent must be able to use. */
+      readonly replacesSystemPrompt?: true;
       readonly caller?: { readonly threadId: string; readonly runId?: string | null };
     };
     readonly output: null;
@@ -1372,13 +1377,10 @@ export type AgentHostToolIdentity = AgentHostExecutionIdentity & {
 export type RuntimeMessageInvocation =
   typeof import("@nodex/provider-core/server/ExecutionHost").RuntimeMessageInvocation.Type;
 
-/**
- * The thread a prewarmed native session will serve. It launches with what that thread's next turn
- * would receive, which depends on whether the thread directs work.
- */
+/** The thread a prewarmed native session will serve, and what that thread's next turn is told. */
 export interface AgentHostThreadPrewarm {
   readonly rootThreadId: string;
-  readonly directsWork: boolean;
+  readonly guidance: ThreadGuidance;
 }
 
 export interface AgentSideChatPromotion {
@@ -1452,6 +1454,8 @@ export type AgentHostRequest =
       readonly cwd: string | null;
       readonly forMcp?: true;
       readonly prewarm?: AgentHostThreadPrewarm;
+      /** The chat's system prompt leaves Nodex's tools out. */
+      readonly nodexTools?: false;
       /** The provider instance's models that hear audio, which tools that record may serve. */
       readonly audioModels?: readonly string[];
     }

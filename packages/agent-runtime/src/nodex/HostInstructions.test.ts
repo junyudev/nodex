@@ -1,7 +1,10 @@
 import { ProviderInstanceId } from "@nodex/runtime-contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { buildCodexTurnStartParams } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import {
+  buildCodexTurnStartParams,
+  codexThreadRuntimeParams,
+} from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import {
   AUTOMATION_INSTRUCTIONS,
@@ -111,6 +114,70 @@ it("leaves out Nodex tool guidance when only Desktop Tools are connected", () =>
   expect(options.systemPrompt).toMatchObject({ type: "preset", preset: "claude_code" });
   expect(JSON.stringify(options.systemPrompt)).not.toContain("Nodex content tools");
 });
+
+const OWN_PROMPT = {
+  name: "Translator",
+  text: "You translate what you are given.",
+  nodex: false,
+  instructions: false,
+};
+
+it("gives Claude only the person's words when their system prompt leaves the rest out", () => {
+  const optionsFor = (systemPrompt: typeof OWN_PROMPT) =>
+    makeClaudeQueryOptions({
+      nativeThreadId: "native:test",
+      resume: false,
+      cwd: "/workspace",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claude-work"),
+        model: "claude-sonnet-4-6",
+      },
+      systemPrompt,
+      mcpServers: { nodex_app: { type: "http", url: "http://127.0.0.1/mcp" } },
+      hostOrchestrationInstructions: ORCHESTRATION_INSTRUCTIONS,
+    });
+  const own = optionsFor(OWN_PROMPT);
+  expect(own.systemPrompt).toEqual({
+    type: "custom",
+    prompt: OWN_PROMPT.text,
+    snapshot: false,
+  });
+  expect(own.settings).toMatchObject({ includeGitInstructions: false });
+  const withNodex = optionsFor({ ...OWN_PROMPT, nodex: true }).systemPrompt;
+  expect(withNodex).toMatchObject({
+    type: "custom",
+    prompt: expect.stringMatching(/^You translate what you are given\.\n\n[\s\S]*## Nodex tools/u),
+  });
+});
+
+it.effect("gives Codex only the person's words, and still tells it when Plan ends", () =>
+  Effect.gen(function* () {
+    const runtimePolicy = {
+      runtimeMode: "auto",
+      interactionMode: "default",
+      cwd: "/workspace",
+      systemPrompt: OWN_PROMPT,
+    } as const;
+    expect(codexThreadRuntimeParams({ mcpSession: undefined, runtimePolicy })).toEqual({
+      cwd: "/workspace",
+      baseInstructions: OWN_PROMPT.text,
+      config: { project_doc_max_bytes: 0 },
+    });
+    const turn = yield* buildCodexTurnStartParams({
+      nativeThreadId: "native:test",
+      codexInput: [{ type: "text", text: "Guten Tag" }],
+      runtimePolicy,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      hasAppTools: false,
+    });
+    expect(turn.additionalContext).toBeUndefined();
+    // Codex keeps the last mode it was sent, and an empty text adds nothing to the chat.
+    expect(turn.collaborationMode).toMatchObject({
+      mode: "default",
+      settings: { developer_instructions: "" },
+    });
+  }),
+);
 
 it("refreshes admitted ACP context on each Turn while preserving native slash commands", () => {
   const state = { interactionMode: "default", hasAppTools: true } as const;

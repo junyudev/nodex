@@ -18,6 +18,7 @@ import {
   decideProviderSessionTransition,
   type ProviderSessionTransition,
 } from "./ProviderSessionTransitionPolicy.ts";
+import { replacesSystemPrompt, systemPromptUnsupported } from "./SystemPromptSupport.ts";
 
 export interface ProviderSwitchPlanV2 {
   readonly instanceChanged: boolean;
@@ -127,43 +128,46 @@ export const layer: Layer.Layer<
                   type: "reject",
                   reason: "The target provider instance is unavailable.",
                 } as const)
-              : decideProviderSessionTransition({
-                  current:
-                    Option.isNone(currentInstance) ||
-                    (currentSession === undefined && currentProviderThread === undefined)
-                      ? null
-                      : {
-                          driver: currentInstance.value.driver,
-                          continuationIdentity: {
-                            driverKind: currentInstance.value.driver,
-                            continuationKey: currentInstance.value.continuationKey,
+              : projection.thread.systemPrompt !== undefined &&
+                  !replacesSystemPrompt(targetInstance.value.capabilities)
+                ? ({ type: "reject", reason: systemPromptUnsupported().message } as const)
+                : decideProviderSessionTransition({
+                    current:
+                      Option.isNone(currentInstance) ||
+                      (currentSession === undefined && currentProviderThread === undefined)
+                        ? null
+                        : {
+                            driver: currentInstance.value.driver,
+                            continuationIdentity: {
+                              driverKind: currentInstance.value.driver,
+                              continuationKey: currentInstance.value.continuationKey,
+                            },
+                            modelSelection: current,
+                            interactionMode: projection.thread.interactionMode,
+                            workspace:
+                              currentSession?.cwd ??
+                              projection.thread.worktreePath ??
+                              "<unresolved-workspace>",
+                            capabilities:
+                              negotiatedCapabilities ?? currentInstance.value.capabilities,
                           },
-                          modelSelection: current,
-                          interactionMode: projection.thread.interactionMode,
-                          workspace:
-                            currentSession?.cwd ??
-                            projection.thread.worktreePath ??
-                            "<unresolved-workspace>",
-                          capabilities:
-                            negotiatedCapabilities ?? currentInstance.value.capabilities,
-                        },
-                  target: {
-                    driver: targetInstance.value.driver,
-                    continuationIdentity: {
-                      driverKind: targetInstance.value.driver,
-                      continuationKey: targetInstance.value.continuationKey,
+                    target: {
+                      driver: targetInstance.value.driver,
+                      continuationIdentity: {
+                        driverKind: targetInstance.value.driver,
+                        continuationKey: targetInstance.value.continuationKey,
+                      },
+                      modelSelection: targetModelSelection,
+                      interactionMode: projection.thread.interactionMode,
+                      workspace:
+                        projection.thread.worktreePath ??
+                        currentSession?.cwd ??
+                        "<unresolved-workspace>",
+                      capabilities: targetInstance.value.capabilities,
+                      available: targetInstance.value.enabled,
                     },
-                    modelSelection: targetModelSelection,
-                    interactionMode: projection.thread.interactionMode,
-                    workspace:
-                      projection.thread.worktreePath ??
-                      currentSession?.cwd ??
-                      "<unresolved-workspace>",
-                    capabilities: targetInstance.value.capabilities,
-                    available: targetInstance.value.enabled,
-                  },
-                  ...(selectionTransition === undefined ? {} : { selectionTransition }),
-                });
+                    ...(selectionTransition === undefined ? {} : { selectionTransition }),
+                  });
           if (transition.type === "reject") {
             return yield* new ProviderSwitchPlanError({
               threadId: projection.thread.id,

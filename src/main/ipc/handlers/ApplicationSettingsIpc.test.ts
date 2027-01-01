@@ -330,6 +330,7 @@ it.effect("validates and persists settings with the owning window authority", ()
       defaultRuntimeMode: "full-access",
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+      systemPrompts: [],
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -346,6 +347,7 @@ it.effect("validates and persists settings with the owning window authority", ()
         defaultRuntimeMode: "auto",
         writingModel: null,
         instructions,
+        systemPrompts: [],
         subagentsMayDelegate: true,
         continueAfterUsageLimits: true,
       },

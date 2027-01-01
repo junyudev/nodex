@@ -295,6 +295,8 @@ export const ServerProvider = Schema.Struct({
   supportsSteering: Schema.optional(Schema.Boolean),
   /** The Agent keeps its steps with its own plan or to-do tool instead of Nodex's. */
   listsOwnSteps: Schema.optional(Schema.Boolean),
+  /** A chat's own system prompt can replace this Agent's. */
+  replacesSystemPrompt: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   setup: Schema.optional(
     Schema.Struct({

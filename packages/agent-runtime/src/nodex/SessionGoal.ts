@@ -60,16 +60,22 @@ export const make = Effect.gen(function* () {
         reason: "unavailable",
         message: "The chat’s Agent has changed.",
       });
+    const runtimePolicy = yield* policy.resolve({ thread, modelSelection });
     const runtime = yield* sessions.open({
       threadId,
       providerSessionId: providerThread.providerSessionId,
       modelSelection,
       modelPolicyOrigin: "person",
-      runtimePolicy: yield* policy.resolve({ thread, modelSelection }),
+      runtimePolicy,
       initialNativeThreadId: providerThread.nativeThreadRef.nativeId,
     });
     if (!runtime.controlGoal) return yield* unsupported();
-    const { changed, goal } = yield* runtime.controlGoal({ providerThread, action });
+    const { changed, goal } = yield* runtime.controlGoal({
+      providerThread,
+      action,
+      modelSelection,
+      runtimePolicy,
+    });
     // A settled Run no longer consumes provider events. Commit the native reply even
     // if the Run settled while the request was in flight.
     const occurredAt = yield* DateTime.now;

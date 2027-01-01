@@ -86,6 +86,8 @@ export interface AgentRuntimeLaunch {
   readonly modelSelection: CreateThread["modelSelection"];
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode: CreateThread["interactionMode"];
+  /** The system prompt the chat keeps from its first message on. Absent is the standard one. */
+  readonly systemPrompt?: import("./system-prompts").ChatSystemPrompt;
   readonly runInTarget?: "localProject" | "newWorktree";
   readonly runInEnvironmentPath?: string | null;
   readonly worktreeStartingState?: import("./codex-pending-worktree").CodexPendingWorktreeStartingState;

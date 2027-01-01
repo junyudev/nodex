@@ -771,6 +771,18 @@ it.effect("rolls hidden side-chat attention to its source when its own Thread wa
       sideChat,
     );
     assert.isUndefined((yield* store.getHostToolAuthorityContext(root, null)).thread.sideChat);
+    // The Host decides what a turn is told from this read, so it must know what the chat leaves out.
+    const ownPrompt = yield* thread("root:own-prompt", undefined, {
+      systemPrompt: { name: "Mine", text: "Mine", nodex: false, instructions: true },
+    });
+    assert.deepEqual(
+      (yield* store.getHostToolAuthorityContext(ownPrompt, null)).thread.systemPrompt,
+      {
+        nodex: false,
+        instructions: true,
+      },
+    );
+    assert.isNull((yield* store.getHostToolAuthorityContext(root, null)).thread.systemPrompt);
     yield* run(root, "running");
     yield* run(side, "running");
     yield* request(side, "request:side", "pending");
