@@ -2884,6 +2884,9 @@ pub enum ProjectWorkspaceIntent {
     /// becomes the Page body as canonical Nodex Markdown. Without a sender title, Core gives the Page a provisional
     /// title that the suggestion Agent may later replace.
     SendInboxMessage {
+        /// The sender saved this for later. Standing consent cannot decide it for them.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        require_confirmation: bool,
         /// The Agent Assignee of this new message Page.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<crate::library::AgentWorkSelection>,

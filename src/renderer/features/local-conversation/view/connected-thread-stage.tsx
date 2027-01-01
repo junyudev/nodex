@@ -120,7 +120,6 @@ import { useElapsed } from "@/lib/use-elapsed";
 import { ThreadMoveDialog } from "./thread-move-dialog";
 import { useWorkspaceSendGate } from "./workspace-send-gate";
 import { useReconnectWhenShown } from "./use-reconnect-when-shown";
-import { NewThreadHomeHero } from "./new-thread-home-hero";
 import { ThreadFloatingSummaryPanel, ThreadSummaryPanelBoundary } from "./summary-panel";
 import { usePublishThreadSummaryContent } from "./summary-panel/thread-summary-content";
 import { createCodexBackgroundTerminalTasks } from "../codex-background-tasks";
@@ -1142,6 +1141,7 @@ export function ConnectedThreadStageFooter({
       attachmentState,
       activeTurn,
       isThreadRunning: Boolean(activeTurn || statusType === "active"),
+      newChatHome: variant === "newThreadHome",
       isNewThreadTab: input.isNewThreadTab,
       newThreadTarget: input.newThreadTarget,
       newThreadProjectSelector: input.newThreadProjectSelector ?? null,
@@ -1235,6 +1235,7 @@ export function ConnectedThreadStageFooter({
       input.availableModels,
       input.collaborationModes,
       input.composerEnterBehavior,
+      variant,
       input.activeThreadSummary,
       executionProfile,
       forkDestinations,
@@ -1871,13 +1872,6 @@ function ConnectedThreadStageContent({
           <RemoteHostedPipHostLayoutReporter isCodexHomeAvailable={summaryPanelMounted} />
         ) : null}
         <LocalConversationNewThreadHomeScreen
-          hero={
-            <NewThreadHomeHero
-              actions={actions}
-              projectName={input.newThreadTarget?.projectName ?? "this project"}
-              projectSelector={input.newThreadProjectSelector}
-            />
-          }
           footer={
             <ConnectedThreadStageFooter
               activeThreadId={activeThreadId}

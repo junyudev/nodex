@@ -2223,6 +2223,7 @@ mod tests {
             &workspace.module,
             "large-capture",
             ProjectWorkspaceIntent::SendInboxMessage {
+                require_confirmation: false,
                 agent: None,
                 start: None,
                 reply_to_page_id: None,

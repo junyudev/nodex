@@ -40159,6 +40159,10 @@
                       "null"
                     ]
                   },
+                  "require_confirmation": {
+                    "type": "boolean",
+                    "description": "The sender saved this for later. Standing consent cannot decide it for them."
+                  },
                   "start": {
                     "oneOf": [
                       {
@@ -55793,6 +55797,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "require_confirmation": {
+                "type": "boolean",
+                "description": "The sender saved this for later. Standing consent cannot decide it for them."
               },
               "start": {
                 "oneOf": [

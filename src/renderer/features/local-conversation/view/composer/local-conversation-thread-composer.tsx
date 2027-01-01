@@ -1,3 +1,4 @@
+import { ComposerAlternateButton } from "@/components/composer/composer-alternate-button";
 import {
   isCodexSteerOpeningNotSent,
   isCodexSteerStopped,
@@ -111,6 +112,7 @@ import {
   CloseIcon,
   GoalClearIcon,
   GoalTargetIcon,
+  InboxIcon,
   ComposerResumeIcon,
   ComposerPlanModeCloseIcon,
   ComposerPlanModeIcon,
@@ -180,6 +182,7 @@ import {
 } from "./local-conversation-thread-composer-status-strip";
 import { ComposerContextRailSlot } from "../composer-context-rail";
 import { ComposerPastedTextCards } from "./composer-pasted-text-cards";
+import { useNewChatInbox } from "./use-new-chat-inbox";
 import { useComposerPastedTexts } from "./use-composer-pasted-texts";
 import {
   ComposerPromptEditor,
@@ -3490,6 +3493,80 @@ function HydratedThreadComposer({
     cancelDictation,
   } = dictation;
   const isComposerDictationActive = isDictating || isTranscribing;
+  const inbox = useNewChatInbox(model);
+  const savingToInbox = useRef(false);
+  const canSaveToInbox =
+    inbox.ready &&
+    busyAction === null &&
+    !isComposerDictationActive &&
+    !hasPendingPastedTextAttachments &&
+    (prompt.trim().length > 0 || hasAttachments);
+  async function saveToInbox() {
+    if (!canSaveToInbox || savingToInbox.current) return;
+    if (
+      hasAppModelContextInput ||
+      draftFileAttachments.length > 0 ||
+      imageEditDraft.mode !== null ||
+      hasComposerAttachmentStateContent({
+        ...attachmentState,
+        imageAttachments: [],
+        pastedTextAttachments: [],
+      })
+    ) {
+      toast.info(
+        intl.formatMessage({
+          id: "conversation.newChatInbox.unsupported",
+          defaultMessage:
+            "Inbox can save text, images and Page links. Remove other attachments to save this draft.",
+        }),
+      );
+      return;
+    }
+    const draft = readPrompt();
+    const focus = captureComposerFocus(promptEditorRef.current?.getElement());
+    const text = trimDraftEnd(promptEditorRef.current?.getPersistedText() ?? draft);
+    savingToInbox.current = true;
+    setBusyAction("saveToInbox");
+    await runWithCleanup(
+      async () => {
+        const saved = await pageContext.submit((references) =>
+          inbox.save({
+            text,
+            images: imageAttachments,
+            pasted: pastedTextAttachments,
+            references,
+            onOpen: (pageId) =>
+              void referenceRouter?.open(
+                { kind: "page", pageId },
+                { source: referenceSource, gesture: { kind: "activate" } },
+              ),
+          }),
+        );
+        if (!saved || !composerMountedRef.current || readPrompt() !== draft) return;
+        // Inbox owns the pasted words now, so it no longer needs the chat's temporary files.
+        for (const item of pastedTextAttachments) pastedTexts.setAttached(item.id, false);
+        clearAdmittedSubmission();
+      },
+      {
+        onError: (error) => {
+          toastFailure(
+            intl.formatMessage({
+              id: "conversation.newChatInbox.failed",
+              defaultMessage: "Couldn’t save to Inbox",
+            }),
+            error,
+          );
+        },
+        cleanup: () => {
+          savingToInbox.current = false;
+          setBusyAction(null);
+          requestAnimationFrame(() => {
+            if (focus?.isCurrent()) promptEditorRef.current?.focusAtEnd();
+          });
+        },
+      },
+    );
+  }
   const inlineDictation = model.dictation.capabilities.streaming === "available";
   const showDictationRow = isComposerDictationActive && !inlineDictation;
   useEffect(() => {
@@ -3957,6 +4034,7 @@ function HydratedThreadComposer({
 
     const hasMultilinePrompt = prompt.includes("\n");
     const submitIntent = resolveComposerSubmitIntentFromKeyDown({
+      newChatHome: model.newChatHome,
       enterBehavior: model.composerEnterBehavior,
       hasMultilinePrompt,
       isThreadRunning: model.isThreadRunning,
@@ -3975,6 +4053,10 @@ function HydratedThreadComposer({
 
     event.preventDefault();
     event.stopPropagation();
+    if (submitIntent.submitAction === "saveToInbox") {
+      if (!event.repeat) void saveToInbox();
+      return true;
+    }
     if (isComposerDictationActive) {
       stopDictation("send");
       return true;
@@ -4344,6 +4426,7 @@ function HydratedThreadComposer({
 
   const primaryShortcutKeys = resolveShortcutKeycapTokens({
     accelerator: resolveThreadComposerPrimaryShortcutAccelerator({
+      newChatHome: model.newChatHome,
       enterBehavior: model.composerEnterBehavior,
       hasMultilinePrompt,
     }),
@@ -4597,6 +4680,17 @@ function HydratedThreadComposer({
       <div className="flex shrink-0 items-center gap-2">
         <RealtimeVoiceControls voice={realtimeVoice} />
         {dictationControl}
+        {model.newChatHome && !isComposerDictationActive ? (
+          <ComposerAlternateButton
+            label={intl.formatMessage({
+              id: "composer.saveToInbox",
+              defaultMessage: "Save to Inbox",
+            })}
+            icon={InboxIcon}
+            disabled={!canSaveToInbox}
+            onRun={() => void saveToInbox()}
+          />
+        ) : null}
         {primaryActionControl}
       </div>
     </div>

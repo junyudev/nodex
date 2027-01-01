@@ -9735,6 +9735,8 @@ export interface components {
                  */
                 readonly project_id?: string | null;
                 readonly reply_to_page_id?: string | null;
+                /** @description The sender saved this for later. Standing consent cannot decide it for them. */
+                readonly require_confirmation?: boolean;
                 readonly start?: components["schemas"]["ProjectWorkspaceInboxStartRequest"] | null;
                 readonly title?: string | null;
             } | {
@@ -13378,6 +13380,8 @@ export interface components {
              */
             readonly project_id?: string | null;
             readonly reply_to_page_id?: string | null;
+            /** @description The sender saved this for later. Standing consent cannot decide it for them. */
+            readonly require_confirmation?: boolean;
             readonly start?: components["schemas"]["ProjectWorkspaceInboxStartRequest"] | null;
             readonly title?: string | null;
         } | {

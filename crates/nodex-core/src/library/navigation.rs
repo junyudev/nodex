@@ -3601,6 +3601,7 @@ mod tests {
             (
                 "send-inbox",
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    require_confirmation: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,

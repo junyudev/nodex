@@ -252,12 +252,18 @@ export const InboxSendInputSchema = z
       .optional(),
     body: messageBody,
     start: InboxStartRequestSchema.optional(),
+    requireConfirmation: z.boolean().optional(),
     agent: AgentSelectionSchema.optional(),
   })
   .strict()
   .refine(
     (input) => !(input.start || input.agent) || (!input.replyToPageId && !input.turnEpisode),
     "Only a new message can request a start or choose what does its work",
+  )
+  .refine(
+    (input) =>
+      !input.requireConfirmation || !(input.start || input.replyToPageId || input.turnEpisode),
+    "Only a new message without a start can be saved for later",
   ) satisfies z.ZodType<InboxSendInput>;
 
 export const InboxEditInputSchema = z

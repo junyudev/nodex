@@ -41,6 +41,10 @@ intents, and selection.
 - The Inbox composer sends to the Inbox it shows. The all-Projects Library view
   captures without a Project. Agent and CLI ingress use their Project when present.
   Desktop and [Mobile](mobile-companion-behavior.md) choose destinations explicitly.
+- **Save to Inbox** in [New Chat](new-chat-home-behavior.md#save-to-inbox) saves to the
+  selected Project or, with no Project, the Library. Nodex can suggest what to do with the
+  message. Any decision involving it needs confirmation, even when the user has enabled
+  automatic starts or filing.
 - The sidebar's Inbox entry opens the narrowest Inbox that holds Home's scope:
   the Project's own Inbox when the scope shows that one Project alone, and the
   Library Inbox otherwise. It counts actionable intake, Turns and Problems in

@@ -194,7 +194,8 @@ const AUTOMATIC_CONSENT: &str = "
     AND NOT EXISTS (
         SELECT 1 FROM inbox_proposal_pages link JOIN inbox_entries entry USING(page_id)
         WHERE link.proposal_id=proposal.proposal_id AND (
-            entry.current_proposal_id IS NOT proposal.proposal_id
+            entry.require_confirmation=1
+            OR entry.current_proposal_id IS NOT proposal.proposal_id
             OR NOT EXISTS(
                 SELECT 1 FROM inbox_member_rows row JOIN page_turn_episodes episode ON episode.page_id=row.page_id
                 WHERE row.page_id=entry.page_id AND row.member_id=candidate.id

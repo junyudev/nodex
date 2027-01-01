@@ -71,6 +71,7 @@ import { turnSessionFolderIntoProject } from "@/lib/session-folders";
 
 /** The Project an unstarted chat works in, and how the person chooses another. */
 interface ChatProjectChoice {
+  readonly landed?: () => Promise<void>;
   readonly projectId: string | null;
   readonly choose: ((projectId: string | null) => void) | null;
 }
@@ -558,6 +559,7 @@ function SharedConnectedSessionThread({
       ? null
       : {
           projects: projectSelectorOptions,
+          landed: projectChoice.landed,
           selectedProjectId: effectiveProjectId,
           disabled: !projectChoice.choose,
           canAddProject: Boolean(projectChoice.choose),
@@ -660,6 +662,7 @@ function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
   // The Project Agent Dock shows its own Project's chats, so a chat there stays in it.
   const projectChoice: ChatProjectChoice = {
     projectId: chatProject.projectId,
+    landed: chatProject.landed,
     choose:
       session.canManage && !session.executionRef && !props.composerDock ? chatProject.choose : null,
   };

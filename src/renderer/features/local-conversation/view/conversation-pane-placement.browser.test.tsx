@@ -51,7 +51,6 @@ describe("local conversation content motion", () => {
         {surface === "home" ? (
           <LocalConversationNewThreadHomeScreen
             contentShiftX={contentX}
-            hero={<h1>Start a chat</h1>}
             footer={<textarea aria-label="Message" />}
           />
         ) : (
@@ -197,10 +196,7 @@ describe("New Chat home in a short pane", () => {
   test("keeps the whole Composer in view and clear of the hero as room runs out", () => {
     const home = (height: number, composerHeight: number) => (
       <div data-testid="pane" style={{ width: 900, height }}>
-        <LocalConversationNewThreadHomeScreen
-          hero={<div />}
-          footer={<div style={{ height: composerHeight }} />}
-        />
+        <LocalConversationNewThreadHomeScreen footer={<div style={{ height: composerHeight }} />} />
       </div>
     );
     const view = render(home(900, 120));
@@ -213,8 +209,7 @@ describe("New Chat home in a short pane", () => {
       const hero = rect("[data-new-thread-home-hero]");
       const composer = rect("[data-new-thread-home-composer]");
       return {
-        heroTop: hero.top - pane.top,
-        heroHeight: hero.height,
+        composerTop: composer.top - pane.top,
         heroOverlap: Math.max(0, hero.bottom - composer.top),
         composerGap: pane.bottom - composer.bottom,
         scrolls: main.scrollHeight > main.clientHeight,
@@ -223,9 +218,10 @@ describe("New Chat home in a short pane", () => {
 
     const roomy = measure();
 
-    // A growing draft leaves the hero where it is while there is room below it.
+    // Wrapping leaves the first line in place until the lower space runs out.
     view.rerender(home(900, 240));
-    expect(measure().heroTop).toBeCloseTo(roomy.heroTop, 0);
+    expect(Math.abs(roomy.composerTop - roomy.composerGap)).toBeLessThan(40);
+    expect(measure().composerTop).toBeCloseTo(roomy.composerTop, 0);
 
     for (const [height, composerHeight] of [
       [900, 240],
@@ -236,18 +232,13 @@ describe("New Chat home in a short pane", () => {
     ] as const) {
       view.rerender(home(height, composerHeight));
       const { composerGap, heroOverlap, scrolls } = measure();
-      expect(composerGap).toBeCloseTo(16, 0);
+      expect(composerGap).toBeGreaterThanOrEqual(15);
       expect(heroOverlap).toBeLessThan(1);
       expect(scrolls).toBe(false);
     }
 
-    // The space above the hero is spent before the hero gives up any of its own height.
-    view.rerender(home(554, 120));
-    const short = measure();
-    view.rerender(home(554, 320));
-    const squeezed = measure();
-    expect(squeezed.heroTop).toBeLessThan(short.heroTop - 32);
-    expect(squeezed.heroHeight).toBeGreaterThan(172);
+    view.rerender(home(300, 240));
+    expect(measure().composerGap).toBeCloseTo(16, 0);
 
     // Only a Composer taller than the pane scrolls it.
     view.rerender(home(160, 240));

@@ -70,6 +70,7 @@ fn automatic_inbox_confirmation_enforces_source_intent_basis_and_action_in_the_t
     for case in [
         "user",
         "implicit",
+        "saved-for-later",
         "agent",
         "cli",
         "mixed",
@@ -90,6 +91,7 @@ fn automatic_inbox_confirmation_enforces_source_intent_basis_and_action_in_the_t
             },
         );
         let send = ProjectWorkspaceIntent::SendInboxMessage {
+            require_confirmation: case == "saved-for-later",
             agent: None,
             start: None,
             reply_to_page_id: None,
@@ -2458,6 +2460,7 @@ fn automatic_filing_requires_file_consent_and_rechecks_it_before_confirming() {
         agent_command(
             "source",
             ProjectWorkspaceIntent::SendInboxMessage {
+                require_confirmation: false,
                 page_id: "page:agent-report".into(),
                 document_id: "document:agent-report".into(),
                 body: "A completed report.".into(),
@@ -2547,6 +2550,7 @@ fn automatic_follow_ups_require_one_source_and_strip_extras() {
             agent_command(
                 source,
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    require_confirmation: false,
                     page_id: format!("page:{id}"),
                     document_id: format!("document:{id}"),
                     body: "Follow-up.".into(),

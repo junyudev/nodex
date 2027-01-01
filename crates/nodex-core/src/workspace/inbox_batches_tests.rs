@@ -14,6 +14,7 @@ fn follow_up(m: &ProjectWorkspaceModule, chat: &str, id: &str) {
         agent_command(
             chat,
             ProjectWorkspaceIntent::SendInboxMessage {
+                require_confirmation: false,
                 page_id: format!("page:{id}"),
                 document_id: format!("document:{id}"),
                 body: format!("Noticed {id}"),
