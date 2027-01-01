@@ -1445,6 +1445,9 @@ export function makeClaudeQueryOptions(input: {
           ? ""
           : input.hostOrchestrationInstructions) +
         (input.hostInstructions === undefined ? "" : `\n\n${input.hostInstructions}`),
+      // Claude Code otherwise records the first prompt of a conversation and sends it for good.
+      // An unchanged prompt renders the same bytes, which keeps its cache.
+      snapshot: false,
     },
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
@@ -11024,7 +11027,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.cwd === turnInput.runtimePolicy.cwd &&
-            (!existing.prewarmed || existing.launchInstructionKey === launchInstructionKey) &&
+            // What the chat is told is set at launch, so an edit reaches it at its next message.
+            (existing.launchInstructionKey === launchInstructionKey ||
+              (!existing.prewarmed && (yield* liveProcessRunsBackgroundWork(existing)))) &&
             existing.queryPolicyKey === queryPolicyKey &&
             (Boolean(existing.predictions) === suggest ||
               (yield* liveProcessRunsBackgroundWork(existing))) &&
