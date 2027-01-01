@@ -587,6 +587,8 @@ export interface InboxReplyDestination {
 }
 
 export interface InboxSendInput {
+  /** Saved for later. Suggestions may run but must wait for a decision. */
+  readonly requireConfirmation?: boolean;
   readonly replyToPageId?: string;
   readonly turnEpisode?: string;
   readonly operationId: string;

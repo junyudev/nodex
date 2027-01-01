@@ -1,18 +1,29 @@
 # New Chat Home Behavior
 
-The New Chat home is one focused composition: a decorative Nodex mark, a Project-aware heading, and the ordinary Composer. It does not add starter suggestion cards or a second prompt-entry path.
+The New Chat home centers the ordinary Composer in its pane. A small Nodex mark sits above
+the Project picker and the message.
 
 ## Fitting the pane
 
-The Composer is always whole and in reach at the bottom of the pane, whatever the height of the
-window, a split or the panel below it. The mark and heading sit a little above the middle and stay
-there while a draft grows. When room runs out, the space above them goes first, then the mark, then
-the heading, whose Project choice the Composer's project chip still offers. The pane scrolls only
-when the Composer alone is taller than it.
+The draft grows down from a stable first line. As space runs out, the Composer moves up to
+keep its controls in reach and the mark disappears. Only a Composer taller than its pane needs
+to scroll. The first turn puts the Composer at the foot of the conversation.
+
+## Save to Inbox
+
+The Inbox icon beside Send saves the draft for later. Its tooltip shows **Save to Inbox** and
+`⌘/Ctrl+Enter`. This shortcut belongs to New Chat only. With the long-prompt preference on,
+Enter still adds a line to a multiline draft and `⌘/Ctrl+Shift+Enter` sends it to the Agent.
+
+Saving waits for any Project change, keeps the selected model when available, and leaves the
+unstarted chat open. Text, pasted text, images and included Page or Block links travel with the
+message. Other attachments must be removed before saving. On confirmation the draft clears,
+focus returns to the Composer and **Open** leads to the saved Page. A failure leaves the draft
+in place. [Inbox](inbox-behavior.md) owns routing and confirmation.
 
 ## Hero mark
 
-- The mark is a 56px decorative hit target above the heading. Its idle rendering is a low-contrast SVG mask with no white app-icon border.
+- The mark is a 44px decorative hit target above the Composer. Its idle rendering is a low-contrast SVG mask with no white app-icon border.
 - Fine-pointer hover may start one non-looping glyph performance. The performance continues after the pointer leaves and does not restart when the user clicks.
 - A primary click rotates the mark toward the click direction. Nearby repeated clicks add full turns to the active rotor; differently directed clicks compose independent rotors. Every rotor closes at the pose that existed before the click sequence.
 - During rotation the fitted brand projection becomes a rounded cube. Top, front, and right faces may contain centered white insets; the left face remains dark. Glyphs belong to the front face and follow its projection, occlusion, and antialiasing.
@@ -26,9 +37,9 @@ when the Composer alone is taller than it.
 - SVG and WebGL are mutually exclusive presentation layers. Canvas ownership removes the complete SVG from display rather than using inherited visibility, because individual glyph paths manage their own visibility. The first canvas frame must exist before hiding SVG. On settle, the renderer presents one exact rest frame and verifies that pose and glyph scene are unchanged before handing ownership back to SVG.
 - Unmount, reduced-motion changes, context loss, or initialization failure stop pending work and release GPU resources. Failure leaves the static SVG visible.
 
-## Heading and Project selector
+## Project selector
 
-The heading uses normal tracking and asks what to build in the selected Project. The entire trailing `Project?` text is the selector trigger with a dotted underline. Its searchable picker reuses the shared semantic dropdown surface, selected-row check, Project creation action, and conditional projectless action.
+The Project chip above the message opens the searchable Project picker.
 
 The picker, `/project` and the `+` menu list the chat's current Project first, then the Projects
 worked in most recently in this Space, then the sidebar's order, and each can leave the chat in no

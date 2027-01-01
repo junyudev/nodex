@@ -919,7 +919,9 @@ test("a joined desktop starts host work, answers its question and accepts it acr
         });
         await newProjectChat.focus();
         await newProjectChat.press("Enter");
-        await expect(page.getByText("What should we build in Host Project?")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Select project", exact: true })).toHaveText(
+          "Host Project",
+        );
         await expect(page.getByRole("button", { name: "Location", exact: true })).toHaveText(
           "Host Crew",
         );

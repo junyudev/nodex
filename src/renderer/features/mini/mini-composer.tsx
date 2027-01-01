@@ -151,7 +151,7 @@ export function MiniComposer({
             onSend={startChat}
             alternate={{
               label: intl.formatMessage({
-                id: "mini.composer.save",
+                id: "composer.saveToInbox",
                 defaultMessage: "Save to Inbox",
               }),
               icon: InboxIcon,

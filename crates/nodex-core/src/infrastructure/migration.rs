@@ -640,6 +640,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 244,
         apply: migrate_v243_to_v244,
     },
+    MigrationStep {
+        from_revision: 244,
+        to_revision: 245,
+        apply: migrate_v244_to_v245,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3067,6 +3072,22 @@ fn migrate_v235_to_v236(
     Ok(())
 }
 
+/// A message saved for later waits for an explicit decision even with standing consent.
+fn migrate_v244_to_v245(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v244_to_v245.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"inbox_confirmation_per_message":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 /// A pin changed here waits for each host, as a change to a custom Section does.
 fn migrate_v243_to_v244(
     connection: &Connection,
@@ -5072,6 +5093,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"),
             include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"),
             include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"),
             include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"),
@@ -5764,6 +5786,7 @@ mod tests {
             )
             .unwrap();
         with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
@@ -10310,6 +10333,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
@@ -10422,6 +10446,7 @@ mod tests {
             apply(
                 adapter,
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    require_confirmation: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -10448,6 +10473,7 @@ mod tests {
                 rewind_tables(
                     c,
                     &[
+                        include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"),
                         include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"),
                         include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"),
                         include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"),
@@ -10515,6 +10541,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
@@ -10670,6 +10697,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v242-to-v241.sql"))?;
@@ -10853,7 +10881,8 @@ mod tests {
                 (240, 241),
                 (241, 242),
                 (242, 243),
-                (243, 244)
+                (243, 244),
+                (244, 245)
             ]
         );
     }
@@ -10913,6 +10942,8 @@ mod tests {
     fn wait_run_migration_keeps_the_runs_already_working_for_borrowed_pages() {
         let mut c = Connection::open_in_memory().unwrap();
         install_current_schema(&mut c).unwrap();
+        c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))
+            .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))
             .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))
@@ -11867,6 +11898,7 @@ mod tests {
                     operation_id: format!("send:waiting:{}", random_uuid_v7().unwrap()),
                     store_epoch: StoreEpoch(epoch.clone()),
                     intent: ProjectWorkspaceIntent::SendInboxMessage {
+                        require_confirmation: false,
                         agent: None,
                         start: None,
                         reply_to_page_id: None,
@@ -12102,6 +12134,7 @@ mod tests {
             apply(
                 &format!("send:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    require_confirmation: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -12434,6 +12467,7 @@ mod tests {
             apply(
                 &format!("send:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    require_confirmation: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -12492,6 +12526,7 @@ mod tests {
             apply(
                 "send:erased",
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    require_confirmation: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,

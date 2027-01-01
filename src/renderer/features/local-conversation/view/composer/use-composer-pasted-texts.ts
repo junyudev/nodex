@@ -121,7 +121,7 @@ export function createComposerPastedTexts(
 }
 
 /** The text behind a card. A hosted chat's window reads no files but the ones pasted into it. */
-const readPastedText = async (item: ComposerPastedTextAttachment, hostId: string) => {
+export const readPastedText = async (item: ComposerPastedTextAttachment, hostId: string) => {
   if (item.status !== "ready") return item.text;
   const { file } = item.attachment;
   if (isHostedChat()) return readPastedTextAttachment({ file });

@@ -30,7 +30,6 @@ interface NewChatProjectSelectorProps {
   model: NewChatProjectSelectorModel;
   actions: ThreadStageActions;
   disabled?: boolean;
-  variant?: "footer" | "heading";
 }
 
 const PROJECT_SELECTOR_MENU_CLASS_NAME = "w-[260px] max-w-[calc(100vw-1rem)]";
@@ -95,7 +94,6 @@ export function NewChatProjectSelector({
   model,
   actions,
   disabled = false,
-  variant = "footer",
 }: NewChatProjectSelectorProps) {
   const intl = useIntl();
   const [search, setSearch] = useState("");
@@ -121,14 +119,10 @@ export function NewChatProjectSelector({
           id: "conversation.newChatProjectSelector.newFolder",
           defaultMessage: "New folder",
         }));
-  // The heading names the same choice, so only the chip answers a request to open it.
-  useNewChatProjectPickerRequests(
-    variant === "footer" && !selectorDisabled ? (model.sessionId ?? null) : null,
-    () => {
-      closeTargetRef.current = "composer";
-      setMenuOpen(true);
-    },
-  );
+  useNewChatProjectPickerRequests(!selectorDisabled ? (model.sessionId ?? null) : null, () => {
+    closeTargetRef.current = "composer";
+    setMenuOpen(true);
+  });
   const menuProps = {
     disabled: selectorDisabled,
     open: menuOpen,
@@ -170,29 +164,6 @@ export function NewChatProjectSelector({
       />
     ),
   } as const;
-
-  if (variant === "heading") {
-    return (
-      <NodexDropdownMenu
-        {...menuProps}
-        align="center"
-        triggerButton={
-          <button
-            type="button"
-            aria-label={intl.formatMessage({
-              id: "conversation.newChatProjectSelector.selectProject",
-              defaultMessage: "Select project",
-            })}
-            data-new-chat-project-selector-trigger="true"
-            className="outline-hidden cursor-interaction inline-block max-w-full break-words whitespace-normal underline decoration-token-text-tertiary decoration-dotted decoration-[1px] underline-offset-4 hover:text-token-text-secondary focus-visible:text-token-text-secondary disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={selectorDisabled}
-          >
-            {triggerLabel}
-          </button>
-        }
-      />
-    );
-  }
 
   return (
     <div className="group/project-selector relative inline-flex w-fit max-w-56">

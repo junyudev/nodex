@@ -1,9 +1,13 @@
 import { getIntl } from "@/lib/i18n";
-import { resolveThreadInProgressFollowUpMode } from "@/lib/thread-composer-follow-up-mode";
+import {
+  resolveThreadInProgressFollowUpMode,
+  resolveThreadComposerPrimaryShortcutAccelerator,
+} from "@/lib/thread-composer-follow-up-mode";
 import type { ComposerEnterBehavior } from "@/lib/composer-enter-behavior";
 
 export type StageThreadsBusyAction =
   | "send"
+  | "saveToInbox"
   /** A first message has left the composer; sending waits until its chat exists. */
   | "launch"
   | "interrupt"
@@ -41,6 +45,7 @@ interface ResolvedComposerActionState {
 }
 
 interface ResolveComposerSubmitIntentInput {
+  newChatHome?: boolean;
   enterBehavior: ComposerEnterBehavior;
   hasMultilinePrompt: boolean;
   isThreadRunning: boolean;
@@ -54,10 +59,12 @@ interface ResolveComposerSubmitIntentInput {
   isComposing?: boolean;
 }
 
-interface ResolvedComposerSubmitIntent {
-  submitAction: StageThreadsComposerSubmitAction;
-  shortcutRole: "primary" | "alternate";
-}
+type ResolvedComposerSubmitIntent =
+  | { submitAction: "saveToInbox"; shortcutRole: "alternate" }
+  | {
+      submitAction: StageThreadsComposerSubmitAction;
+      shortcutRole: "primary" | "alternate";
+    };
 
 export function resolveStageThreadsComposerActionState(
   input: ResolveComposerActionInput,
@@ -160,6 +167,9 @@ export function resolveComposerSubmitIntentFromKeyDown(
 ): ResolvedComposerSubmitIntent | null {
   if (input.isComposing || input.key !== "Enter" || input.altKey) return null;
 
+  if (input.newChatHome && (input.metaKey || input.ctrlKey) && !input.shiftKey)
+    return { submitAction: "saveToInbox", shortcutRole: "alternate" };
+
   if (
     input.isThreadRunning &&
     input.alternateSubmitAction &&
@@ -195,21 +205,14 @@ function matchesAlternateSubmitShortcut(
   return input.shiftKey;
 }
 
-function matchesPrimarySubmitShortcut(
-  input: Pick<
-    ResolveComposerSubmitIntentInput,
-    "enterBehavior" | "hasMultilinePrompt" | "ctrlKey" | "metaKey" | "shiftKey"
-  >,
-): boolean {
+function matchesPrimarySubmitShortcut(input: ResolveComposerSubmitIntentInput): boolean {
   const hasModifier = input.ctrlKey || input.metaKey;
-
-  if (input.enterBehavior === "enter") {
-    return !input.shiftKey;
+  switch (resolveThreadComposerPrimaryShortcutAccelerator(input)) {
+    case "CmdOrCtrl+Shift+Enter":
+      return hasModifier && input.shiftKey;
+    case "CmdOrCtrl+Enter":
+      return hasModifier && !input.shiftKey;
+    case "Enter":
+      return !input.shiftKey && (!hasModifier || input.enterBehavior === "enter");
   }
-
-  if (input.hasMultilinePrompt) {
-    return hasModifier && !input.shiftKey;
-  }
-
-  return !hasModifier && !input.shiftKey;
 }

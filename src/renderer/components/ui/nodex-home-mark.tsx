@@ -64,7 +64,7 @@ function followElementColor(element: HTMLElement, previous: ResolvedColor | null
  * Home sidebar title and wears its color; its glyph performance is the hover response.
  */
 const VARIANTS = {
-  hero: { cssSize: 56, box: "size-14", tone: "text-token-foreground opacity-30 hover:opacity-40" },
+  hero: { cssSize: 44, box: "size-11", tone: "text-token-foreground opacity-30 hover:opacity-40" },
   title: { cssSize: 18, box: "size-4.5", tone: "text-inherit" },
 } as const;
 

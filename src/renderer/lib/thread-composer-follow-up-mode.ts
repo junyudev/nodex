@@ -14,6 +14,7 @@ interface ResolveThreadInProgressFollowUpModeInput {
 }
 
 interface ThreadComposerPrimaryShortcutLabelInput {
+  newChatHome?: boolean;
   enterBehavior: ComposerEnterBehavior;
   hasMultilinePrompt: boolean;
 }
@@ -55,7 +56,7 @@ export function resolveThreadComposerPrimaryShortcutAccelerator(
   input: ThreadComposerPrimaryShortcutLabelInput,
 ): ThreadComposerShortcutAccelerator {
   if (input.enterBehavior === "cmdIfMultiline" && input.hasMultilinePrompt) {
-    return "CmdOrCtrl+Enter";
+    return input.newChatHome ? "CmdOrCtrl+Shift+Enter" : "CmdOrCtrl+Enter";
   }
 
   return "Enter";

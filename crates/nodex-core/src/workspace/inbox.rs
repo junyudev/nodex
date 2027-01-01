@@ -751,6 +751,7 @@ pub(super) fn send_message(
     reply_to_page_id: Option<&str>,
     agent: Option<&AgentWorkSelection>,
     start_request: Option<&ProjectWorkspaceInboxStartRequest>,
+    require_confirmation: bool,
     assets_root: &std::path::Path,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     if agent.is_some() && reply_to_page_id.is_some() {
@@ -763,6 +764,13 @@ pub(super) fn send_message(
     let message = message_page(body, title)?;
     let mut source = entry_source(connection, library_id, context, provenance)?;
     let inbox_project = capture_scope(connection, library_id, &source, project_id)?;
+    if require_confirmation
+        && (start_request.is_some() || reply_to_page_id.is_some() || source.kind != "user")
+    {
+        return Err(invalid(
+            "Only a new message without a start can be saved for later",
+        ));
+    }
     if start_request.is_some() {
         require_decision_authority(context)?;
         if source.kind != "user"
@@ -814,6 +822,12 @@ pub(super) fn send_message(
                 inbox_project.as_deref(),
                 &now,
             )?;
+            if require_confirmation {
+                connection.execute(
+                    "UPDATE inbox_entries SET require_confirmation=1 WHERE page_id=?1",
+                    [page_id],
+                )?;
+            }
             if let Some(agent) = agent {
                 crate::library::initialize_agent_work(
                     connection, context, page_id, agent, false, &now,

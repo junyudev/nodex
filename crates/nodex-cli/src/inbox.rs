@@ -63,6 +63,7 @@ pub(crate) fn send(
                 operation_id: operation_id.clone(),
                 store_epoch: StoreEpoch(client.handshake.store_epoch.clone()),
                 intent: ProjectWorkspaceIntent::SendInboxMessage {
+                    require_confirmation: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,

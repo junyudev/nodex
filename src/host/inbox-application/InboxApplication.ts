@@ -689,6 +689,7 @@ export const make = Effect.gen(function* () {
       "send",
       {
         kind: "send_inbox_message",
+        ...(parsed.requireConfirmation ? { require_confirmation: true } : {}),
         ...(start ? { start } : {}),
         ...(parsed.agent ? { agent: parsed.agent } : {}),
         page_id: parsed.pageId,

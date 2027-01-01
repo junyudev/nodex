@@ -104,6 +104,7 @@ export interface SessionThreadCommands {
 }
 
 export interface NewChatProjectSelectorModel {
+  landed?: () => Promise<void>;
   projects: NewChatProjectSelectorOption[];
   selectedProjectId: string | null;
   disabled: boolean;
@@ -1491,6 +1492,8 @@ export interface ThreadBodySurfaceModel {
 }
 
 export interface ThreadFooterModel {
+  /** Only the full New Chat screen offers saving the first message to the Inbox. */
+  readonly newChatHome?: boolean;
   readonly runtimeMode?: import("@nodex/agent-runtime/contracts").RuntimeMode | null;
   readonly supportedRuntimeModes?: readonly import("@nodex/agent-runtime/contracts").RuntimeMode[];
   readonly defaultRuntimeMode?: import("@nodex/agent-runtime/contracts").RuntimeMode;

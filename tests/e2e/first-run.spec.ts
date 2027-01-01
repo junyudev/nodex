@@ -226,7 +226,9 @@ test.describe("first run", () => {
           .locator('[data-codex-composer="true"]:visible')
           .filter({ hasText: "Get to know this project" }),
       ).toBeVisible();
-      await expect(reopened.getByText("What should we build in widgets?")).toBeVisible();
+      await expect(
+        reopened.getByRole("button", { name: "Select project", exact: true }),
+      ).toHaveText("widgets");
     } finally {
       await harness.close();
     }

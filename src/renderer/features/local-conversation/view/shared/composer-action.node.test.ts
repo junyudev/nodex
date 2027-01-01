@@ -185,6 +185,33 @@ describe("resolveStageThreadsComposerActionState", () => {
 });
 
 describe("resolveComposerSubmitIntentFromKeyDown", () => {
+  test("reserves modified Enter for Inbox on New Chat, including protected multiline drafts", () => {
+    const key = {
+      newChatHome: true,
+      enterBehavior: "cmdIfMultiline",
+      hasMultilinePrompt: true,
+      isThreadRunning: false,
+      primarySubmitAction: "send",
+      alternateSubmitAction: null,
+      key: "Enter",
+      ctrlKey: false,
+      metaKey: true,
+      shiftKey: false,
+      altKey: false,
+    } as const;
+    const action = (
+      overrides: Partial<Parameters<typeof resolveComposerSubmitIntentFromKeyDown>[0]>,
+    ) => resolveComposerSubmitIntentFromKeyDown({ ...key, ...overrides })?.submitAction;
+    expect(action({})).toBe("saveToInbox");
+    expect(action({ metaKey: false, ctrlKey: true, enterBehavior: "enter" })).toBe("saveToInbox");
+    expect(action({ metaKey: false })).toBeUndefined();
+    expect(action({ isComposing: true })).toBeUndefined();
+    expect(action({ altKey: true })).toBeUndefined();
+    expect(action({ shiftKey: true })).toBe("send");
+    expect(action({ newChatHome: false })).toBe("send");
+    expect(action({ enterBehavior: "enter", metaKey: false })).toBe("send");
+  });
+
   test("uses cmd-enter as alternate queue when running in enter mode with queueing off", () => {
     const result = resolveComposerSubmitIntentFromKeyDown({
       enterBehavior: "enter",

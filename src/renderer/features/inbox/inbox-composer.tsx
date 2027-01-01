@@ -1,3 +1,4 @@
+import { ComposerAlternateButton } from "@/components/composer/composer-alternate-button";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import {
   useEffect,
@@ -17,10 +18,7 @@ import {
   ComposerInput,
 } from "@/components/composer/composer-adaptive-footer";
 import { ComposerAttachments } from "@/components/composer/composer-attachments";
-import {
-  COMPOSER_FOOTER_GHOST_ICON_BUTTON_CLASS_NAME,
-  COMPOSER_PRIMARY_ACTION_BUTTON_CLASS_NAME,
-} from "@/components/composer/composer-footer-controls";
+import { COMPOSER_PRIMARY_ACTION_BUTTON_CLASS_NAME } from "@/components/composer/composer-footer-controls";
 import {
   COMPOSER_DROP_TARGET_CLASS_NAME,
   COMPOSER_PROMPT_TEXT_CLASS_NAME,
@@ -60,8 +58,6 @@ import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime"
 import { useCommandKeymapState } from "@/lib/use-command-keymap-state";
 import {
   createCommandKeymapState,
-  formatAcceleratorAriaKeyShortcut,
-  formatAcceleratorLabel,
   resolveCommandShortcutPresentation,
 } from "../../../shared/command-keybindings";
 import { cn } from "@/lib/utils";
@@ -71,9 +67,6 @@ import { MAX_INBOX_TITLE_LENGTH } from "../../../shared/schemas/inbox";
 import { useInboxReplyDestination } from "./use-inbox-reply-destination";
 import { InboxMessageAgentPicker, type InboxAgents } from "./inbox-agent-picker";
 import type { InboxReplyDestination } from "../../../shared/inbox";
-
-/** Runs the composer's alternate action, such as starting the work now. */
-const ALTERNATE_ACCELERATOR = "CmdOrCtrl+Enter";
 
 /**
  * The capture owner persists drafts and each submission before clearing this input. Images
@@ -618,42 +611,6 @@ export function InboxComposer({
     </form>
   );
 }
-/** The composer's alternate action, beside Send; `Cmd/Ctrl+Enter` does the same. */
-function ComposerAlternateButton({
-  label,
-  icon: Icon,
-  disabled,
-  onRun,
-}: {
-  readonly label: string;
-  readonly icon: ComponentType<{ readonly className?: string }>;
-  readonly disabled: boolean;
-  readonly onRun: () => void;
-}) {
-  const platform = resolveCodexRendererCommandPlatform();
-  return (
-    <NodexTooltip
-      tooltipContent={label}
-      shortcutLabel={formatAcceleratorLabel(ALTERNATE_ACCELERATOR, platform)}
-      side="top"
-    >
-      <button
-        type="button"
-        aria-label={label}
-        aria-keyshortcuts={
-          formatAcceleratorAriaKeyShortcut(ALTERNATE_ACCELERATOR, platform) ?? undefined
-        }
-        disabled={disabled}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={onRun}
-        className={cn(COMPOSER_FOOTER_GHOST_ICON_BUTTON_CLASS_NAME, disabled && "opacity-50")}
-      >
-        <Icon className="icon-sm" />
-      </button>
-    </NodexTooltip>
-  );
-}
-
 function editorOwnsFocus(editor: ComposerPromptEditorHandle | null): boolean {
   const element = editor?.getElement();
   return element != null && element.ownerDocument.activeElement === element;
