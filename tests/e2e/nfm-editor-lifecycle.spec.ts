@@ -99,9 +99,9 @@ test("keeps Page description editing and history live across creation and retain
       const mod = process.platform === "darwin" ? "Meta" : "Control";
       await page.getByRole("button", { name: "Open Dense Board", exact: true }).click();
       await openProjectBoard(page);
-      await page.getByRole("button", { name: "Create Page in Triage", exact: true }).click();
+      await page.getByRole("button", { name: "Create task in Triage", exact: true }).click();
       const dialog = page.getByRole("dialog");
-      const title = dialog.getByLabel("Page title", { exact: true });
+      const title = dialog.getByLabel("Task title", { exact: true });
       const description = dialog.locator('.nfm-editor .ProseMirror[contenteditable="true"]');
       await title.fill("Lifecycle first Page");
       await description.click();
@@ -111,8 +111,8 @@ test("keeps Page description editing and history live across creation and retain
       await expect(description).toHaveText("");
       await page.keyboard.press(`${mod}+Shift+Z`);
       await expect(description).toHaveText("First description");
-      await dialog.getByRole("switch", { name: "Create more Pages" }).click();
-      await dialog.getByRole("button", { name: "Create page", exact: true }).click();
+      await dialog.getByRole("switch", { name: "Create more tasks" }).click();
+      await dialog.getByRole("button", { name: "Create task", exact: true }).click();
       await expect(title).toHaveValue("");
       await expect(description).toHaveText("");
 
@@ -123,8 +123,8 @@ test("keeps Page description editing and history live across creation and retain
       await expect(description).toHaveText("");
       await page.keyboard.press(`${mod}+Shift+Z`);
       await expect(description).toHaveText("Second description");
-      await dialog.getByRole("switch", { name: "Create more Pages" }).click();
-      await dialog.getByRole("button", { name: "Create page", exact: true }).click();
+      await dialog.getByRole("switch", { name: "Create more tasks" }).click();
+      await dialog.getByRole("button", { name: "Create task", exact: true }).click();
       await expect(dialog).toHaveCount(0);
 
       const card = page.locator('[data-board-column-id="triage"] [data-board-uuid-v7]').filter({

@@ -46,6 +46,7 @@ export interface WorkbenchScenePanelsProps {
   /** The page a Customize Scene's Home shows, which names and marks its tab. */
   readonly customizeHomePage?: CustomizeHomePage["page"];
   readonly project: Project | null;
+  readonly taskProject?: Project | null;
   readonly projects: Project[];
   /** Where each content tab lives, read by the Scene's host. */
   readonly locationOf: ContentTabLocationLookup;
@@ -114,6 +115,7 @@ function makePanelItems(
   intl: IntlShape,
   openWebLink: WorkbenchScenePanelsProps["openWebLink"],
   customizeHomePage: WorkbenchScenePanelsProps["customizeHomePage"],
+  taskProject: Project | null,
 ): {
   readonly itemsByLeafId: Record<string, AppShellTabItem[]>;
   readonly activeTabIdsByLeafId: Record<string, string | null>;
@@ -146,7 +148,7 @@ function makePanelItems(
       const presentation = resolveWorkbenchSceneTabPresentation(
         surface,
         intl,
-        { standardDatabaseTitle: scene.owner.kind === "project" },
+        { taskProject },
         customizeHomePage,
       );
       const { title } = presentation;
@@ -227,6 +229,7 @@ export function buildWorkbenchScenePanels({
   scene,
   customizeHomePage,
   project,
+  taskProject = null,
   projects,
   locationOf,
   currentLibraryId,
@@ -271,6 +274,7 @@ export function buildWorkbenchScenePanels({
       intl,
       openWebLink,
       customizeHomePage,
+      taskProject,
     );
     return (
       <WorkbenchPanelHost

@@ -48,6 +48,21 @@ describe("browser address suggestions", () => {
       ).toEqual(["tool", "typed"]);
     });
 
+    test("offers an aliased tool once, behind a direct title match", () => {
+      const tool = {
+        ...candidate("tasks", "launch-action", "项目任务"),
+        aliases: ["数据库视图", "数据库"],
+      };
+      expect(
+        rowIds("数据库", [
+          tool,
+          candidate("team", "switch-tab", "团队 数据库"),
+          candidate("db", "switch-tab", "数据库"),
+        ]),
+      ).toEqual(["db", "team", "tasks", "typed"]);
+      expect(rowIds("任务", [tool])).toEqual(["tasks", "typed"]);
+    });
+
     test("orders exact, prefix and word-substring matches, then tools before tabs, preserving source order", () => {
       expect(
         rowIds("term", [

@@ -2237,7 +2237,7 @@ test.describe("parallel functional Electron smoke", () => {
       await createButton.click();
       const dialog = page.getByRole("dialog");
       await expect(dialog).toBeVisible();
-      await dialog.getByLabel("Page title").fill("Modal-created Page");
+      await dialog.getByLabel("Task title").fill("Modal-created Page");
 
       await page.evaluate(() => {
         const state = window as typeof window & {
@@ -2261,7 +2261,7 @@ test.describe("parallel functional Electron smoke", () => {
         requestAnimationFrame(sample);
       });
 
-      await dialog.getByRole("button", { name: "Create page", exact: true }).click();
+      await dialog.getByRole("button", { name: "Create task", exact: true }).click();
       await expect(dialog).toHaveCount(0);
       const createdCard = triageColumn.locator("[data-board-uuid-v7]").filter({
         hasText: "Modal-created Page",

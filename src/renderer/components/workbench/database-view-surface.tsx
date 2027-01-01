@@ -1837,8 +1837,8 @@ function BoardDatabaseViewSurface({
                                       type="button"
                                       aria-label={intl.formatMessage(
                                         {
-                                          id: "database.databaseViewSurface.createPageInGroup",
-                                          defaultMessage: "Create Page in {group}",
+                                          id: "database.databaseViewSurface.createTaskInGroup",
+                                          defaultMessage: "Create task in {group}",
                                         },
                                         { group: column.name },
                                       )}
@@ -1974,8 +1974,8 @@ function BoardDatabaseViewSurface({
                                     : canCreateInCollapsedColumn
                                       ? intl.formatMessage(
                                           {
-                                            id: "database.databaseViewSurface.createPageInGroup",
-                                            defaultMessage: "Create Page in {group}",
+                                            id: "database.databaseViewSurface.createTaskInGroup",
+                                            defaultMessage: "Create task in {group}",
                                           },
                                           { group: column.name },
                                         )
@@ -2119,8 +2119,8 @@ function BoardDatabaseViewSurface({
                                   >
                                     <PlusIcon className="size-4" />
                                     {intl.formatMessage({
-                                      id: "database.databaseViewSurface.newPage",
-                                      defaultMessage: "New page",
+                                      id: "board.pageCreateDialog.newTask",
+                                      defaultMessage: "New task",
                                     })}
                                   </button>
                                 ) : null}

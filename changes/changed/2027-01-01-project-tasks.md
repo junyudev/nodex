@@ -1,0 +1,1 @@
+**Project tasks** is the first default shortcut in a project’s new tab. It opens the same task view as the project Inbox and the command palette. Terminal is still in the new tab’s **…** menu, where you can pin it again. Your custom shortcuts stay in place.

@@ -6,10 +6,11 @@ export interface BrowserAddressWorkspaceCandidate {
   /** Space content is a Page, Database or Canvas; Pages may carry their search evidence. */
   readonly kind: "launch-action" | "switch-tab" | "content";
   readonly title: string;
+  readonly aliases?: readonly string[];
   readonly pageMatches?: readonly PageSearchMatch[];
 }
 
-type TextMatch = "exact" | "prefix" | "substring";
+type TextMatch = "exact" | "prefix" | "substring" | "alias";
 
 export type BrowserAddressSuggestion<T extends BrowserAddressWorkspaceCandidate> =
   | {
@@ -20,7 +21,12 @@ export type BrowserAddressSuggestion<T extends BrowserAddressWorkspaceCandidate>
   | { readonly id: "typed"; readonly kind: "url" | "search"; readonly title: string };
 
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-const matchRank: Readonly<Record<TextMatch, number>> = { exact: 0, prefix: 1, substring: 2 };
+const matchRank: Readonly<Record<TextMatch, number>> = {
+  exact: 0,
+  prefix: 1,
+  substring: 2,
+  alias: 3,
+};
 
 /** Explicit web addresses do not compete with workspace destinations. */
 export function readBrowserAddressWorkspaceQuery(value: string): string | null {
@@ -84,15 +90,20 @@ export function buildBrowserAddressSuggestions<T extends BrowserAddressWorkspace
   const toolsAndTabs = candidates
     .flatMap((candidate) => {
       if (candidate.kind === "content") return [];
-      const title = candidate.title.toLocaleLowerCase();
-      // The query may span words, as in "new page", but must start where a word starts.
-      if (
-        !Array.from(wordSegmenter.segment(title)).some(
-          (word) => word.isWordLike && title.startsWith(toolQuery, word.index),
-        )
-      )
-        return [];
-      return [{ ...workspaceRow(candidate), rank: matchRank[textMatch(title, toolQuery)] }];
+      // An alias makes a tool discoverable without competing with a direct title match.
+      const matches = (value: string) => {
+        const label = value.toLocaleLowerCase();
+        return Array.from(wordSegmenter.segment(label)).some(
+          (word) => word.isWordLike && label.startsWith(toolQuery, word.index),
+        );
+      };
+      if (matches(candidate.title)) {
+        const rank = matchRank[textMatch(candidate.title.toLocaleLowerCase(), toolQuery)];
+        return [{ ...workspaceRow(candidate), rank }];
+      }
+      return candidate.aliases?.some(matches)
+        ? [{ ...workspaceRow(candidate), rank: matchRank.alias }]
+        : [];
     })
     .toSorted(
       (left, right) =>

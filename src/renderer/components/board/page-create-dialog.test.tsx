@@ -227,7 +227,7 @@ describe("PageCreateDialog", () => {
 
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
     expect(await view.findByRole("dialog")).toBeTruthy();
-    fireEvent.pointerDown(view.getByLabelText("Page title"));
+    fireEvent.pointerDown(view.getByLabelText("Task title"));
     expect(onAncestorPointerDown).not.toHaveBeenCalled();
 
     view.rerender(<TestShell launcherVisible={false} />);
@@ -238,7 +238,7 @@ describe("PageCreateDialog", () => {
     const view = renderWithMaitai(<TestShell />);
     const trigger = view.getByRole("button", { name: "Open Page create" });
     fireEvent.click(trigger);
-    const title = await view.findByLabelText("Page title");
+    const title = await view.findByLabelText("Task title");
     title.blur();
 
     fireEvent.click(trigger);
@@ -259,13 +259,13 @@ describe("PageCreateDialog", () => {
     const view = renderWithMaitai(<TestShell />);
 
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
-    fireEvent.change(await view.findByLabelText("Page title"), {
+    fireEvent.change(await view.findByLabelText("Task title"), {
       target: { value: "Create Page modal" },
     });
     fireEvent.change(view.getByLabelText("Page description"), {
       target: { value: "Failure-safe body" },
     });
-    fireEvent.click(view.getByRole("button", { name: "Create page" }));
+    fireEvent.click(view.getByRole("button", { name: "Create task" }));
 
     expect(commandState.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -293,7 +293,7 @@ describe("PageCreateDialog", () => {
       "Core is temporarily unavailable",
     );
     fireEvent.click(view.getByRole("button", { name: "Restore" }));
-    expect(((await view.findByLabelText("Page title")) as HTMLInputElement).value).toBe(
+    expect(((await view.findByLabelText("Task title")) as HTMLInputElement).value).toBe(
       "Create Page modal",
     );
     expect((view.getByLabelText("Page description") as HTMLTextAreaElement).value).toBe(
@@ -306,10 +306,10 @@ describe("PageCreateDialog", () => {
     const view = renderWithMaitai(<TestShell />);
 
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
-    fireEvent.change(await view.findByLabelText("Page title"), {
+    fireEvent.change(await view.findByLabelText("Task title"), {
       target: { value: "Title only Page" },
     });
-    fireEvent.click(view.getByRole("button", { name: "Create page" }));
+    fireEvent.click(view.getByRole("button", { name: "Create task" }));
 
     await waitFor(() =>
       expect(commandState.create).toHaveBeenCalledWith(
@@ -324,7 +324,7 @@ describe("PageCreateDialog", () => {
   test("moves from title to description without remounting it when expanded", async () => {
     const view = renderWithMaitai(<TestShell />);
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
-    const title = await view.findByLabelText("Page title");
+    const title = await view.findByLabelText("Task title");
     const description = view.getByLabelText("Page description");
     const documentId = description.getAttribute("data-document-id");
 
@@ -335,10 +335,10 @@ describe("PageCreateDialog", () => {
     expect(document.activeElement).toBe(description);
 
     fireEvent.change(description, { target: { value: "Keep editor state" } });
-    const expandButton = view.getByRole("button", { name: "Expand Page composer" });
+    const expandButton = view.getByRole("button", { name: "Expand task composer" });
     const expandIcon = expandButton.querySelector("path")?.getAttribute("d");
     fireEvent.click(expandButton);
-    const collapseButton = view.getByRole("button", { name: "Collapse Page composer" });
+    const collapseButton = view.getByRole("button", { name: "Collapse task composer" });
     expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
     expect(collapseButton.querySelector("path")?.getAttribute("d")).not.toBe(expandIcon);
     expect(view.getByLabelText("Page description").getAttribute("data-document-id")).toBe(
@@ -353,7 +353,7 @@ describe("PageCreateDialog", () => {
     commandState.create.mockReturnValue(created());
     const view = renderWithMaitai(<TestShell />);
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
-    const title = await view.findByLabelText("Page title");
+    const title = await view.findByLabelText("Task title");
     const description = view.getByLabelText("Page description");
     fireEvent.change(title, { target: { value: "First Page" } });
     fireEvent.change(description, { target: { value: "Body" } });
@@ -376,29 +376,29 @@ describe("PageCreateDialog", () => {
   test("restores a dirty draft into a fresh collaborative document", async () => {
     const view = renderWithMaitai(<TestShell />);
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
-    const title = await view.findByLabelText("Page title");
+    const title = await view.findByLabelText("Task title");
     const description = view.getByLabelText("Page description");
     const firstDocumentId = description.getAttribute("data-document-id");
     fireEvent.change(title, { target: { value: "Recover me" } });
     fireEvent.change(description, { target: { value: "Recovered body" } });
     await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Expand Page composer" }));
+      fireEvent.click(view.getByRole("button", { name: "Expand task composer" }));
       await Promise.resolve();
     });
-    fireEvent.click(view.getByRole("button", { name: "Close Page creation" }));
+    fireEvent.click(view.getByRole("button", { name: "Close task creation" }));
 
     const recoveryToast = await view.findByRole("alert");
-    expect(recoveryToast.textContent).toContain("Page draft closed");
+    expect(recoveryToast.textContent).toContain("Task draft closed");
     fireEvent.click(view.getByRole("button", { name: "Restore" }));
     expect(await view.findByRole("dialog")).toBeTruthy();
-    expect((view.getByLabelText("Page title") as HTMLInputElement).value).toBe("Recover me");
+    expect((view.getByLabelText("Task title") as HTMLInputElement).value).toBe("Recover me");
     expect((view.getByLabelText("Page description") as HTMLTextAreaElement).value).toBe(
       "Recovered body",
     );
     expect(view.getByLabelText("Page description").getAttribute("data-document-id")).not.toBe(
       firstDocumentId,
     );
-    expect(view.getByRole("button", { name: "Collapse Page composer" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "Collapse task composer" })).toBeTruthy();
   });
 
   test("always closes even when an unexpected draft snapshot cannot be encoded", async () => {
@@ -407,17 +407,17 @@ describe("PageCreateDialog", () => {
 
     try {
       fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
-      fireEvent.change(await view.findByLabelText("Page title"), {
+      fireEvent.change(await view.findByLabelText("Task title"), {
         target: { value: "Corrupted local draft" },
       });
       const fragment = editorState.latestFragment;
       if (!fragment) throw new Error("Expected the Page description fragment");
       fragment.delete(0, fragment.length);
 
-      fireEvent.click(view.getByRole("button", { name: "Close Page creation" }));
+      fireEvent.click(view.getByRole("button", { name: "Close task creation" }));
 
       await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
-      expect(await view.findByText("Page draft couldn’t be preserved.")).toBeTruthy();
+      expect(await view.findByText("Task draft couldn’t be preserved.")).toBeTruthy();
       expect(consoleError).toHaveBeenCalledWith("[page-create:draft-capture]", expect.any(Error));
     } finally {
       consoleError.mockRestore();
@@ -429,7 +429,7 @@ describe("PageCreateDialog", () => {
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
     await view.findByRole("dialog");
     await waitFor(() =>
-      expect(document.activeElement).toBe(view.getByRole("textbox", { name: "Page title" })),
+      expect(document.activeElement).toBe(view.getByRole("textbox", { name: "Task title" })),
     );
     const statusTrigger = view.getByRole("button", { name: "Status" });
     fireEvent.click(statusTrigger);
@@ -437,7 +437,7 @@ describe("PageCreateDialog", () => {
     expect(search.getAttribute("placeholder")).toBe("Change status…");
     expect(view.getByRole("option", { name: "Plan" }).getAttribute("aria-selected")).toBe("true");
     const dialogForm = view
-      .getByRole("heading", { name: "New page" })
+      .getByRole("heading", { name: "New task" })
       .closest('[role="dialog"]')
       ?.querySelector("form");
     expect(dialogForm?.contains(search)).toBe(false);
@@ -493,7 +493,7 @@ describe("PageCreateDialog", () => {
     fireEvent.click(view.getByRole("button", { name: "Open Page create" }));
     await view.findByRole("dialog");
     await waitFor(() =>
-      expect(document.activeElement).toBe(view.getByRole("textbox", { name: "Page title" })),
+      expect(document.activeElement).toBe(view.getByRole("textbox", { name: "Task title" })),
     );
     expect(view.getByRole("button", { name: "Priority" }).textContent).toContain("Priority");
     expect(view.getByRole("button", { name: "Estimate" }).textContent).toContain("Estimate");

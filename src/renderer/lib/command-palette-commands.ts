@@ -22,6 +22,7 @@ import {
 import type { CommandPaletteCommand, CommandPaletteCommandGroup } from "./command-palette";
 import type { SnoozeOption } from "@nodex/mobile-protocol/snooze-options";
 import { buildSnoozeCommands } from "./snooze-palette-commands";
+import { PROJECT_TASKS_DESCRIPTION, PANEL_TOOL_TITLE_MESSAGES } from "./workbench-panel-actions";
 import type { WorkbenchPanelActionKind } from "./workbench-panel-capabilities";
 import { formatToggleFullViewShortcutLabel } from "./workbench-command-shortcuts";
 
@@ -72,6 +73,7 @@ export type CommandPaletteShellCommandId =
 export type CommandPaletteShellCommandHandlers = Record<CommandPaletteShellCommandId, () => void>;
 
 export interface CommandPaletteShellCommandContext {
+  projectTasks?: boolean;
   canGoBack: boolean;
   canSearchFiles?: boolean;
   canSearchText?: boolean;
@@ -880,15 +882,30 @@ export function buildCommandPaletteCommands(
     command(
       OPEN_DB_VIEW_TAB_COMMAND_ID,
       "Panels",
-      {
-        id: "lib.commandPaletteCommands.database.title",
-        defaultMessage: "Open DB View tab",
-      },
-      {
-        id: "lib.commandPaletteCommands.database.description",
-        defaultMessage: "Open the active project database in the right panel",
-      },
-      ["db", "database", "view", "board", "board", "panel", "tab"],
+      context.projectTasks
+        ? {
+            id: "lib.commandPaletteCommands.projectTasks.title",
+            defaultMessage: "Open project tasks",
+          }
+        : {
+            id: "lib.commandPaletteCommands.database.title",
+            defaultMessage: "Open DB View tab",
+          },
+      context.projectTasks
+        ? PROJECT_TASKS_DESCRIPTION
+        : {
+            id: "lib.commandPaletteCommands.database.description",
+            defaultMessage: "Open the active project database in the right panel",
+          },
+      [
+        "db",
+        "database",
+        "view",
+        "board",
+        "panel",
+        "tab",
+        intl.formatMessage(PANEL_TOOL_TITLE_MESSAGES.database),
+      ],
       860,
       {
         disabled: !context.panelActionAvailability.db_view,

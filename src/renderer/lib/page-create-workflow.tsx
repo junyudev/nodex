@@ -74,7 +74,7 @@ export function offerPageCreateDraft(
   toast.info(
     getIntl().formatMessage({
       id: "lib.pageCreateWorkflow.draftClosed",
-      defaultMessage: "Page draft closed",
+      defaultMessage: "Task draft closed",
     }),
     {
       id: `page-create-draft:${request.target.surfaceId}`,
@@ -96,7 +96,7 @@ function restorePageCreateDraft(
     return unavailable(
       getIntl().formatMessage({
         id: "lib.pageCreateWorkflow.draftOpen",
-        defaultMessage: "Close the open Page draft to restore this one.",
+        defaultMessage: "Close the open task draft to restore this one.",
       }),
     );
   const mountedTarget = getPageCreateTarget(appHandle, request.target.surfaceId);
@@ -104,7 +104,7 @@ function restorePageCreateDraft(
     return unavailable(
       getIntl().formatMessage({
         id: "lib.pageCreateWorkflow.restoreDraft",
-        defaultMessage: "Return to the original Board to restore this Page draft.",
+        defaultMessage: "Return to the original view to restore this task draft.",
       }),
     );
 

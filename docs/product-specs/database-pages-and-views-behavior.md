@@ -218,7 +218,7 @@ content directly in their current state; mounting a surface does not replay
 collapse/expand motion.
 Finite empty groups remain present as canonical collapsed rails instead of
 disappearing, while each populated Status column retains the full-width
-`New page` launcher. Historical Table, top-level Toggle List, and Calendar layouts
+`New task` launcher. Historical Table, top-level Toggle List, and Calendar layouts
 migrate to List; inline `pageRef` and toggle-list Blocks remain editor features.
 
 A Board reads Status in pipeline order (Triage, Todo, In Progress, In Review,
@@ -911,7 +911,11 @@ Current-Profile Page creation accepts both Project and projectless actors. The
 selected Data Source determines content placement; it does not grant access or
 supply a missing actor Project.
 
-Every eligible `New page` entry point opens one app-owned composer bound to the
+In a Project's List or Board, `New task` creates a Page in the chosen Status group.
+It is the same Page that opens in the editor and can be linked to a chat.
+The general `New page` command remains available independently of Status.
+
+Every eligible `New task` entry point opens one app-owned composer bound to the
 exact writable View and semantic insertion target. Unmounting the originating
 Board does not discard the draft or move authority to another Board.
 

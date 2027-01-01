@@ -6,7 +6,11 @@ import type { WorkbenchSceneOwner } from "../../shared/workbench-scene";
 import { readWorkbenchAgentContext } from "./workbench-agent-context";
 import { requestTerminalFocus } from "./terminal-focus";
 import { planNewTabReplacement } from "./workbench-new-tab-model";
-import type { PanelNewTabAction, PanelNewTabActionKind } from "./workbench-panel-actions";
+import type {
+  PanelNewTabAction,
+  PanelNewTabActionKind,
+  ProjectViewOwner,
+} from "./workbench-panel-actions";
 import type { ExecuteWorkbenchUiCommand } from "./use-workbench-scene-commands";
 import type { WorkbenchWindowOwner } from "./workbench-window-owner";
 import type { PanelId } from "./types";
@@ -35,6 +39,7 @@ export interface WorkbenchNewTabOwnerContext {
   readonly actions: readonly PanelNewTabAction[];
   /** New tab search ranks Pages from this Project first. */
   readonly currentProjectId: string | null;
+  readonly taskProject?: ProjectViewOwner | null;
   /** True when Terminal can also open in the closed bottom panel. */
   readonly canOpenBottomTerminal: boolean;
 }

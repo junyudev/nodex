@@ -5,19 +5,13 @@ import type { PanelNewTabAction, PanelNewTabActionKind } from "./workbench-panel
 /** How many tools a New tab pins until the person chooses their own. */
 export const NEW_TAB_DEFAULT_PIN_COUNT = 4;
 
-/** Default order of New tab tools. Tools not listed follow in capability order. */
-export const NEW_TAB_TOOL_RANK: readonly PanelNewTabActionKind[] = [
-  "new_page",
-  "side_chat",
-  "terminal",
-  "files",
-  "review",
-  "agents",
-  "db_view",
-  "canvas_stage",
-];
-
-const toolRanks = new Map(NEW_TAB_TOOL_RANK.map((kind, index) => [kind, index]));
+/** Project work comes first. Elsewhere Terminal follows the two creation actions. */
+function defaultToolOrder(hasProjectView: boolean): readonly PanelNewTabActionKind[] {
+  const common = ["files", "review", "agents", "canvas_stage"] as const;
+  return hasProjectView
+    ? ["db_view", "new_page", "side_chat", ...common, "terminal"]
+    : ["new_page", "side_chat", "terminal", ...common];
+}
 
 /** A New tab already is a Browser, and its search field opens Pages directly. */
 export function isNewTabToolKind(kind: PanelNewTabActionKind): boolean {
@@ -50,8 +44,8 @@ export function resolveNewTabShortcutLayout(
     available.set(action.kind, action);
   }
 
-  const rankOf = (kind: PanelNewTabActionKind) => toolRanks.get(kind) ?? NEW_TAB_TOOL_RANK.length;
-  const ranked = [...available.values()].sort((a, b) => rankOf(a.kind) - rankOf(b.kind));
+  const kinds = new Set([...defaultToolOrder(available.has("db_view")), ...available.keys()]);
+  const ranked = [...kinds].flatMap((kind) => available.get(kind) ?? []);
   if (preference === null) {
     return { tools: ranked, pinned: ranked.slice(0, NEW_TAB_DEFAULT_PIN_COUNT) };
   }

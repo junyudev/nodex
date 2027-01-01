@@ -32,7 +32,7 @@ import {
 
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { ContentSaveStatus } from "@/components/shared/content-save-status";
-import { NodexButton } from "@/components/ui/button";
+import { NodexButton, NodexIconButton } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { usePropertyOptionRegistries } from "@/components/database/use-property-option-registries";
 import type { DataSourcePagePropertyMenuSource } from "@/components/database/data-source-page-property-menu-source";
@@ -2367,20 +2367,25 @@ export function DatabaseList({
                             {intl.formatNumber(item.totalRows, { useGrouping: false })}
                           </span>
                           {groupCreateAction ? (
-                            <NodexButton
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={intl.formatMessage({
-                                id: "database.databaseList.newPage",
-                                defaultMessage: "Create new Page",
+                            <NodexIconButton
+                              icon={DatabaseListPlusIcon}
+                              size="xs"
+                              ariaLabel={intl.formatMessage(
+                                {
+                                  id: "database.databaseViewSurface.createTaskInGroup",
+                                  defaultMessage: "Create task in {group}",
+                                },
+                                { group: resolvedGroupLabel },
+                              )}
+                              title={intl.formatMessage({
+                                id: "board.pageCreateDialog.newTask",
+                                defaultMessage: "New task",
                               })}
                               data-page-create-trigger="header"
                               data-page-create-column-id={groupCreateAction.status}
                               className="ml-auto size-6 rounded-full px-0.5 text-[var(--database-list-text-muted)]"
                               onClick={() => groupCreateAction.request(groupCreateAction.status)}
-                            >
-                              <DatabaseListPlusIcon />
-                            </NodexButton>
+                            />
                           ) : null}
                         </span>
                       </div>

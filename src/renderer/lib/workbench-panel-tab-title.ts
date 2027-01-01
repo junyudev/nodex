@@ -9,7 +9,12 @@ import type { WorkbenchSurfaceReference } from "../../shared/nodex-app-tools/wor
 import { presentPageTitle } from "./page-title-projection-store";
 import { presentSessionTitle } from "./session-title-presentation";
 import type { WorkbenchTabProjection } from "./types";
-import { AERIAL_VIEW_TITLE, PANEL_TOOL_TITLE_MESSAGES } from "./workbench-panel-actions";
+import {
+  AERIAL_VIEW_TITLE,
+  PANEL_TOOL_TITLE_MESSAGES,
+  isProjectDefaultView,
+  type ProjectViewOwner,
+} from "./workbench-panel-actions";
 
 const messages = defineMessages({
   inbox: { id: "lib.workbenchSceneTabPresentation.inbox", defaultMessage: "Inbox" },
@@ -28,7 +33,7 @@ type TabTitleSource = TabShape<
 >;
 
 export interface WorkbenchPanelTabTitleOptions {
-  readonly standardDatabaseTitle?: boolean;
+  readonly taskProject?: ProjectViewOwner | null;
 }
 
 /** Presents a tab using its identity, leaving its snapshot intact. */
@@ -36,7 +41,7 @@ export function presentWorkbenchPanelTabTitle(
   tab: TabTitleSource,
   snapshot: string,
   intl: IntlShape = getIntl(),
-  { standardDatabaseTitle }: WorkbenchPanelTabTitleOptions = {},
+  { taskProject }: WorkbenchPanelTabTitleOptions = {},
 ): string {
   switch (tab.kind) {
     case "inbox":
@@ -69,7 +74,11 @@ export function presentWorkbenchPanelTabTitle(
     case "review":
       return intl.formatMessage(PANEL_TOOL_TITLE_MESSAGES.review);
     case "db_view":
-      return standardDatabaseTitle || tab.config.target.kind === "project-default"
+      if (isProjectDefaultView(tab.config, taskProject))
+        return intl.formatMessage(PANEL_TOOL_TITLE_MESSAGES.projectTasks);
+      return tab.config.target.kind === "project-default" ||
+        !snapshot.trim() ||
+        snapshot === "DB View"
         ? intl.formatMessage(PANEL_TOOL_TITLE_MESSAGES.database)
         : presentPageTitle(snapshot, intl);
     case "page_stage":

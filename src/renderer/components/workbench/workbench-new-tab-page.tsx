@@ -37,6 +37,8 @@ import { readWorkbenchAgentContext } from "@/lib/workbench-agent-context";
 import { resolveFileResourceIcon } from "@/components/shared/file-resource-icon";
 import {
   getPanelNewTabAction,
+  isProjectDefaultView,
+  PROJECT_TASKS_ACTION,
   resolvePanelActionShortcutLabel,
 } from "@/lib/workbench-panel-actions";
 import { presentWorkbenchPanelTabTitle } from "@/lib/workbench-panel-tab-title";
@@ -528,15 +530,21 @@ export function useWorkbenchNewTabAddressSuggestions(
     });
   if (!draft) return results.items.map(contentOption);
 
-  // The New tab's own tools; each runs directly when chosen.
+  const observation = readWorkbenchAgentContext(state, owner);
+  const tasksTab = observation?.tabs.find(
+    ({ surface }) =>
+      surface?.kind === "db_view" && isProjectDefaultView(surface.config, context?.taskProject),
+  );
+  // Once open, the tab itself is the shortcut, including its search aliases.
   const tools = (context?.actions ?? [])
-    .filter((action) => isNewTabToolKind(action.kind))
+    .filter((action) => isNewTabToolKind(action.kind) && !(action.kind === "db_view" && tasksTab))
     .map((action): BrowserAddressWorkspaceOption => {
       const shortcut = resolvePanelActionShortcutLabel(action, port.isMac, port.commandKeymapState);
       return {
         id: `action:${action.kind}`,
         kind: "launch-action",
         title: action.label,
+        aliases: action.aliases,
         icon: <action.Icon className="icon-xs" />,
         detail: intl.formatMessage({
           id: "workbench.workbenchNewTabPage.tool",
@@ -548,7 +556,6 @@ export function useWorkbenchNewTabAddressSuggestions(
         onSelect: () => open({ kind: "action", action: action.kind }),
       };
     });
-  const observation = readWorkbenchAgentContext(state, owner);
   const tabs = (observation?.tabs ?? [])
     .filter((tab) => tab.tabId !== surfaceId)
     .map((tab): BrowserAddressWorkspaceOption => {
@@ -579,28 +586,32 @@ export function useWorkbenchNewTabAddressSuggestions(
       }
       const surface = tab.surface;
       const kind = surface?.kind;
-      const Icon = isWorkbenchCustomizeItemKind(kind)
-        ? WORKBENCH_CUSTOMIZE_TAB_ICONS[kind]
-        : kind === "plugin_app"
-          ? PluginsIcon
-          : kind === "page_file"
-            ? resolveFileResourceIcon(surface.config.logicalPath ?? surface.titleSnapshot)
-            : kind &&
-                kind !== "conversation" &&
-                kind !== "inbox" &&
-                kind !== "customize" &&
-                kind !== "image_editor"
-              ? getPanelNewTabAction(kind).Icon
-              : SidePanelSideChatIcon;
+      const isTasks = tab === tasksTab;
+      const Icon = isTasks
+        ? PROJECT_TASKS_ACTION.Icon
+        : isWorkbenchCustomizeItemKind(kind)
+          ? WORKBENCH_CUSTOMIZE_TAB_ICONS[kind]
+          : kind === "plugin_app"
+            ? PluginsIcon
+            : kind === "page_file"
+              ? resolveFileResourceIcon(surface.config.logicalPath ?? surface.titleSnapshot)
+              : kind &&
+                  kind !== "conversation" &&
+                  kind !== "inbox" &&
+                  kind !== "customize" &&
+                  kind !== "image_editor"
+                ? getPanelNewTabAction(kind).Icon
+                : SidePanelSideChatIcon;
       return {
         id: `tab:${tab.tabId}`,
         kind: "switch-tab",
+        aliases: isTasks ? PROJECT_TASKS_ACTION.aliases : undefined,
         title:
           tab.surface?.kind === "page_stage"
             ? presentPageTitle(tab.surface.titleSnapshot, intl)
             : tab.surface
               ? presentWorkbenchPanelTabTitle(tab.surface, tab.surface.titleSnapshot, intl, {
-                  standardDatabaseTitle: owner.kind === "project",
+                  taskProject: context?.taskProject,
                 })
               : tab.auxiliary?.kind === "side_chat"
                 ? presentSessionTitle(tab.auxiliary.title, intl)

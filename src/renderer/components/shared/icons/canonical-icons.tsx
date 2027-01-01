@@ -318,6 +318,16 @@ const AERIAL_VIEW_PATHS = lineGlyphPaths(
   "M6.75 4.75h6.5M4.75 6.75v5.5a3 3 0 0 0 3 3h5.5",
 );
 
+const PROJECT_TASKS_PATHS = lineGlyphPaths(
+  "M2.25 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 1 0-3.5 0M9 4.5h8.5",
+  "M2.25 10a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 1 0-3.5 0M9 10h8.5",
+  "M2.25 15.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 1 0-3.5 0M9 15.5h5.5",
+);
+
+export function ProjectTasksIcon(props: CanonicalIconProps) {
+  return <CanonicalGlyph {...props} paths={PROJECT_TASKS_PATHS} />;
+}
+
 // A run's phases as staggered bars: each starts where the one before it is under way, so the
 // mark reads as a plan worked through in order rather than as one task.
 const WORKFLOW_RUN_PATHS = lineGlyphPaths("M3.25 5h6.5", "M6.75 10h6.5", "M10.25 15h6.5");
