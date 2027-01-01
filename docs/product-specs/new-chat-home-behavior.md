@@ -67,6 +67,12 @@ chat into it, like choosing any other Project, and the person stays in the chat.
 dialog, with or without a new Project, returns the keyboard to the message. A Project that cannot
 be created keeps the dialog open with the reason.
 
+## System prompt
+
+New Chat shows no control for the [system prompt](agent-instructions-behavior.md#system-prompts).
+The Composer's `+` and `/` menus offer the person's own, and the one they choose shows in its footer
+until the first message.
+
 ## Execution context
 
 New Chat offers the local Project workspace or a new worktree. Both choices use

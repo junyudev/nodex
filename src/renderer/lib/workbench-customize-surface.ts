@@ -39,10 +39,12 @@ export function customizeItemFromSurface(surface: WorkbenchCustomizeSurface): Cu
   switch (kind) {
     case "instruction":
       return { kind, instructionId: config.instructionId };
+    case "system_prompt":
+      return { kind, systemPromptId: config.systemPromptId };
     case "instruction_file":
       return { kind, fileId: config.fileId, path: config.path };
     case "agent_instructions":
-      return { kind, agentId: config.agentId };
+      return { kind, agentId: config.agentId, systemPromptId: config.systemPromptId };
     case "plugin":
       return { kind, target: config.target };
     case "skill":
@@ -59,6 +61,8 @@ export function customizeSurfaceRequest(
   switch (kind) {
     case "instruction":
       return { kind, config: { instructionId: item.instructionId }, titleSnapshot: title };
+    case "system_prompt":
+      return { kind, config: { systemPromptId: item.systemPromptId }, titleSnapshot: title };
     case "instruction_file":
       return {
         kind,
@@ -66,7 +70,15 @@ export function customizeSurfaceRequest(
         titleSnapshot: title ?? item.path?.split(/[/\\]/).at(-1),
       };
     case "agent_instructions":
-      return { kind, config: { ...context, agentId: item.agentId }, titleSnapshot: title };
+      return {
+        kind,
+        config: {
+          ...context,
+          agentId: item.agentId,
+          ...(item.systemPromptId ? { systemPromptId: item.systemPromptId } : {}),
+        },
+        titleSnapshot: title,
+      };
     case "plugin":
       return {
         kind,

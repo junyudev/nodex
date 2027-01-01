@@ -110,11 +110,9 @@ import {
 import { cn } from "../../../../lib/utils";
 import {
   CloseIcon,
-  GoalClearIcon,
   GoalTargetIcon,
   InboxIcon,
   ComposerResumeIcon,
-  ComposerPlanModeCloseIcon,
   ComposerPlanModeIcon,
   FileIcon,
   ActivitySpinnerIcon,
@@ -156,9 +154,11 @@ import type {
 } from "../../thread-stage-types";
 import { ComposerActionTooltipContent } from "./composer-submit-tooltip";
 import { QueuedFollowUpSendDialog } from "./queued-follow-up-send-dialog";
+import { ComposerModeChip } from "./composer-mode-chip";
 import { ComposerNoticeRail } from "./composer-notice-rail";
 import { ComposerRestLine, readChatRest } from "./composer-rest-line";
 import { ComposerReviewRail, useChatReview } from "./composer-review-rail";
+import { ComposerSystemPromptChip, composerSystemPromptChoice } from "./composer-system-prompt";
 import { ComposerTipLine } from "./composer-tip-line";
 import {
   isComposerDictationShortcutTargetBlocked,
@@ -217,6 +217,7 @@ import {
 import { ComposerFeedbackDialog } from "./composer-feedback-dialog";
 import {
   buildComposerSlashCommands,
+  SYSTEM_PROMPT_SLASH_COMMAND_ID,
   canUseComposerGoal,
 } from "./slash-command-menu/slash-command-registry";
 import { useMiniSettings } from "@/lib/use-mini-settings";
@@ -262,7 +263,6 @@ import {
 import {
   COMPOSER_FOOTER_LABEL_NARROW_CLASS_NAME,
   COMPOSER_FOOTER_LABEL_WIDE_CLASS_NAME,
-  COMPOSER_FOOTER_PLAN_ACCESSORY_BUTTON_CLASS_NAME,
   COMPOSER_PRIMARY_ACTION_BUTTON_CLASS_NAME,
   ComposerFooterAccessoryDivider,
 } from "@/components/composer/composer-footer-controls";
@@ -842,84 +842,40 @@ export const __composerAddContextTestUtils = {
   removePersistedMentionPrompt,
 };
 
-function ActiveComposerModeChip({
-  model,
-  onToggle,
-}: {
-  model: ThreadFooterModel;
-  onToggle: () => void;
-}) {
+function PlanModeChip({ onRemove }: { onRemove: () => void }) {
   const intl = useIntl();
-  if (model.selectedCollaborationMode !== "plan") {
-    return null;
-  }
-
+  const label = intl.formatMessage({
+    id: "conversation.localConversationThreadComposer.plan",
+    defaultMessage: "Plan",
+    description: "Active Plan mode indicator",
+  });
   return (
-    <NodexTooltip
-      tooltipContent={<PlanModeTooltipContent />}
-      side="top"
-      align="center"
-      sideOffset={4}
-      tooltipBodyClassName="text-center"
-    >
-      <button
-        type="button"
-        aria-label={intl.formatMessage({
-          id: "conversation.localConversationThreadComposer.plan",
-          defaultMessage: "Plan",
-          description: "Active Plan mode indicator",
-        })}
-        className={COMPOSER_FOOTER_PLAN_ACCESSORY_BUTTON_CLASS_NAME}
-        onClick={() => {
-          onToggle();
-        }}
-      >
-        <ComposerPlanModeIcon className="group-hover:hidden" />
-        <ComposerPlanModeCloseIcon className="hidden group-hover:block" />
-        <span className={COMPOSER_FOOTER_LABEL_NARROW_CLASS_NAME}>
-          {intl.formatMessage({
-            id: "conversation.localConversationThreadComposer.plan",
-            defaultMessage: "Plan",
-            description: "Active Plan mode indicator",
-          })}
-        </span>
-      </button>
-    </NodexTooltip>
+    <ComposerModeChip
+      icon={ComposerPlanModeIcon}
+      label={label}
+      ariaLabel={label}
+      tooltip={<PlanModeTooltipContent />}
+      labelClassName={COMPOSER_FOOTER_LABEL_NARROW_CLASS_NAME}
+      onRemove={onRemove}
+    />
   );
 }
 
-function ActiveGoalModeChip({ active, onClear }: { active: boolean; onClear: () => void }) {
+function GoalModeChip({ onRemove }: { onRemove: () => void }) {
   const intl = useIntl();
-  if (!active) {
-    return null;
-  }
-
   return (
-    <NodexTooltip
-      tooltipContent={
+    <ComposerModeChip
+      icon={GoalTargetIcon}
+      label={getThreadGoalMessage("composer.goalModeIndicator", intl)}
+      ariaLabel={getThreadGoalMessage("composer.goalModeIndicator.clear", intl)}
+      tooltip={
         <span className="text-token-foreground">
           {getThreadGoalMessage("composer.goalModeIndicator.tooltip", intl)}
         </span>
       }
-      side="top"
-      align="center"
-      sideOffset={4}
-    >
-      <button
-        type="button"
-        aria-label={getThreadGoalMessage("composer.goalModeIndicator.clear", intl)}
-        className={COMPOSER_FOOTER_PLAN_ACCESSORY_BUTTON_CLASS_NAME}
-        onClick={() => {
-          onClear();
-        }}
-      >
-        <GoalTargetIcon className="icon-xs shrink-0 group-hover:hidden" />
-        <GoalClearIcon className="icon-xs hidden shrink-0 group-hover:block" />
-        <span className={COMPOSER_FOOTER_LABEL_WIDE_CLASS_NAME}>
-          {getThreadGoalMessage("composer.goalModeIndicator", intl)}
-        </span>
-      </button>
-    </NodexTooltip>
+      labelClassName={COMPOSER_FOOTER_LABEL_WIDE_CLASS_NAME}
+      onRemove={onRemove}
+    />
   );
 }
 
@@ -3804,6 +3760,8 @@ function HydratedThreadComposer({
       ? null
       : (slashSubmenuItems.find((item) => item.current)?.id ?? null),
   });
+  const systemPromptChoice = composerSystemPromptChoice(model);
+  const chosenSystemPrompt = systemPromptChoice?.selected ?? null;
   const planModeAvailable = hasPlanMode(model.collaborationModes);
   const togglePlanMode = (): boolean => {
     const nextMode = resolveNextComposerPlanMode({
@@ -4647,13 +4605,30 @@ function HydratedThreadComposer({
       {permissionControl}
     </div>
   );
-  const floatingTrailingControls = (
-    <div className="flex min-w-0 shrink-0 items-center gap-2">
-      {model.selectedCollaborationMode === "plan" || goalModeActive ? (
+  const planModeActive = model.selectedCollaborationMode === "plan";
+  // What is on for the chat, and nothing for what is not.
+  const modeChips = (
+    <>
+      {planModeActive || goalModeActive || chosenSystemPrompt ? (
         <ComposerFooterAccessoryDivider />
       ) : null}
-      <ActiveComposerModeChip model={model} onToggle={togglePlanMode} />
-      <ActiveGoalModeChip active={hasFooterGoalChip} onClear={clearFooterGoal} />
+      {planModeActive ? <PlanModeChip onRemove={togglePlanMode} /> : null}
+      {hasFooterGoalChip ? <GoalModeChip onRemove={clearFooterGoal} /> : null}
+      {chosenSystemPrompt ? (
+        <ComposerSystemPromptChip
+          prompt={chosenSystemPrompt}
+          disabled={busyAction !== null}
+          onRemove={() => {
+            systemPromptChoice?.choose(null);
+            promptEditorRef.current?.focus();
+          }}
+        />
+      ) : null}
+    </>
+  );
+  const floatingTrailingControls = (
+    <div className="flex min-w-0 shrink-0 items-center gap-2">
+      {modeChips}
       <div className="flex min-w-0 items-center gap-1">{intelligenceControls}</div>
 
       {dictationControl}
@@ -4664,12 +4639,7 @@ function HydratedThreadComposer({
     <div className="flex min-w-0 items-center gap-[5px]">
       {addContextControl}
       {permissionControl}
-
-      {model.selectedCollaborationMode === "plan" || goalModeActive ? (
-        <ComposerFooterAccessoryDivider />
-      ) : null}
-      <ActiveComposerModeChip model={model} onToggle={togglePlanMode} />
-      <ActiveGoalModeChip active={hasFooterGoalChip} onClear={clearFooterGoal} />
+      {modeChips}
     </div>
   );
   const standardTrailingControls = (
@@ -4757,7 +4727,8 @@ function HydratedThreadComposer({
           }
           goalAvailable={canUseComposerGoal(model, actions)}
           planModeAvailable={planModeAvailable}
-          planModeActive={model.selectedCollaborationMode === "plan"}
+          planModeActive={planModeActive}
+          systemPromptChoice={systemPromptChoice}
           onClose={closeAddContextMenu}
           onDismiss={dismissAddContextMenu}
           onPickFiles={handlePickComposerFiles}
@@ -4765,6 +4736,12 @@ function HydratedThreadComposer({
           onTogglePlanMode={() => {
             togglePlanMode();
           }}
+          onOpenSystemPrompts={() =>
+            promptEditorRef.current?.openSlashSubmenu({
+              kind: "slash-command",
+              commandId: SYSTEM_PROMPT_SLASH_COMMAND_ID,
+            })
+          }
           onCaptureAppshot={handleCaptureAppshot}
           onProjectChange={(projectId) => {
             actions.onNewThreadProjectChange?.(projectId);

@@ -137,6 +137,9 @@ export const make = Effect.gen(function* () {
         ? { hostId: surface.config.hostId, path: surface.config.manifestPath }
         : {}),
       ...(surface.kind === "instruction" ? { instructionId: surface.config.instructionId } : {}),
+      ...(surface.kind === "system_prompt"
+        ? { systemPromptId: surface.config.systemPromptId }
+        : {}),
       ...(surface.kind === "instruction_file"
         ? {
             hostId: surface.config.hostId,
@@ -149,6 +152,9 @@ export const make = Effect.gen(function* () {
         ? {
             hostId: surface.config.hostId,
             agentId: surface.config.agentId,
+            ...(surface.config.systemPromptId
+              ? { systemPromptId: surface.config.systemPromptId }
+              : {}),
             projectId: surface.config.projectId,
           }
         : {}),

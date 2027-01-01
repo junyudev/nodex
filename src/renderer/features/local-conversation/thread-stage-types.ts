@@ -69,6 +69,7 @@ import type { CodexExecutionProfile } from "../../../shared/codex-execution-prof
 import type { ComposerIntelligenceSelection } from "./view/composer/composer-intelligence-types";
 import type { CommandShortcutPresentation } from "../../../shared/command-keybindings";
 import type { LocalConversationAttachmentState } from "./conversation-attachment-state";
+import type { ChatSystemPrompt, SavedSystemPrompt } from "../../../shared/system-prompts";
 
 /** How ensuring a Project's default draft treats the window. */
 export interface EnsureDefaultDraftOptions {
@@ -366,8 +367,25 @@ export interface ConversationBackgroundTasks {
 export type StoppableBackgroundTasks = ConversationBackgroundTasks &
   Required<Pick<ConversationBackgroundTasks, "stop">>;
 
+/** The system prompts an unstarted chat can start with. */
+export interface SystemPromptChoice {
+  /** The person's that are ready to use, in their order. */
+  readonly prompts: readonly SavedSystemPrompt[];
+  /** The one the chat starts with, or null for the standard one. */
+  readonly selected: SavedSystemPrompt | null;
+  /** Why the selected Agent takes only the standard one, or null when it takes them all. */
+  readonly unavailableReason: string | null;
+  readonly choose: (systemPromptId: string | null) => void;
+  /** Starts a new one for this chat and returns its id; the chat has it once it is written. */
+  readonly create: () => string;
+}
+
 /** Capabilities vary by provider; the stage, timeline, editor and request UI are shared. */
 export interface ConversationProviderPresentation {
+  /** Present once it is known, while the chat has not started. */
+  readonly systemPromptChoice?: SystemPromptChoice | null;
+  /** The person's system prompt a started chat keeps, as it was when the chat started. */
+  readonly systemPrompt?: ChatSystemPrompt | null;
   readonly admissionQueue?: {
     readonly runId: string;
     readonly target: AgentRuntimeSessionTarget;
@@ -580,11 +598,15 @@ export interface ThreadStageActions {
   onOpenNewThreadLocalEnvironmentsSettings?: (configPath?: string | null) => void;
   onOpenHooksSettings?: (target: CodexHooksSettingsTarget) => void;
   onOpenVoiceSettings?: (recordingId?: string) => void;
+  /** Opens one of the person's system prompts; absent where this window can't edit them. */
+  onOpenSystemPrompt?: (systemPromptId: string) => void;
   onNewThreadProjectChange?: (projectId: string | null) => void;
   onRequestNewChatProjectCreate?: () => void;
   onStartNewChatWithPrompt?: (input: {
     projectId: string | null;
     prompt: string;
+    /** Starts the chat with one of the person's system prompts chosen. */
+    systemPromptId?: string;
     isSourceCurrent?: () => boolean;
   }) => Promise<void>;
   onComposerCapabilitiesChanged?: () => Promise<void>;
@@ -762,6 +784,7 @@ export type ThreadStageHostActions = Pick<
   | "onRefreshNewThreadStartInEnvironments"
   | "onOpenNewThreadLocalEnvironmentsSettings"
   | "onOpenVoiceSettings"
+  | "onOpenSystemPrompt"
   | "onOpenSummaryBrowserRow"
   | "onOpenSummaryAutomation"
   | "onAddSummaryHeartbeat"

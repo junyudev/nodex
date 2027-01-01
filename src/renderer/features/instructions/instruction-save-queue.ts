@@ -1,30 +1,33 @@
-import type { AgentInstructionsSettings } from "../../../shared/agent-instructions-settings";
+import type { AgentRuntimeSettings } from "../../../shared/agent-runtime-settings";
 
-/** One edit, written as what it does to whatever the person's instructions are at the time. */
-export type InstructionsChange = (current: AgentInstructionsSettings) => AgentInstructionsSettings;
+/** What the person writes for their Agents: instructions for every chat, and system prompts. */
+export type AgentGuidance = Pick<AgentRuntimeSettings, "instructions" | "systemPrompts">;
+
+/** One edit, written as what it does to whatever the person's guidance is at the time. */
+export type GuidanceChange = (current: AgentGuidance) => AgentGuidance;
 
 export interface InstructionSavePort {
   /** What the page shows now, or undefined until the first read arrives. */
-  readonly current: () => AgentInstructionsSettings | undefined;
-  /** Shows instructions on the page ahead of their save. */
-  readonly show: (settings: AgentInstructionsSettings) => void;
+  readonly current: () => AgentGuidance | undefined;
+  /** Shows guidance on the page ahead of its save. */
+  readonly show: (guidance: AgentGuidance) => void;
   /** Reads what Main holds now, which another window may have changed. */
-  readonly read: () => Promise<AgentInstructionsSettings>;
-  /** Saves the whole group and returns what Main kept. */
-  readonly write: (settings: AgentInstructionsSettings) => Promise<AgentInstructionsSettings>;
+  readonly read: () => Promise<AgentGuidance>;
+  /** Saves all of it and returns what Main kept. */
+  readonly write: (guidance: AgentGuidance) => Promise<AgentGuidance>;
   readonly fail: (cause: unknown) => void;
 }
 
 export interface InstructionSaveQueue {
   /**
-   * Shows a change at once and saves it. Resolves false when the instructions have not loaded
+   * Shows a change at once and saves it. Resolves false when the guidance has not loaded
    * yet, or when a save covering the change failed.
    */
-  readonly apply: (change: InstructionsChange) => Promise<boolean>;
+  readonly apply: (change: GuidanceChange) => Promise<boolean>;
 }
 
-const replay = (base: AgentInstructionsSettings, changes: readonly InstructionsChange[]) =>
-  changes.reduce((settings, change) => change(settings), base);
+const replay = (base: AgentGuidance, changes: readonly GuidanceChange[]) =>
+  changes.reduce((guidance, change) => change(guidance), base);
 
 /**
  * Saves edits one batch at a time. Each batch is replayed over what Main holds at that moment, so
@@ -32,7 +35,7 @@ const replay = (base: AgentInstructionsSettings, changes: readonly InstructionsC
  * saved next. A failed batch is reported and dropped; the edits after it are still saved.
  */
 export function createInstructionSaveQueue(port: InstructionSavePort): InstructionSaveQueue {
-  let pending: InstructionsChange[] = [];
+  let pending: GuidanceChange[] = [];
   let running: Promise<boolean> | null = null;
 
   async function drain(): Promise<boolean> {

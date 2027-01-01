@@ -27,6 +27,14 @@ export type WorkbenchInstructionSurfaceConfig = z.infer<
   typeof WorkbenchInstructionSurfaceConfigSchema
 >;
 
+/** One of the person's system prompts. They belong to the Profile too. */
+export const WorkbenchSystemPromptSurfaceConfigSchema = z.strictObject({
+  systemPromptId: z.string().min(1).max(128),
+});
+export type WorkbenchSystemPromptSurfaceConfig = z.infer<
+  typeof WorkbenchSystemPromptSurfaceConfigSchema
+>;
+
 /** One instruction file an Agent reads, such as `~/.claude/CLAUDE.md`. */
 export const WorkbenchInstructionFileSurfaceConfigSchema = z.strictObject({
   ...context,
@@ -43,6 +51,8 @@ export const WorkbenchAgentInstructionsSurfaceConfigSchema = z.strictObject({
   ...context,
   /** The provider instance shown; null shows the first Agent that can run. */
   agentId: z.string().min(1).max(256).nullable(),
+  /** The system prompt the chat would start with; absent for a standard chat. */
+  systemPromptId: z.string().min(1).max(128).optional(),
 });
 export type WorkbenchAgentInstructionsSurfaceConfig = z.infer<
   typeof WorkbenchAgentInstructionsSurfaceConfigSchema

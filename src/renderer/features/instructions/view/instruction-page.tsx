@@ -1,16 +1,8 @@
 import { useIntl } from "@/lib/i18n";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { writeInstruction } from "@nodex/agent-runtime/instructions";
 import { PAGE_TITLE_TEXT_CLASS_NAME } from "@/components/block-documents/page-title-typography";
-import { DownArrowIcon, UpArrowIcon } from "@/components/shared/icons";
-import { EllipsisIcon, TrashIcon } from "@/components/shared/icons/customize-action-icons";
 import { NodexSwitch } from "@/components/ui/button";
-import {
-  NodexDropdownItem,
-  NodexDropdownMenu,
-  NodexDropdownSeparator,
-} from "@/components/ui/dropdown";
-import { PageEmptyState } from "@/components/ui/section-header";
 import { NodexSegmentedControl } from "@/components/ui/segmented-control";
 import {
   NodexSettingsSection,
@@ -18,10 +10,8 @@ import {
   NodexSettingsRow,
   NodexSettingsTextField,
 } from "@/components/ui/settings";
-import { toast } from "@/components/ui/toast";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
-import { cn } from "@/lib/utils";
 import {
   AGENT_INSTRUCTION_NOTE_MAX_LENGTH,
   AGENT_INSTRUCTION_TEXT_MAX_LENGTH,
@@ -35,11 +25,16 @@ import {
 import type { CustomizeItemHost } from "../../plugins/customize-navigation";
 import { instructionTargetAgents, type InstructionTargetAgent } from "../instruction-catalog";
 import { instructionTitle, targetAgentLabel, targetProblem } from "../instruction-presentation";
-import { useAgentInstructions, type AgentInstructionsModel } from "../use-agent-instructions";
+import { useAgentInstructions } from "../use-agent-guidance";
+import {
+  GuidanceActionsMenu,
+  GuidanceItemPage,
+  GuidanceTitleField,
+  MissingGuidanceItem,
+} from "./guidance-item";
 import { InstructionTargetRows } from "./instruction-target-rows";
 import { InstructionAudienceRow, InstructionWorkLanes } from "./instruction-work-lanes";
 
-const PAGE_COLUMN_CLASS = "mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pt-8 pb-16";
 const PREVIEW_CLASS =
   "max-h-96 overflow-y-auto rounded-lg bg-token-foreground/[0.035] px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-token-text-secondary ring-[0.5px] ring-token-border ring-inset";
 
@@ -284,143 +279,6 @@ function TextBody({
   );
 }
 
-function TitleField({
-  instruction,
-  title,
-  update,
-}: {
-  readonly instruction: AgentInstruction;
-  readonly title: string;
-  readonly update: Update<TextInstruction>;
-}) {
-  const intl = useIntl();
-  const [draft, setDraft] = useState<string | null>(null);
-  if (instruction.kind !== "text") return <h1 className={PAGE_TITLE_TEXT_CLASS_NAME}>{title}</h1>;
-  const commit = () => {
-    if (draft !== null && draft !== instruction.title)
-      update((current) => ({ ...current, title: draft.trim() }));
-    setDraft(null);
-  };
-  return (
-    <input
-      aria-label={intl.formatMessage({ id: "instructions.text.title", defaultMessage: "Title" })}
-      autoFocus={instruction.title === "" && instruction.text === ""}
-      maxLength={AGENT_INSTRUCTION_TITLE_MAX_LENGTH}
-      className={cn(
-        PAGE_TITLE_TEXT_CLASS_NAME,
-        "bg-transparent outline-hidden placeholder:text-(--foreground-disabled)",
-      )}
-      placeholder={intl.formatMessage({
-        id: "instructions.title.untitled",
-        defaultMessage: "Untitled instruction",
-      })}
-      value={draft ?? instruction.title}
-      onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") {
-          setDraft(null);
-          event.currentTarget.blur();
-        }
-      }}
-    />
-  );
-}
-
-function ActionsMenu({
-  model,
-  instruction,
-  title,
-  host,
-}: {
-  readonly model: AgentInstructionsModel;
-  readonly instruction: AgentInstruction;
-  readonly title: string;
-  readonly host: CustomizeItemHost;
-}) {
-  const intl = useIntl();
-  const list = model.settings.instructions;
-  const index = list.findIndex(({ id }) => id === instruction.id);
-  const remove = () => {
-    void model.remove(instruction.id);
-    host.onClose();
-    toast.info(
-      intl.formatMessage(
-        { id: "instructions.deleted", defaultMessage: "Deleted “{title}”" },
-        { title },
-      ),
-      {
-        id: `instruction-deleted-${instruction.id}`,
-        action: {
-          label: intl.formatMessage({ id: "instructions.undo", defaultMessage: "Undo" }),
-          onClick: () =>
-            void model.change((current) => ({
-              ...current,
-              instructions: [
-                ...current.instructions.slice(0, index),
-                instruction,
-                ...current.instructions.slice(index),
-              ],
-            })),
-        },
-      },
-    );
-  };
-  return (
-    <NodexDropdownMenu
-      align="end"
-      triggerButton={
-        <ToolbarButton
-          color="ghost"
-          aria-label={intl.formatMessage({
-            id: "instructions.more",
-            defaultMessage: "More actions",
-          })}
-        >
-          <EllipsisIcon />
-        </ToolbarButton>
-      }
-    >
-      <NodexDropdownItem
-        disabled={index <= 0}
-        leftSlot={<UpArrowIcon className="icon-xs" />}
-        onSelect={() => void model.move(instruction.id, -1)}
-      >
-        {intl.formatMessage({ id: "instructions.moveUp", defaultMessage: "Move up" })}
-      </NodexDropdownItem>
-      <NodexDropdownItem
-        disabled={index < 0 || index >= list.length - 1}
-        leftSlot={<DownArrowIcon className="icon-xs" />}
-        onSelect={() => void model.move(instruction.id, 1)}
-      >
-        {intl.formatMessage({ id: "instructions.moveDown", defaultMessage: "Move down" })}
-      </NodexDropdownItem>
-      <NodexDropdownItem
-        onSelect={() => {
-          const copy = model.duplicate(instruction.id);
-          if (copy)
-            host.navigation.openItem(
-              { kind: "instruction", instructionId: copy },
-              { mode: "durable", title },
-            );
-        }}
-      >
-        {intl.formatMessage({ id: "instructions.duplicate", defaultMessage: "Duplicate" })}
-      </NodexDropdownItem>
-      <NodexDropdownSeparator />
-      <NodexDropdownItem
-        tone="danger"
-        leftSlot={<TrashIcon className="icon-xs" />}
-        onSelect={remove}
-      >
-        {intl.formatMessage({ id: "instructions.delete", defaultMessage: "Delete" })}
-      </NodexDropdownItem>
-    </NodexDropdownMenu>
-  );
-}
-
 /**
  * One instruction, as a page of settings: who takes the work and what it covers, which Agents
  * receive it, and the exact text they read. Every change is saved as it is made.
@@ -437,23 +295,20 @@ export function InstructionPage({
   const model = useAgentInstructions();
   const providers = useCurrentAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
-  const instruction = model.settings.instructions.find(({ id }) => id === instructionId);
+  const instruction = model.items.find(({ id }) => id === instructionId);
   const title = instruction ? instructionTitle(instruction, providers, intl) : null;
   useEffect(() => {
     if (title) onTitleChange(title);
   }, [onTitleChange, title]);
   if (!instruction || !title) {
     return (
-      <div className="flex h-full items-center justify-center">
-        {model.ready ? (
-          <PageEmptyState
-            title={intl.formatMessage({
-              id: "instructions.missing",
-              defaultMessage: "This instruction is no longer here",
-            })}
-          />
-        ) : null}
-      </div>
+      <MissingGuidanceItem
+        ready={model.ready}
+        title={intl.formatMessage({
+          id: "instructions.missing",
+          defaultMessage: "This instruction is no longer here",
+        })}
+      />
     );
   }
   const update = <T extends AgentInstruction>(change: (current: T) => T) =>
@@ -474,115 +329,126 @@ export function InstructionPage({
       : agents.filter(({ instanceId }) => instanceId !== instruction.target.providerInstanceId);
 
   return (
-    <div className="scrollbar-token h-full w-full overflow-y-auto">
-      <div className={PAGE_COLUMN_CLASS}>
-        <div className="flex flex-col gap-1">
-          <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1">
-              <TitleField instruction={instruction} title={title} update={update} />
-            </div>
-            <div className="flex h-9 shrink-0 items-center gap-2">
-              <NodexSwitch
-                checked={instruction.enabled}
-                ariaLabel={intl.formatMessage(
-                  { id: "instructions.sidebar.toggle", defaultMessage: "Send {title}" },
-                  { title },
-                )}
-                onCheckedChange={(enabled) => update((current) => ({ ...current, enabled }))}
-              />
-              <ActionsMenu model={model} instruction={instruction} title={title} host={host} />
-            </div>
-          </div>
-          <p className="px-0.5 text-sm text-token-description-foreground">
-            {instruction.kind === "text"
-              ? intl.formatMessage({
-                  id: "instructions.text.scope",
-                  defaultMessage: "Sent on every turn, including to the tasks Agents delegate.",
-                })
-              : intl.formatMessage({
-                  id: "instructions.directing.scope",
-                  defaultMessage:
-                    "Sent to Agents directing work, not to the tasks they delegate or to the Agent it names.",
-                })}
-          </p>
-        </div>
-
-        {problem && instruction.enabled ? (
-          <PageNotice
-            actions={
-              <ToolbarButton color="outline" onClick={navigation.onOpenAgentsSettings}>
-                {intl.formatMessage({
-                  id: "instructions.problem.settings",
-                  defaultMessage: "Agent settings",
-                })}
-              </ToolbarButton>
-            }
-          >
-            {intl.formatMessage(
-              {
-                id: "instructions.problem.notice",
-                defaultMessage: "{problem}, so nothing is sent until it can take work.",
-              },
-              { problem },
-            )}
-          </PageNotice>
-        ) : null}
-
-        {instruction.kind === "text" ? (
-          <TextBody instruction={instruction} update={update} />
-        ) : null}
-        {instruction.kind === "hand-off" ? (
-          <HandOffSections
-            instruction={instruction}
-            agents={agents}
-            targetLabel={targetLabel}
-            unavailableLabel={unavailableLabel}
-            update={update}
-          />
-        ) : null}
-        {instruction.kind === "review" ? (
-          <NodexSettingsSection
-            title={intl.formatMessage({
-              id: "instructions.review.who",
-              defaultMessage: "Who reviews",
+    <GuidanceItemPage
+      title={
+        instruction.kind === "text" ? (
+          <GuidanceTitleField
+            value={instruction.title}
+            placeholder={intl.formatMessage({
+              id: "instructions.title.untitled",
+              defaultMessage: "Untitled instruction",
             })}
-          >
-            <InstructionTargetRows
-              label={intl.formatMessage({
-                id: "instructions.handOff.agent",
-                defaultMessage: "Agent and model",
+            maxLength={AGENT_INSTRUCTION_TITLE_MAX_LENGTH}
+            autoFocus={instruction.title === "" && instruction.text === ""}
+            onCommit={(next) => update<TextInstruction>((current) => ({ ...current, title: next }))}
+          />
+        ) : (
+          <h1 className={PAGE_TITLE_TEXT_CLASS_NAME}>{title}</h1>
+        )
+      }
+      actions={
+        <>
+          <NodexSwitch
+            checked={instruction.enabled}
+            ariaLabel={intl.formatMessage(
+              { id: "instructions.sidebar.toggle", defaultMessage: "Send {title}" },
+              { title },
+            )}
+            onCheckedChange={(enabled) => update((current) => ({ ...current, enabled }))}
+          />
+          <GuidanceActionsMenu
+            list={model}
+            item={instruction}
+            title={title}
+            host={host}
+            toCustomizeItem={(id) => ({ kind: "instruction", instructionId: id })}
+          />
+        </>
+      }
+      scope={
+        instruction.kind === "text"
+          ? intl.formatMessage({
+              id: "instructions.text.scope",
+              defaultMessage: "Sent on every turn, including to the tasks Agents delegate.",
+            })
+          : intl.formatMessage({
+              id: "instructions.directing.scope",
+              defaultMessage:
+                "Sent to Agents directing work, not to the tasks they delegate or to the Agent it names.",
+            })
+      }
+    >
+      {problem && instruction.enabled ? (
+        <PageNotice
+          actions={
+            <ToolbarButton color="outline" onClick={navigation.onOpenAgentsSettings}>
+              {intl.formatMessage({
+                id: "instructions.problem.settings",
+                defaultMessage: "Agent settings",
               })}
-              agents={agents}
-              target={instruction.target}
-              unavailableLabel={unavailableLabel}
-              onChange={(target) =>
-                update<ReviewInstruction>((current) => ({ ...current, target }))
-              }
-            />
-          </NodexSettingsSection>
-        ) : null}
+            </ToolbarButton>
+          }
+        >
+          {intl.formatMessage(
+            {
+              id: "instructions.problem.notice",
+              defaultMessage: "{problem}, so nothing is sent until it can take work.",
+            },
+            { problem },
+          )}
+        </PageNotice>
+      ) : null}
 
+      {instruction.kind === "text" ? <TextBody instruction={instruction} update={update} /> : null}
+      {instruction.kind === "hand-off" ? (
+        <HandOffSections
+          instruction={instruction}
+          agents={agents}
+          targetLabel={targetLabel}
+          unavailableLabel={unavailableLabel}
+          update={update}
+        />
+      ) : null}
+      {instruction.kind === "review" ? (
         <NodexSettingsSection
           title={intl.formatMessage({
-            id: "instructions.audience.title",
-            defaultMessage: "Who receives it",
+            id: "instructions.review.who",
+            defaultMessage: "Who reviews",
           })}
         >
-          <InstructionAudienceRow
-            agents={audienceAgents}
-            audience={instruction.audience}
-            onChange={(audience) => update((current) => ({ ...current, audience }))}
+          <InstructionTargetRows
+            label={intl.formatMessage({
+              id: "instructions.handOff.agent",
+              defaultMessage: "Agent and model",
+            })}
+            agents={agents}
+            target={instruction.target}
+            unavailableLabel={unavailableLabel}
+            onChange={(target) => update<ReviewInstruction>((current) => ({ ...current, target }))}
           />
         </NodexSettingsSection>
+      ) : null}
 
-        {instruction.kind === "text" ? null : (
-          <WordingSection
-            instruction={instruction}
-            targetLabel={targetLabel || unavailableLabel}
-            update={update}
-          />
-        )}
-      </div>
-    </div>
+      <NodexSettingsSection
+        title={intl.formatMessage({
+          id: "instructions.audience.title",
+          defaultMessage: "Who receives it",
+        })}
+      >
+        <InstructionAudienceRow
+          agents={audienceAgents}
+          audience={instruction.audience}
+          onChange={(audience) => update((current) => ({ ...current, audience }))}
+        />
+      </NodexSettingsSection>
+
+      {instruction.kind === "text" ? null : (
+        <WordingSection
+          instruction={instruction}
+          targetLabel={targetLabel || unavailableLabel}
+          update={update}
+        />
+      )}
+    </GuidanceItemPage>
   );
 }

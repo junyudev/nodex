@@ -3637,6 +3637,25 @@ export function WorkbenchRuntime({
     }
     return destination;
   };
+  /** Moves the keyboard to an opened item, unless the person has moved on meanwhile. */
+  const focusCustomizeItem = (
+    owner: WorkbenchSceneOwner,
+    surfaceId: string,
+    attempt: WorkbenchFocusAttempt,
+  ) => {
+    const ownerKey = makeWorkbenchSceneKey(owner);
+    const scene = workbenchWindow.owner.read().windowState.scenesByOwnerKey[ownerKey];
+    if (!scene) return;
+    for (const panelId of ["right", "bottom"] as const) {
+      const leaf = findWorkbenchPanelLeafForTab(scene.panels[panelId].layout, surfaceId);
+      if (!leaf) continue;
+      workbenchWindow.focusLanding.request(
+        panelTabFocusTarget(ownerKey, panelId, leaf.id, surfaceId),
+        attempt,
+      );
+      return;
+    }
+  };
   const presentCustomizeItem = async (
     item: CustomizeItem,
     options: CustomizeOpenOptions = {},
@@ -3651,19 +3670,23 @@ export function WorkbenchRuntime({
     },
   ) => {
     if (isRemoteSpace()) return false;
+    const focus = options.mode === "durable" ? beginWorkbenchFocus() : undefined;
     const { location } = workbenchWindow.owner.read().windowState;
     if (source && item.kind !== "plugin") {
       const origin = getWorkbenchSceneReturnLocation(location);
       if (origin.kind !== "session" || origin.sessionId !== source.owner.sessionId) return false;
+      const isCurrent = () => workbenchWindow.owner.read().windowState.location === location;
       const result = await sceneNavigator.presentPanelSurface({
         owner: source.owner,
         request: customizeSurfaceRequest(item, options.context ?? source.context, options.title),
         target: { panelId: "right" },
         mode: "durable",
         navigation: "background",
-        isCurrent: () => workbenchWindow.owner.read().windowState.location === location,
+        isCurrent,
       });
-      return result.status === "presented";
+      if (result.status !== "presented") return false;
+      if (focus && isCurrent()) focusCustomizeItem(source.owner, result.surfaceId, focus);
+      return true;
     }
 
     const destination =
@@ -3678,8 +3701,6 @@ export function WorkbenchRuntime({
     const isCurrent = () =>
       customizeOpenRequestRef.current === request &&
       workbenchWindow.owner.read().windowState.location === state.location;
-    const mode = options.mode ?? "preview";
-    const focus = mode === "durable" ? beginWorkbenchFocus() : undefined;
     const result = await sceneNavigator.presentPanelSurface({
       owner: CUSTOMIZE_SCENE_OWNER,
       request: customizeSurfaceRequest(
@@ -3688,30 +3709,12 @@ export function WorkbenchRuntime({
         options.title,
       ),
       target: { panelId: "right", placement: inboxPagePeek(home.id).placement },
-      mode,
+      mode: options.mode ?? "preview",
       navigation: "background",
       isCurrent,
     });
     if (result.status !== "presented") return false;
-    if (focus && isCurrent()) {
-      const ownerKey = makeWorkbenchSceneKey(CUSTOMIZE_SCENE_OWNER);
-      const scene = workbenchWindow.owner.read().windowState.scenesByOwnerKey[ownerKey];
-      const placement = scene
-        ? (["right", "bottom"] as const).flatMap((panelId) => {
-            const leaf = findWorkbenchPanelLeafForTab(
-              scene.panels[panelId].layout,
-              result.surfaceId,
-            );
-            return leaf ? [{ panelId, leaf }] : [];
-          })[0]
-        : undefined;
-      if (placement) {
-        workbenchWindow.focusLanding.request(
-          panelTabFocusTarget(ownerKey, placement.panelId, placement.leaf.id, result.surfaceId),
-          focus,
-        );
-      }
-    }
+    if (focus && isCurrent()) focusCustomizeItem(CUSTOMIZE_SCENE_OWNER, result.surfaceId, focus);
     return true;
   };
   const navigateCustomize: CustomizeNavigation["onNavigate"] = (path, options) => {
@@ -3724,12 +3727,35 @@ export function WorkbenchRuntime({
     else showCustomizeHome(home, options);
   };
   const openCustomize = (path = buildPluginDirectoryPath()) => navigateCustomize(path);
+  const openInstructions = isRemoteSpace()
+    ? undefined
+    : () => openCustomize(buildInstructionsPath());
   const openCustomizeItem: OpenCustomizeItem = (item, options) => {
     void presentCustomizeItem(item, options, undefined, {
       path: homeForCustomizeItem(item),
       projectId: customizeSearchContext.projectId,
     });
   };
+  /** Beside the chat it was asked for from, so the person writes it where it will be used. */
+  const openSystemPrompt = isRemoteSpace()
+    ? undefined
+    : (systemPromptId: string) => {
+        const item = { kind: "system_prompt" as const, systemPromptId };
+        const { location } = workbenchWindow.owner.read().windowState;
+        const origin = getWorkbenchSceneReturnLocation(location);
+        if (origin.kind !== "session") {
+          openCustomizeItem(item, { mode: "durable" });
+          return;
+        }
+        void presentCustomizeItem(
+          item,
+          { mode: "durable" },
+          {
+            owner: { kind: "session", sessionId: origin.sessionId },
+            context: customizeSearchContext,
+          },
+        );
+      };
   const openSkill = async (input: OpenSkillInput): Promise<boolean> => {
     if (isRemoteSpace()) return false;
     const { location } = workbenchWindow.owner.read().windowState;
@@ -3777,10 +3803,11 @@ export function WorkbenchRuntime({
     activeItem: activeCustomizeItem(
       customizePath ? (singletonScenePresentation?.scene ?? null) : null,
     ),
-    onStartChat: (prompt) =>
+    onStartChat: (prompt, options) =>
       void startNewChatWithPrompt({
         projectId: customizeLocation?.projectId ?? activeProjectId,
         prompt,
+        ...options,
       }),
     onOpenSettings: (target) =>
       openSettingsPath(target == null ? PLUGINS_SETTINGS_PATH : buildPluginSettingsPath(target)),
@@ -3801,8 +3828,8 @@ export function WorkbenchRuntime({
         ? {
             ...customizeNavigation,
             projectId: context.projectId,
-            onStartChat: (prompt) =>
-              void startNewChatWithPrompt({ projectId: context.projectId, prompt }),
+            onStartChat: (prompt, options) =>
+              void startNewChatWithPrompt({ projectId: context.projectId, prompt, ...options }),
             openItem: (item, options) =>
               void presentCustomizeItem(item, options, { owner: sceneOwner, context }),
           }
@@ -5745,9 +5772,7 @@ export function WorkbenchRuntime({
             projects={projects}
             onOpenSession={sessionCommands.openProjectSessionById}
             onOpenAgents={showAgentsTab}
-            onOpenInstructions={
-              isRemoteSpace() ? undefined : () => openCustomize(buildInstructionsPath())
-            }
+            onOpenInstructions={openInstructions}
             onOpenAutomation={
               isRemoteSpace()
                 ? undefined
@@ -6156,9 +6181,7 @@ export function WorkbenchRuntime({
             projects={projects}
             onOpenSession={sessionCommands.openProjectSessionById}
             onOpenAgents={showAgentsTab}
-            onOpenInstructions={
-              isRemoteSpace() ? undefined : () => openCustomize(buildInstructionsPath())
-            }
+            onOpenInstructions={openInstructions}
             onOpenProject={openProjectInbox}
             onOpenAutomation={
               isRemoteSpace()
@@ -6634,6 +6657,7 @@ export function WorkbenchRuntime({
             onOpenProjectCreateDialog={openProjectCreateDialog}
             onOpenHooksSettings={openHooksSettings}
             onOpenVoiceSettings={openVoiceSettings}
+            onOpenSystemPrompt={openSystemPrompt}
             threadQueueFollowUpsEnabled={threadQueueFollowUpsEnabled}
             composerEnterBehavior={composerEnterBehavior}
             onQueueingEnabledChange={handleThreadQueueFollowUpsEnabledChange}
@@ -6830,6 +6854,7 @@ export function WorkbenchRuntime({
           onOpenLocalEnvironmentsSettings: openLocalEnvironmentsSettings,
           onOpenHooksSettings: openHooksSettings,
           onOpenVoiceSettings: openVoiceSettings,
+          onOpenSystemPrompt: openSystemPrompt,
           threadQueueFollowUpsEnabled,
           composerEnterBehavior,
           onQueueingEnabledChange: handleThreadQueueFollowUpsEnabledChange,

@@ -11,6 +11,10 @@ import {
 
 const SKIPS: Record<InstructionSkipReason, MessageDescriptor> = defineMessages({
   off: { id: "instructions.skip.off", defaultMessage: "Off" },
+  "system-prompt": {
+    id: "instructions.skip.systemPrompt",
+    defaultMessage: "Left out by this system prompt",
+  },
   audience: { id: "instructions.skip.audience", defaultMessage: "Not sent to {agent}" },
   "not-directing-work": {
     id: "instructions.skip.delegated",
@@ -21,7 +25,7 @@ const SKIPS: Record<InstructionSkipReason, MessageDescriptor> = defineMessages({
   empty: { id: "instructions.skip.empty", defaultMessage: "Nothing written yet" },
 });
 
-/** What one Agent receives of an instruction in a chat it directs. */
+/** What one Agent receives of an instruction in a standard chat it directs. */
 export function deliveryFor(
   instruction: AgentInstruction,
   providers: readonly InstructionTargetProvider[],
@@ -29,7 +33,7 @@ export function deliveryFor(
 ) {
   return deliverInstruction(instruction, {
     providerInstanceId,
-    directsWork: true,
+    guidance: { nodex: true, personal: true, directsWork: true },
     describeTarget: describeInstructionTarget(providers),
   });
 }

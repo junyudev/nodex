@@ -24,6 +24,7 @@ import { InstructionFilePage } from "@/features/instructions/view/instruction-fi
 import { InstructionPage } from "@/features/instructions/view/instruction-page";
 import { InstructionsPage } from "@/features/instructions/view/instructions-page";
 import { InstructionsPreviewPage } from "@/features/instructions/view/instructions-preview-page";
+import { SystemPromptPage } from "@/features/instructions/view/system-prompt-page";
 
 /** Customize manages the local host's plugins for the Project it was opened over. */
 const customizeContext = (projectId: string | null): PluginContext => ({
@@ -125,8 +126,9 @@ export function CustomizeHome({ path, navigation }: CustomizeHomeProps) {
 }
 
 /**
- * One Customize item as a surface: an instruction, an instruction file, what an Agent receives, a
- * skill or a plugin. The same surface shows beside the Customize Home and beside a chat.
+ * One Customize item as a surface: an instruction, a system prompt, an instruction file, what an
+ * Agent receives, a skill or a plugin. The same surface shows beside the Customize Home and beside
+ * a chat.
  */
 export function CustomizeItemSurface({
   item,
@@ -141,10 +143,21 @@ export function CustomizeItemSurface({
   switch (item.kind) {
     case "instruction":
       return <InstructionPage instructionId={item.instructionId} host={host} />;
+    case "system_prompt":
+      return (
+        <SystemPromptPage systemPromptId={item.systemPromptId} context={context} host={host} />
+      );
     case "instruction_file":
       return <InstructionFilePage context={context} fileId={item.fileId} host={host} />;
     case "agent_instructions":
-      return <InstructionsPreviewPage context={context} agentId={item.agentId} host={host} />;
+      return (
+        <InstructionsPreviewPage
+          context={context}
+          agentId={item.agentId}
+          systemPromptId={item.systemPromptId ?? null}
+          host={host}
+        />
+      );
     case "skill":
       return <SkillItemPage context={context} skillId={item.skillId} host={host} />;
     case "plugin":

@@ -37,7 +37,7 @@ export function resolveComposerSlashCommandTitle(
 /**
  * Commands offered for a slash query. Without a query, each section lists its commands in title
  * order. A query keeps the section order and ranks each section by the best fuzzy match of its
- * titles, ID, and search aliases.
+ * titles, ID, and search aliases; a command found only by its title gives way to an equal match.
  */
 export function filterComposerSlashCommands(input: {
   commands: readonly ComposerSlashCommand[];
@@ -48,12 +48,14 @@ export function filterComposerSlashCommands(input: {
 }): ComposerSlashCommandMatch[] {
   const trigger = input.trigger ?? "/";
   const hasDraftText = composerHasDraftText(input.composerText);
+  const searching = input.query.trim().length > 0;
   const seenIds = new Set<string>();
   const eligible: ComposerSlashCommandMatch[] = [];
   for (const command of input.commands) {
     if (command.isVisible === false || seenIds.has(command.id)) continue;
     seenIds.add(command.id);
     if (hasDraftText && command.requiresEmptyComposer === true) continue;
+    if (!searching && command.titleSearchOnly === true) continue;
     if (!(command.triggers ?? ["/"]).includes(trigger)) continue;
     eligible.push({ command, title: input.resolveTitle?.(command) ?? command.title, score: 0 });
   }
@@ -62,24 +64,31 @@ export function filterComposerSlashCommands(input: {
       sectionRank(left.command) - sectionRank(right.command) ||
       compareCodeUnits(left.title, right.title),
   );
-  if (input.query.trim().length === 0) return eligible;
+  if (!searching) return eligible;
 
   const score = createFuzzyQueryScorer(input.query);
   return eligible
     .map((match) => ({
       ...match,
-      score: bestScore(score, [
-        match.title,
-        match.command.title,
-        match.command.id,
-        ...(match.command.searchAliases ?? []),
-      ]),
+      score: bestScore(
+        score,
+        match.command.titleSearchOnly
+          ? [match.title]
+          : [
+              match.title,
+              match.command.title,
+              match.command.id,
+              ...(match.command.searchAliases ?? []),
+            ],
+      ),
     }))
     .filter((match) => match.score > 0)
     .sort(
       (left, right) =>
         sectionRank(left.command) - sectionRank(right.command) ||
         right.score - left.score ||
+        Number(left.command.titleSearchOnly ?? false) -
+          Number(right.command.titleSearchOnly ?? false) ||
         compareCodeUnits(left.title, right.title),
     );
 }

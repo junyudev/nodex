@@ -35,6 +35,7 @@ export async function launchAgentRuntimeSession(
     readonly newChatDefaults?: Omit<AgentRuntimeNewChatDefaults, "attended">;
     readonly modelSelection?: AgentRuntimeLaunch["modelSelection"];
     readonly interactionMode?: AgentRuntimeLaunch["interactionMode"];
+    readonly systemPrompt?: AgentRuntimeLaunch["systemPrompt"];
     readonly runInTarget?: AgentRuntimeLaunch["runInTarget"];
     readonly runInEnvironmentPath?: AgentRuntimeLaunch["runInEnvironmentPath"];
     readonly worktreeStartingState?: AgentRuntimeLaunch["worktreeStartingState"];
@@ -52,7 +53,13 @@ export async function launchAgentRuntimeSession(
   const providers = await transport.catalog();
   const { provider, model, selection } = requireAgentRuntimeModelSelection(
     providers,
-    input.modelSelection ?? defaultAgentRuntimeModelSelection(providers, input.newChatDefaults),
+    input.modelSelection ??
+      defaultAgentRuntimeModelSelection(
+        input.systemPrompt
+          ? providers.filter(({ replacesSystemPrompt }) => replacesSystemPrompt)
+          : providers,
+        input.newChatDefaults,
+      ),
   );
   const kind = provider.driver;
   const prepared = await prepareAgentRuntimeMessage({
@@ -79,6 +86,7 @@ export async function launchAgentRuntimeSession(
     presentationTicket: input.presentationTicket,
     modelSelection: selection,
     interactionMode: input.interactionMode ?? "default",
+    systemPrompt: input.systemPrompt,
     runInTarget: input.runInTarget ?? "localProject",
     runInEnvironmentPath: input.runInEnvironmentPath,
     worktreeStartingState: input.worktreeStartingState,

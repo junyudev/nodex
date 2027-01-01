@@ -1,5 +1,6 @@
 import {
   WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchSystemPromptSurfaceConfigSchema,
   WorkbenchInstructionFileSurfaceConfigSchema,
   WorkbenchAgentInstructionsSurfaceConfigSchema,
   WorkbenchPluginSurfaceConfigSchema,
@@ -121,6 +122,8 @@ export function parseWorkbenchProjectionTabConfig<Kind extends WorkbenchTabKind>
   else if (kind === "page_stage")
     parsed = WorkbenchProjectionPageStageTabConfigSchema.parse(config);
   else if (kind === "instruction") parsed = WorkbenchInstructionSurfaceConfigSchema.parse(config);
+  else if (kind === "system_prompt")
+    parsed = WorkbenchSystemPromptSurfaceConfigSchema.parse(config);
   else if (kind === "instruction_file")
     parsed = WorkbenchInstructionFileSurfaceConfigSchema.parse(config);
   else if (kind === "agent_instructions")

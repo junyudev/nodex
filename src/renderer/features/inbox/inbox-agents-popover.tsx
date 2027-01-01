@@ -18,7 +18,7 @@ import {
 import { InboxSuggestionModePicker } from "./inbox-suggestion-mode-picker";
 import { USE_A_WORKTREE } from "./inbox-chat-location";
 import { InboxAutoHandleMenu } from "./inbox-auto-handle";
-import { useAgentInstructions } from "@/features/instructions/use-agent-instructions";
+import { useAgentInstructions } from "@/features/instructions/use-agent-guidance";
 
 const SUGGESTION_HINTS = {
   automatic: defineMessage({
@@ -99,8 +99,8 @@ function SwitchRow({
  */
 /** The way to the instructions every chat the Inbox starts receives, with how many are on. */
 function InstructionsLink({ onOpen }: { readonly onOpen: () => void }) {
-  const { settings, ready } = useAgentInstructions();
-  const on = settings.instructions.filter(({ enabled }) => enabled).length;
+  const { items, ready } = useAgentInstructions();
+  const on = items.filter(({ enabled }) => enabled).length;
   return (
     <button
       type="button"

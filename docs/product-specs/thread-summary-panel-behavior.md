@@ -3,7 +3,7 @@
 ## Intent and ownership
 
 The Thread Summary panel is a derived view of one attached root Chat. It gives
-the user compact access to the active task's schedule, environment, plan,
+the user compact access to the active task's schedule, environment, system prompt, plan,
 outputs, follow-ups, auxiliary conversations, Waits, processes, Browser state, and sources without
 creating another conversation or runtime authority.
 
@@ -35,17 +35,18 @@ for responsive placement, focus, and motion behavior.
 The summary projects keyed sections in this order:
 
 1. Automations
-2. Environment
-3. Plan
-4. Outputs
-5. Follow-ups
-6. Side chats
-7. Subagents
-8. Waiting
-9. Background
-10. Computer Use
-11. Browser
-12. Sources
+2. Environment, or Folder for a Chat in no Project
+3. System prompt
+4. Plan
+5. Outputs
+6. Follow-ups
+7. Side chats
+8. Subagents
+9. Waiting
+10. Background
+11. Computer Use
+12. Browser
+13. Sources
 
 Optional empty or unsupported sections are omitted rather than rendered as
 disabled placeholders. Sources is the deliberate exception: it remains
@@ -138,6 +139,12 @@ preferences and unsent drafts remain independent. Progress follows the shared
 handoff owner, and an unresolved recovery disables another move. Unsupported
 backends and execution hosts have a location row without an interactive menu.
 See [Moving a Chat](codex-managed-worktree-lifecycle-behavior.md#moving-a-chat).
+
+## System prompt
+
+System prompt appears only in a Chat that started with one of the person's own
+[system prompts](agent-instructions-behavior.md#system-prompts). Its row names the prompt, and
+activating it opens the exact words the Chat keeps and what else it receives, read only.
 
 ## Folder
 

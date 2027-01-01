@@ -8,6 +8,7 @@ export type {
 import type { CodexMcpServerStatus, CodexMcpServerStatusPage } from "./codex-mcp-server-status";
 import type {
   WorkbenchInstructionSurfaceConfig,
+  WorkbenchSystemPromptSurfaceConfig,
   WorkbenchInstructionFileSurfaceConfig,
   WorkbenchAgentInstructionsSurfaceConfig,
   WorkbenchPluginSurfaceConfig,
@@ -689,6 +690,7 @@ export type WorkbenchTabKind =
   | "page_stage"
   | "page_file"
   | "instruction"
+  | "system_prompt"
   | "instruction_file"
   | "agent_instructions"
   | "plugin"
@@ -877,6 +879,7 @@ export interface WorkbenchProjectionTabConfigByKind {
   page_stage: WorkbenchProjectionPageStageTabConfig;
   page_file: WorkbenchPageFileSurfaceConfig;
   instruction: WorkbenchInstructionSurfaceConfig;
+  system_prompt: WorkbenchSystemPromptSurfaceConfig;
   instruction_file: WorkbenchInstructionFileSurfaceConfig;
   agent_instructions: WorkbenchAgentInstructionsSurfaceConfig;
   plugin: WorkbenchPluginSurfaceConfig;

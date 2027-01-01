@@ -23,6 +23,7 @@ import {
 
 export const WORKBENCH_CUSTOMIZE_TAB_ICONS = {
   instruction: InstructionsIcon,
+  system_prompt: InstructionsIcon,
   agent_instructions: InstructionsIcon,
   instruction_file: FileIcon,
   plugin: PluginsIcon,

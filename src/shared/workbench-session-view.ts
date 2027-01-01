@@ -1,6 +1,7 @@
 import type {
   WorkbenchCustomizeSurfaceConfig,
   WorkbenchInstructionSurfaceConfig,
+  WorkbenchSystemPromptSurfaceConfig,
   WorkbenchInstructionFileSurfaceConfig,
   WorkbenchAgentInstructionsSurfaceConfig,
   WorkbenchPluginSurfaceConfig,
@@ -75,6 +76,7 @@ export type WorkbenchSessionViewTabKind =
   | "page_file"
   | "customize"
   | "instruction"
+  | "system_prompt"
   | "instruction_file"
   | "agent_instructions"
   | "plugin"
@@ -135,6 +137,7 @@ export interface WorkbenchSessionViewTabConfigByKind {
   page_file: WorkbenchPageFileSurfaceConfig;
   customize: WorkbenchCustomizeSurfaceConfig;
   instruction: WorkbenchInstructionSurfaceConfig;
+  system_prompt: WorkbenchSystemPromptSurfaceConfig;
   instruction_file: WorkbenchInstructionFileSurfaceConfig;
   agent_instructions: WorkbenchAgentInstructionsSurfaceConfig;
   plugin: WorkbenchPluginSurfaceConfig;

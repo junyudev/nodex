@@ -1,12 +1,14 @@
 # Agent Instructions
 
-Every Agent turn starts with instructions from several owners. The person can read all of them in
-one place, **Customize → Instructions**, and change the parts that belong to them.
+Every Agent turn starts with instructions from several owners. The person can read them in one
+place, **Customize → Instructions**, change the parts that belong to them, and start a chat with a
+[system prompt](#system-prompts) that replaces or leaves out the rest.
 
 ## What an Agent receives
 
 | Layer             | Owner                 | Where it is shown                               | Editable              |
 | ----------------- | --------------------- | ----------------------------------------------- | --------------------- |
+| Main prompt       | The Agent's maker     | Named in What <Agent> receives                  | A chat can replace it |
 | Instruction files | The Agent's own home  | Instructions › Files your Agents read           | Yes, in place on disk |
 | Nodex guidance    | Nodex                 | Instructions › From Nodex › Nodex guidance      | No                    |
 | Chat context      | Nodex, per chat       | Named in What <Agent> receives; made per chat   | No                    |
@@ -33,6 +35,8 @@ The Instructions page reads top to bottom:
 - **Your instructions**: every instruction in the order Agents read them, each with its kind's
   glyph, its name, one line on what it does and its switch. A row whose target cannot take work
   says why in place of its line.
+- **System prompts to start a chat with**: shown once the person keeps one, each with its name and
+  one line on what a chat started with it receives.
 - **Files your Agents read**: the Agents' own files, then each Project folder's, each with the
   marks of the Agents that read it and its size. A file that does not exist yet, or that another
   file replaces while it exists, is dimmed.
@@ -41,12 +45,15 @@ The Instructions page reads top to bottom:
 Every row opens its instruction, file or preview beside the page, as Customize opens every item
 ([Plugins behavior](plugins-behavior.md#customize-pages)): the next row replaces the preview until
 the person works in it, and the row of the active tab is marked. **Add** offers a hand-off or an
-independent review for any Agent that can run now, or the person's own instruction, and opens the
-new instruction beside the page as a tab that stays. The header's Agent picker shows the page as one
+independent review for any Agent that can run now, the person's own instruction, or a system
+prompt, and opens it beside the page as a tab that stays. The header's Agent picker shows the page as one
 Agent receives it in a chat it directs: instructions it would not receive dim and say why, files
 it does not read dim, and a line counts what it receives and links to **What <Agent> receives**.
-That page, which also opens beside the list, lists the files it reads, Nodex guidance, the person's instructions exactly as
-Nodex writes them for that Agent and, for Codex, the representative Codex app thread.
+That page, which also opens beside the list, says whose main prompt the Agent starts from, then
+lists the files it reads, Nodex guidance, the person's instructions exactly as Nodex writes them for
+that Agent and, for Codex, the representative Codex app thread. Its system prompt picker, shown once
+the person keeps one, shows the same for a chat started with that prompt: its words as the main
+prompt, and each layer it leaves out.
 
 Settings › Chats keeps one row, **Your instructions**, that opens this page.
 
@@ -55,7 +62,9 @@ Settings › Chats keeps one row, **Your instructions**, that opens this page.
 Your instructions are a Profile setting for chats, Automations and delegated tasks. Nodex sends
 the parts that apply to the receiving Agent after its own guidance and chat context, so the
 person's instructions take precedence where the two conflict. Every edit is saved as it is made
-and applies from the next turn.
+and applies from the next turn, in chats that have already started too. Claude Code takes an edit
+when its process next starts, so a chat whose background work is still running gets it once that
+work ends.
 
 Instructions are an ordered list. Each has a switch and an audience, **All Agents** or the Agents
 the person ticks, and the More menu moves, duplicates or deletes it; Undo restores a deleted one in
@@ -94,10 +103,74 @@ Your instructions are stored in the Profile's `[server.agent_instructions]` tabl
 an entry in its `instructions` array of tables. An omitted target `model` selects the Agent's
 default model; an omitted `customText` uses the text Nodex writes.
 
+## System prompts
+
+A system prompt decides what a chat's Agent is told from its first message on. The person keeps up
+to 32, each with a name and three choices:
+
+- **Main prompt**: **Yours**, up to 64,000 characters that stand in place of everything the Agent's
+  maker wrote, or **The Agent's own**. Switching to the Agent's own keeps the person's words for
+  later.
+- **Nodex tools and guidance**: whether the chat has the `nodex_app` tools, Nodex guidance and chat
+  context. They go together, because neither works without the other. Off, the chat can't work with
+  Pages, delegate, keep a step list or manage Automations; hand-offs and reviews are left out with
+  them. A heartbeat still reaches such a chat, and its whole reply shows as an ordinary reply.
+- **Your instructions and files**: whether the chat receives Your instructions and files such as
+  `CLAUDE.md` and `AGENTS.md`, along with the memory Claude Code keeps.
+
+With a main prompt of the person's own and the other two off, nothing Nodex or the Agent's maker
+wrote to guide the Agent remains. What the Agent needs to run stays in every chat: its environment,
+permissions, tools and skills as it describes them, and the Plan mode rules while Plan is on. Codex
+also reads the `AGENTS.md` in its own home in every chat and has no way to leave it out; the system
+prompt's page and the preview say so.
+
+**Choosing one.** A new chat starts with the standard prompt, the Agent's own with everything else
+on, and its Composer says nothing about system prompts until one is chosen, even to someone who
+keeps several. A prompt can be chosen once it is ready: one with a main prompt of the person's own
+is when it has words. These all set the same choice:
+
+- **System prompt** in the Composer's `+` menu lists the person's prompts with what each gives the
+  chat, a way back to the standard prompt while one is chosen, and **New system prompt…**. The row
+  is there once the person keeps a prompt that is ready.
+- `/` offers the same list in any new chat. While the person keeps none that is ready, choosing it
+  starts one instead.
+- `/` followed by a prompt's own name finds that prompt itself.
+- **New chat** on a system prompt's page opens a new chat with it chosen.
+
+The chosen prompt shows by name in the Composer's footer, after Plan and Goal, and says in full what
+the chat receives on hover. Like them it is there only while it is on, and a click removes it. Where
+the Composer is too narrow for the name, its icon stays.
+
+**New system prompt…** opens one to write beside the chat, or in Customize from a Project's docked
+Composer, and chooses it for the chat, which has it from its first words on. A prompt the person
+left blank is offered again instead of adding another, here and under **Add**.
+
+The choice belongs to that unstarted chat: it survives a change of Project, a restart and other
+windows, and the next new chat starts with the standard prompt again. A prompt deleted or emptied
+before the chat starts leaves the chat with the standard one, and its name leaves the Composer.
+
+**A chat keeps the one it started with.** The chat stores the prompt's words and choices, not a link
+to it, so later edits and deletion reach new chats only, and a team Space's host needs no copy of
+the person's prompts. A started chat's system prompt cannot change; the
+[summary panel](thread-summary-panel-behavior.md#system-prompt) shows it. Forks and side chats keep
+the prompt of the chat they come from. Delegated tasks and the chats an Agent starts have the
+standard one.
+
+**Which Agents can use one.** Claude Code and Codex, which accept a replacement for their main
+prompt. OpenCode, Antigravity and ACP Agents always start from their own. While one of them is
+selected, the list of prompts dims and says so. While a system prompt is chosen, and in a chat that
+started with one, the model picker disables them with the reason. Nodex refuses such a chat rather
+than answering it from the Agent's standard prompt.
+
+System prompts are stored in the Profile's `[[server.system_prompts]]` array of tables.
+
 ## Boundaries
 
 - Nodex guidance that Nodex parses, such as the heartbeat reply format, is not editable.
 - Your instructions do not change what an Agent is allowed to do. Native approvals and
   permission modes keep applying.
+- A system prompt changes what an Agent is told, never what it may do. Permissions, approvals and
+  sandboxing are the same in every chat.
 - The full text of a provider's built-in system prompt is owned by that provider. Nodex shows
-  the instructions it sends and the files the Agent reads, not the provider's own preset.
+  the instructions it sends and the files the Agent reads, not the provider's own preset. A system
+  prompt replaces that preset whole; it cannot edit part of it.

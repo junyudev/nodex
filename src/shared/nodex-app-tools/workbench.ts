@@ -2,6 +2,7 @@ import { getWorkbenchSurfaceReuseKey } from "../workbench-scene";
 import {
   WorkbenchCustomizeSurfaceConfigSchema,
   WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchSystemPromptSurfaceConfigSchema,
   WorkbenchInstructionFileSurfaceConfigSchema,
   WorkbenchAgentInstructionsSurfaceConfigSchema,
   WorkbenchPluginSurfaceConfigSchema,
@@ -119,6 +120,11 @@ export const WorkbenchSurfaceReferenceSchema = z.discriminatedUnion("kind", [
     ...referenceBase,
     kind: z.literal("instruction"),
     config: WorkbenchInstructionSurfaceConfigSchema,
+  }),
+  z.strictObject({
+    ...referenceBase,
+    kind: z.literal("system_prompt"),
+    config: WorkbenchSystemPromptSurfaceConfigSchema,
   }),
   z.strictObject({
     ...referenceBase,
@@ -513,6 +519,7 @@ function observedTargetKey(surface: WorkbenchSurfaceReference): string {
   if (
     kind === "customize" ||
     kind === "instruction" ||
+    kind === "system_prompt" ||
     kind === "instruction_file" ||
     kind === "agent_instructions" ||
     kind === "plugin"

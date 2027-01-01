@@ -73,6 +73,7 @@ function forkSurface(
     case "github_thread":
     case "agents":
     case "instruction":
+    case "system_prompt":
     case "instruction_file":
     case "agent_instructions":
     case "skill":

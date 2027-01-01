@@ -12,6 +12,8 @@ export const AGENT_RUNTIME_NEW_CHAT_CHOICE_STORAGE_KEY = "agent-runtime-new-chat
 
 /** Keys for the choices a Composer can hold before execution applies them. */
 export const agentRuntimeChoiceKey = {
+  /** What an unstarted chat keeps whichever Project it moves to. */
+  unstarted: (sessionId: string) => JSON.stringify(["unstarted", sessionId]),
   draft: (sessionId: string, modelProjectId: string | null) =>
     JSON.stringify([sessionId, modelProjectId]),
   chat: (threadId: string) => JSON.stringify(["thread", threadId]),
@@ -38,4 +40,5 @@ export const AgentRuntimeComposerChoiceSchema = z.strictObject({
   selection: AgentRuntimeComposerSelectionSchema.optional(),
   interactionMode: AgentRuntimeInteractionModeSchema.optional(),
   runtimeMode: AgentRuntimeModeSchema.optional(),
+  systemPromptId: z.string().min(1).max(128).optional(),
 });

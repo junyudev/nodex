@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -65,9 +66,12 @@ function setup(
     projectId: "project",
     threadId: "root",
   });
+  const queryClient = new QueryClient();
   const hook = renderHook(() => useAgentRuntimeSessionLaunch(), {
     wrapper: ({ children }: PropsWithChildren) => (
-      <MaitaiProvider store={store}>{children}</MaitaiProvider>
+      <QueryClientProvider client={queryClient}>
+        <MaitaiProvider store={store}>{children}</MaitaiProvider>
+      </QueryClientProvider>
     ),
   });
   return { ...hook, launch };

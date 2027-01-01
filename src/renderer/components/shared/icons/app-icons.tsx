@@ -291,7 +291,8 @@ export function GoalTargetIcon({ className }: IconProps) {
   return <Target16Glyph width={20} height={20} className={className ?? "icon-xs"} />;
 }
 
-function ClearGlyph({ className }: IconProps) {
+/** Turns off what it stands on, such as a mode chip's icon while it is pointed at. */
+export function ClearIcon({ className }: IconProps) {
   return (
     <svg
       width="21"
@@ -305,10 +306,6 @@ function ClearGlyph({ className }: IconProps) {
       <path fillRule="evenodd" clipRule="evenodd" d={GOAL_CLEAR_CIRCLE_PATH} fill="currentColor" />
     </svg>
   );
-}
-
-export function GoalClearIcon({ className }: IconProps) {
-  return <ClearGlyph className={className ?? "icon-xs"} />;
 }
 
 /** Clearing a chat's context erases what its Agents carry forward, not its transcript. */
@@ -1661,10 +1658,6 @@ export function ComposerPlanModeIcon({ className }: IconProps) {
       />
     </svg>
   );
-}
-
-export function ComposerPlanModeCloseIcon({ className }: IconProps) {
-  return <ClearGlyph className={cn("shrink-0", className ?? "icon-xs")} />;
 }
 
 /** A standing mode's glyph: filled while the mode is on, outlined while it is off. */

@@ -326,6 +326,7 @@ function applyFileReveal(
 
 const customizeTitles = {
   instruction: "Instruction",
+  system_prompt: "System prompt",
   instruction_file: "Instruction file",
   agent_instructions: "Agent instructions",
   plugin: "Plugin",
@@ -372,6 +373,7 @@ function makeSurfaceDescriptor(
         config: request.config,
       };
     case "instruction":
+    case "system_prompt":
     case "instruction_file":
     case "agent_instructions":
     case "plugin":

@@ -335,6 +335,7 @@ export function updateSessionTab(
   };
   switch (tab.kind) {
     case "instruction":
+    case "system_prompt":
     case "instruction_file":
     case "agent_instructions":
     case "plugin":
