@@ -31,7 +31,7 @@ const STATUS_DOT: Record<MiniStatus, string | null> = {
 export function MiniDock({
   canDictate,
   cardCount,
-  attentionCount,
+  hiddenCount,
   cardsShown,
   status,
   onNewChat,
@@ -40,7 +40,7 @@ export function MiniDock({
 }: {
   readonly canDictate: boolean;
   readonly cardCount: number;
-  readonly attentionCount: number;
+  readonly hiddenCount: number;
   readonly cardsShown: boolean;
   readonly status: MiniStatus;
   readonly onNewChat: () => void;
@@ -49,7 +49,7 @@ export function MiniDock({
 }) {
   const intl = useIntl();
   const shortcut = useMiniShortcut();
-  const counted = !cardsShown && attentionCount > 0;
+  const counted = !cardsShown && hiddenCount > 0;
   const dot = counted ? null : STATUS_DOT[status];
   const mark = (
     <>
@@ -65,7 +65,7 @@ export function MiniDock({
       ) : null}
       {counted ? (
         <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-composer-primary px-1 text-[10px] font-semibold text-composer-primary">
-          {attentionCount}
+          {hiddenCount}
         </span>
       ) : null}
     </>

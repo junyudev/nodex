@@ -54,6 +54,14 @@ const memberCommandError = (
   return Effect.fail(error);
 };
 
+const updateChat = <E>(task: Effect.Effect<ProjectWorkspaceCommandResult<unknown>, E>) =>
+  hostLocalCommit(task).pipe(
+    Effect.mapError(() => unavailable("The chat could not be updated.")),
+    Effect.flatMap((result) =>
+      result.ok ? Effect.succeed({}) : Effect.fail(rpcError("rejected", result.error.message)),
+    ),
+  );
+
 export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(function* (
   catalog: Pick<Effect.Success<typeof makeMobileCatalog>, "agentChoice">,
 ) {
@@ -311,21 +319,42 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
           Effect.mapError(() => unavailable("The chat could not be marked read.")),
           Effect.as({}),
         ),
-      "chat.setSettled": ({ sessionId, settled, operationId }) =>
+      "chat.setSettled": ({ sessionId, settled, operationId, restoreUnread }) =>
         Effect.gen(function* () {
           const identity = mobileOperationId("mobile.chat.settled", operationId);
           if (!identity) return yield* Effect.fail(invalid("The decision identity is invalid."));
           const row = yield* session(sessionId);
           if (row.archived)
             return yield* Effect.fail(rpcError("conflict", "This chat is archived."));
-          const result = yield* hostLocalCommit(
+          // Core's unread mark also reopens the chat, in the same write. If it has already
+          // returned on its own, leave the Member's more recent read state alone.
+          if (!settled && restoreUnread) {
+            if (row.settledAt == null) return {};
+            return yield* updateChat(
+              workspace.markProjectSessionUnread({
+                operationId: identity,
+                payload: { sessionId, unread: true },
+              }),
+            );
+          }
+          return yield* updateChat(
             workspace.setProjectSessionSettled({
               operationId: identity,
               payload: { sessionIds: [sessionId], settled },
             }),
-          ).pipe(Effect.mapError(() => unavailable("The chat could not be updated.")));
-          if (!result.ok) return yield* Effect.fail(rpcError("rejected", result.error.message));
-          return {};
+          );
+        }),
+      "chat.snooze": ({ sessionId, until, operationId }) =>
+        Effect.gen(function* () {
+          const identity = mobileOperationId("mobile.chat.snooze", operationId);
+          if (!identity) return yield* Effect.fail(invalid("The decision identity is invalid."));
+          yield* session(sessionId);
+          return yield* updateChat(
+            workspace.setProjectSessionSnooze({
+              operationId: identity,
+              payload: { sessionId, snooze: { until } },
+            }),
+          );
         }),
       // A desktop also releases its browser views and Sections; a host has only the Runtime's
       // lifecycle. Core admits either from the chat's owner or a Space Owner.
@@ -362,6 +391,7 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
       | "chat.respond"
       | "chat.markRead"
       | "chat.setSettled"
+      | "chat.snooze"
       | "chat.setArchived"
     >,
   };

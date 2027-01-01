@@ -129,6 +129,8 @@ export const projectChatRow = (
     archived: entry.archived,
     settledAt: row.task.session.settled_at ?? null,
     activityAt: row.task.session.activity_at,
+    attentionAt: row.task.session.attention_at,
+    snoozed: row.task.session.snooze != null,
     canSend: entry.binding?.kind === "runtime" && !entry.archived,
     canManage: row.task.session.can_manage,
   };

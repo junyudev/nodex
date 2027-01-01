@@ -198,6 +198,8 @@ export const MINI_COMPANION_METHODS = [
   "chat.stop",
   "chat.respond",
   "chat.markRead",
+  "chat.setSettled",
+  "chat.snooze",
   "inbox.window",
   "inbox.turns",
   "inbox.decide",

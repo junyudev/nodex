@@ -277,7 +277,7 @@ export const live: Layer.Layer<
     yield* applicationSettings.snoozeOptionsChanges.pipe(
       Stream.runForEach((options) =>
         Effect.sync(() =>
-          safeBroadcastToWindows(windows.all(), SNOOZE_OPTIONS_CHANGED_CHANNEL, [options]),
+          safeBroadcastToWindows(windows.appRenderers(), SNOOZE_OPTIONS_CHANGED_CHANNEL, [options]),
         ),
       ),
       Effect.forkScoped({ startImmediately: true }),
@@ -366,9 +366,11 @@ export const live: Layer.Layer<
       select: (snapshot: ApplicationSettingsSnapshot) => IpcApi[Channel]["result"],
     ) =>
       ipc.handleQuery(channel, (event, ..._args: IpcApi[Channel]["args"]) =>
-        authorize(event, capability, channel === "codex-command-keymap-state").pipe(
-          Effect.andThen(read(`read-${channel}`, select)),
-        ),
+        authorize(
+          event,
+          capability,
+          channel === "codex-command-keymap-state" || channel === "settings:snooze-options:get",
+        ).pipe(Effect.andThen(read(`read-${channel}`, select))),
       );
     const broadcastKeymap = (state: CommandKeymapState): void => {
       menus.refresh(state);

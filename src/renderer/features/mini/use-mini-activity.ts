@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
+import { createUuidV7 } from "../../../shared/uuid-v7";
 import { fileSource } from "../../../shared/file-resources";
 import { trimDraftEnd } from "../../../shared/nodex-markdown";
 import { inboxDraftSchema } from "../inbox/inbox-capture-state";
@@ -10,6 +11,8 @@ import { recordReadback } from "../readback/readback-analytics";
 import { createMiniGlanceStore } from "./mini-glances";
 import { companion, miniHost, MiniCompanionError } from "./mini-host";
 import {
+  canSettleMiniCard,
+  isMiniReminder,
   miniChatWithActivity,
   miniCards,
   miniRememberDismissals,
@@ -17,6 +20,7 @@ import {
   miniStartSettled,
   type MiniCard,
   type MiniDismissal,
+  type MiniReminder,
   type MiniStart,
 } from "./mini-model";
 
@@ -38,7 +42,7 @@ const dismissedAtom = persistedAtom({
   writeFailure: "retain-and-error",
   decode: (value: unknown) =>
     z
-      .array(z.object({ key: z.string(), version: z.string() }))
+      .array(z.object({ key: z.string(), version: z.string(), hidden: z.boolean().optional() }))
       .max(DISMISSED_LIMIT)
       .parse(value),
 });
@@ -234,7 +238,7 @@ export function useMiniActivity() {
     () => new Map((projects.data?.projects ?? []).map((project) => [project.id, project.name])),
     [projects.data],
   );
-  const { cards, working } = useMemo(
+  const { cards, hidden, working } = useMemo(
     () =>
       miniCards({
         chats: chats.data?.items ?? NO_CHATS,
@@ -258,8 +262,32 @@ export function useMiniActivity() {
     ],
   );
 
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: CHATS_KEY }),
+      queryClient.invalidateQueries({ queryKey: INBOX_KEY }),
+    ]);
+  const hide = (entries: readonly MiniCard[]) => {
+    const reminders = entries.filter(isMiniReminder);
+    if (reminders.length)
+      remember(reminders.map(({ key, version }) => ({ key, version, hidden: true })));
+    for (const card of entries) {
+      if (card.kind === "chat" && card.glance) glanceStore.close(card.glance.id, "dismissed");
+    }
+  };
+
   return {
     cards,
+    hidden,
+    hide,
+    reveal: () =>
+      void writeDismissed((current) =>
+        current.filter(
+          (entry) =>
+            !entry.hidden ||
+            !hidden.some((card) => card.key === entry.key && card.version === entry.version),
+        ),
+      ).catch(() => undefined),
     /** Chats at work with nothing to glance at, for the list the person opens. */
     working,
     /** What is worth a glance now, each until its clock runs out. */
@@ -285,40 +313,54 @@ export function useMiniActivity() {
     /** Null until read, so a stored Project is never taken for one that is gone. */
     projects: projects.data?.projects ?? null,
     loaded: chats.isSuccess && inbox.isSuccess,
-    dismiss: (card: MiniCard) => {
-      if (card.kind === "working") return;
-      if (card.kind === "chat" && card.glance) {
-        // A glance asks nothing of the person; dismissing it only lets it go sooner.
-        glanceStore.close(card.glance.id, "dismissed");
-        return;
+    markRead: async (card: MiniReminder) => {
+      if (card.sessionId) await companion("chat.markRead", { sessionId: card.sessionId });
+      if (card.kind === "turn") remember([card]);
+      await refresh();
+    },
+    snooze: async (card: MiniReminder, until: string | null) => {
+      const operationId = createUuidV7();
+      if (card.kind === "turn") {
+        await companion("inbox.decide", {
+          operationId,
+          entryId: card.entryId,
+          decision: { type: "snooze", episode: card.episode, until },
+        });
+      } else {
+        await companion("chat.snooze", { operationId, sessionId: card.sessionId, until });
       }
-      if (card.kind === "starting") {
-        void writeStarts((current) =>
-          current.filter((start) => start.sessionId !== card.sessionId),
-        ).catch(() => undefined);
-        return;
-      }
-      if (card.kind === "chat") {
-        // What a chat asked or how it ended is news until it is seen. Dismissing it is seeing it,
-        // as opening the chat would be, so it stays away everywhere until the chat asks or ends
-        // again; a read the Host refused brings it back.
-        queryClient.setQueryData<ChatList>(CHATS_KEY, (current) =>
-          current
-            ? {
-                ...current,
-                items: current.items.map((chat) =>
-                  chat.sessionId === card.sessionId ? { ...chat, unread: false } : chat,
-                ),
-              }
-            : current,
+      await refresh();
+    },
+    settle: async (card: MiniCard) => {
+      if (!canSettleMiniCard(card)) return null;
+      const { sessionId } = card;
+      const operationId = createUuidV7();
+      // A Turn can still be the person's move after they read its chat, even off the first page.
+      const unread =
+        card.kind === "chat" ||
+        (await companion("chats.unread", { sessionIds: [sessionId] })).sessionIds.includes(
+          sessionId,
         );
-        void companion("chat.markRead", { sessionId: card.sessionId }).catch(
-          () => void queryClient.invalidateQueries({ queryKey: CHATS_KEY }),
-        );
-        return;
+      if (card.kind === "turn") {
+        await companion("inbox.decide", {
+          operationId,
+          entryId: card.entryId,
+          decision: { type: "turn_settle", episode: card.episode },
+        });
+      } else {
+        await companion("chat.setSettled", { operationId, sessionId, settled: true });
       }
-      // A Page Turn stays the person's move in the Inbox; its card stays away until it changes.
-      remember([card]);
+      await refresh();
+      return { sessionId, unread };
+    },
+    undoSettle: async ({ sessionId, unread }: { sessionId: string; unread: boolean }) => {
+      await companion("chat.setSettled", {
+        sessionId,
+        settled: false,
+        restoreUnread: unread,
+        operationId: createUuidV7(),
+      });
+      await refresh();
     },
     /**
      * Starts a chat: the start is stored first, so the caller may clear its draft once this

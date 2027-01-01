@@ -4,7 +4,7 @@ import type { Readback } from "../../../shared/readback";
 import type { ReadbackAction } from "../readback/readback-analytics";
 import { createMiniGlanceStore, type MiniGlance } from "./mini-glances";
 import {
-  miniAttentionCount,
+  canSettleMiniCard,
   miniCards,
   miniChatWithActivity,
   miniCoverage,
@@ -176,8 +176,10 @@ describe("miniCards", () => {
     expect(cards[3]).toMatchObject({ line: "Approve the migration?" });
     // Work under way with nothing to glance at has no card.
     expect(workingOf(input)).toEqual(["working-old"]);
-    // Only what waits on the person is counted; work in progress never is.
-    expect(miniAttentionCount(cards)).toBe(2);
+    expect(cards.filter(canSettleMiniCard).map((card) => card.sessionId)).toEqual([
+      "failed",
+      "done",
+    ]);
     expect(miniStatus(activityOf({ chats: input.chats.slice(0, 1) }))).toBe("working");
     expect(miniStatus(activityOf({}))).toBe("idle");
   });
@@ -222,6 +224,54 @@ describe("miniCards", () => {
     const done = cardsOf({ chats: [chat("s1", { unread: true, activityAt: 9 })] });
     const later = chat("s1", { unread: true, activityAt: 12 });
     expect(cardsOf({ chats: [later], dismissed: [done[0]!] })).toHaveLength(1);
+  });
+
+  it("recalls only hidden news and lets a later autonomous finish through at the same activity time", () => {
+    const before = chat("worker", { unread: true, attentionAt: 12 });
+    const input = { chats: [before], inbox: [turn("page", "review", { chatSessionId: "reader" })] };
+    const dismissed = miniRememberDismissals(
+      [],
+      cardsOf(input).map((card) => ({ ...card, hidden: true })),
+      200,
+    );
+    const hidden = activityOf({ ...input, dismissed });
+    expect(hidden.cards).toEqual([]);
+    expect(hidden.hidden.map((card) => card.sessionId)).toEqual(["reader", "worker"]);
+    const seen = miniSeenTurns(input.inbox, new Set(["reader"]));
+    const afterReading = miniRememberDismissals(dismissed, seen, 200);
+    expect(
+      activityOf({ ...input, dismissed: afterReading }).hidden.map((card) => card.sessionId),
+    ).toEqual(["worker"]);
+    const next = activityOf({
+      ...input,
+      dismissed: afterReading,
+      chats: [{ ...before, attentionAt: 24 }],
+    });
+    expect(next.hidden).toEqual([]);
+    expect(next.cards.map((card) => card.sessionId)).toEqual(["worker"]);
+    expect(miniStatus(next)).toBe("attention");
+  });
+
+  it("keeps a snoozed chat and its linked Turn quiet across independent refreshes", () => {
+    const pending = chat("a", { unread: true, snoozed: true });
+    const inbox = [turn("page", "reply", { chatSessionId: "a" })];
+    expect(cardsOf({ chats: [pending] })).toEqual([]);
+    expect(cardsOf({ chats: [pending], inbox })).toEqual([]);
+    const awake = { ...pending, snoozed: false };
+    expect(cardsOf({ chats: [awake], inbox }).map((card) => card.kind)).toEqual(["turn"]);
+    expect(cardsOf({ chats: [{ ...awake, settledAt: 34 }] })).toEqual([]);
+  });
+
+  it("leaves answers, approvals, and reviews to their own decisions", () => {
+    const inbox = ["reply", "failed", "question", "approval", "review", "blocked"].map((reason) =>
+      turn(reason, reason, { chatSessionId: reason }),
+    );
+    inbox.push(turn("missing", "reply"));
+    expect(
+      cardsOf({ inbox })
+        .filter(canSettleMiniCard)
+        .map((card) => card.sessionId),
+    ).toEqual(["reply", "failed"]);
   });
 
   it("keeps what the person has seen away until the chat asks or ends again", () => {
@@ -289,6 +339,7 @@ describe("miniCards", () => {
     const seen = ["watched", "finished", "reviewed", "started", "elsewhere"];
     expect(activityOf({ chats, inbox, starts, glances, seen })).toEqual({
       cards: [],
+      hidden: [],
       working: [],
     });
   });
@@ -305,17 +356,20 @@ describe("miniCoverage", () => {
     const seen = ["watched"];
     const cards = cardsOf({ chats, inbox, starts: [start("started")], seen });
     expect(cards.map((card) => card.sessionId)).toEqual(["started"]);
-    expect(miniCoverage({ chats, inbox, cards, notice: false, listing: false })).toEqual({
+    expect(
+      miniCoverage({ chats, inbox, cards, notice: false, listing: false, hasHidden: false }),
+    ).toEqual({
       chats: ["watched", "asked-and-seen", "started"],
       turns: [{ pageId: "p1", episode: "p1-1" }],
       showing: true,
     });
     // With nothing to show, a Mini resting `When active` leaves the screen, work under way
     // included; a notice, or the list the person opened, keeps it.
-    const quiet = { chats, inbox, cards: [], notice: false, listing: false };
+    const quiet = { chats, inbox, cards: [], notice: false, listing: false, hasHidden: false };
     expect(miniCoverage(quiet).showing).toBe(false);
     expect(miniCoverage({ ...quiet, notice: true }).showing).toBe(true);
     expect(miniCoverage({ ...quiet, listing: true }).showing).toBe(true);
+    expect(miniCoverage({ ...quiet, hasHidden: true }).showing).toBe(true);
   });
 });
 

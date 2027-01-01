@@ -646,6 +646,8 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
         case "start_batch":
           return yield* confirm(input, operationId);
         case "snooze":
+          if (decision.episode && decision.episode !== row?.turn?.turn.episode)
+            return yield* Effect.fail(rpcError("conflict", "This Turn has changed."));
           if (row?.rowKind === "turn" && row.turn) {
             yield* inbox
               .decideTurn({

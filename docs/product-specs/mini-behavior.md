@@ -13,9 +13,9 @@ you, a Turn that is your move, and what each action does read exactly as they do
   available. Pointing at `New chat` names the **Open Mini** shortcut beside it, while one is
   assigned and works. A dot beside the mark tells how your chats stand: pulsing green while work
   is under way, blue when something needs you, amber when something failed, none when all is quiet.
-  While anything is your concern, the mark hides or shows the cards; with the cards hidden it
-  carries the number of things waiting on you, never what is merely running. With only work under
-  way, the mark opens and closes the list of chats at work.
+  Pressing the mark hides the current cards. With the cards hidden, it counts the reminders you
+  can bring back, including finished chats. Press it again to show them. Work under way and
+  passing glances never count. With only work under way, the mark toggles the list of chats at work.
 - **Shown or hidden.** Mini starts hidden: only its shortcut opens it. **Show Mini** in the
   account menu at the foot of the rail shows it over other apps, and **Hide Mini** hides it again.
   Right-clicking the dock offers the same switch beside `Settings`, which opens Nodex's Settings.
@@ -29,8 +29,8 @@ you, a Turn that is your move, and what each action does read exactly as they do
   stands in for that chat's own card. Work under way has no card of its own. Collapsed, the front
   card shows with the next ones as plates behind it; clicking the stack unfolds the list, as a
   stack of notifications does, and the list ends with the chats at work, one quiet row each.
-  Unfolded, `Show less` folds it again and `Clear all` dismisses every card but a chat Mini is
-  still starting or could not start.
+  Unfolded, `Show less` folds it again and `Hide all` hides the current cards together. A chat
+  Mini is still starting or could not start keeps its message in place.
 - **Composer.** Grows from the dock when **Open Mini** (`Shift+Option+Space`) or `New chat` asks
   for it: the Inbox composer with images, dictation, a chip naming where a new chat works and,
   beside the microphone, the model it runs on.
@@ -47,14 +47,16 @@ you, a Turn that is your move, and what each action does read exactly as they do
 
 - Mini never repeats the chat in front of you. While a focused Nodex window shows a chat, the card
   for it, or for a Page Turn about it, steps aside.
-- What a chat asked, and how its Run ended, is news until you have seen it: in Nodex, on your
-  phone, or by dismissing its card, as the chat list's unread state tells. Once seen, its card
-  stays away until the chat asks or ends again, even while its question still waits in the chat.
+- A blue dot marks a finished chat with an unread reply. Seeing a chat in Nodex or on the phone
+  or marking it read clears its reminder until it asks or ends again.
+- Hovering shows `Hide and keep unread` at the upper left. Hiding one or all remembers just
+  those reminders on this desktop. The chat stays unread and a Turn stays in the Inbox. A new
+  request, a later finish in the same chat or a new Turn comes through without reopening the stack.
 - A card tells its chat's own conversation. A side chat's reply is told by the side chat's own
   system notification, also while Mini rests, and brings no card for the chat it came from, whose
   own last reply is old. What a side chat asks shows on that chat's card until it is answered.
 - A Page Turn is news the same way until you have seen it: by seeing its chat in Nodex, or by
-  opening, answering or dismissing its card. Its card then stays away until the Turn moves on,
+  opening, answering or marking its card read. Its card then stays away until the Turn moves on,
   while the Turn itself stays your move in the Inbox. A Turn without a chat is seen from its card.
 - Work under way is not news either, however long it runs: beyond a glance, it is a row in the
   unfolded list, with the chat's title and Project, while the chat works and you are not looking
@@ -69,10 +71,14 @@ you, a Turn that is your move, and what each action does read exactly as they do
   an action already showing.
 - Hovering a card offers `Reply` (a follow-up to the chat, waiting behind a Run that is working;
   a glance's redirects the Run; or a reply to the Turn), `Show preview` or `Hide preview` while its
-  agent has a live preview of this computer, `Stop` while its Run works and you may stop it, and
-  `Dismiss`. A row for a chat at work offers the same but `Dismiss`. Dismissing what a chat asked
-  or how it ended marks the chat read, as opening it would. A dismissed card returns when its chat
-  or Turn changes again.
+  agent has a live preview of this computer, and `Stop` while its Run works and you may stop it.
+  Rows for chats at work offer the same actions.
+- The checkmark on the right settles a finished or failed chat, or a reply or failed Turn with a
+  chat. `Undo` on the brief `Settled` notice reopens the chat and restores its previous unread
+  state. Questions, approvals and reviews keep their own actions.
+- Right-click a reminder to `Mark as read` without settling it, or to `Snooze` with the times
+  configured in Settings. A reminder with a chat also offers `Until I wake it`. Snoozing keeps
+  the unread state and lets the reminder return when it wakes.
 - Clicking a card on its own, or a card or row in the unfolded list, opens it in Nodex; its
   buttons act in place either way.
 
@@ -91,7 +97,7 @@ misunderstanding before the agent acts on it, without having to keep watching it
 - A chat you start from Mini shows `Starting chat…`, then a `Working…` glance for up to five
   seconds. The agent's opening statement gets its own five seconds when it arrives.
 - `Stop` stops exactly the Run that spoke, and `Reply` redirects it now, as a Readback's do.
-  A sent reply, opening the chat or `Dismiss` lets the glance go. When the Run ends, the card
+  A sent reply, opening the chat or `Hide` lets the glance go. When the Run ends, the card
   becomes how it ended, in place; seeing the chat, archiving it, or turning Readback off takes the
   glance back.
 
@@ -110,7 +116,7 @@ misunderstanding before the agent acts on it, without having to keep watching it
 - Mini keeps the message until the Host has the chat, also across Mini closing or Nodex quitting,
   and sends it again as the same chat when it comes back. A start that fails says why on its card
   and offers `Try again` and `Edit`, which puts the message back in the composer, after anything
-  typed since, with its Project and model.
+  typed since, with its Project and model. `Discard` drops that unsent message.
 - `Cmd/Ctrl+Enter` saves the message to that place's Inbox instead, as the Inbox composer sends
   it, with any model chosen for it as what does its work, and Mini says `Saved to Inbox` for a
   moment, with `Open`. The composer stays open with the keyboard, so several messages can go to
@@ -129,8 +135,8 @@ window. That covers any chat it lists finishing, failing, stopping, or asking fo
 answer, also one whose card has stepped aside for now, since that news brings the card back. A
 Page Turn card replaces the system notification for its exact Page and Turn episode. Mini rests
 on screen with `Always`; with `When active` it stands in off screen too, since what it covers is
-what brings it on screen, and a card, a passing notice such as `Saved to Inbox`, or the list
-while you have it open keeps it there. Work under way alone never does. A focused Mini, one shown
+what brings it on screen. A card, a count of hidden reminders, a passing notice such as
+`Saved to Inbox`, or the list while you have it open keeps it there. Work under way alone never does. A focused Mini, one shown
 only by its shortcut, and a locked screen leave the usual rules in place. Cards follow the same
 presence as those notifications: a chat in front of you has neither, and seeing a chat retires
 its card as it withdraws its notifications. Other chats and episodes, including Team Space Turns,
@@ -183,15 +189,15 @@ lifetime and never registers for push notifications.
 
 Mini reads Projects with `projects.list` and the chat list and unread state with
 `chats.list` and `chats.unread`. It starts chats with `chats.start`, watches them with
-`chat.open` and `chat.close`, and uses `chat.send`, `chat.stop`, `chat.respond`, and
-`chat.markRead` to act in them. A chat with no Agent selected uses the Inbox's chat Agent
+`chat.open` and `chat.close`, and uses `chat.send`, `chat.stop`, `chat.respond`, `chat.markRead`,
+`chat.setSettled` and `chat.snooze` to act in them. A chat with no Agent selected uses the Inbox's chat Agent
 and effort. Images imported into the Library attach by their Library File reference. The
 composer reads the desktop's Agent catalog for the models its chip offers, and may make one the
 Inbox's chat Agent. Beyond that, Mini changes only whether it is shown, from its dock's menu.
 
 Mini reads the Library Inbox window and current Page Turns with `inbox.window` and
-`inbox.turns`. It uses `inbox.decide` to accept, start, or reply when the Page Turn is the
-person's move.
+`inbox.turns`. It uses `inbox.decide` to accept, start, reply, settle or snooze the displayed
+Turn episode when it is the person's move.
 
 ## Live previews
 
