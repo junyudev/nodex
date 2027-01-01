@@ -25,6 +25,7 @@ import {
 import {
   OrchestrationV2ConversationRewindContext,
   OrchestrationV2SideChatCapture,
+  OrchestrationV2SystemPrompt,
 } from "@nodex/runtime-contracts";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
 import { providerThreadActivatesThread } from "@nodex/provider-core/contextUsage";
@@ -422,7 +423,10 @@ export interface ProjectionHostToolAuthorityContext {
     | "sideChat"
     | "archivedAt"
     | "deletedAt"
-  >;
+  > & {
+    /** What the chat's own system prompt leaves out, without its text; null for the standard one. */
+    readonly systemPrompt: Pick<OrchestrationV2SystemPrompt, "nodex" | "instructions"> | null;
+  };
   readonly runs: ReadonlyArray<
     Pick<
       OrchestrationV2Run,
@@ -2416,6 +2420,13 @@ const decodeHostAuthorityThread = Schema.decodeUnknownEffect(
       lineage: fields.lineage,
       forkedFrom: fields.forkedFrom,
       sideChat: fields.sideChat,
+      // Required, so a query that leaves it out fails instead of reading as the standard prompt.
+      systemPrompt: Schema.NullOr(
+        OrchestrationV2SystemPrompt.mapFields(({ nodex, instructions }) => ({
+          nodex,
+          instructions,
+        })),
+      ),
       archivedAt: fields.archivedAt,
       deletedAt: fields.deletedAt,
     })),
@@ -6938,6 +6949,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             'interactionMode', json_extract(payload_json, '$.interactionMode'),
             'lineage', json_extract(payload_json, '$.lineage'),
             'forkedFrom', json_extract(payload_json, '$.forkedFrom'),
+            'systemPrompt', CASE WHEN json_type(payload_json, '$.systemPrompt') = 'object'
+              THEN json_object('nodex', payload_json -> '$.systemPrompt.nodex',
+                'instructions', payload_json -> '$.systemPrompt.instructions') END,
             'archivedAt', json_extract(payload_json, '$.archivedAt'),
             'deletedAt', json_extract(payload_json, '$.deletedAt')),
             CASE WHEN json_type(payload_json, '$.sideChat') = 'object' THEN '$.sideChat' END,
@@ -12914,7 +12928,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                     )
                     .toSorted((a, b) => b.ordinal - a.ordinal)[0];
             return {
-              thread: state.thread,
+              thread: { ...state.thread, systemPrompt: state.thread.systemPrompt ?? null },
               runs: run === undefined ? [] : [run],
               providerThreads: state.providerThreads
                 .filter(

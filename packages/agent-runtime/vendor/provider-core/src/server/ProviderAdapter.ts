@@ -22,6 +22,7 @@ import {
   OrchestrationV2ProviderTurn,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
+  OrchestrationV2SystemPrompt,
   OrchestrationV2TurnItem,
   ProviderApprovalDecision,
   ProviderInteractionMode,
@@ -56,6 +57,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   cwd: Schema.NullOr(Schema.String),
 
   reasoningEffort: Schema.optional(Schema.String),
+  /** The chat's own system prompt. Absent is the standard prompt. */
+  systemPrompt: Schema.optional(OrchestrationV2SystemPrompt),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
@@ -797,7 +800,13 @@ export type ProviderAdapterV2RollbackTarget =
       readonly providerTurn: OrchestrationV2ProviderTurn;
     };
 
-export interface ProviderAdapterV2RollbackThreadInput {
+/** The model and policy of the chat a request is for, which may not be the one that opened the session. */
+export interface ProviderAdapterV2ThreadLaunch {
+  readonly modelSelection?: ModelSelection;
+  readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
+}
+
+export interface ProviderAdapterV2RollbackThreadInput extends ProviderAdapterV2ThreadLaunch {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterV2RollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
@@ -1009,7 +1018,7 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
   /** Change a native goal without admitting a Turn. Idle callers persist the returned sample. */
-  readonly controlGoal?: (input: {
+  readonly controlGoal?: (input: ProviderAdapterV2ThreadLaunch & {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly action: "pause" | "clear";
   }) => Effect.Effect<{

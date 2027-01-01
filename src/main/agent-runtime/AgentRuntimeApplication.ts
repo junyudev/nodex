@@ -169,7 +169,7 @@ import {
   applyAgentRuntimeOptionIntent,
   readAgentRuntimeEffort,
 } from "../../shared/agent-runtime-provider";
-import { agentRuntimeAgentSwitchRefusalMessage } from "../../shared/agent-runtime-agent-switch";
+import { agentRuntimeAgentSwitchRefusal } from "../../shared/agent-runtime-agent-switch";
 import { agentRuntimeContextClearRefusalMessage } from "../../shared/agent-runtime-context-clear";
 import { agentRuntimeImageInputUnavailableMessage } from "../../shared/agent-runtime-image-input";
 import type {
@@ -1930,6 +1930,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     yield* connection.request("models.assert", {
       modelSelection: input.modelSelection,
       origin: provenance || sender ? "agent" : "person",
+      ...(input.systemPrompt ? { replacesSystemPrompt: true as const } : {}),
       ...(sender ? { caller: sender } : {}),
     });
     const projectId = previousBinding ? (previousBinding.project_id ?? null) : input.projectId;
@@ -2210,6 +2211,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               modelSelection: prepared.message.modelSelection ?? input.modelSelection,
               runtimeMode,
               interactionMode: prepared.message.interactionMode ?? input.interactionMode,
+              ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
               branch: pageLease?.branchName ?? input.branch ?? null,
               worktreePath: cwd,
               executionLocation: lease
@@ -3816,7 +3818,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       const requested = sourceMessage.modelSelection;
       if (requested && requested.instanceId !== loaded.thread.modelSelection.instanceId) {
         const control = yield* connection.request("thread.control", { threadId: loaded.threadId });
-        const refusal = agentRuntimeAgentSwitchRefusalMessage(control.projection);
+        const refusal = agentRuntimeAgentSwitchRefusal(control.projection);
         if (refusal)
           return yield* new AgentRuntimeApplicationError({
             operation: "message",

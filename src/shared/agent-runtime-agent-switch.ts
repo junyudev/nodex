@@ -22,7 +22,14 @@ export const AGENT_RUNTIME_AGENT_SWITCH_MESSAGES = defineMessages({
     defaultMessage:
       "This Agent keeps its model for the whole chat. Start a new chat to use this model.",
   },
+  systemPrompt: {
+    id: "shared.agentRuntimeAgentSwitch.systemPrompt",
+    defaultMessage:
+      "This chat keeps its own system prompt, which this Agent can’t use. Start a new chat to use this model.",
+  },
 });
+type SwitchMessage =
+  (typeof AGENT_RUNTIME_AGENT_SWITCH_MESSAGES)[keyof typeof AGENT_RUNTIME_AGENT_SWITCH_MESSAGES];
 
 type AgentRuntimeProvider = AgentRuntimeOperations["providers.read"]["output"][number];
 type Projection = Pick<
@@ -57,11 +64,7 @@ function conversationProviderSession(projection: Projection) {
  * native conversation the handoff reads from, even after that Agent's process detached, and
  * before its next conversation starts after a clear or rewind.
  */
-export function agentRuntimeAgentSwitchRefusal(projection: Projection): string | null {
-  return agentRuntimeAgentSwitchRefusalMessage(projection)?.defaultMessage ?? null;
-}
-
-export function agentRuntimeAgentSwitchRefusalMessage(projection: Projection) {
+export function agentRuntimeAgentSwitchRefusal(projection: Projection): SwitchMessage | null {
   const messages = AGENT_RUNTIME_AGENT_SWITCH_MESSAGES;
   const session = conversationProviderSession(projection);
   if (session)
@@ -81,34 +84,44 @@ export function agentRuntimeAgentSwitchRefusalMessage(projection: Projection) {
     : messages.unsupported;
 }
 
-type ModelLockingProvider = Pick<
+type SwitchableProvider = Pick<
   AgentRuntimeProvider,
-  "instanceId" | "requiresNewThreadForModelChange"
+  "instanceId" | "requiresNewThreadForModelChange" | "replacesSystemPrompt"
 >;
 
 /** Why a started chat cannot move to another model of its own Agent, or null when it can. */
 export const agentRuntimeModelSwitchRefusal = (
-  providers: readonly ModelLockingProvider[],
+  providers: readonly SwitchableProvider[],
   instanceId: string,
-): string | null =>
+): SwitchMessage | null =>
   providers.some(
     (provider) => provider.instanceId === instanceId && provider.requiresNewThreadForModelChange,
   )
-    ? AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.modelLocked.defaultMessage
+    ? AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.modelLocked
     : null;
 
 /** Why a started chat's next message cannot use this Agent and model, or null when it can. */
 export function agentRuntimeSelectionRefusal(input: {
-  readonly current: Pick<Selection, "instanceId" | "model">;
+  readonly chat: {
+    readonly modelSelection: Pick<Selection, "instanceId" | "model">;
+    /** The chat's own system prompt, when it does not have the standard one. */
+    readonly systemPrompt?: unknown;
+  };
   readonly next: Pick<Selection, "instanceId" | "model">;
   /** {@link agentRuntimeAgentSwitchRefusal} for the chat. */
-  readonly agentSwitchRefusal: string | null;
-  readonly providers: readonly ModelLockingProvider[];
-}): string | null {
-  const { current, next } = input;
-  if (current.instanceId !== next.instanceId) return input.agentSwitchRefusal;
-  if (current.model === next.model) return null;
-  return agentRuntimeModelSwitchRefusal(input.providers, current.instanceId);
+  readonly agentSwitchRefusal: SwitchMessage | null;
+  readonly providers: readonly SwitchableProvider[];
+}): SwitchMessage | null {
+  const { chat, next, providers } = input;
+  if (chat.modelSelection.instanceId === next.instanceId)
+    return chat.modelSelection.model === next.model
+      ? null
+      : agentRuntimeModelSwitchRefusal(providers, next.instanceId);
+  if (input.agentSwitchRefusal) return input.agentSwitchRefusal;
+  return chat.systemPrompt === undefined ||
+    providers.find(({ instanceId }) => instanceId === next.instanceId)?.replacesSystemPrompt
+    ? null
+    : AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.systemPrompt;
 }
 
 /**

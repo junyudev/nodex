@@ -53,6 +53,7 @@ export const codexAgent = {
       ],
     },
     project: { files: [{ path: "AGENTS.md", listed: true, overriddenBy: "AGENTS.override.md" }] },
+    homeAlwaysRead: true,
   },
   skillFolders: {
     folders: [

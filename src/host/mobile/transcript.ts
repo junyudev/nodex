@@ -331,8 +331,11 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
             : null,
           agentSwitch: selection
             ? {
-                otherAgentReason: agentRuntimeAgentSwitchRefusal(projection),
-                otherModelReason: agentRuntimeModelSwitchRefusal(providers, selection.instanceId),
+                otherAgentReason:
+                  agentRuntimeAgentSwitchRefusal(projection)?.defaultMessage ?? null,
+                otherModelReason:
+                  agentRuntimeModelSwitchRefusal(providers, selection.instanceId)?.defaultMessage ??
+                  null,
               }
             : null,
           sendBlockedReason: row.archived ? "Restore this chat to continue it." : null,

@@ -1052,8 +1052,9 @@ from it: sending, steering, queueing or editing the last message carries the cho
 that message, and the Run it starts uses it. Choosing alone changes nothing in the chat,
 so a running reply is never interrupted by a choice. Once a Run has applied the choice the
 chat's own selection shows again. Until then the choice stays with the chat's composer,
-like its prompt draft, across windows and restart; an unstarted chat's Agent and mode
-persist the same way until it starts. Choosing another Agent's model starts from the
+like its prompt draft, across windows and restart; an unstarted chat's Agent, mode and
+[system prompt](agent-instructions-behavior.md#system-prompts) persist the same way until it
+starts. Choosing another Agent's model starts from the
 options last chosen for that model, so a round trip between Agents keeps each model's
 effort and speed.
 
@@ -1196,7 +1197,9 @@ session was released.
 
 Another Agent stays listed but cannot be chosen when the chat cannot hand over: while a
 reply is starting before its Agent session exists, when the chat's Agent session cannot
-hand off, or when a started chat has no native conversation to hand over. A model change
+hand off, or when a started chat has no native conversation to hand over. A chat with its own
+[system prompt](agent-instructions-behavior.md#system-prompts) moves only to Agents that can use
+it. A model change
 within an Agent that keeps one model per chat is refused the same way. The disabled
 choice explains why. The Session interface applies the same rule to every message that
 changes Agent, including an Agent's `send_message_to_session`, and refuses it with the same

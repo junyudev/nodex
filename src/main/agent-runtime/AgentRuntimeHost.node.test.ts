@@ -98,7 +98,7 @@ const proofOf = <Identity extends AgentHostTurnIdentity | AgentHostNativeSession
 ) => ({
   ...identity,
   rootThreadId: "thread:root",
-  directsWork: identity.threadId !== "thread:child",
+  guidance: { nodex: true, personal: true, directsWork: identity.threadId !== "thread:child" },
   admittedAtMs: identity.runId === null ? 2_000 : 1_000,
   status: (identity.runId === null ? null : "running") as string | null,
   userMessageId: "message",
@@ -1100,7 +1100,7 @@ it.effect("the Profile's Agent instructions end every turn's instructions, read 
     const defaults = yield* prepare;
     const recipient = {
       providerInstanceId: frame.providerInstanceId,
-      directsWork: false,
+      guidance: { nodex: true, personal: true, directsWork: false },
       describeTarget: () => null,
     };
     assert.isTrue(
@@ -1153,7 +1153,7 @@ it.effect(
       f.live.set(side.runId!, {
         ...proofOf(side),
         rootThreadId: side.threadId,
-        directsWork: false,
+        guidance: { nodex: true, personal: true, directsWork: false },
       });
       const target = { providerInstanceId: "deepseek", model: "deepseek-v4", options: {} };
       f.setAgentInstructions({
@@ -1178,7 +1178,10 @@ it.effect(
         return f.execute({
           ...request,
           identity: { ...request.identity, threadId: root.threadId },
-          prewarm: { rootThreadId: root.threadId, directsWork },
+          prewarm: {
+            rootThreadId: root.threadId,
+            guidance: { nodex: true, personal: true, directsWork },
+          },
         }) as Effect.Effect<{ launch: { instructions: string } }, unknown>;
       };
       const personal = (instructions: string) =>

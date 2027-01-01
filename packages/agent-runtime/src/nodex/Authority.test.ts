@@ -84,7 +84,12 @@ it.effect(
               const metadata = yield* Ref.get(shell);
               const side = yield* Ref.get(sideChat);
               return {
-                thread: { ...metadata, deletedAt: null, ...(side ? { sideChat: side } : {}) },
+                thread: {
+                  ...metadata,
+                  deletedAt: null,
+                  systemPrompt: null,
+                  ...(side ? { sideChat: side } : {}),
+                },
                 runs:
                   selectedRun !== runId
                     ? []
@@ -174,7 +179,7 @@ it.effect(
           branch: "feature",
           worktreePath: "/managed-worktree/packages/frontend",
           nativeGeneration: 9,
-          directsWork: true,
+          guidance: { nodex: true, personal: true, directsWork: true },
           status: "starting",
           admittedAtMs: DateTime.toEpochMillis(now),
         });
@@ -185,7 +190,7 @@ it.effect(
           sourceRunId: null,
           nativeFork: false,
         });
-        expect((yield* read({ threadId, runId }))?.directsWork).toBe(false);
+        expect((yield* read({ threadId, runId }))?.guidance.directsWork).toBe(false);
         expect(yield* read({ threadId, runId: RunId.make("run:stale") })).toBeNull();
       }).pipe(Effect.provide(layers));
     }),

@@ -170,12 +170,12 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
         ? yield* resolveEffort(target, requested.reasoningEffort)
         : undefined;
     const refused = agentRuntimeSelectionRefusal({
-      current,
+      chat: projection.thread,
       next,
       agentSwitchRefusal: agentRuntimeAgentSwitchRefusal(projection),
       providers,
     });
-    if (refused) return yield* Effect.fail(rpcError("rejected", refused));
+    if (refused) return yield* Effect.fail(rpcError("rejected", refused.defaultMessage));
     const selection = yield* resolveInboxModel(runtime, mobileAgentChoice(requested)).pipe(
       Effect.mapError(({ message, retryable }) =>
         retryable ? unavailable(message) : rpcError("rejected", message),

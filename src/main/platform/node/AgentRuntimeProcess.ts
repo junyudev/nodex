@@ -249,9 +249,15 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
     operation: z.literal("thread.prepare"),
     forMcp: z.literal(true).optional(),
     prewarm: z
-      .object({ rootThreadId: z.string().min(1), directsWork: z.boolean() })
+      .object({
+        rootThreadId: z.string().min(1),
+        guidance: z
+          .object({ nodex: z.boolean(), personal: z.boolean(), directsWork: z.boolean() })
+          .strict(),
+      })
       .strict()
       .optional(),
+    nodexTools: z.literal(false).optional(),
     audioModels: z.array(z.string().min(1)).optional(),
     identity: hostIdentitySchema.extend({
       threadId: z.string().min(1),

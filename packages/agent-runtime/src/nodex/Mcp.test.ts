@@ -230,6 +230,7 @@ it.live(
               interactionMode: "default",
               lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
               forkedFrom: null,
+              systemPrompt: null,
               archivedAt: null,
               deletedAt: null,
             },

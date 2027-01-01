@@ -470,13 +470,14 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     sessionId: string,
     cli: string | null | undefined,
     role: string | null,
-    recipient: { readonly providerInstanceId: string; readonly directsWork: boolean },
+    recipient: Pick<AgentThreadAuthority, "providerInstanceId" | "guidance">,
   ) {
+    const { guidance } = recipient;
     const settings = yield* (
       options.agentInstructions ?? Effect.succeed(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS)
     );
     // Delivery decides what the Agent receives; this only bounds which Agents it may name.
-    const targetIds = recipient.directsWork
+    const targetIds = guidance.directsWork
       ? settings.instructions.flatMap((instruction) => {
           const target = instruction.enabled ? instructionTarget(instruction) : null;
           return target ? [target.providerInstanceId] : [];
@@ -490,14 +491,13 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       ...recipient,
       describeTarget: describeInstructionTarget(providers),
     });
-    return [
-      `You are working in Nodex Session ${sessionId}. Use the Nodex application tools for content operations.`,
-      cli,
-      role,
-      personal,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    const nodex = guidance.nodex
+      ? [
+          `You are working in Nodex Session ${sessionId}. Use the Nodex application tools for content operations.`,
+          cli,
+        ]
+      : [];
+    return [...nodex, role, personal].filter(Boolean).join("\n\n");
   });
 
   const prepare = Effect.fn("AgentRuntimeHost.prepare")(function* (
@@ -560,8 +560,9 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     const providerConfig = options.providers[proof.providerInstanceId]?.config;
     const externalOpenCode = hasExternalProviderServer(providerConfig);
     const supportsCli =
-      nativeId !== null ||
-      (agentDefinition(driver).capabilities.cliBootstrap === true && !externalOpenCode);
+      proof.guidance.nodex &&
+      (nativeId !== null ||
+        (agentDefinition(driver).capabilities.cliBootstrap === true && !externalOpenCode));
     const scopedConnection =
       scopedCore && supportsCli
         ? yield* scopedCore.issue({
@@ -640,7 +641,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
    */
   const previewLaunch = Effect.fn("AgentRuntimeHost.previewLaunch")(function* (
     request: Extract<AgentHostRequest, { readonly operation: "thread.prepare" }>,
-    { rootThreadId, directsWork }: AgentHostThreadPrewarm,
+    { rootThreadId, guidance }: AgentHostThreadPrewarm,
   ) {
     const { threadId, providerInstanceId } = request.identity;
     if (!driverOf(providerInstanceId)) return yield* unavailable(request.operation);
@@ -664,11 +665,14 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     if (decision) return { instructions: decisionRunInstructions[decision.kind], sourceRoots: [] };
     const sourceRoots = yield* sourceRootsFor(projectId);
     const role = yield* managedRole(sessionId, threadId === rootThreadId);
-    const cli = scopedCore ? yield* previewNodexCliBootstrap(config, shellTaskId(threadId)) : null;
+    const cli =
+      scopedCore && guidance.nodex
+        ? yield* previewNodexCliBootstrap(config, shellTaskId(threadId))
+        : null;
     return {
       instructions: yield* conversationInstructions(sessionId, cli?.instructions, role, {
         providerInstanceId,
-        directsWork,
+        guidance,
       }),
       sourceRoots,
       ...(cli?.cliShell ? { cliShell: cli.cliShell } : {}),
@@ -803,7 +807,10 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
           identity.nativeDriver === "codex" &&
           driverOf(identity.providerInstanceId) === "codex"
         ) {
-          if (isWslExecution(identity.providerInstanceId, request.cwd))
+          if (
+            request.nodexTools === false ||
+            isWslExecution(identity.providerInstanceId, request.cwd)
+          )
             return { config: DISABLED_DESKTOP_TOOL_REPL_CONFIG };
           // Codex applies its worktree's Environment to its shells itself.
           if (!options.desktop) return {};
@@ -825,7 +832,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
             ? yield* options.workspaceEnvironment(request.cwd)
             : null;
         const prepared = environment ? { environment } : {};
-        const desktopTools = yield* prepareDesktop(identity, request.cwd);
+        const desktopTools =
+          request.nodexTools === false ? null : yield* prepareDesktop(identity, request.cwd);
         return desktopTools ? { ...prepared, desktopTools } : prepared;
       }
       if (request.operation === "turn.native") {

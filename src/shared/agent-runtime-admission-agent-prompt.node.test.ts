@@ -9,6 +9,7 @@ import {
 import type { AgentRuntimeOperations, AgentSnapshot } from "@nodex/agent-runtime/contracts";
 import { resolveAgentRuntimeAgentConfig } from "./agent-runtime-agent-config";
 import {
+  AGENT_RUNTIME_AGENT_SWITCH_MESSAGES,
   agentRuntimeAgentSwitchRefusal,
   agentRuntimePendingSelection,
   agentRuntimeSelectionRefusal,
@@ -360,17 +361,19 @@ describe("agent runtime agent switch", () => {
           providerSessions: [session("ready", false)],
           providerThreads: [{ ...finished.providerThreads[0]!, providerSessionId: "session" }],
         } as unknown as Projection),
-      ).toMatch(/can't continue on another Agent/u);
+      ).toBe(AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.unsupported);
     });
 
     it("waits for a starting reply's session and refuses a chat without native history", () => {
-      expect(agentRuntimeAgentSwitchRefusal(withRuns("starting"))).toMatch(/Wait for the current/u);
+      expect(agentRuntimeAgentSwitchRefusal(withRuns("starting"))).toBe(
+        AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.starting,
+      );
       expect(
         agentRuntimeAgentSwitchRefusal({
           ...finished,
           providerThreads: [{ ...finished.providerThreads[0]!, nativeThreadRef: null }],
         } as unknown as Projection),
-      ).toMatch(/can't continue on another Agent/u);
+      ).toBe(AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.unsupported);
       expect(agentRuntimeAgentSwitchRefusal({ ...finished, runs: [] })).toBeNull();
     });
 
@@ -386,15 +389,15 @@ describe("agent runtime agent switch", () => {
     });
 
     it("applies the chat's Agent rule to other Agents and the provider's model rule within one", () => {
-      const current = { instanceId: "codex", model: "gpt" };
+      const chat = { modelSelection: { instanceId: "codex", model: "gpt" } };
       const providers = [
         { instanceId: "codex", requiresNewThreadForModelChange: false },
         { instanceId: "pinned", requiresNewThreadForModelChange: true },
       ];
-      const refusal = "Wait for the current reply to start, then choose another Agent.";
+      const refusal = AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.starting;
       expect(
         agentRuntimeSelectionRefusal({
-          current,
+          chat,
           next: { instanceId: "claude", model: "sonnet" },
           agentSwitchRefusal: refusal,
           providers,
@@ -402,7 +405,7 @@ describe("agent runtime agent switch", () => {
       ).toBe(refusal);
       expect(
         agentRuntimeSelectionRefusal({
-          current,
+          chat,
           next: { instanceId: "codex", model: "gpt-mini" },
           agentSwitchRefusal: refusal,
           providers,
@@ -410,20 +413,43 @@ describe("agent runtime agent switch", () => {
       ).toBeNull();
       expect(
         agentRuntimeSelectionRefusal({
-          current: { instanceId: "pinned", model: "a" },
+          chat: { modelSelection: { instanceId: "pinned", model: "a" } },
           next: { instanceId: "pinned", model: "b" },
           agentSwitchRefusal: null,
           providers,
         }),
-      ).toMatch(/keeps its model/u);
+      ).toBe(AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.modelLocked);
       expect(
         agentRuntimeSelectionRefusal({
-          current: { instanceId: "pinned", model: "a" },
+          chat: { modelSelection: { instanceId: "pinned", model: "a" } },
           next: { instanceId: "pinned", model: "a" },
           agentSwitchRefusal: null,
           providers,
         }),
       ).toBeNull();
+    });
+
+    it("keeps a chat on Agents that can take its own system prompt", () => {
+      const providers = [
+        { instanceId: "codex", replacesSystemPrompt: true },
+        { instanceId: "claude", replacesSystemPrompt: true },
+        { instanceId: "opencode", replacesSystemPrompt: false },
+      ];
+      const moveTo = (instanceId: string, systemPrompt?: object) =>
+        agentRuntimeSelectionRefusal({
+          chat: {
+            modelSelection: { instanceId: "codex", model: "gpt" },
+            ...(systemPrompt ? { systemPrompt } : {}),
+          },
+          next: { instanceId, model: "other" },
+          agentSwitchRefusal: null,
+          providers,
+        });
+      expect(moveTo("claude", { name: "Mine" })).toBeNull();
+      expect(moveTo("opencode", { name: "Mine" })).toBe(
+        AGENT_RUNTIME_AGENT_SWITCH_MESSAGES.systemPrompt,
+      );
+      expect(moveTo("opencode")).toBeNull();
     });
 
     it("carries only a choice that differs from what the chat last ran, in any option order", () => {

@@ -6,6 +6,7 @@ import { AGENT_RUNTIME_ATTACHMENT_VARIANTS } from "../agent-runtime-attachments"
 import { AgentRuntimeInteractionModeSchema, AgentRuntimeModeSchema } from "./agent-runtime-mode";
 import { AudioInputSchema } from "./audio-input";
 import { PastedTextInfoSchema } from "./pasted-text";
+import { ChatSystemPromptSchema } from "../system-prompts";
 import { z } from "zod";
 import { RUNTIME_WORK_ID_PATTERN } from "../diagnostics/runtime-work";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@nodex/agent-runtime/contracts";
@@ -142,6 +143,7 @@ export const AgentRuntimeLaunchSchema = z
     modelSelection: AgentRuntimeModelSelectionSchema,
     runtimeMode: AgentRuntimeModeSchema.optional(),
     interactionMode: AgentRuntimeInteractionModeSchema,
+    systemPrompt: ChatSystemPromptSchema.optional(),
     runInTarget: z.enum(["localProject", "newWorktree"]).optional(),
     sourceRoot: z.string().trim().min(1).max(32768).optional(),
     runInEnvironmentPath: id.nullable().optional(),
@@ -343,6 +345,7 @@ export const HostedChatStartSchema = z
     initialPageIds: z.array(id).max(16).optional(),
     modelSelection: AgentRuntimeModelSelectionSchema,
     interactionMode: AgentRuntimeInteractionModeSchema,
+    systemPrompt: ChatSystemPromptSchema.optional(),
     runInTarget: z.enum(["localProject", "newWorktree"]).optional(),
     message: HostedChatMessageSchema,
   })

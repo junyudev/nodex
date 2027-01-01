@@ -113,6 +113,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2Subagent,
+  type OrchestrationV2SystemPrompt,
   type OrchestrationV2AppThread,
   type OrchestrationV2SubagentWorkflow,
   type OrchestrationV2WorkflowRunHandles,
@@ -367,6 +368,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsDeltaHandoff: true,
     supportsFullThreadHandoff: true,
     maxRecommendedHandoffChars: null,
+    replacesSystemPrompt: true,
   },
   checkpointing: {
     appCanCheckpointFilesystem: true,
@@ -1304,10 +1306,41 @@ const guardBundledClaudeGrep: HookCallback = async (input) => {
   };
 };
 
+/**
+ * The chat's own prompt stands where Claude Code's would, and what Nodex and the person add follows
+ * whichever is used. Claude Code otherwise records the first prompt of a conversation and sends it
+ * for good, so `snapshot: false` is what lets an edit to those additions reach a chat that has
+ * started. An unchanged prompt renders the same bytes, which keeps its cache.
+ */
+function claudeSystemPrompt(input: {
+  readonly systemPrompt?: OrchestrationV2SystemPrompt | undefined;
+  readonly hasAppTools: boolean;
+  readonly hostInstructions?: string;
+  readonly hostOrchestrationInstructions?: string;
+}): NonNullable<ClaudeAgentSdkQueryOptions["systemPrompt"]> {
+  const guidance =
+    input.systemPrompt?.nodex === false
+      ? ""
+      : buildRuntimeInstructions({ harness: "Claude Code" }) +
+        (input.hasAppTools ? (input.hostOrchestrationInstructions ?? "") : "");
+  const append = [guidance, input.hostInstructions].filter(Boolean).join("\n\n");
+  const own = input.systemPrompt?.text;
+  return own == null
+    ? { type: "preset", preset: "claude_code", append, snapshot: false }
+    : { type: "custom", prompt: [own, append].filter(Boolean).join("\n\n"), snapshot: false };
+}
+
+/** Claude Code reads CLAUDE.md files and its own memory unless these say otherwise. */
+const CLAUDE_WITHOUT_INSTRUCTION_FILES = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+} as const;
+
 export function makeClaudeQueryOptions(input: {
   readonly modelCatalog?: import("../../provider/ClaudeModelCatalog.ts").ClaudeModelCatalog;
   readonly hostInstructions?: string;
   readonly hostOrchestrationInstructions?: string;
+  readonly systemPrompt?: OrchestrationV2SystemPrompt | undefined;
   readonly modelSelection: ModelSelection;
   readonly nativeThreadId: string;
   readonly resume: boolean;
@@ -1360,10 +1393,12 @@ export function makeClaudeQueryOptions(input: {
     ? { resume: input.nativeThreadId }
     : { sessionId: input.nativeThreadId };
   const selectedTools = input.tools ?? CLAUDE_CODE_PRESET_TOOLS;
-  const selectionSettings =
-    Object.keys(compiledSelection.settings).length === 0
-      ? undefined
-      : (compiledSelection.settings as ClaudeSdkSettings);
+  const chatSettings = {
+    ...compiledSelection.settings,
+    // Claude Code's commit and pull request rules belong to the prompt the person replaced.
+    ...(input.systemPrompt?.text == null ? {} : { includeGitInstructions: false }),
+  } as ClaudeSdkSettings;
+  const selectionSettings = Object.keys(chatSettings).length === 0 ? undefined : chatSettings;
   const querySettings =
     selectionSettings === undefined
       ? input.sdkSettings
@@ -1435,20 +1470,10 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.isolated ? { settingSources: [] } : {}),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
     ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
-    systemPrompt: {
-      type: "preset" as const,
-      preset: "claude_code" as const,
-      append:
-        buildRuntimeInstructions({ harness: "Claude Code" }) +
-        (input.mcpServers?.[NODEX_APP_MCP_SERVER] === undefined ||
-        input.hostOrchestrationInstructions === undefined
-          ? ""
-          : input.hostOrchestrationInstructions) +
-        (input.hostInstructions === undefined ? "" : `\n\n${input.hostInstructions}`),
-      // Claude Code otherwise records the first prompt of a conversation and sends it for good.
-      // An unchanged prompt renders the same bytes, which keeps its cache.
-      snapshot: false,
-    },
+    systemPrompt: claudeSystemPrompt({
+      ...input,
+      hasAppTools: input.mcpServers?.[NODEX_APP_MCP_SERVER] !== undefined,
+    }),
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
   const additionalDirectories = [
@@ -11016,7 +11041,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
           );
-          const { pluginProjectId } = turnInput;
+          const { systemPrompt } = turnInput.runtimePolicy;
+          const pluginProjectId =
+            systemPrompt?.nodex === false ? undefined : turnInput.pluginProjectId;
           const pluginDecision = claudePluginQueryDecision(
             existing && { key: existing.pluginKey },
             existing ? yield* existing.pluginRevision : null,
@@ -11156,6 +11183,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ...(turnInput.hostOrchestrationInstructions === undefined
                 ? {}
                 : { hostOrchestrationInstructions: turnInput.hostOrchestrationInstructions }),
+              systemPrompt,
               modelSelection: turnInput.modelSelection,
               nativeThreadId,
               resume: shouldResume,
@@ -11178,6 +11206,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         .filter(Boolean)
                         .join(platform === "win32" ? ";" : ":"),
                     }),
+                ...(systemPrompt?.instructions === false ? CLAUDE_WITHOUT_INSTRUCTION_FILES : {}),
               }),
               tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
               ...withClaudePluginQueryOptions(mcpOverrides, plugins),

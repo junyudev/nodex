@@ -130,6 +130,7 @@ import * as SessionControlReceipts from "./SessionControlReceipts.ts";
 import * as NativeMessageReceipts from "./NativeMessageReceipts.ts";
 import * as RuntimeMessageReceipts from "./RuntimeMessageReceipts.ts";
 import * as NativeRuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
+import { requireSystemPromptSupport } from "../orchestration-v2/SystemPromptSupport.ts";
 import { TextGeneration } from "../textGeneration/TextGeneration.ts";
 import { PromptImage } from "./PromptImage.ts";
 import { make as makeThreadAttachmentReader } from "./Attachment.ts";
@@ -469,6 +470,7 @@ const AgentRequest = Schema.Union([
     Schema.Struct({
       modelSelection: ModelSelection,
       origin: Schema.Literals(["person", "nodex-agent", "agent", "automatic"]),
+      replacesSystemPrompt: Schema.optional(Schema.Literal(true)),
       caller: Schema.optional(
         Schema.Struct({
           threadId: Schema.String,
@@ -1322,6 +1324,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
               ? {
                   supportsSteering: canSteerWithCapabilities(capabilities.value.turns),
                   listsOwnSteps: capabilities.value.planning.emitsTodoList,
+                  replacesSystemPrompt: capabilities.value.context.replacesSystemPrompt === true,
                 }
               : {}),
           };
@@ -1675,6 +1678,10 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
             ? yield* modelPolicy.origin(true, selection?.instanceId)
             : input.input.origin;
         yield* modelPolicy.assert(input.input.modelSelection, origin);
+        if (input.input.replacesSystemPrompt) {
+          const instance = yield* instances.getInstance(input.input.modelSelection.instanceId);
+          if (instance) yield* requireSystemPromptSupport(instance.orchestrationAdapter);
+        }
         return null;
       }
       case "host-presence.report":

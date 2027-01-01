@@ -165,6 +165,7 @@ export const makeHostedChatInput = Effect.gen(function* () {
           ...(initialPageIds?.length ? { initialPageIds: [...initialPageIds] } : {}),
           modelSelection: input.modelSelection,
           interactionMode: input.interactionMode,
+          ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
           ...(input.runInTarget ? { runInTarget: input.runInTarget } : {}),
           message: yield* hostedMessage(input.message),
         };

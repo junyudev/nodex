@@ -9,13 +9,14 @@ import {
   deliverInstruction,
   renderPersonalInstructions,
   stepsReminder,
+  threadGuidance,
   type InstructionRecipient,
 } from "./Instructions.ts";
 
 const target = { providerInstanceId: "deepseek", model: "deepseek-v4", options: {} };
 const recipient = {
   providerInstanceId: "codex",
-  directsWork: true,
+  guidance: { nodex: true, personal: true, directsWork: true },
   describeTarget: () => "DeepSeek",
 } satisfies InstructionRecipient;
 const handOff = newHandOffInstruction(target, "handoff");
@@ -39,7 +40,10 @@ it("skips disabled instructions and instructions outside the receiving Agent's a
 });
 
 it("gives chats that do not direct work text instructions", () => {
-  const recipientWithoutWork = { ...recipient, directsWork: false };
+  const recipientWithoutWork = {
+    ...recipient,
+    guidance: { ...recipient.guidance, directsWork: false },
+  };
   for (const instruction of [handOff, review]) {
     expect(deliverInstruction(instruction, recipientWithoutWork)).toEqual({
       status: "skipped",
@@ -53,6 +57,23 @@ it("gives chats that do not direct work text instructions", () => {
     heading: "Standing instructions",
     body: "Keep answers short.",
   });
+});
+
+it("leaves out what the chat's own system prompt turns off", () => {
+  const lineage = { relationshipToParent: null } as never;
+  const guidanceOf = (nodex: boolean, instructions: boolean) =>
+    threadGuidance({ lineage, systemPrompt: { nodex, instructions } });
+  const settings = { instructions: [handOff, { ...freeText, text: "Keep answers short." }] };
+  expect(
+    renderPersonalInstructions(settings, { ...recipient, guidance: guidanceOf(true, false) }),
+  ).toBe("");
+  // Without Nodex's tools there is nothing to hand work off with.
+  const withoutNodex = renderPersonalInstructions(settings, {
+    ...recipient,
+    guidance: guidanceOf(false, true),
+  });
+  expect(withoutNodex).toContain("Keep answers short.");
+  expect(withoutNodex).not.toMatch(/delegate_task|Nodex/u);
 });
 
 it("omits work directed to the receiving Agent or an unavailable target", () => {

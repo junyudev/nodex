@@ -326,6 +326,7 @@ export const make = Effect.gen(function* () {
         ...(input.initialPageIds?.length ? { initialPageIds: input.initialPageIds } : {}),
         modelSelection,
         interactionMode: input.interactionMode,
+        ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
         runInTarget: input.runInTarget ?? "localProject",
         ...(startingState ? { worktreeStartingState: startingState } : {}),
         messageFingerprint,
