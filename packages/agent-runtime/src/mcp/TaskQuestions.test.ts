@@ -41,6 +41,7 @@ import {
   historyWideReads,
 } from "../orchestration-v2/testkit/HistoryPressure.ts";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -1702,6 +1703,71 @@ it.effect("consumes a queued notice through a wait and cancels its Run atomicall
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([1, 2])(
+  "recovers missed questions after %i stream failures without releasing a live wait",
+  (failures) =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const disconnected = yield* Deferred.make<void>();
+      const resumed = yield* Deferred.make<void>();
+      let remaining = failures;
+      const reactor = yield* Questions.make.pipe(
+        Effect.provideService(Orchestrator.OrchestratorV2, {
+          ...f.orchestrator,
+          streamStoredEventsFrom: (input) => {
+            if (remaining-- > 0)
+              return Stream.fromEffect(
+                Deferred.succeed(disconnected, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(new Orchestrator.OrchestratorDomainEventStreamError({})),
+                  ),
+                ),
+              );
+            return f.orchestrator
+              .streamStoredEventsFrom(input)
+              .pipe(Stream.tap(() => Deferred.succeed(resumed, undefined)));
+          },
+        }),
+      );
+      yield* reactor.start();
+      yield* Deferred.await(disconnected);
+      const wait = (active: boolean) =>
+        f.orchestrator.dispatch({
+          type: "delegated_task.question-wait",
+          commandId: CommandId.make(`wait:reconnect:${active}`),
+          parentThreadId: parentId,
+          parentRunId: f.parentRun.id,
+          waitId: "live",
+          active,
+        });
+      yield* wait(true);
+      const missed = yield* f.addRequest("question:offline", "codex_question_reply");
+      yield* TestClock.adjust("3 seconds");
+      const afterSequence = yield* f.sink.latestSequence();
+      const live = yield* f.addRequest("question:online", "message");
+      yield* Deferred.await(resumed);
+      const parent = yield* f.notifications();
+      expect(parent.runs.find((run) => run.id === f.parentRun.id)?.taskQuestionWaits).toEqual([
+        "live",
+      ]);
+      expect(parent.messages).toHaveLength(0);
+      yield* wait(false);
+      const notices = yield* f.sink
+        .stream({ threadId: parentId, afterSequence, eventType: "message.updated" })
+        .pipe(
+          Stream.map(({ event }) =>
+            event.type === "message.updated"
+              ? event.payload.delegatedQuestion?.requestId
+              : undefined,
+          ),
+          Stream.filter((id) => id !== undefined),
+          Stream.take(2),
+          Stream.runCollect,
+        );
+      expect([...notices].sort()).toEqual([missed.payload.id, live.payload.id].sort());
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("recovers undelivered questions after a restart once, excluding resolved requests", () =>
   Effect.gen(function* () {
     const f = yield* setup();
@@ -2235,6 +2301,38 @@ it.effect.each(["stop", "archive", "delete", "dispose"] as const)(
           ?.questionHandoff?.reason,
       ).toBe("owner_unavailable");
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a new delegation after Stop sends its first question to the running parent", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    yield* f.orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop:before-delegation"),
+      threadId: parentId,
+    });
+    yield* f.settleParent();
+    yield* f.startParent("replacement");
+    const tasks = yield* Tasks.OrchestratorMcpService;
+    const fresh = yield* tasks.delegateTask(scope(), { task: "Check the figures" });
+    const { subagents } = yield* f.projections.getThreadRecords(parentId, ["subagents"]);
+    const task = subagents.find(({ id }) => id === fresh.taskId)!;
+    const question = yield* f.addRequest(
+      "question:fresh",
+      "codex_question_reply",
+      "user_input",
+      task,
+    );
+    yield* f.reactor.handle(question);
+    expect((yield* f.notifications()).messages.map((m) => m.delegatedQuestion)).toContainEqual({
+      taskId: task.id,
+      requestId: question.payload.id,
+    });
+    expect(
+      (yield* f.projections.getRuntimeRequest(fresh.childThreadId, question.payload.id))
+        ?.questionHandoff,
+    ).toBeUndefined();
+  }).pipe(asParentSession, Effect.provide(layerTest)),
 );
 
 it.effect("Pause holds the answerer even when a receiving Run terminates", () =>

@@ -51,6 +51,7 @@ function makeSourceThread(): OrchestrationV2AppThread {
     },
     forkedFrom: null,
     historyRevision: 7,
+    executionStoppedThroughOrdinal: 1,
     createdAt: sourceCreatedAt,
     updatedAt: snoozedAt,
     archivedAt: null,
@@ -158,6 +159,7 @@ it.effect("keeps a fork awake when its source thread is snoozed", () =>
     assert.equal(result.targetThread.worktreePath, sourceThread.worktreePath);
     assert.isNull(result.targetThread.activeProviderThreadId);
     assert.equal(result.targetThread.historyRevision, 0);
+    assert.isUndefined(result.targetThread.executionStoppedThroughOrdinal);
     assert.deepEqual(result.targetThread.lineage, {
       parentThreadId: sourceThreadId,
       relationshipToParent: "fork",

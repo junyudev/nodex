@@ -1670,7 +1670,9 @@ or dismissing it, the Runtime hands it to the person with reason `unresolved`. S
 delegator or its delegated work, archive, deletion and disposal of completion delivery
 hand off pending questions with reason `owner_unavailable`; questions raised afterwards
 in that state go directly to the person. Pause and execution holds keep the Agent as
-answerer. The request retains the hand-off time and reason across restarts, and repeated
+answerer. Stop covers only work already admitted in the stopped conversation. A new
+delegation or fork starts its own Run sequence, even when the source was stopped earlier.
+The request retains the hand-off time and reason across restarts, and repeated
 observations cannot hand it off twice. The Agent receives no hand-off message, and a later
 Agent answer is accepted while the question remains pending. Nested questions belong to
 their immediate delegator; a hand-off always goes to the person at the tree root.
@@ -1707,7 +1709,10 @@ consumption is claimed durably per task/request under the parent Thread lock. Na
 confirm receipt through the completed tool result, fenced to its Run, attempt and native
 conversation; until then a queued notice is withheld. Confirmation cancels the notice.
 Startup recovers confirmed tool results and retries claims that never reached native history. Deterministic message identities prevent repeated events and
-startup recovery from creating duplicates. Startup sweeps pending user questions on app-owned
+startup recovery from creating duplicates. An interrupted listener resumes after the last
+event it handled. If replay cannot progress, the Runtime checks current pending questions
+and native receipts while preserving live waits and outstanding delivery claims.
+Startup sweeps pending user questions on app-owned
 tasks, including terminal tasks, and retries undelivered notices. Resolved requests never
 create new notices; answering or dismissing cancels a queued notice. Provider delivery and
 local persistence cannot commit atomically, so crash recovery retains the Runtime's existing

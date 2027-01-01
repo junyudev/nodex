@@ -54,29 +54,30 @@ export function makeSubagentChildThread(input: {
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
-  // A child gets its own delegation policy and identity, even inside a Workflow run.
-  const {
-    subagentsMayDelegate: _subagentsMayDelegate,
-    mayDelegate: _mayDelegate,
-    workflowRun: _workflowRun,
-    ...parentThread
-  } = input.parentThread;
+  // Share the workspace and execution settings. Run ordinals, Stop and history belong
+  // to one conversation, so new parent fields must never flow into a child by default.
+  const { parentThread } = input;
   return {
-    ...parentThread,
+    projectId: parentThread.projectId,
+    branch: parentThread.branch,
+    worktreePath: parentThread.worktreePath,
+    executionLocation: parentThread.executionLocation,
+    interactionMode: parentThread.interactionMode,
+    runtimeMode: parentThread.runtimeMode,
+    runtimeChatGrants: parentThread.runtimeChatGrants,
     createdBy: input.createdBy,
     creationSource: input.creationSource,
     id: input.childThreadId,
     title: input.title,
     linkedPullRequest: null,
     pullRequests: [],
-    historyOrigin: undefined,
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,
     activeProviderThreadId: input.activeProviderThreadId,
     lineage: {
-      parentThreadId: input.parentThread.id,
+      parentThreadId: parentThread.id,
       relationshipToParent: "subagent",
-      rootThreadId: input.parentThread.lineage.rootThreadId,
+      rootThreadId: parentThread.lineage.rootThreadId,
     },
     forkedFrom: {
       type: "node",

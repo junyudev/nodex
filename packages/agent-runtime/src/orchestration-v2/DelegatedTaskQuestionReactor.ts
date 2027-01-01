@@ -8,9 +8,11 @@ import {
   type RunId,
   type ThreadId,
 } from "@nodex/runtime-contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { forkParked } from "../serverActivation.ts";
@@ -29,7 +31,10 @@ import * as DateTime from "effect/DateTime";
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
   {
-    readonly recover: () => Effect.Effect<void>;
+    readonly recover: () => Effect.Effect<
+      void,
+      ProjectionStore.ProjectionStoreV2Error | Orchestrator.OrchestratorV2Error
+    >;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
@@ -400,10 +405,7 @@ export const make = Effect.gen(function* () {
           });
         return;
       }
-      if (
-        (event.type === "runtime-request.updated" && event.payload.kind === "user_input") ||
-        (event.type === "turn-item.updated" && event.payload.type === "user_input_request")
-      )
+      if (event.type === "turn-item.updated" && event.payload.type === "user_input_request")
         yield* catchUpChild(event.threadId);
     },
     (effect, event) =>
@@ -439,6 +441,7 @@ export const make = Effect.gen(function* () {
   const recoverWaitReceipts = Effect.fnUntraced(function* (
     parentId: ThreadId,
     taskIds: ReadonlyArray<OrchestrationV2Subagent["id"]>,
+    mode: "startup" | "reconnect",
   ) {
     const parent = yield* projections.getThreadRecords(parentId, ["subagents"], {
       subagentIds: taskIds,
@@ -455,6 +458,8 @@ export const make = Effect.gen(function* () {
       });
       for (const item of history.turnItems) yield* acceptNativeQuestions(item);
     }
+    // A native wait may still be returning its result in this process.
+    if (mode === "reconnect" || uncertain.length === 0) return;
     const current = yield* projections.getThreadRecords(parentId, ["subagents"], {
       subagentIds: uncertain.map((task) => task.id),
     });
@@ -481,7 +486,7 @@ export const make = Effect.gen(function* () {
     for (const run of child.runs) yield* noticeUsageLimitWait(childId, run.id);
   });
 
-  const recover = () =>
+  const recover = (mode: "startup" | "reconnect" = "startup") =>
     Effect.gen(function* () {
       const children = yield* projections.getRecoveryThreadIds("delegated-questions");
       const parents = new Set<ThreadId>();
@@ -509,8 +514,8 @@ export const make = Effect.gen(function* () {
         pendingTasks.set(child.lineage.parentThreadId, taskIds);
       }
       for (const parentId of parents) {
-        yield* releaseAbandonedWaits(parentId);
-        yield* recoverWaitReceipts(parentId, [...(pendingTasks.get(parentId) ?? [])]);
+        if (mode === "startup") yield* releaseAbandonedWaits(parentId);
+        yield* recoverWaitReceipts(parentId, [...(pendingTasks.get(parentId) ?? [])], mode);
       }
       for (const childId of children)
         yield* catchUpChild(childId).pipe(
@@ -525,28 +530,43 @@ export const make = Effect.gen(function* () {
           ),
         );
       yield* engine.resumeQueuedRuns;
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("delegated task question recovery failed", { cause }),
-      ),
-    );
+    });
 
-  const start: DelegatedTaskQuestionReactor["Service"]["start"] = () =>
-    forkParked(
-      Effect.gen(function* () {
-        // Capture before sweeping, then replay only events committed during/after the sweep.
-        const afterSequence = yield* sink.latestSequence();
-        yield* recover();
-        yield* Stream.runForEach(
-          engine.streamStoredEventsFrom({ afterSequence, capturedCursor: true }),
-          ({ event }) => handle(event),
-        );
-      }).pipe(
+  const start: DelegatedTaskQuestionReactor["Service"]["start"] = () => {
+    let cursor: number | undefined;
+    let startup = true;
+    const listen = Effect.gen(function* () {
+      // Capture before scanning so a question raised during the scan is replayed.
+      const capturedCursor = cursor === undefined;
+      const afterSequence = cursor ?? (yield* sink.latestSequence());
+      if (capturedCursor) {
+        yield* recover(startup ? "startup" : "reconnect");
+        startup = false;
+      }
+      // Resume after the last handled event on overflow. If replay itself fails before
+      // making progress (e.g. a pruned cursor), rebuild from the current projections.
+      cursor = capturedCursor ? afterSequence : undefined;
+      yield* Stream.runForEach(
+        engine.streamStoredEventsFrom({ afterSequence, capturedCursor }),
+        ({ event, sequence }) =>
+          handle(event).pipe(
+            Effect.map(() => {
+              cursor = sequence;
+            }),
+          ),
+      );
+    });
+    return forkParked(
+      listen.pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("delegated task question recovery failed", { cause }),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Reconnecting the delegated question listener", { cause }),
         ),
+        Effect.repeat(Schedule.spaced("1 second")),
       ),
     );
+  };
 
   return { start, handle, recover } satisfies DelegatedTaskQuestionReactor["Service"];
 });

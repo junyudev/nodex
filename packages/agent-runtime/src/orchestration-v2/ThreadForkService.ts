@@ -95,6 +95,7 @@ export function forkThread(input: ForkThreadInput): OrchestrationV2AppThread {
     capturedContext: _capturedContext,
     promotedSideChatContext: _promotedSideChatContext,
     runtimeChatGrants: _runtimeChatGrants,
+    executionStoppedThroughOrdinal: _executionStoppedThroughOrdinal,
     ...source
   } = input.sourceProjection.thread;
   return {

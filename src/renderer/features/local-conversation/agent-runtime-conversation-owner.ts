@@ -2658,6 +2658,22 @@ export class AgentRuntimeConversationOwner {
     else this.#applyChanges(changes, { outputOnly });
   }
 
+  // The card and its ownership arrive separately. Keep the question available in the
+  // transcript, but only open the Composer when the person is its answerer.
+  #receiveAsyncQuestion(requestId: string): void {
+    const item = this.#asyncQuestions.get(requestId);
+    const projection = this.#state.conversation?.snapshot.projection;
+    if (!item || !projection) return;
+    const { thread, runtimeRequests } = projection;
+    if (
+      thread.lineage.relationshipToParent === "subagent" &&
+      thread.creationSource !== "provider" &&
+      !runtimeRequests.some((request) => request.id === requestId && request.questionHandoff)
+    )
+      return;
+    this.asyncQuestions.receive(this.threadId, item.id);
+  }
+
   #acceptRequest(item: AgentTurnItem): void {
     const arrived = isAgentRuntimeAsyncQuestion(item) && !this.#asyncQuestions.has(item.requestId);
     if (
@@ -2667,8 +2683,7 @@ export class AgentRuntimeConversationOwner {
       this.#publishView();
     if (isAgentRuntimeAsyncQuestion(item)) {
       this.#reconcileAsyncQuestions();
-      if (arrived && this.#asyncQuestions.has(item.requestId))
-        this.asyncQuestions.receive(this.threadId, item.id);
+      if (arrived) this.#receiveAsyncQuestion(item.requestId);
     }
     if (
       item.type === "user_message" &&
@@ -2860,6 +2875,8 @@ export class AgentRuntimeConversationOwner {
           },
         },
       };
+      if (event.payload.status === "pending" && event.payload.questionHandoff)
+        this.#receiveAsyncQuestion(event.payload.id);
       if (event.payload.status !== "pending") {
         this.#requests.delete(event.payload.id);
         if (event.payload.status !== "resolved" && this.#asyncQuestions.delete(event.payload.id))

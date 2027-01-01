@@ -1704,6 +1704,55 @@ describe("Agent Runtime keyed transcript reads", () => {
     release();
     owner.dispose();
   });
+  test("keeps a delegated question available without opening it until the Agent hands it off", async () => {
+    const initial = conversation([assistant()]);
+    const { projection } = initial.snapshot;
+    const { owner, wire, release } = await open({
+      ...initial,
+      snapshot: {
+        ...initial.snapshot,
+        projection: {
+          ...projection,
+          thread: {
+            ...projection.thread,
+            creationSource: "mcp",
+            lineage: {
+              parentThreadId: "parent",
+              rootThreadId: "parent",
+              relationshipToParent: "subagent",
+            },
+          },
+        },
+      },
+    });
+    try {
+      const question = { ...runtimeQuestion("delegated", "run"), responseMode: "message" as const };
+      const request = {
+        ...runtimeRequest(question.requestId),
+        responseCapability: { type: "message" as const },
+      };
+      const read = () => owner.asyncQuestions.read(target.threadId);
+      wire.emit(event(question));
+      const [id] = Object.keys(read().questions);
+      expect(id).toBeDefined();
+      expect(read().selectedId).toBeNull();
+      wire.emit({
+        sequence: 3,
+        commandId: null,
+        event: {
+          id: "handed-off",
+          type: "runtime-request.updated",
+          threadId: target.threadId,
+          occurredAt: at,
+          payload: { ...request, questionHandoff: { at, reason: "unresolved" } },
+        },
+      });
+      expect(read().selectedId).toBe(id);
+    } finally {
+      release();
+      owner.dispose();
+    }
+  });
   test("publishes a new continuation Run's live items without reopening history or replacing its completed parent", async () => {
     const source = conversation([assistant("Parent finished")]);
     const parentRun = { ...source.snapshot.projection.runs[0]!, status: "completed" as const };

@@ -1,0 +1,1 @@
+Subagents now send questions to the Agent that delegated the work even after you stop an earlier reply in the same chat. Nodex also resumes delivery automatically if a burst of activity interrupts it.
