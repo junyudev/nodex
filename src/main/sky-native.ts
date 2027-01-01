@@ -26,6 +26,11 @@ export interface SkyRemoteHostedPipHostRegistration {
   } | null;
 }
 
+export type SkyRemoteHostedPipVisibilityRequestHandler = (
+  action: "hide-for-task" | "hide-for-all-active-tasks",
+  threadIds: string[],
+) => void;
+
 export interface SkyNativeAddon {
   /** Focused-window capture; available only when present in the verified export inventory. */
   startModifierCapture?(
@@ -61,7 +66,7 @@ export interface SkyNativeAddon {
   ): boolean;
   setRemoteHostedPIPContentSuppressedThreadIDs(threadIds: string[]): boolean;
   setRemoteHostedPIPContentVisibilityRequestHandler(
-    handler: ((isVisible: boolean, threadIds: string[]) => void) | null,
+    handler: SkyRemoteHostedPipVisibilityRequestHandler | null,
   ): boolean;
   spawnComputerUseService(executablePath: string): Promise<number | null>;
   startRemoteHostedPIPContentHost(

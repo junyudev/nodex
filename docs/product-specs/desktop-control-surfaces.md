@@ -173,7 +173,9 @@ Presentations produced by the policy-gated CDP backend are display-only and do n
 
 ## Visibility and lifecycle
 
-Users can show or hide one active task, hide all active tasks, or globally suppress native picture in picture. Main persists the global setting, maximum display size, and per-task visibility in the local Profile, keyed by the execution root Thread. Reloading, closing, or archiving a task preserves its choice; permanently deleting the task removes it.
+**Hide for this task** hides the selected task’s preview. **Hide for all active tasks** hides the previews of the tasks active when the menu item is chosen. Neither stops a task or changes the global picture-in-picture setting. Each preview can be shown again from its chat summary or Mini card.
+
+Main persists the global setting, maximum display size, and per-task visibility in the local Profile, keyed by the execution root Thread. Reloading, closing, or archiving a task preserves its choice. Permanently deleting the task removes it.
 
 Renderer windows read a bounded revisioned snapshot and submit intents. They do not own active-task truth, the complete visibility map, native callbacks, Browser images, or window attachment. Ending a Turn or Run attempt, archiving or deleting its Thread, losing or replacing its execution generation, and quitting Nodex release its presentations. A new connection or Runtime lease starts empty.
 

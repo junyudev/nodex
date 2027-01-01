@@ -164,13 +164,9 @@ export const live: Layer.Layer<
                 );
               }),
             );
-          case "visibility-requested":
-            if (event.threadIds.length === 0) return Effect.void;
+          case "hide-requested":
             return ignoreFailure(
-              remoteHostedPip.setNativeTaskVisibilities(
-                event.threadIds,
-                event.isVisible ? "shown" : "hidden",
-              ),
+              remoteHostedPip.setNativeTaskVisibilities(event.threadIds, "hidden"),
             );
         }
       }),

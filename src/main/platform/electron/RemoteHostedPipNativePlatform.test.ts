@@ -7,7 +7,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import type { SkyNativeAddon, SkyRemoteHostedPipHostRegistration } from "../../sky-native";
+import type {
+  SkyNativeAddon,
+  SkyRemoteHostedPipHostRegistration,
+  SkyRemoteHostedPipVisibilityRequestHandler,
+} from "../../sky-native";
 import {
   layer as callbackRuntimeLayer,
   ScopedCallbackRuntime,
@@ -92,24 +96,19 @@ const HOST_TOOLTIPS = {
   placementTooltip: "Move",
 } as const;
 
-it.effect("adapts native callbacks into a scoped typed event stream", () =>
+it.effect("hides only the tasks selected by each native PiP menu action", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { addon, handlers } = makeAddon();
       const platform = yield* makePlatform(addon);
-      const next = yield* Effect.forkChild(Stream.runHead(platform.events));
-      yield* Effect.yieldNow;
+      const request = handlers.get("visibility") as SkyRemoteHostedPipVisibilityRequestHandler;
+      request("hide-for-task", ["thread-1"]);
+      request("hide-for-all-active-tasks", ["thread-1", "thread-2", "thread-1"]);
 
-      const callback = handlers.get("visibility");
-      assert.strictEqual(typeof callback, "function");
-      (callback as (visible: boolean, ids: string[]) => void)(true, ["thread-1", "thread-1"]);
-
-      const event = yield* Fiber.join(next);
-      assert.deepEqual(Option.getOrThrow(event), {
-        isVisible: true,
-        threadIds: ["thread-1"],
-        type: "visibility-requested",
-      });
+      assert.deepEqual(yield* platform.events.pipe(Stream.take(2), Stream.runCollect), [
+        { type: "hide-requested", threadIds: ["thread-1"] },
+        { type: "hide-requested", threadIds: ["thread-1", "thread-2"] },
+      ]);
       assert.deepEqual(yield* platform.readActiveTaskIds, ["thread-1"]);
       assert.deepEqual(yield* platform.readLayoutState, {
         currentHostID: "window-1",
@@ -177,7 +176,7 @@ it.effect("keeps lossless commands isolated from coalescible native state floods
           Stream.filter(
             (event) =>
               event.type === "browser-content-clicked" ||
-              event.type === "visibility-requested" ||
+              event.type === "hide-requested" ||
               event.type === "service-connection-lost",
           ),
           Stream.take(3),
@@ -193,18 +192,15 @@ it.effect("keeps lossless commands isolated from coalescible native state floods
         maxSize(200 + index);
       }
       (handlers.get("browser-click") as (presentationId: string) => void)("presentation-1");
-      (handlers.get("visibility") as (visible: boolean, ids: string[]) => void)(false, [
-        "thread-1",
-        "thread-2",
-      ]);
+      const request = handlers.get("visibility") as SkyRemoteHostedPipVisibilityRequestHandler;
+      request("hide-for-all-active-tasks", ["thread-1", "thread-2"]);
       (handlers.get("service-loss") as () => void)();
 
       assert.deepEqual(yield* Fiber.join(commands), [
         { presentationId: "presentation-1", type: "browser-content-clicked" },
         {
-          isVisible: false,
           threadIds: ["thread-1", "thread-2"],
-          type: "visibility-requested",
+          type: "hide-requested",
         },
         { type: "service-connection-lost" },
       ]);
@@ -275,6 +271,11 @@ it.effect("rejects invalid native callback payloads without poisoning later even
         stackDisplayHeight: 10,
       });
       (handlers.get("max-size") as (size: number) => void)(Number.POSITIVE_INFINITY);
+      const request = handlers.get("visibility") as (action: unknown, ids: unknown) => void;
+      request("unknown", ["thread-1"]);
+      request("hide-for-all-active-tasks", []);
+      request("hide-for-task", ["thread-1", "thread-2"]);
+      request("hide-for-all-active-tasks", ["thread-1", ""]);
 
       (handlers.get("browser-click") as (presentationId: string) => void)("presentation-1");
       (handlers.get("max-size") as (size: number) => void)(320);

@@ -702,15 +702,11 @@ describe("RemoteHostedPipIntegration", () => {
         });
 
         native.emit({
-          isVisible: false,
           threadIds: ["thread-a", "thread-b"],
-          type: "visibility-requested",
+          type: "hide-requested",
         });
         yield* Deferred.await(visibilityApplied);
         assert.deepEqual(visibility, [{ taskIds: ["thread-a", "thread-b"], value: "hidden" }]);
-        native.emit({ isVisible: true, threadIds: [], type: "visibility-requested" });
-        yield* Effect.yieldNow;
-        assert.strictEqual(visibility.length, 1);
 
         native.emit({ type: "mini-dock-requested" });
         yield* Deferred.await(dockRequested);

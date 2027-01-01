@@ -40,11 +40,7 @@ export type RemoteHostedPipNativeEvent =
   | { readonly type: "max-display-size-changed"; readonly size: number }
   | { readonly type: "mini-dock-requested" }
   | { readonly type: "service-connection-lost" }
-  | {
-      readonly type: "visibility-requested";
-      readonly isVisible: boolean;
-      readonly threadIds: readonly string[];
-    };
+  | { readonly type: "hide-requested"; readonly threadIds: readonly string[] };
 
 type RemoteHostedPipNativeStateEvent = Extract<
   RemoteHostedPipNativeEvent,
@@ -405,14 +401,13 @@ function makeNativePlatform(
           return false;
         }
       });
-      addon.setRemoteHostedPIPContentVisibilityRequestHandler((isVisible, threadIds) => {
+      addon.setRemoteHostedPIPContentVisibilityRequestHandler((action, threadIds) => {
+        if (action !== "hide-for-task" && action !== "hide-for-all-active-tasks") return;
         try {
-          if (typeof isVisible !== "boolean") return;
-          publishCommand({
-            isVisible,
-            threadIds: parseTaskIds(threadIds),
-            type: "visibility-requested",
-          });
+          // The menu supplies the affected tasks at click time, including for Hide all.
+          const ids = parseTaskIds(threadIds);
+          if (ids.length === 0 || (action === "hide-for-task" && ids.length !== 1)) return;
+          publishCommand({ type: "hide-requested", threadIds: ids });
         } catch {
           // Invalid native callback payloads are rejected at the Adapter boundary.
         }
