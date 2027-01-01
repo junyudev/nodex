@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "@/components/shared/icons";
 import { useIntl } from "@/lib/i18n";
+import { useCommitOnUnmount } from "@/lib/use-commit-on-unmount";
 import { cn } from "@/lib/utils";
 import { NodexButton } from "./button";
 import { NODEX_SETTINGS_FIELD_CHROME_CLASS_NAME, Textarea } from "./input";
@@ -234,7 +235,7 @@ export type NodexSettingsTextFieldProps = Omit<
 };
 
 /**
- * A settings text field saved when it loses focus, like every instruction field in Settings.
+ * A settings text field saved when it loses focus or goes away, like every instruction field.
  * It grows with what is written, so short text stays short and long text needs no scrollbar
  * until it is long.
  */
@@ -247,6 +248,10 @@ export function NodexSettingsTextField({
   // Null means no edit is pending, so the field always shows what is saved.
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  useCommitOnUnmount(() => {
+    // The owner reports a failure; there is no field left to keep the text in.
+    if (draft !== null && draft !== value) void onCommit(draft).catch(() => undefined);
+  });
   return (
     <Textarea
       variant="settings"
