@@ -8,7 +8,12 @@ import {
 } from "react";
 import { type MotionValue } from "motion/react";
 import { requestTerminalFocus } from "@/lib/terminal-focus";
-import { filterAvailablePanelActions, PANEL_NEW_TAB_ACTIONS } from "@/lib/workbench-panel-actions";
+import {
+  filterAvailablePanelActions,
+  PANEL_NEW_TAB_ACTIONS,
+  PROJECT_TASK_PANEL_ACTIONS,
+  isProjectDefaultView,
+} from "@/lib/workbench-panel-actions";
 import type { AppShellMainContentLayout } from "@/lib/codex-panel-motion";
 import type { useWorkbenchPanelCommandRouter } from "@/lib/use-workbench-panel-command-router";
 import type { useWorkbenchPanelLifecycle } from "@/lib/use-workbench-panel-lifecycle";
@@ -62,6 +67,7 @@ interface WorkbenchSessionSceneProps {
   readonly model: SessionPanelRenderModel;
   readonly projects: Project[];
   readonly project: Project | null;
+  readonly taskProject?: Project | null;
   readonly sessionError: string | null;
   readonly threadScopeIdentityRegistry: ReturnType<typeof createThreadScopeIdentityRegistry>;
   readonly threadPageProps: ThreadPageProps;
@@ -107,24 +113,12 @@ interface WorkbenchSessionSceneProps {
   };
 }
 
-function hasProjectDbView(session: ProjectSession, projectId: string): boolean {
-  return session.tabs.some(
-    (tab) =>
-      tab.kind === "db_view" &&
-      tab.config.routingContext.kind === "project" &&
-      tab.config.routingContext.projectId === projectId,
-  );
-}
-
-/**
- * Session route Implementation. It owns the thread/panel composition and maps
- * lifecycle/feature command ports into the two panel hosts.
- */
 export function WorkbenchSessionScene({
   session,
   model,
   projects,
   project,
+  taskProject,
   sessionError,
   threadScopeIdentityRegistry,
   threadPageProps,
@@ -143,8 +137,11 @@ export function WorkbenchSessionScene({
     kind: "session",
     sessionId: session.id,
   });
+  const defaultViewOpen = session.tabs.some(
+    (tab) => tab.kind === "db_view" && isProjectDefaultView(tab.config, project),
+  );
   const availableRightPanelActions = filterAvailablePanelActions(
-    PANEL_NEW_TAB_ACTIONS,
+    taskProject && !defaultViewOpen ? PROJECT_TASK_PANEL_ACTIONS : PANEL_NEW_TAB_ACTIONS,
     session.tabs,
     "right",
     sessionPanelOwner(session, project),
@@ -199,11 +196,7 @@ export function WorkbenchSessionScene({
         projects={projects}
         isMac={chrome.isMac}
         commandKeymapState={chrome.commandKeymapState}
-        currentProjectDbViewExists={
-          panelId === "right" &&
-          session.projectId !== null &&
-          hasProjectDbView(session, session.projectId)
-        }
+        currentProjectDbViewExists={panelId === "right" && defaultViewOpen}
         renderAfterList={panelId === "right" ? () => chrome.rightPanelHeaderAfterList : undefined}
         headerStartInsetPx={
           panelId === "right" ? layout.rightPanelHeaderStartInsetWidth : undefined

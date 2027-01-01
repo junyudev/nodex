@@ -26,7 +26,7 @@ intents, and selection.
   follows the Page's current Project.
 - Every Inbox is the Home of its own tab set: the first tab, which cannot be
   closed or moved. A Project's Inbox is its Project's Home, with the Project's
-  Views as ordinary tabs beside it; the Home's `Open Database` button opens the
+  Views as ordinary tabs beside it; the Home's `Project tasks` button opens the
   Project's default View, or focuses it when it is already open. The Project's
   Agent Dock is hidden while the Home is showing, since the Home has its own
   composer. The Library Inbox is the Home of the Inbox's own tab set: the Inbox
@@ -35,7 +35,7 @@ intents, and selection.
   message keeps the stream in view. The Page opens as a preview in the group to
   the Inbox's right, which the first Page opened creates. Opening another Page
   replaces the preview until the reader works in it or pins it, and closing the
-  last tab beside the Inbox returns it to full width. `Open Database` and
+  last tab beside the Inbox returns it to full width. `Project tasks` and
   `Open Inbox as a Database` open in the Inbox's own group instead, since a Database
   needs the width.
 - The Inbox composer sends to the Inbox it shows. The all-Projects Library view
@@ -1581,8 +1581,8 @@ became of it, and the person can hand it back without leaving the chat.
 - The Inbox header offers:
   - the `Inbox`, `Follow-ups`, `Snoozed` and `Activity` views, as pills with their glyphs
     like a Database's views, the first two showing their counts;
-  - `Open Inbox as a Database` in the Library Inbox, or `Open Database` in a
-    Project's Inbox, then `Open Notes` beside it: the two places a decided
+  - `Open Inbox as a Database` in the Library Inbox, or `Project tasks` in a
+    Project's Inbox (`Open Database` for a collection), then `Open Notes` beside it: the two places a decided
     message goes, todos to the Database and notes to Notes. `Open Notes` is always
     offered and opens the Notes Page beside the Inbox like a message's Page;
   - `Inbox settings`, a panel that changes in place what routes and how new

@@ -11,7 +11,11 @@ import {
 } from "../../shared/workbench-scene";
 import type { CustomizeHomePage } from "../../shared/customize-routes";
 import { customizeHomeTabTitle } from "./workbench-customize-surface";
-import { getPanelNewTabAction } from "./workbench-panel-actions";
+import {
+  getPanelNewTabAction,
+  isProjectDefaultView,
+  PROJECT_TASKS_ACTION,
+} from "./workbench-panel-actions";
 import {
   presentWorkbenchPanelTabTitle,
   type WorkbenchPanelTabTitleOptions,
@@ -40,7 +44,7 @@ export interface WorkbenchSceneTabPresentation {
 export function resolveWorkbenchSceneTabPresentation(
   surface: WorkbenchSurfaceDescriptor,
   intl: IntlShape = getIntl(),
-  titleOptions: WorkbenchPanelTabTitleOptions = { standardDatabaseTitle: true },
+  titleOptions: WorkbenchPanelTabTitleOptions = {},
   /** The page a Customize Home shows, which lives in the Customize location. */
   customizeHomePage: CustomizeHomePage["page"] = "instructions",
 ): WorkbenchSceneTabPresentation {
@@ -59,6 +63,12 @@ export function resolveWorkbenchSceneTabPresentation(
     return { title, icon: ImageEditorTabIcon };
   }
 
+  if (
+    surface.kind === "db_view" &&
+    isProjectDefaultView(surface.config, titleOptions.taskProject)
+  ) {
+    return { title, icon: PROJECT_TASKS_ACTION.Icon };
+  }
   if (surface.kind === "github_thread") return { title };
   if (isWorkbenchCustomizeItemKind(surface.kind))
     return { title, icon: WORKBENCH_CUSTOMIZE_TAB_ICONS[surface.kind] };

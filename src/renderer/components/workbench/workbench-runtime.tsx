@@ -476,9 +476,12 @@ import {
   SidebarCompactNewChatButton,
 } from "./sidebar-new-chat-controls";
 import { useCodexAccountActions } from "@/lib/use-codex-account-actions";
+import { useProjectDestinationStages } from "@/lib/use-project-destination-stages";
 import {
   filterAvailablePanelActions,
   PANEL_NEW_TAB_ACTIONS,
+  PROJECT_TASK_PANEL_ACTIONS,
+  isProjectDefaultView,
   type PanelNewTabActionKind,
 } from "@/lib/workbench-panel-actions";
 import { requestPageTitleFocus } from "@/lib/page-title-focus-intent";
@@ -1481,6 +1484,16 @@ export function WorkbenchRuntime({
       ? projectCatalog.project(selectedProjectQuery.data)
       : (projects.find((project) => project.id === selectedProjectSceneId) ?? null)
     : sessionCatalog.activeProject;
+  // Read only the current destination's schema, shared with Move to. Removing Status turns
+  // the Project's primary Source into a collection and keeps its database vocabulary.
+  const destinationStages = useProjectDestinationStages(
+    activeProject?.defaultDatabaseViewId ? [activeProject] : [],
+  );
+  const taskProject =
+    activeProject && destinationStages.optionsByProjectId.get(activeProject.id)?.length
+      ? activeProject
+      : null;
+  const panelActions = taskProject ? PROJECT_TASK_PANEL_ACTIONS : PANEL_NEW_TAB_ACTIONS;
   const projectAgentDockCollection = selectedProjectSceneId
     ? (sessionCollectionsByProject[selectedProjectSceneId] ?? null)
     : null;
@@ -2992,8 +3005,20 @@ export function WorkbenchRuntime({
         readonly mode?: PresentWorkbenchPanelSurfaceInput["mode"];
       } = {},
     ): Promise<boolean> => {
+      // A View selected inside a tab has an explicit identity. Reuse that tab when it
+      // already shows the default instead of opening a second copy via project-default.
+      const owner = { kind: "project", projectId } as const;
+      if (request.kind === "db_view" && request.config.target.kind === "project-default") {
+        const project = projects.find((candidate) => candidate.id === projectId);
+        const scene =
+          workbenchWindow.owner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(owner)];
+        const existing = Object.values(scene?.panelSurfacesById ?? {}).find(
+          (surface) => surface.kind === "db_view" && isProjectDefaultView(surface.config, project),
+        );
+        if (existing?.kind === "db_view") request = { kind: "db_view", config: existing.config };
+      }
       const result = await sceneNavigator.presentPanelSurface({
-        owner: { kind: "project", projectId },
+        owner,
         request,
         target: {
           panelId: options.panelId ?? "right",
@@ -3005,7 +3030,7 @@ export function WorkbenchRuntime({
       });
       return result.status === "presented";
     },
-    [sceneNavigator],
+    [sceneNavigator, projects, workbenchWindow.owner],
   );
   const openProjectScenePage = useCallback<OpenPageTabHandler>(
     async (projectId, pageId, titleSnapshot, options) => {
@@ -4118,6 +4143,7 @@ export function WorkbenchRuntime({
       activeRenderSession,
       activeSessionPanelModel,
       projects,
+      taskProject,
       pageStageRelatedChatCandidates,
       pageTitleStore,
       currentLibraryId,
@@ -4497,8 +4523,9 @@ export function WorkbenchRuntime({
         const project = projects.find((candidate) => candidate.id === activeSession.projectId);
         // Singletons stay listed: choosing one that is already open switches to it.
         return {
+          taskProject,
           actions: filterAvailablePanelActions(
-            PANEL_NEW_TAB_ACTIONS,
+            panelActions,
             [],
             panelId,
             sessionPanelOwner(activeSession, project ?? null),
@@ -4512,7 +4539,8 @@ export function WorkbenchRuntime({
       if (owner.kind !== "project" || activeProject?.id !== owner.projectId) return null;
       const projectWorkspaceRoot = projectWorkspaceRootOrNull(activeProject);
       return {
-        actions: filterAvailablePanelActions(PANEL_NEW_TAB_ACTIONS, [], panelId, {
+        taskProject,
+        actions: filterAvailablePanelActions(panelActions, [], panelId, {
           kind: "project",
           projectId: activeProject.id,
           projectWorkspaceRoot,
@@ -4521,7 +4549,15 @@ export function WorkbenchRuntime({
         canOpenBottomTerminal: canOpenBottomTerminal(projectWorkspaceRoot !== null),
       };
     },
-    [activeProject, activeSession, bottomPanelOpen, projects, resolveActivePanelCapabilities],
+    [
+      activeProject,
+      activeSession,
+      bottomPanelOpen,
+      projects,
+      resolveActivePanelCapabilities,
+      panelActions,
+      taskProject,
+    ],
   );
   const { createManualTab: createSessionManualTab } = sessionCommands;
   const runNewTabAction = async (
@@ -5409,6 +5445,12 @@ export function WorkbenchRuntime({
   const commandPalette = (
     <WorkbenchCommandPaletteHost
       open={commandPaletteOpen}
+      projectTasks={!!taskProject}
+      canOpenProjectView={
+        !!activeProject?.defaultDatabaseViewId &&
+        ((workbenchWindow.location.kind === "project" && !!activeProjectScene) ||
+          (workbenchWindow.location.kind === "session" && !!activeSession?.projectId))
+      }
       openRequest={commandPaletteOpenRequest}
       projects={projects}
       activeProjectId={activeProject?.id ?? activeProjectId}
@@ -5698,6 +5740,7 @@ export function WorkbenchRuntime({
           <InboxRoute
             windowSessionId={windowSessionId}
             scope={surface.config.scope}
+            projectTasks={taskProject?.id === projectId}
             visible={context.active}
             projects={projects}
             onOpenSession={sessionCommands.openProjectSessionById}
@@ -6281,6 +6324,9 @@ export function WorkbenchRuntime({
         presentedProjectScene.primary?.kind === "inbox" ? presentedProjectScene.primary.id : null,
       )
     : "stack";
+  const projectDefaultViewOpen = Object.values(presentedProjectScene?.panelSurfacesById ?? {}).some(
+    (surface) => surface.kind === "db_view" && isProjectDefaultView(surface.config, activeProject),
+  );
   const projectScenePanels =
     projectScenePresentation && activeProject && panelController.sceneDurable
       ? buildWorkbenchScenePanels({
@@ -6288,6 +6334,7 @@ export function WorkbenchRuntime({
           intl,
           scene: projectScenePresentation.scene,
           project: activeProject,
+          taskProject,
           projects,
           locationOf: sceneTabLocationOf,
           currentLibraryId,
@@ -6300,7 +6347,7 @@ export function WorkbenchRuntime({
           isMac: isMacPlatform,
           commandKeymapState,
           availableActions: filterAvailablePanelActions(
-            PANEL_NEW_TAB_ACTIONS,
+            projectDefaultViewOpen ? PANEL_NEW_TAB_ACTIONS : panelActions,
             [
               ...(projectScenePresentation.scene.primary
                 ? [projectScenePresentation.scene.primary]
@@ -6314,9 +6361,7 @@ export function WorkbenchRuntime({
               projectWorkspaceRoot: projectWorkspaceRootOrNull(activeProject),
             },
           ),
-          currentProjectDbViewExists: Object.values(
-            projectScenePresentation.scene.panelSurfacesById,
-          ).some((surface) => surface.kind === "db_view"),
+          currentProjectDbViewExists: projectDefaultViewOpen,
           rightPanelHeaderAfterList,
           rightPanelHeaderStartInsetWidth,
           bottomPanelGlobalHeaderInsetWidth,
@@ -6715,6 +6760,7 @@ export function WorkbenchRuntime({
         model={activeSessionPanelModel}
         projects={projects}
         project={activeSessionProject}
+        taskProject={taskProject}
         sessionError={selectedSessionDetailError}
         threadScopeIdentityRegistry={threadScopeIdentityRegistry}
         activateReviewTab={activateReviewTab}

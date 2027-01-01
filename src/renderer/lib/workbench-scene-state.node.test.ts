@@ -46,7 +46,7 @@ import {
 import { makeWorkbenchScenePreviewSlotKey } from "./workbench-scene-preview";
 import { createWorkbenchWindowState } from "./workbench-window-state";
 import type { WorkbenchWindowPresentationState } from "./workbench-window-owner";
-import { BoardIcon, InboxIcon } from "@/components/shared/icons";
+import { BoardIcon, InboxIcon, ProjectTasksIcon } from "@/components/shared/icons";
 import { createIntl } from "react-intl";
 import { LIBRARY_INBOX, projectInbox } from "../../shared/inbox";
 import { resolveWorkbenchSceneTabPresentation } from "./workbench-scene-tab-presentation";
@@ -690,7 +690,27 @@ describe("workbench scene tab presentation", () => {
       }
     });
 
-    test("presents the Project's Database like a standard DB View tab", () => {
+    test("only the active task Project’s default gets its shortcut identity", () => {
+      const taskProject = { id: "alpha", defaultDatabaseViewId: "all" };
+      const present = (projectId: string, databaseViewId: string) =>
+        resolveWorkbenchSceneTabPresentation(
+          {
+            ...databaseSurface,
+            titleSnapshot: "In review",
+            config: {
+              routingContext: { kind: "project", projectId },
+              target: { kind: "database-view", databaseViewId },
+            },
+          },
+          undefined,
+          { taskProject },
+        );
+      expect(present("alpha", "all").icon).toBe(ProjectTasksIcon);
+      expect(present("alpha", "review").title).toBe("In review");
+      expect(present("beta", "all").title).toBe("In review");
+      expect(
+        resolveWorkbenchSceneTabPresentation(databaseSurface, undefined, { taskProject }).title,
+      ).toBe(present("alpha", "all").title);
       expect(resolveWorkbenchSceneTabPresentation(databaseSurface)).toEqual({
         title: "DB View",
         icon: BoardIcon,

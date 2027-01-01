@@ -103,6 +103,8 @@ interface WorkbenchCommandPaletteHostProps {
   readonly projects: readonly Project[];
   readonly openProjectFolder: () => Promise<void>;
   readonly activeProjectId: string | null;
+  readonly projectTasks: boolean;
+  readonly canOpenProjectView: boolean;
   readonly customizeContext: CustomizeContext;
   readonly activeSession: ProjectSession | null;
   readonly recentPageSessions: readonly RecentPageSession[];
@@ -158,6 +160,8 @@ export function WorkbenchCommandPaletteHost({
   projects,
   openProjectFolder,
   activeProjectId,
+  projectTasks,
+  canOpenProjectView,
   customizeContext,
   activeSession,
   recentPageSessions,
@@ -242,6 +246,7 @@ export function WorkbenchCommandPaletteHost({
   const panelCapabilities = panelCommands.resolveActivePanelCapabilities("right");
   const activeLineBlame = useWorkspaceFileActiveLineBlame();
   const commandContext: Omit<CommandPaletteShellCommandContext, "isMac" | "now"> = {
+    projectTasks,
     canReloadSkills: skillsReloadControl !== null,
     canSearchFiles: true,
     canSearchText: true,
@@ -269,6 +274,7 @@ export function WorkbenchCommandPaletteHost({
           capability.available,
         ]),
       ) as CommandPaletteShellCommandContext["panelActionAvailability"]),
+      db_view: canOpenProjectView,
       agents: openAgentsTab !== null,
     },
     canOpenSessionInNewWindow,

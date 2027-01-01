@@ -25,6 +25,7 @@ import {
   PANEL_NEW_TAB_ACTIONS,
   getPanelNewTabAction,
   isWorkbenchTabKind,
+  isProjectDefaultView,
   matchesPanelActionShortcut,
   type PanelNewTabAction,
   type PanelNewTabActionKind,
@@ -148,37 +149,6 @@ interface WorkbenchPanelCommandRouterInput {
   }) => Promise<boolean>;
   readonly focusedPanelGroupRef: MutableRefObject<WorkbenchPanelTabShortcutFocus | null>;
   readonly panelTabShortcutStateRef: MutableRefObject<WorkbenchPanelTabShortcutState | null>;
-}
-
-function findDbViewTabForProject(
-  session: ProjectSession,
-  projectId: string,
-): WorkbenchTabProjection | null {
-  return (
-    session.tabs.find(
-      (tab) =>
-        tab.kind === "db_view" &&
-        tab.config.routingContext.kind === "project" &&
-        tab.config.routingContext.projectId === projectId,
-    ) ?? null
-  );
-}
-
-function findDbViewTabForDatabaseView(
-  session: ProjectSession,
-  projectId: string,
-  databaseViewId: string,
-): WorkbenchTabProjection | null {
-  return (
-    session.tabs.find(
-      (tab) =>
-        tab.kind === "db_view" &&
-        tab.config.routingContext.kind === "project" &&
-        tab.config.routingContext.projectId === projectId &&
-        tab.config.target.kind === "database-view" &&
-        tab.config.target.databaseViewId === databaseViewId,
-    ) ?? null
-  );
 }
 
 /**
@@ -351,10 +321,27 @@ export function useWorkbenchPanelCommandRouter({
     sidePanelOpen,
   ]);
 
-  const openDbViewFromPanelPicker = useCallback(
-    async (projectId: string, databaseViewId: string, panelId: PanelId, leafId: string) => {
-      if (!activeSession || activeSession.projectId === null) return;
-      const existing = findDbViewTabForDatabaseView(activeSession, projectId, databaseViewId);
+  const focusOrCreateDatabaseViewTab = useCallback(
+    async (
+      projectId: string,
+      databaseViewId: string,
+      panelId: PanelId,
+      leafId?: string,
+    ): Promise<boolean> => {
+      if (!activeSession || activeSession.projectId === null) return false;
+      const project = projects.find((candidate) => candidate.id === projectId);
+      const existing = activeSession.tabs.find((tab) => {
+        if (tab.kind !== "db_view") return false;
+        if (project?.defaultDatabaseViewId === databaseViewId)
+          return isProjectDefaultView(tab.config, project);
+        const { routingContext, target } = tab.config;
+        return (
+          routingContext.kind === "project" &&
+          routingContext.projectId === projectId &&
+          target.kind === "database-view" &&
+          target.databaseViewId === databaseViewId
+        );
+      });
       if (existing) {
         const existingLeafId = resolveLeafIdForPanelTab(
           activeSession,
@@ -365,7 +352,7 @@ export function useWorkbenchPanelCommandRouter({
           leafId: existingLeafId,
           openPanel: true,
         });
-        return;
+        return true;
       }
 
       await createSessionViewTab({
@@ -380,8 +367,15 @@ export function useWorkbenchPanelCommandRouter({
         },
       });
       await ensureActivePanelOpenWithoutRefresh(panelId);
+      return true;
     },
-    [activeSession, createSessionViewTab, ensureActivePanelOpenWithoutRefresh, setActivePanelTab],
+    [
+      activeSession,
+      createSessionViewTab,
+      ensureActivePanelOpenWithoutRefresh,
+      setActivePanelTab,
+      projects,
+    ],
   );
 
   const openPageStageFromPanelPicker = useCallback(
@@ -458,7 +452,7 @@ export function useWorkbenchPanelCommandRouter({
     async (destination: PanelDestination, panelId: PanelId, leafId: string) => {
       await activatePanelGroup(panelId, leafId);
       if (destination.kind === "db") {
-        await openDbViewFromPanelPicker(
+        await focusOrCreateDatabaseViewTab(
           destination.projectId,
           destination.databaseViewId,
           panelId,
@@ -469,7 +463,7 @@ export function useWorkbenchPanelCommandRouter({
 
       await openPageStageFromPanelPicker(destination, panelId, leafId);
     },
-    [activatePanelGroup, openPageStageFromPanelPicker, openDbViewFromPanelPicker],
+    [activatePanelGroup, openPageStageFromPanelPicker, focusOrCreateDatabaseViewTab],
   );
 
   const resolveActivePanelCapabilities = useCallback(
@@ -487,51 +481,10 @@ export function useWorkbenchPanelCommandRouter({
     [activeSession, projects],
   );
 
-  const focusOrCreateDatabaseViewTab = useCallback(
-    async (
-      databaseViewId: string,
-      targetPanelId: PanelId,
-      targetLeafId?: string,
-    ): Promise<boolean> => {
-      if (!activeSession || activeSession.projectId === null) return false;
-      const projectId = activeSession.projectId;
-      const existing = findDbViewTabForDatabaseView(activeSession, projectId, databaseViewId);
-      if (existing) {
-        await setActivePanelTab(existing.panelId, existing.id, {
-          leafId: resolveLeafIdForPanelTab(activeSession, existing.panelId, existing.id),
-          openPanel: true,
-        });
-        return true;
-      }
-      await createSessionViewTab({
-        sessionId: activeSession.id,
-        panelId: targetPanelId,
-        ...(targetLeafId ? { targetLeafId } : {}),
-        kind: "db_view",
-        title: "DB View",
-        config: {
-          routingContext: { kind: "project", projectId },
-          target: { kind: "database-view", databaseViewId },
-        },
-      });
-      await ensureActivePanelOpenWithoutRefresh(targetPanelId);
-      return true;
-    },
-    [activeSession, createSessionViewTab, ensureActivePanelOpenWithoutRefresh, setActivePanelTab],
-  );
-
   const focusOrCreateProjectDbViewTab = useCallback(
     async (targetPanelId: PanelId, targetLeafId?: string): Promise<boolean> => {
       if (!activeSession || activeSession.projectId === null) return false;
       const projectId = activeSession.projectId;
-      const existing = findDbViewTabForProject(activeSession, projectId);
-      if (existing) {
-        await setActivePanelTab(existing.panelId, existing.id, {
-          leafId: resolveLeafIdForPanelTab(activeSession, existing.panelId, existing.id),
-          openPanel: true,
-        });
-        return true;
-      }
       const databaseViewId = resolveProjectDefaultDatabaseViewId(projectId);
       if (!databaseViewId) {
         toast.danger(
@@ -542,14 +495,14 @@ export function useWorkbenchPanelCommandRouter({
         );
         return false;
       }
-      return await focusOrCreateDatabaseViewTab(databaseViewId, targetPanelId, targetLeafId);
+      return await focusOrCreateDatabaseViewTab(
+        projectId,
+        databaseViewId,
+        targetPanelId,
+        targetLeafId,
+      );
     },
-    [
-      activeSession,
-      focusOrCreateDatabaseViewTab,
-      resolveProjectDefaultDatabaseViewId,
-      setActivePanelTab,
-    ],
+    [activeSession, focusOrCreateDatabaseViewTab, resolveProjectDefaultDatabaseViewId],
   );
 
   const dispatchPanelAction = useCallback(
@@ -563,6 +516,12 @@ export function useWorkbenchPanelCommandRouter({
     ): Promise<boolean> => {
       const action = PANEL_NEW_TAB_ACTIONS.find((candidate) => candidate.kind === kind);
       const panelId = options.panelId ?? action?.defaultPanelId ?? "right";
+      if (kind === "db_view" && activeProjectSceneId && panelId === "right") {
+        return await openProjectScenePanelAction(activeProjectSceneId, kind, {
+          panelId,
+          leafId: options.leafId,
+        });
+      }
       if (!resolveActivePanelCapabilities(panelId).actions[kind].available) return false;
 
       if (kind === "agents") return await openAgentsTab({ panelId, leafId: options.leafId });
@@ -599,6 +558,8 @@ export function useWorkbenchPanelCommandRouter({
     [
       activeSession,
       createManualTab,
+      activeProjectSceneId,
+      openProjectScenePanelAction,
       focusOrCreateProjectDbViewTab,
       focusOrCreateSessionTerminalTab,
       openCanvasStage,
@@ -854,8 +815,6 @@ export function useWorkbenchPanelCommandRouter({
     reloadBrowserTab,
     openPanelDestinationFromPicker,
     resolveActivePanelCapabilities,
-    focusOrCreateProjectDbViewTab,
-    focusOrCreateDatabaseViewTab,
     dispatchPanelAction,
     rememberFocusedPanelGroup,
     cycleFocusedPanelTab,

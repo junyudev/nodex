@@ -4,6 +4,7 @@ import { isWorkbenchCustomizeItemKind } from "../../../shared/workbench-scene";
 import { browserTabChrome } from "./workbench-browser-tab";
 import { gitHubThreadTabChrome, WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
+import { isProjectDefaultView, PROJECT_TASKS_ACTION } from "@/lib/workbench-panel-actions";
 import { presentWorkbenchPanelTabTitle } from "@/lib/workbench-panel-tab-title";
 import type { IntlShape } from "@/lib/i18n";
 import { defineMessages, getIntl, useIntl } from "@/lib/i18n";
@@ -176,6 +177,7 @@ interface WorkbenchPanelProjectionInput {
   readonly activeRenderSession: ProjectSession | null;
   readonly activeSessionPanelModel: SessionPanelRenderModel | null;
   readonly projects: Project[];
+  readonly taskProject: Project | null;
   readonly pageStageRelatedChatCandidates: SurfaceProps["relatedChatCandidates"];
   readonly pageTitleStore: PageTitleProjectionStore;
   /** The Space Library, whose Pages a Session can also present. */
@@ -298,6 +300,7 @@ export function useWorkbenchPanelProjection({
   activeRenderSession,
   activeSessionPanelModel,
   projects,
+  taskProject,
   pageStageRelatedChatCandidates,
   pageTitleStore,
   currentLibraryId,
@@ -479,7 +482,7 @@ export function useWorkbenchPanelProjection({
         ? isSideChatPanelTab(tab)
           ? presentSessionTitle(snapshot, intl)
           : snapshot
-        : presentWorkbenchPanelTabTitle(tab, snapshot, intl);
+        : presentWorkbenchPanelTabTitle(tab, snapshot, intl, { taskProject });
       const pageStageLibraryId = currentLibraryId;
       const pageStageTitleSource =
         !transientPanelTab && tab.kind === "page_stage" && pageStageLibraryId
@@ -508,6 +511,12 @@ export function useWorkbenchPanelProjection({
         !transientPanelTab && tab.kind === "browser"
           ? browserTabChrome({ page: browserTabSnapshot, faviconUrl: tab.config.faviconUrl }, intl)
           : undefined;
+      const taskIcon =
+        !transientPanelTab &&
+        tab.kind === "db_view" &&
+        isProjectDefaultView(tab.config, taskProject)
+          ? PROJECT_TASKS_ACTION.Icon
+          : null;
       const filesIcon =
         !transientPanelTab && tab.kind === "files"
           ? resolveFileResourceIcon("path" in tab.config ? tab.config.path : undefined)
@@ -550,7 +559,7 @@ export function useWorkbenchPanelProjection({
                         ? ImageEditorTabIcon
                         : durableImageEditorTab
                           ? ImageEditorTabIcon
-                          : (filesIcon ?? getTabIcon(tab.kind)),
+                          : (taskIcon ?? filesIcon ?? getTabIcon(tab.kind)),
         iconElement: isSideChatPanelTab(tab) ? (
           <SideChatTabIcon sessionId={null} />
         ) : !transientPanelTab && tab.kind === "agents" ? (

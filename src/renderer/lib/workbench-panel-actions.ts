@@ -1,4 +1,7 @@
-import { isWorkbenchCustomizeItemKind } from "../../shared/workbench-scene";
+import {
+  isWorkbenchCustomizeItemKind,
+  type WorkbenchDbViewSurfaceConfig,
+} from "../../shared/workbench-scene";
 import { defineMessage, defineMessages, getIntl } from "@/lib/i18n";
 import type { ComponentType } from "react";
 import {
@@ -22,6 +25,7 @@ import {
   SidePanelTerminalIcon,
   CanvasIcon,
   BoardIcon,
+  ProjectTasksIcon,
   NewPageIcon,
   PageIcon,
 } from "@/components/shared/icons";
@@ -29,7 +33,7 @@ import {
   resolveWorkbenchPanelCapabilities,
   type WorkbenchPanelActionKind,
 } from "@/lib/workbench-panel-capabilities";
-import type { PanelId, WorkbenchTabKind, WorkbenchTabProjection } from "@/lib/types";
+import type { PanelId, Project, WorkbenchTabKind, WorkbenchTabProjection } from "@/lib/types";
 
 export type PanelNewTabActionKind = WorkbenchPanelActionKind;
 
@@ -45,6 +49,7 @@ export interface PanelNewTabAction {
   defaultPanelId: PanelId;
   targetPanelIds?: readonly PanelId[];
   label: string;
+  readonly aliases?: readonly string[];
   description: string;
   shortcut?: PanelActionShortcut;
   commandId?: CommandId;
@@ -72,8 +77,53 @@ export const PANEL_TOOL_TITLE_MESSAGES = defineMessages({
   files: { id: "lib.workbenchPanelActions.files.label", defaultMessage: "Files" },
   review: { id: "lib.workbenchPanelActions.review.label", defaultMessage: "Review" },
   terminal: { id: "lib.workbenchPanelActions.terminal.label", defaultMessage: "Terminal" },
+  projectTasks: {
+    id: "lib.workbenchPanelActions.projectTasks.label",
+    defaultMessage: "Project tasks",
+  },
   database: { id: "lib.workbenchPanelActions.database.label", defaultMessage: "DB View" },
 });
+
+export type ProjectViewOwner = Pick<Project, "id" | "defaultDatabaseViewId">;
+
+/** A saved View can be addressed explicitly or through its Project's default. */
+export function isProjectDefaultView(
+  config: WorkbenchDbViewSurfaceConfig,
+  project: ProjectViewOwner | null | undefined,
+): boolean {
+  const { routingContext, target } = config;
+  if (!project || routingContext.kind !== "project" || routingContext.projectId !== project.id)
+    return false;
+  return (
+    target.kind === "project-default" ||
+    (target.kind === "database-view" && target.databaseViewId === project.defaultDatabaseViewId)
+  );
+}
+
+export const PROJECT_TASKS_DESCRIPTION = defineMessage({
+  id: "lib.workbenchPanelActions.projectTasks.description",
+  defaultMessage: "Open this project’s default task view",
+});
+
+export const PROJECT_TASKS_ACTION: PanelNewTabAction = {
+  kind: "db_view",
+  defaultPanelId: "right",
+  get label() {
+    return getIntl().formatMessage(PANEL_TOOL_TITLE_MESSAGES.projectTasks);
+  },
+  get description() {
+    return getIntl().formatMessage(PROJECT_TASKS_DESCRIPTION);
+  },
+  get aliases() {
+    return [
+      getIntl().formatMessage(PANEL_TOOL_TITLE_MESSAGES.database),
+      "database",
+      "db view",
+      "tasks",
+    ];
+  },
+  Icon: ProjectTasksIcon,
+};
 
 export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   {
@@ -248,6 +298,11 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
     Icon: CanvasIcon,
   },
 ];
+
+/** The direct Project shortcut keeps the same pin as the general View picker. */
+export const PROJECT_TASK_PANEL_ACTIONS = PANEL_NEW_TAB_ACTIONS.map((action) =>
+  action.kind === "db_view" ? PROJECT_TASKS_ACTION : action,
+);
 
 export function getPanelNewTabAction(kind: PanelNewTabActionKind): PanelNewTabAction {
   const action = PANEL_NEW_TAB_ACTIONS.find((candidate) => candidate.kind === kind);

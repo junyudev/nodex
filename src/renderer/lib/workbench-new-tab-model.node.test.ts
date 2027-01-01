@@ -33,8 +33,8 @@ describe("New tab shortcut layout", () => {
         "page_stage",
         "canvas_stage",
       ),
-      tools: ["new_page", "side_chat", "terminal", "files", "review", "db_view", "canvas_stage"],
-      pinned: ["new_page", "side_chat", "terminal", "files"],
+      tools: ["db_view", "new_page", "side_chat", "files", "review", "canvas_stage", "terminal"],
+      pinned: ["db_view", "new_page", "side_chat", "files"],
     },
     {
       scene: "a Project Scene",
@@ -47,8 +47,14 @@ describe("New tab shortcut layout", () => {
         "terminal",
         "page_stage",
       ),
-      tools: ["new_page", "terminal", "files", "db_view", "canvas_stage"],
-      pinned: ["new_page", "terminal", "files", "db_view"],
+      tools: ["db_view", "new_page", "files", "canvas_stage", "terminal"],
+      pinned: ["db_view", "new_page", "files", "canvas_stage"],
+    },
+    {
+      scene: "a chat without a Project",
+      available: actions("new_page", "review", "terminal", "files", "side_chat"),
+      tools: ["new_page", "side_chat", "terminal", "files", "review"],
+      pinned: ["new_page", "side_chat", "terminal", "files"],
     },
     {
       scene: "the bottom panel",
@@ -113,9 +119,9 @@ describe("New tab shortcut edits", () => {
     const layout = resolveNewTabShortcutLayout(available, null);
     const next = toggleNewTabShortcutPin(layout, null, "review");
 
-    expect(next.order).toEqual(["new_page", "side_chat", "terminal", "files", "review", "db_view"]);
+    expect(next.order).toEqual(["db_view", "new_page", "side_chat", "files", "review", "terminal"]);
     expect(new Set(next.pinned)).toEqual(
-      new Set(["new_page", "side_chat", "terminal", "files", "review"]),
+      new Set(["db_view", "new_page", "side_chat", "files", "review"]),
     );
 
     const withAnotherTool = resolveNewTabShortcutLayout(
@@ -124,9 +130,9 @@ describe("New tab shortcut edits", () => {
     );
     expect(kinds(withAnotherTool.tools)).toEqual([...next.order, "canvas_stage"]);
     expect(kinds(withAnotherTool.pinned)).toEqual([
+      "db_view",
       "new_page",
       "side_chat",
-      "terminal",
       "files",
       "review",
     ]);

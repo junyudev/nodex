@@ -68,7 +68,7 @@ const formatError = (cause: unknown): string => {
   if (cause instanceof Error && cause.message.trim()) return cause.message;
   return getIntl().formatMessage({
     id: "board.pageCreateDialog.createError",
-    defaultMessage: "Couldn’t create the Page. Try again.",
+    defaultMessage: "Couldn’t create the task. Try again.",
   });
 };
 
@@ -190,7 +190,7 @@ function PageCreateDialogContent({
       toast.danger(
         getIntl().formatMessage({
           id: "board.pageCreateDialog.draftPreserveError",
-          defaultMessage: "Page draft couldn’t be preserved.",
+          defaultMessage: "Task draft couldn’t be preserved.",
         }),
       );
       return;
@@ -309,8 +309,8 @@ function PageCreateDialogContent({
               <ChevronRightIcon className="icon-2xs shrink-0" />
               <NodexDialogTitle className="truncate text-sm font-medium tracking-normal">
                 {intl.formatMessage({
-                  id: "board.pageCreateDialog.newPage",
-                  defaultMessage: "New page",
+                  id: "board.pageCreateDialog.newTask",
+                  defaultMessage: "New task",
                 })}
               </NodexDialogTitle>
             </div>
@@ -319,7 +319,7 @@ function PageCreateDialogContent({
                 {
                   id: "board.pageCreateDialog.description",
                   defaultMessage:
-                    "Create a Page in {project} with a title, description, and properties.",
+                    "Create a task in {project} with a title, description, and properties.",
                 },
                 { project: target.project.name },
               )}
@@ -331,11 +331,11 @@ function PageCreateDialogContent({
                   expanded
                     ? intl.formatMessage({
                         id: "board.pageCreateDialog.collapse",
-                        defaultMessage: "Collapse Page composer",
+                        defaultMessage: "Collapse task composer",
                       })
                     : intl.formatMessage({
                         id: "board.pageCreateDialog.expand",
-                        defaultMessage: "Expand Page composer",
+                        defaultMessage: "Expand task composer",
                       })
                 }
                 aria-expanded={expanded}
@@ -353,7 +353,7 @@ function PageCreateDialogContent({
                   type="button"
                   aria-label={intl.formatMessage({
                     id: "board.pageCreateDialog.close",
-                    defaultMessage: "Close Page creation",
+                    defaultMessage: "Close task creation",
                   })}
                   className="grid size-7 place-items-center rounded-full text-token-description-foreground outline-none hover:bg-token-foreground/5 hover:text-token-foreground focus-visible:ring-2 focus-visible:ring-token-focus-border disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -366,8 +366,8 @@ function PageCreateDialogContent({
           <div className={cn("mx-4 flex min-h-0 flex-col", expanded ? "flex-1" : "")}>
             <label htmlFor={`page-create-title-${requestId}`} className="sr-only">
               {intl.formatMessage({
-                id: "board.pageCreateDialog.pageTitle",
-                defaultMessage: "Page title",
+                id: "board.pageCreateDialog.taskTitle",
+                defaultMessage: "Task title",
               })}
             </label>
             <input
@@ -384,8 +384,8 @@ function PageCreateDialogContent({
                 descriptionNavigationRef.current?.focus();
               }}
               placeholder={intl.formatMessage({
-                id: "board.pageCreateDialog.pageTitle",
-                defaultMessage: "Page title",
+                id: "board.pageCreateDialog.taskTitle",
+                defaultMessage: "Task title",
               })}
               className="w-full shrink-0 bg-transparent px-1 py-0 font-content text-(length:--text-heading-sm) leading-[1.6] font-semibold tracking-[-0.1px] text-token-foreground outline-none placeholder:text-token-description-foreground/65 disabled:opacity-60"
             />
@@ -543,7 +543,7 @@ function PageCreateDialogContent({
               <NodexSwitch
                 ariaLabel={intl.formatMessage({
                   id: "board.pageCreateDialog.createMoreLabel",
-                  defaultMessage: "Create more Pages",
+                  defaultMessage: "Create more tasks",
                 })}
                 checked={createMore}
                 size="compact"
@@ -562,7 +562,7 @@ function PageCreateDialogContent({
               title={intl.formatMessage(
                 {
                   id: "board.pageCreateDialog.createShortcut",
-                  defaultMessage: "Create Page ({shortcut}; add Shift to continue)",
+                  defaultMessage: "Create task ({shortcut}, add Shift to continue)",
                 },
                 {
                   shortcut: formatAcceleratorLabel(
@@ -575,7 +575,7 @@ function PageCreateDialogContent({
             >
               {intl.formatMessage({
                 id: "board.pageCreateDialog.create",
-                defaultMessage: "Create page",
+                defaultMessage: "Create task",
               })}
             </NodexDialogAction>
           </footer>

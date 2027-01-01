@@ -58,7 +58,11 @@ import {
   SURFACE_TOOLBAR_ROW_CLASS,
   surfaceViewPillClassName,
 } from "@/components/workbench/surface-toolbar";
-import { AERIAL_VIEW_TITLE } from "@/lib/workbench-panel-actions";
+import {
+  AERIAL_VIEW_TITLE,
+  PROJECT_TASKS_ACTION,
+  type PanelNewTabAction,
+} from "@/lib/workbench-panel-actions";
 import { ToolbarIconButton } from "@/components/workbench/workbench-panel-controls";
 import {
   TOOLBAR_BUTTON_BASE_CLASS,
@@ -185,6 +189,7 @@ export interface InboxRouteProps {
    * a Project's Inbox of that Project's.
    */
   readonly scope: InboxScope;
+  readonly projectTasks?: boolean;
   readonly windowSessionId: string;
   readonly projects: readonly Project[];
   readonly onOpenSession: (sessionId: string) => void;
@@ -207,7 +212,7 @@ function InboxHeader({
   view,
   counts,
   databaseId,
-  databaseLabel,
+  databaseTool,
   agents,
   onViewChange,
   onOpenAgents,
@@ -220,8 +225,7 @@ function InboxHeader({
   /** How many messages wait in each view. Only the Inbox's own count badges the sidebar. */
   readonly counts: Readonly<Partial<Record<InboxView, number>>>;
   readonly databaseId: string | null;
-  /** What the Database button opens: the Inbox's own Database or the Project's Board. */
-  readonly databaseLabel: string;
+  readonly databaseTool: Pick<PanelNewTabAction, "label" | "Icon">;
   readonly agents: InboxAgents;
   readonly onViewChange: (view: InboxView) => void;
   readonly onOpenAgents: () => void;
@@ -248,8 +252,8 @@ function InboxHeader({
       ? [
           {
             id: "database",
-            label: databaseLabel,
-            Icon: BoardIcon,
+            label: databaseTool.label,
+            Icon: databaseTool.Icon,
             open: () => onOpenDatabase(databaseId),
           },
         ]
@@ -506,6 +510,7 @@ function streamEntries(items: readonly InboxItem[], nowMs: number): readonly Str
 
 export function InboxRoute({
   scope,
+  projectTasks = false,
   windowSessionId,
   projects,
   onOpenSession,
@@ -1118,16 +1123,21 @@ export function InboxRoute({
         snoozed: summary.data?.snoozedCount,
       }}
       databaseId={summary.data?.databaseId ?? null}
-      databaseLabel={
-        inboxProjectId
-          ? intl.formatMessage({
-              id: "inbox.inboxRoute.openDatabase",
-              defaultMessage: "Open Database",
-            })
-          : intl.formatMessage({
-              id: "inbox.inboxRoute.openInboxAsADatabase",
-              defaultMessage: "Open Inbox as a Database",
-            })
+      databaseTool={
+        projectTasks
+          ? PROJECT_TASKS_ACTION
+          : {
+              Icon: BoardIcon,
+              label: inboxProjectId
+                ? intl.formatMessage({
+                    id: "inbox.inboxRoute.openDatabase",
+                    defaultMessage: "Open Database",
+                  })
+                : intl.formatMessage({
+                    id: "inbox.inboxRoute.openInboxAsADatabase",
+                    defaultMessage: "Open Inbox as a Database",
+                  }),
+            }
       }
       onOpenNotes={() => void openNotes()}
       onViewChange={setView}
