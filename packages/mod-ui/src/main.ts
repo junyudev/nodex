@@ -8,6 +8,7 @@ import {
   type ModUiRender,
 } from "../../../src/shared/mods/ui/protocol";
 import { connect, listen, onUiEvent, request } from "./connection";
+import { seedStored } from "./hooks";
 import * as modUi from "./index";
 import { setLaunch, type ModUiLaunch } from "./launch";
 import { createRoot } from "./renderer";
@@ -137,9 +138,10 @@ onUiEvent((event) => {
   dirty = true;
 });
 
-let launch: ModUiLaunch = { ...program.launch, surface: program.surface };
 let received = JSON.stringify(program.launch);
+let launch: ModUiLaunch = { ...program.launch, surface: program.surface };
 setLaunch(launch);
+if (program.stored) seedStored(program.stored);
 
 async function start() {
   const connected = connect(() => root.render(null));

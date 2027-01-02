@@ -233,9 +233,9 @@ screen and has no network.
 - A view's own actions stand at the end of the line its title or tabs are on, or at the top right
   without one. In a Home section they join the section's heading.
 - A link shows its address on hover and opens only when the person chooses it.
-- When a view cannot start, it says so with the file, line and message, and offers **Retry** and
 - A view sends a message to its chat, or asks to open an address, only right after the person did
   something in it. Opening a view or a timer in it never does either.
+- When a view cannot start, it says so with the file, line and message, and offers **Retry** and
   **Open in Mods**. Something Nodex cannot use, such as an unknown icon, is left out and the rest
   of the view works. For a Developing Mod both appear on the Mod's page and reach the Agent.
 
@@ -273,9 +273,21 @@ Some Mods are part of Nodex, starting with [Insights](insights-behavior.md).
 Any Agent can write a Mod. The `mods` application tool returns the
 [authoring guide](../../src/main/mods/authoring-guide.ts) and lists installed Mods and their
 diagnostics. An Agent can load or reload a folder in place as a Developing Mod, check what
-Nodex read, and remove the Mod while keeping its source folder. A Mod's servers run as code on
-this computer, outside the chat's sandbox, so an Agent without Full access waits for the person to
-approve the folder first.
+Nodex read, preview its native views, and remove the Mod while keeping its source folder. A Mod's
+servers run as code on this computer, outside the chat's sandbox, so an Agent without Full access
+waits for the person to approve the folder first.
+
+**Preview** shows an Agent the native view it is writing, without opening anything on the person's
+screen:
+
+- It runs one view of a Developing Mod for a chosen place, theme and language and returns a picture,
+  an outline of the elements, and the problems the view ran into.
+- The Agent can give sample stored values, a sample Page or file, and steps to take, such as typing
+  in a field or choosing a button. A step that is not possible stops the preview and says what is.
+- It starts with nothing stored and keeps nothing. The Mod's own server runs as it does in the open
+  view. Messages, toasts, copies, saved files and links are listed instead of done, the person's
+  Nodex data is refused, and a request for more access is answered as declined.
+- An installed or bundled Mod cannot be previewed.
 
 ## Context and capabilities
 

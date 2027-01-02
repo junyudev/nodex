@@ -328,9 +328,49 @@ out of the Agent's tool list.
    does not ask again, unless the Mod's name or folder changes.
    Use \`operation: "diagnostics"\` with the Mod id after each change, or
    call \`develop\` again to reload and inspect the package.
-4. Try the contributions in Nodex. When finished, the person can **Keep**
-   the Mod, or you can unload it with \`operation: "remove"\` and its id.
-   The source folder stays on disk.
+4. Look at every \`ui\` view with \`operation: "preview"\`, as described below.
+   Do not control the screen or the person's Nodex to see it. For an HTML view,
+   open its file in a browser of your own.
+5. Tell the person where the Mod appears. When they like it, they can **Keep** it
+   in Customize, which installs a copy, so the source folder may then move or go
+   away. You can unload it with \`operation: "remove"\` and its id, which leaves
+   the source folder on disk.
+
+### Preview a native view
+
+\`\`\`json
+{
+  "operation": "preview",
+  "id": "focus@nodex-mods",
+  "view": "today",
+  "surface": "rail",
+  "theme": "dark",
+  "stored": { "tasks": ["Write the report"] },
+  "steps": [
+    { "target": "Add a task", "event": "onSubmit", "value": "Call Sam" },
+    { "target": "Write the report" }
+  ]
+}
+\`\`\`
+
+It runs the view out of sight and returns a picture of it, an outline of the
+elements it drew, the problems it ran into and what it asked Nodex to do.
+\`surface\`, \`theme\` and \`language\` choose how it opens; without them it opens in
+its first place, light, in Nodex's language. A view beside a Page also needs a
+sample \`page: { title, markdown }\`, and one for a file \`file: { name, text }\`.
+
+Each of up to 30 steps does what a person would, to the element with that label,
+title or text. \`event\` names the prop when the element has several, such as
+\`onCheck\`. \`value\` is what the person enters or chooses. An Input is typed in
+by default; \`onSubmit\` types the value and presses Enter.
+
+A preview starts with nothing stored, or with the \`stored\` values you give, and
+never touches the person's own. It calls the view's server for real. It writes
+down messages, toasts, copies, saved files and links instead of sending them, and
+\`callNodex\` fails in it, so it shows how the view looks when that happens.
+
+Look at the view empty, with real-looking content and with a lot of it, in each
+of its places and languages, and do the main action once with \`steps\`.
 
 Mods cannot add new Block types. Use a view for custom interactive content.
 `;

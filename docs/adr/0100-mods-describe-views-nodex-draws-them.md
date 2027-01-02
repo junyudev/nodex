@@ -62,6 +62,13 @@ person's own lists in both arrangements. A section runs its Mod's code only whil
 person hides it from its heading, and its switch on the Mod's page shows it again. That page is the
 one place that answers "what does this Mod add", so no other list of hidden sections exists.
 
+### Its author can see it
+
+Most Mods are written by an Agent, which has no window to look at. Because a view is a description,
+Nodex can run it out of sight, take steps in it and give its author the same drawing a person would
+see, with an outline of the elements. The run has no data of the person's and no effects, so an
+Agent checks its work without controlling the screen and without asking.
+
 ### One storage for a Mod's native views
 
 A Mod's native views in one Space share their storage, so a section and a rail view of the same Mod

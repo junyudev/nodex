@@ -8,6 +8,7 @@ import {
 } from "../shared/i18n/locales";
 import { initializeRendererLanguageSettings } from "./lib/renderer-language-settings";
 import { MINI_ROUTE } from "../shared/mini";
+import { MOD_PREVIEW_ROUTE } from "../shared/mods/ui/preview";
 
 initializeRendererDocument();
 
@@ -49,6 +50,10 @@ if (initialRoute === MINI_ROUTE) {
     prepareLanguage(window.globalDictation),
     import("./global-dictation-renderer"),
   ]).then(([, { mountGlobalDictationRenderer }]) => mountGlobalDictationRenderer());
+} else if (initialRoute === MOD_PREVIEW_ROUTE) {
+  void import("./mod-preview-renderer").then(({ mountModPreviewRenderer }) =>
+    mountModPreviewRenderer(),
+  );
 } else {
   startStartupController(prepareLanguage(applicationLanguageReader(window.api)));
 }

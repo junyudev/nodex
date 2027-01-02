@@ -994,6 +994,18 @@ function resolveMods(intl: MessageIntl, call: CodexDynamicToolCallView): NodexTo
         },
         target,
       );
+    case "preview":
+      return activity(
+        intl,
+        call,
+        "plugin",
+        {
+          id: "conversation.nodexToolActivity.previewMod",
+          defaultMessage:
+            "{phase, select, active {Previewing Mod} failed {Couldn't preview Mod} other {Previewed Mod}}",
+        },
+        target,
+      );
     case "remove":
       return activity(
         intl,

@@ -3376,6 +3376,7 @@
   "conversation.nodexToolActivity.pageFile": "页面文件",
   "conversation.nodexToolActivity.pages": "页面",
   "conversation.nodexToolActivity.pinChat": "{phase, select, active {正在置顶聊天} failed {无法置顶聊天} other {已置顶聊天}}",
+  "conversation.nodexToolActivity.previewMod": "{phase, select, active {正在预览 Mod} failed {无法预览 Mod} other {已预览 Mod}}",
   "conversation.nodexToolActivity.propertiesOn": "属性：",
   "conversation.nodexToolActivity.proposeAutomation": "{phase, select, active {正在提议创建自动化} failed {无法提议创建自动化} other {已提议创建自动化}}",
   "conversation.nodexToolActivity.proposeAutomationChange": "{phase, select, active {正在提议更改自动化} failed {无法提议更改自动化} other {已提议更改自动化}}",

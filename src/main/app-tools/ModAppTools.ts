@@ -8,6 +8,8 @@ import { ModAuthoring, type ModAuthoringEntry, type ModAuthoringError } from "..
 const authoringGuide = Effect.promise(() =>
   import("../mods/authoring-guide").then(({ AUTHORING_GUIDE }) => AUTHORING_GUIDE),
 );
+import { ModPreview } from "../mods/ModPreview";
+import { modPreviewResult } from "../mods/mod-preview-result";
 import { captureHostedAppToolAuthority } from "./AppToolCaller";
 import { make as makeFullAccess } from "./AppToolFullAccess";
 import type { AppToolInvocation } from "./AppToolInvocationInbox";
@@ -25,6 +27,7 @@ function summarize({ record, package: pkg }: ModAuthoringEntry) {
 
 export const make = Effect.gen(function* () {
   const authoring = Option.getOrUndefined(yield* Effect.serviceOption(ModAuthoring));
+  const previews = Option.getOrUndefined(yield* Effect.serviceOption(ModPreview));
   const hasFullAccess = yield* makeFullAccess;
 
   return Effect.fn("ModAppTools.execute")(
@@ -82,6 +85,15 @@ export const make = Effect.gen(function* () {
         }
         case "diagnostics":
           return toolSuccess({ id: args.id, diagnostics: yield* authoring.diagnostics(args.id) });
+        case "preview": {
+          if (!previews)
+            return toolFailure("preview_unavailable", "This host cannot draw a preview.");
+          const { operation: _, ...request } = args;
+          return yield* previews.preview(request).pipe(
+            Effect.map((result) => modPreviewResult(request, result)),
+            Effect.catch((error) => Effect.succeed(toolFailure("preview_failed", error.message))),
+          );
+        }
         case "remove": {
           const status = yield* authoring.remove(args.id);
           if (status === "not_developing")

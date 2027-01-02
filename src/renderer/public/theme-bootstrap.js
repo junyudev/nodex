@@ -12,7 +12,7 @@ root.classList.toggle("electron-dark", isDark);
 root.classList.toggle("electron-light", !isDark);
 const isCompactWindow = initialRoute === "/global-dictation" || initialRoute === "/mini";
 root.classList.toggle("compact-window", isCompactWindow);
-root.classList.toggle("hide-startup-shell", isCompactWindow);
+root.classList.toggle("hide-startup-shell", isCompactWindow || initialRoute === "/mod-preview");
 root.classList.toggle("electron-opaque", parameters.get("opaqueWindowSurface") === "true");
 root.dataset.codexWindowType = "electron";
 root.dataset.windowType = "electron";

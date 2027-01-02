@@ -4,8 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { BrowserWindow, session, type Session } from "electron";
+import { session, type Session } from "electron";
 import { visualizationResources } from "../../../shared/mcp-app/visualization-sandbox";
+import { openElectronHiddenPage } from "./ElectronHiddenPage";
 
 /** A phone's column, so a view lays itself out to be read there, at a phone's pixel density. */
 const WIDTH = 400;
@@ -27,12 +28,6 @@ export class ElectronHtmlPictures extends Context.Service<
     readonly draw: (file: string) => Effect.Effect<Uint8Array, ElectronHtmlPictureError>;
   }
 >()("nodex/main/platform/electron/ElectronHtmlPictures") {}
-
-const attempt = <A>(operation: string, run: () => Promise<A>) =>
-  Effect.tryPromise({
-    try: run,
-    catch: (cause) => new ElectronHtmlPictureError({ operation, cause }),
-  });
 
 const remoteResources = visualizationResources.filter((source) => source.startsWith("https://"));
 const PASSIVE_RESOURCES = new Set(["script", "stylesheet", "image", "font", "media"]);
@@ -108,80 +103,23 @@ export const live: Layer.Layer<ElectronHtmlPictures> = Layer.effect(
     };
     const draw = Effect.fn("ElectronHtmlPictures.draw")(function* (file: string) {
       current = file;
-      const window = yield* Effect.acquireRelease(
-        Effect.try({
-          try: () =>
-            new BrowserWindow({
-              show: false,
-              useContentSize: true,
-              width: WIDTH,
-              height: LAYOUT_HEIGHT,
-              backgroundColor: "#ffffff",
-              webPreferences: {
-                session: partition(),
-                // An offscreen window draws without ever being shown.
-                offscreen: true,
-                nodeIntegration: false,
-                contextIsolation: true,
-                sandbox: true,
-                webSecurity: true,
-                // `alert()` would open over whatever the person is doing and hold the drawing up.
-                disableDialogs: true,
-                backgroundThrottling: false,
-              },
-            }),
-          catch: (cause) => new ElectronHtmlPictureError({ operation: "create-window", cause }),
-        }),
-        (created) =>
-          Effect.sync(() => {
-            if (!created.isDestroyed()) created.destroy();
-          }),
-      );
-      const contents = window.webContents;
-      contents.setAudioMuted(true);
-      contents.setWindowOpenHandler(() => ({ action: "deny" }));
-      contents.on("will-navigate", (event) => event.preventDefault());
-      const command = (method: string, params: object) =>
-        attempt(method, () => contents.debugger.sendCommand(method, params));
-      const layOut = (height: number) =>
-        command("Emulation.setDeviceMetricsOverride", {
-          width: WIDTH,
-          height,
-          deviceScaleFactor: SCALE,
-          mobile: false,
-        });
-      // A window with no page yet never answers, so how to draw is settled on a blank one first.
-      yield* attempt("prepare", () => window.loadURL("about:blank"));
-      yield* Effect.try({
-        try: () => contents.debugger.attach("1.3"),
-        catch: (cause) => new ElectronHtmlPictureError({ operation: "attach", cause }),
+      const page = yield* openElectronHiddenPage({
+        viewport: { width: WIDTH, height: LAYOUT_HEIGHT, scale: SCALE },
+        session: partition(),
       });
-      yield* command("Emulation.setEmulatedMedia", {
-        features: [
-          { name: "prefers-color-scheme", value: "light" },
-          { name: "prefers-reduced-motion", value: "reduce" },
-        ],
-      });
-      yield* layOut(LAYOUT_HEIGHT);
-      yield* attempt("load", () => window.loadURL(pathToFileURL(file).href));
-      const height = yield* attempt("measure", () =>
-        contents.executeJavaScript(`(${settledHeight.toString()})()`),
-      );
-      yield* layOut(withinView(Number(height)));
-      const captured = yield* command("Page.captureScreenshot", { format: "png" });
-      const data = (captured as { readonly data?: unknown }).data;
-      if (typeof data !== "string" || data.length === 0)
-        return yield* new ElectronHtmlPictureError({
-          operation: "capture",
-          cause: new Error("The view drew nothing"),
-        });
-      return new Uint8Array(Buffer.from(data, "base64"));
+      yield* page.load(pathToFileURL(file).href);
+      const height = withinView(Number(yield* page.evaluate(`(${settledHeight.toString()})()`)));
+      yield* page.resize({ width: WIDTH, height, scale: SCALE });
+      return yield* page.capture({ width: WIDTH, height });
     });
     return ElectronHtmlPictures.of({
       draw: (file) =>
         turn.withPermits(1)(
           draw(file).pipe(
             Effect.scoped,
+            Effect.mapError(
+              ({ operation, cause }) => new ElectronHtmlPictureError({ operation, cause }),
+            ),
             Effect.timeoutOrElse({
               duration: "15 seconds",
               orElse: () =>

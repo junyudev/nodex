@@ -2,7 +2,7 @@ import type { PluginAppPresentation } from "../../shared/agent-plugins/app-bindi
 import { compareExactSemanticVersions } from "../../shared/codex-app-server-version";
 import { createHash } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -33,6 +33,19 @@ export const runnableServer = ({ transport, vendorAuth }: AgentPluginMcpServer) 
     !Object.keys(transport.headers).some((key) =>
       /^(?:authorization|proxy-authorization|cookie|x-api-key|api-key)$/iu.test(key),
     ));
+
+/** Where one generation of a plugin runs its servers from, and where they keep their data. */
+export const pluginInstallation = (
+  home: string,
+  id: string,
+  packageRoot: string,
+  pkg: AgentPluginPackage,
+) => ({
+  packageRoot,
+  dataRoot: resolve(home, "plugin-data", pluginRevision(id)),
+  generation: pkg.digest,
+  servers: pkg.mcpServers.filter(runnableServer),
+});
 
 /** Skills, servers, hooks or apps: the parts of a package that an Agent can use. */
 export const hasAgentParts = (pkg: AgentPluginPackage) =>

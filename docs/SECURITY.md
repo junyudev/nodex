@@ -1574,6 +1574,13 @@ install review states this and lists every server command, hook and Nodex contri
   Each Mod's storage lives in its own persistent partition, which is cleared when the Mod is
   removed. WebRTC is outside the document CSP's guarantee.
 
+- **Previews reach nothing of the person's.** A preview runs a Developing Mod's view for the Agent
+  that writes it, so what the view shows goes to that Agent's model. Its guest has an in-memory
+  partition that is emptied before each run and serves two documents and nothing else. The Mod's own
+  server is leased as for an open view; Nodex tools, stored values, access requests and every effect
+  outside the view are refused or only written down. Nodex draws the checked tree in a second hidden
+  window that has no preload.
+
 - **Shortcuts.** Workbench shortcuts typed inside a view reach the owning window only when they
   are the person's keys:
   - Main checks the guest's attachment, its focused frame and the current keymap revision before

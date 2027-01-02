@@ -204,9 +204,15 @@ export const modUiDocument = Effect.fn("ModUiBundle.document")(function* (
   { modules }: ModUiCompilation,
   surface: ModUiSurface,
   launch: PluginAppLaunchInput,
+  stored?: ModUiProgram["stored"],
 ) {
   const { default: runtime } = yield* Effect.promise(() => import("virtual:nodex-mod-ui-runtime"));
-  const program: ModUiProgram = { ...modules, surface, launch: { ...launch } };
+  const program: ModUiProgram = {
+    ...modules,
+    surface,
+    launch: { ...launch },
+    ...(stored && { stored }),
+  };
   return [
     '<!doctype html><html><head><meta charset="utf-8">',
     `<script type="application/json" id="${MOD_UI_PROGRAM_ELEMENT}">${inlineJson(program)}</script>`,
