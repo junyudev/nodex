@@ -53,6 +53,7 @@ import {
   type SidebarGroupDndController,
 } from "./sidebar-project-group-dnd";
 import { SidebarProjectsSectionActions } from "./sidebar-projects-section-actions";
+import { SidebarModSections } from "./sidebar-mod-sections";
 import { SidebarReorderDndProvider, type SidebarProjectDropRequest } from "./sidebar-reorder-dnd";
 import { resolveSidebarSectionItemPlacement } from "./sidebar-section-item-dnd";
 import {
@@ -3228,6 +3229,10 @@ export function ProjectSessionSidebar({
               onScroll={sidebarScrollChrome.onScroll}
             >
               <ChosenSessionInView current={currentRow} showCurrent={showCurrent} />
+              <SidebarModSections
+                collapsedSections={sidebarCollapsibleSections}
+                onSetCollapsed={onSetSidebarSectionCollapsed}
+              />
               <SidebarReorderDndProvider
                 getThreadIdByThreadKey={getSidebarThreadIdByKey}
                 homeContainerIdByThreadId={homeContainerIdByThreadId}

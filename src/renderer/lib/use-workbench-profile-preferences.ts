@@ -13,6 +13,7 @@ import {
   clampCodexSidebarWidth,
 } from "./codex-sidebar-auto-reveal";
 import {
+  normalizeHiddenSidebarModSections,
   normalizeSidebarChatOrder,
   normalizeSidebarCollapsibleSectionsState,
   normalizeSidebarListExtraPages,
@@ -22,6 +23,7 @@ import {
   type SidebarCollapsibleSectionsState,
   type SidebarListExtraPagesState,
   type SidebarListId,
+  type SidebarModSectionId,
 } from "./sidebar-section-prefs";
 import {
   DEFAULT_SIDEBAR_AUTO_SETTLE_DAYS,
@@ -58,6 +60,8 @@ export interface WorkbenchSidebarPreferences {
   readonly recentHomeSolos: readonly HomeSoloGroup[];
   /** The lists Attention view leaves out. */
   readonly hiddenShelves: readonly SidebarOptionalShelf[];
+  /** The sections of Mods the person took out of Home. */
+  readonly hiddenModSections: readonly SidebarModSectionId[];
   /** The lines Attention view's rows give to what each chat is about. */
   readonly previewLines: SidebarChatPreviewLines;
   /** Whether Projects show their solo and mute switches and say when they are soloed or muted. */
@@ -98,6 +102,7 @@ function makeDefaultWorkbenchProfilePreferences(): WorkbenchProfilePreferences {
       organize: normalizeSidebarOrganize(undefined),
       recentHomeSolos: [],
       hiddenShelves: [],
+      hiddenModSections: [],
       previewLines: DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
       soloMute: false,
       autoSettleDays: DEFAULT_SIDEBAR_AUTO_SETTLE_DAYS,
@@ -196,6 +201,7 @@ function normalizeWorkbenchProfilePreferencesAtBoundary(
       organize: normalizeSidebarOrganize(sidebar?.organize),
       recentHomeSolos: normalizeRecentHomeSolos(sidebar?.recentHomeSolos),
       hiddenShelves: normalizeSidebarHiddenShelves(sidebar?.hiddenShelves),
+      hiddenModSections: normalizeHiddenSidebarModSections(sidebar?.hiddenModSections),
       previewLines: normalizeSidebarChatPreviewLines(sidebar?.previewLines),
       soloMute: sidebar?.soloMute === true,
       autoSettleDays: normalizeSidebarAutoSettleDays(sidebar?.autoSettleDays),
@@ -286,6 +292,25 @@ export function recordRecentPageLeaveInPreferences(
     },
     ...recentPageSessions,
   ].slice(0, MAX_RECENT_PAGE_SESSIONS);
+}
+
+/** The Mod sections Home leaves out. Home hides one; the Mod's own page shows it again. */
+export function useHiddenSidebarModSections() {
+  const [stored, setStored] = useScopedAtom(workbenchProfilePreferencesAtom);
+  const hidden = stored?.sidebar.hiddenModSections;
+  const setHidden = useCallback(
+    (sectionId: SidebarModSectionId, hide: boolean) =>
+      setStored((current) => {
+        if (!current) return current;
+        const others = current.sidebar.hiddenModSections.filter((id) => id !== sectionId);
+        const hiddenModSections = normalizeHiddenSidebarModSections(
+          hide ? [...others, sectionId] : others,
+        );
+        return { ...current, sidebar: { ...current.sidebar, hiddenModSections } };
+      }),
+    [setStored],
+  );
+  return { isHidden: (id: SidebarModSectionId) => hidden?.includes(id) ?? false, setHidden };
 }
 
 export function useWorkbenchProfilePreferences() {
