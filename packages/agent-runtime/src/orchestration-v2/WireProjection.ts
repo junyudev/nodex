@@ -268,6 +268,9 @@ function boundUserMessage(
   return {
     ...item,
     text: bound(item.text),
+    ...(item.mods?.written === undefined
+      ? {}
+      : { mods: { ...item.mods, written: bound(item.mods.written) } }),
     ...(answers === undefined
       ? {}
       : {

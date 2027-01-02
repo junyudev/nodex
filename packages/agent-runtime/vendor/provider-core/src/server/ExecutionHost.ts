@@ -1,6 +1,11 @@
 import { NODEX_FAILURE_CODES } from "../failureCause.ts";
 import type { SessionPlugins, SessionPluginsRequest } from "../../../../../../src/shared/agent-plugins/session-plugins.ts";
 import type { DesktopToolActivity } from "./desktopToolActivity.ts";
+import {
+  OrchestrationV2MessageModChange,
+  OrchestrationV2MessageMods,
+  OrchestrationV2ModRef,
+} from "@nodex/runtime-contracts";
 import type {
   OrchestrationV2ProviderThread,
   ProjectId,
@@ -143,9 +148,12 @@ export class ExecutionHostError extends Schema.TaggedError<ExecutionHostError>()
     code: Schema.optionalKey(Schema.Literals([
       NODEX_FAILURE_CODES.claudeCodeUnavailable,
       NODEX_FAILURE_CODES.messageAdmissionMissing,
+      NODEX_FAILURE_CODES.messageHeld,
     ])),
     /** False when the Host will refuse the same request again. */
     retryable: Schema.optionalKey(Schema.Boolean),
+    /** With `messageHeld`, the Mods that held the message. */
+    heldBy: Schema.optionalKey(Schema.Array(OrchestrationV2ModRef)),
   },
 ) {}
 
@@ -197,6 +205,70 @@ type MessageAdmissionHost =
     }
   | { readonly threadCreationOwner?: "execution"; readonly admitMessage?: undefined };
 
+/** Everything in a message that reaches its Agent as words. */
+export interface MessageWords {
+  readonly text: string;
+  /** Answers, context records and pasted texts, one entry for each string in them. */
+  readonly parts: readonly string[];
+}
+
+/** Words that enter a chat. Mods' guards see them before the Runtime stores anything. */
+export interface MessageCheck extends MessageWords {
+  /** The chat's root Thread, which decides the Project and so the Mods. */
+  readonly rootThreadId: string;
+  /** Who wrote the words, from admission and never from the words. */
+  readonly from: "person" | "automation" | "agent";
+  /** Mods the person left out of this message. */
+  readonly without: readonly string[];
+  /** Whether rewrites may follow. Answers and slash commands are only guarded. */
+  readonly rewritable: boolean;
+}
+
+export const CheckedMessage = Schema.Struct({
+  text: Schema.String,
+  /** One entry for each that was asked about, in the same order. */
+  parts: Schema.Array(Schema.String),
+  /** What was hidden, and which Mods will rewrite the message. Absent when no Mod took part. */
+  mods: Schema.optionalKey(
+    Schema.Struct({
+      changes: OrchestrationV2MessageMods.fields.changes,
+      rewriting: OrchestrationV2MessageMods.fields.rewriting,
+    }),
+  ),
+});
+export type CheckedMessage = typeof CheckedMessage.Type;
+
+/** A stored message about to reach its Agent. */
+export interface MessageRewrite extends Pick<MessageCheck, "rootThreadId" | "from" | "without"> {
+  readonly messageId: string;
+  /** The checked words. */
+  readonly text: string;
+  readonly rewriting: NonNullable<OrchestrationV2MessageMods["rewriting"]>;
+}
+
+export const RewrittenMessage = Schema.Struct({
+  text: Schema.String,
+  /** Notes Mods added beside the words, checked like the words. */
+  notes: Schema.Array(
+    Schema.Struct({ ...OrchestrationV2ModRef.fields, text: Schema.String }),
+  ),
+  changes: Schema.Array(OrchestrationV2MessageModChange),
+});
+export type RewrittenMessage = typeof RewrittenMessage.Type;
+
+/** Lets a Host's Mods take part in messages. Without it, messages pass unchanged. */
+export interface MessageModHost {
+  /**
+   * Fails with `NODEX_FAILURE_CODES.messageHeld` when a guard stops the message or cannot check
+   * it. The message is then not stored.
+   */
+  readonly checkMessage: (input: MessageCheck) => Effect.Effect<CheckedMessage, ExecutionHostError>;
+  /** Waits for the Mods' rewrites. A rewrite that fails is a change that says so. */
+  readonly rewriteMessage: (
+    input: MessageRewrite,
+  ) => Effect.Effect<RewrittenMessage, ExecutionHostError>;
+}
+
 /** Which guidance a chat receives beside its Agent's main prompt. */
 export interface ThreadGuidance {
   /** Nodex's tools, and how to use them. */
@@ -217,6 +289,7 @@ export type StepList = "provider" | "nodex";
 export class ExecutionHost extends Context.Reference<{
   /** Physical host generation fences persisted observations across process restarts. */
   readonly runtimeGeneration?: string;
+  readonly messageMods?: MessageModHost;
   readonly registerNativeSession?: (identity: {
     readonly credentialId: string;
     readonly providerSessionId: ProviderSessionId;

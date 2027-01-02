@@ -24,13 +24,14 @@ const preview = (
   Effect.gen(function* () {
     const compiled = yield* compileModUi(yield* packageFilesNode.open(root), source);
     expect(compiled.problems).toEqual([]);
-    const html = yield* modUiDocument(compiled, surface, {}, stored);
+    const html = yield* modUiDocument(compiled, surface, {});
     let receive: (message: unknown) => void = () => {};
     const host = { postMessage: (message: unknown) => receive(message) };
     let deliver: (message: object) => void = () => {};
     const run = yield* makeModPreviewRun({
       surface,
       context: { theme: "light", locale: "en-US", timeZone: "UTC" },
+      stored,
       // The page runs its script before the constructor below returns it.
       send: (message) => Effect.sync(() => queueMicrotask(() => deliver(message))),
     });

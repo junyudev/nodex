@@ -5,7 +5,9 @@ import {
   ThreadId,
   UserInputResponder,
 } from "@nodex/runtime-contracts";
+import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -176,7 +178,15 @@ export const make = Effect.gen(function* () {
           runId: input.queuedId,
           text: input.text,
           ...(input.context === undefined ? {} : { context: input.context }),
-        });
+        }).pipe(
+          // The words are the Agent's, even in a message a person wrote.
+          input.requestedBy === undefined
+            ? identity
+            : Effect.provideService(ExecutionHost.MessageInvocation, {
+                senderThreadId: input.requestedBy.senderThreadId,
+                senderRunId: input.requestedBy.senderRunId ?? null,
+              }),
+        );
       case "remove":
         return yield* dispatch({ ...base, type: "queued-run.cancel", runId: input.queuedId });
       case "reorder":

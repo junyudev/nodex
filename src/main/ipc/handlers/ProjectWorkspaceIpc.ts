@@ -12,6 +12,7 @@ import { sessionFolderFromCore } from "../../core-client/project-workspace-adapt
 import { ProjectSessionPlaceCommandSchema } from "../../../shared/schemas/session-order";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
@@ -22,11 +23,15 @@ import type {
   PlainResultCommandChannel,
 } from "../../../shared/ipc-endpoint-policy";
 import { isBoundedOperationId } from "../../../shared/operation-identity";
-import type { OperationIdentifiedCommand } from "../../../shared/workspace-catalog-commands";
+import type {
+  OperationIdentifiedCommand,
+  ProjectSessionClaimDraftCommandInput,
+} from "../../../shared/workspace-catalog-commands";
 import {
   ProjectLifecycleInputSchema,
   ProjectUpdateCommandInputSchema,
 } from "../../../shared/schemas/projects";
+import { ModMessages } from "../../../host/mods/ModMessages";
 import { MainConfig } from "../../app/MainConfig";
 import { CodexProjectSessionFork } from "../../codex-application/CodexProjectSessionFork";
 import { CodexSidebarSectionSync } from "../../codex-application/CodexSidebarSectionSync";
@@ -110,12 +115,30 @@ export const live: Layer.Layer<
       readExecutionCwd,
     };
     const windows = yield* WindowRuntime;
+    const messageMods = Option.getOrUndefined(yield* Effect.serviceOption(ModMessages));
     const folderLanes = yield* RcMap.make({ lookup: (_sessionId: string) => Semaphore.make(1) });
     const withFolderSelection = <A, E>(sessionId: string, effect: Effect.Effect<A, E>) =>
       Effect.scoped(
         RcMap.get(folderLanes, sessionId).pipe(Effect.flatMap((lane) => lane.withPermit(effect))),
       );
 
+    /** A draft takes its name before its message is sent, and stays a draft when a Mod holds it. */
+    const checkedDraftWords = Effect.fn("ProjectWorkspaceIpc.checkedDraftWords")(function* (
+      command: ProjectSessionClaimDraftCommandInput,
+    ) {
+      if (!messageMods) return command;
+      const { sessionId, words, withoutMods = [] } = command.payload;
+      const session = yield* projects.getProjectSession(sessionId);
+      const checked = yield* messageMods.check({
+        projectId: session?.projectId ?? null,
+        from: "person",
+        without: withoutMods,
+        rewritable: false,
+        text: words,
+        parts: [],
+      });
+      return { ...command, payload: { ...command.payload, words: checked.text } };
+    });
     const syncSectionsAfter = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(Effect.tap(() => sectionSync.request("local-mutation")));
     const { handleLocalCommitCommand, handlePlainCommand } = ipc;
@@ -589,7 +612,7 @@ export const live: Layer.Layer<
           catalogCommand(
             "project-sessions:claim-draft",
             command,
-            projects.claimDraftProjectSession(command),
+            checkedDraftWords(command).pipe(Effect.flatMap(projects.claimDraftProjectSession)),
           ),
         ),
       ),

@@ -16,17 +16,22 @@ import { z } from "zod";
 import type {
   AgentRuntimeLaunch,
   AgentRuntimeLaunchResult,
+  AgentRuntimeMessage,
   AgentRuntimeMessageInput,
   AgentRuntimeOutgoingMessage,
   AgentRuntimeOutgoingSettlement,
+  AgentRuntimeResendInput,
   AgentRuntimeWithdrawInput,
 } from "../../shared/agent-runtime-api";
+import type { HeldMessage } from "../../shared/mods/messages";
 import { pastedTextAttachment } from "../../shared/pasted-text-attachments";
 import {
   AgentRuntimeLaunchSchema,
   AgentRuntimeMessageInputSchema,
+  HeldMessageSchema,
 } from "../../shared/schemas/agent-runtime-api";
 import { MainConfig } from "../app/MainConfig";
+import { CodexAttachments } from "../codex-application/CodexAttachments";
 import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
 import { isMissingPathError, writeDurableText } from "../durable-json-file";
 import { AgentRuntimeApplication, AgentRuntimeApplicationError } from "./AgentRuntimeApplication";
@@ -48,6 +53,8 @@ const RecordSchema = z.object({
   acceptedAt: z.number().int().nonnegative(),
   /** Why the chat refused it. A refused message waits for the person instead of being sent. */
   refusal: z.string().nullable(),
+  /** The Mods that held it, when that is why it was refused. */
+  held: HeldMessageSchema.optional(),
   /** The person took it back, but the chat may have received it first. */
   withdrawn: z.boolean(),
   send: z.discriminatedUnion("kind", [
@@ -64,6 +71,7 @@ interface OutgoingRecord {
   readonly order: number;
   readonly acceptedAt: number;
   readonly refusal: string | null;
+  readonly held?: HeldMessage;
   readonly withdrawn: boolean;
   readonly send: OutgoingSend;
 }
@@ -123,7 +131,12 @@ const resumable = (send: OutgoingSend): OutgoingSend => {
   return { kind: send.kind, input: intent === undefined ? message : { ...message, intent } };
 };
 
-const project = ({ acceptedAt, refusal, send }: OutgoingRecord): AgentRuntimeOutgoingMessage => {
+const project = ({
+  acceptedAt,
+  refusal,
+  held,
+  send,
+}: OutgoingRecord): AgentRuntimeOutgoingMessage => {
   const { message, sessionId } = send.input;
   return {
     kind: send.kind,
@@ -152,6 +165,7 @@ const project = ({ acceptedAt, refusal, send }: OutgoingRecord): AgentRuntimeOut
       pastedText ? [pastedTextAttachment(path, pastedText)] : [],
     ),
     refusal,
+    ...(held ? { held } : {}),
   };
 };
 
@@ -168,8 +182,9 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
   readonly directory: string;
   readonly application: DeliveryOperations;
   readonly withdrawals: MessageWithdrawals["Service"];
+  readonly removePastedText: CodexAttachments["Service"]["removePastedText"];
 }) {
-  const { application, directory, withdrawals } = options;
+  const { application, directory, withdrawals, removePastedText } = options;
   const scope = yield* Effect.scope;
   const entries = new Map<string, Entry>();
   /** The last message each chat waits for before the next one goes. */
@@ -302,6 +317,23 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
     }
   });
 
+  /**
+   * The chat has its own copy of a text that was pasted into a message, and Mods can have left less
+   * in it. The file the text was written with goes, so that nothing keeps what they took out.
+   */
+  const releaseFiles = (message: Pick<AgentRuntimeMessage, "uploads">) =>
+    Effect.forEach(
+      (message.uploads ?? []).filter(({ pastedText }) => pastedText),
+      ({ name, path }) =>
+        removePastedText({ label: name, path, fsPath: path }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not remove a pasted text that was sent").pipe(
+              Effect.annotateLogs({ cause }),
+            ),
+          ),
+        ),
+      { discard: true },
+    );
   const taken = Effect.fn("AgentMessageOutbox.taken")(function* (
     entry: Entry,
     delivered: Delivered,
@@ -328,6 +360,7 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
     yield* Deferred.succeed(entry.settled, delivered);
     yield* announce({ messageId, outcome: "delivered", threadId: delivered.threadId });
     yield* forget(entry);
+    yield* releaseFiles(input.message);
   });
   const untaken = Effect.fn("AgentMessageOutbox.untaken")(function* (
     entry: Entry,
@@ -339,8 +372,9 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
       yield* forget(entry);
       yield* announce({ messageId, outcome: "withdrawn" });
     } else if (standsInChat(record.send)) {
-      yield* store(entry, { ...record, refusal: failure.message });
-      yield* announce({ messageId, outcome: "refused", reason: failure.message });
+      const held = "held" in failure && failure.held ? { held: failure.held } : {};
+      yield* store(entry, { ...record, refusal: failure.message, ...held });
+      yield* announce({ messageId, outcome: "refused", reason: failure.message, ...held });
     } else yield* forget(entry);
     yield* Deferred.fail(entry.settled, failure);
   });
@@ -393,13 +427,15 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
   const admit = Effect.fn("AgentMessageOutbox.admit")(function* (
     record: OutgoingRecord,
     uncertain: boolean,
+    /** Still writing the message's earlier record, which must not land after this one's. */
+    stored: Entry["stored"] = null,
   ) {
     const entry: Entry = {
       record,
       uncertain,
       settled: yield* Deferred.make<Delivered, OutgoingFailure>(),
       withdrawal: yield* Deferred.make<void>(),
-      stored: null,
+      stored,
       delivery: null,
     };
     entries.set(messageIdOf(record.send), entry);
@@ -425,7 +461,7 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
           withdrawn: false,
           send: outgoing,
         };
-        const accepted = yield* admit(record, false);
+        const accepted = yield* admit(record, false, known?.stored);
         yield* store(accepted, record);
         yield* run(accepted, false);
         return accepted;
@@ -433,6 +469,23 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
     );
     return yield* Deferred.await(entry.settled);
   });
+
+  const launch = (input: AgentRuntimeLaunch) =>
+    send({ kind: "launch", input }).pipe(
+      Effect.map(({ threadId, projectId }): AgentRuntimeLaunchResult => ({
+        sessionId: input.sessionId,
+        // Opening a chat always names its Thread.
+        threadId: threadId!,
+        projectId,
+      })),
+    );
+  const accept = (outgoing: Exclude<OutgoingSend, { readonly kind: "launch" }>) =>
+    send(outgoing).pipe(
+      Effect.map(({ sequence, sideChatTitle }) => ({
+        sequence,
+        ...(sideChatTitle === undefined ? {} : { sideChatTitle }),
+      })),
+    );
 
   const withdraw = Effect.fn("AgentMessageOutbox.withdraw")(function* (
     input: AgentRuntimeWithdrawInput,
@@ -458,6 +511,25 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
     yield* Deferred.succeed(entry.withdrawal, undefined);
     const outcome = yield* Effect.result(Deferred.await(entry.settled));
     return { withdrawn: Result.isFailure(outcome) };
+  });
+  /** Sends a refused message again as it was kept, without the Mods the person leaves out. */
+  const resend = Effect.fn("AgentMessageOutbox.resend")(function* (input: AgentRuntimeResendInput) {
+    const entry = entries.get(input.messageId);
+    if (!entry || entry.record.refusal === null)
+      return yield* new AgentRuntimeApplicationError({
+        operation: "message",
+        message: "This message is no longer waiting to be sent",
+      });
+    const kept = entry.record.send;
+    const withoutMods = [
+      ...new Set([...(kept.input.message.withoutMods ?? []), ...input.withoutMods]),
+    ];
+    return yield* kept.kind === "launch"
+      ? launch({ ...kept.input, message: { ...kept.input.message, withoutMods } })
+      : accept({
+          kind: kept.kind,
+          input: { ...kept.input, message: { ...kept.input.message, withoutMods } },
+        });
   });
   const discard = Effect.fn("AgentMessageOutbox.discard")(function* (messageId: string) {
     const entry = entries.get(messageId);
@@ -498,25 +570,15 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
   }).pipe(Effect.catch(unrecorded("read")));
   yield* restore;
 
-  const delivered = <A>(outgoing: OutgoingSend, project: (delivered: Delivered) => A) =>
-    send(outgoing).pipe(Effect.map(project));
-  const accepted = ({ sequence, sideChatTitle }: Delivered) => ({
-    sequence,
-    ...(sideChatTitle === undefined ? {} : { sideChatTitle }),
-  });
   return {
-    launch: (input: AgentRuntimeLaunch) =>
-      delivered({ kind: "launch", input }, ({ threadId, projectId }): AgentRuntimeLaunchResult => ({
-        sessionId: input.sessionId,
-        // Opening a chat always names its Thread.
-        threadId: threadId!,
-        projectId,
-      })),
-    message: (input: AgentRuntimeMessageInput) => delivered({ kind: "message", input }, accepted),
-    queueMessage: (input: AgentRuntimeMessageInput) =>
-      delivered({ kind: "queue", input }, accepted),
+    launch,
+    message: (input: AgentRuntimeMessageInput) => accept({ kind: "message", input }),
+    queueMessage: (input: AgentRuntimeMessageInput) => accept({ kind: "queue", input }),
     withdraw,
+    resend,
     discard,
+    /** For a message its chat took without waiting here, such as an edit. */
+    releaseFiles,
     read: Effect.sync((): readonly AgentRuntimeOutgoingMessage[] =>
       [...entries.values()]
         .filter(({ record }) => standsInChat(record.send) && !record.withdrawn)
@@ -540,6 +602,7 @@ export const live = Layer.effect(
       directory: join(nodexHome, "outgoing-messages"),
       application: yield* AgentRuntimeApplication,
       withdrawals: yield* MessageWithdrawals,
+      removePastedText: (yield* CodexAttachments).removePastedText,
     });
   }),
 );

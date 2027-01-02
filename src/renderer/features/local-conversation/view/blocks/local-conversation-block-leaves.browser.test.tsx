@@ -1,5 +1,5 @@
 import { act, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "@/globals.css";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
@@ -11,6 +11,11 @@ import type { ThreadTranscriptBlockModel } from "../../thread-stage-types";
 import { UserMessageBubble } from "./local-conversation-block-leaves";
 
 installRendererThemeFixture();
+
+const originalApi = window.api;
+afterEach(() => {
+  window.api = originalApi;
+});
 
 const block: ThreadTranscriptBlockModel = {
   id: "message",
@@ -91,4 +96,96 @@ test("editing focuses at the end, grows between two and six lines, and sends wha
     recordings: [],
     pastedTexts: [],
   });
+});
+
+test("a message Mods changed keeps the person's words and opens the ones the Agent read", async () => {
+  const keepOut = { modId: "keep-out", name: "Keep Out" };
+  const translate = { modId: "translate", name: "Translate" };
+  const view = renderWithMaitai(
+    <NodexTooltipProvider>
+      <UserMessageBubble
+        block={{
+          ...block,
+          entry: {
+            ...block.entry,
+            markdownText: "用 [API key hidden] 部署",
+            messageMods: {
+              messageId: "message",
+              text: "Deploy with [API key hidden]",
+              notes: [{ name: "Translate", text: "Answer in Chinese." }],
+              changes: [
+                { kind: "hid", ...keepOut, hidden: [{ label: "API key", count: 1 }] },
+                { kind: "rewrote", ...translate },
+                // The check after the rewrite hid one more.
+                { kind: "hid", ...keepOut, hidden: [{ label: "API key", count: 1 }] },
+              ],
+            },
+          },
+        }}
+        isLatestTurn
+        isStreamingTurn={false}
+      />
+    </NodexTooltipProvider>,
+    { wrapper: TestQueryProvider },
+  );
+  expect(view.getByText("用 [API key hidden] 部署")).toBeTruthy();
+  await act(async () => {
+    await userEvent.click(
+      view.getByRole("button", { name: "API key ×2 hidden by Keep Out · Rewritten by Translate" }),
+    );
+  });
+  const words = await view.findByRole("dialog", { name: "What the Agent reads" });
+  expect(words.textContent).toContain("Deploy with [API key hidden]");
+  expect(words.querySelector("mark")?.textContent).toBe("[API key hidden]");
+  expect(words.textContent).toContain("Note from TranslateAnswer in Chinese.");
+});
+
+test("a message can go without the Mod that is rewriting it", async () => {
+  let accept = false;
+  const skipped = vi.fn();
+  window.api = {
+    on: () => () => {},
+    invoke: async (channel, input) => {
+      if (channel !== "agent-plugins:message-skip-rewrite") return null;
+      skipped(input);
+      return accept ? { ok: true, value: null } : { ok: false, error: { message: "Offline" } };
+    },
+  };
+  const message = (isStreamingTurn: boolean) => (
+    <NodexTooltipProvider>
+      <UserMessageBubble
+        block={{
+          ...block,
+          entry: {
+            ...block.entry,
+            messageMods: {
+              messageId: "message",
+              text: "Original request",
+              notes: [],
+              changes: [],
+              rewriting: [{ modId: "translate", name: "Translate" }],
+            },
+          },
+        }}
+        isLatestTurn
+        isStreamingTurn={isStreamingTurn}
+      />
+    </NodexTooltipProvider>
+  );
+  const view = renderWithMaitai(message(true), { wrapper: TestQueryProvider });
+  const skip = async () =>
+    act(async () => {
+      await userEvent.click(view.getByRole("button", { name: "Send without it" }));
+    });
+  expect(view.getByRole("status").textContent).toBe("Translate is rewriting…");
+  await skip();
+  // A refused request leaves the choice with the person.
+  await view.findByRole("button", { name: "Send without it" });
+  accept = true;
+  await skip();
+  await waitFor(() => expect(view.queryByRole("button", { name: "Send without it" })).toBeNull());
+  expect(skipped.mock.calls).toEqual([["message"], ["message"]]);
+  // After Stop nobody rewrites it any more.
+  view.rerender(message(false));
+  expect(view.queryByRole("status")).toBeNull();
 });

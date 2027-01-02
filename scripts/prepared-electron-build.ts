@@ -54,6 +54,7 @@ const REQUIRED_INPUT_PATHS = [
   "packages/agent-runtime",
   "packages/insights",
   "packages/insights-cards",
+  "packages/mod",
   "packages/mod-ui",
   "resources",
   "scripts",

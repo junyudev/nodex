@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import { MOD_VIEW_METHODS } from "../../shared/mods/nodex-tools";
 import type { ModDiagnosticMessage } from "../../shared/mods/registry";
+import type { ModStoredState, ModStoredValues } from "../../shared/mods/storage";
 import { readModUiStep, type ModUiStep } from "../../shared/mods/ui/outline";
 import {
   MOD_UI_METHODS,
@@ -53,6 +54,8 @@ export interface ModPreviewRunOptions {
     readonly locale: string;
     readonly timeZone: string;
   };
+  /** What `useStored` finds. The preview keeps its changes only for as long as it runs. */
+  readonly stored?: ModStoredValues;
   /** The sample file the view is open for. */
   readonly file?: { readonly resourceUri: string; readonly text: string };
   readonly callTool?: (name: string, args: Json) => Effect.Effect<CallToolResult, Refusal>;
@@ -63,6 +66,7 @@ export interface ModPreviewRunOptions {
 export const makeModPreviewRun = Effect.fnUntraced(function* ({
   surface,
   context,
+  stored = {},
   file,
   callTool,
   send,
@@ -76,6 +80,7 @@ export const makeModPreviewRun = Effect.fnUntraced(function* ({
   let sent = 0;
   let acknowledged = 0;
   let pending = 0;
+  let written = 0;
   let lastChange = yield* Clock.currentTimeMillis;
 
   const addProblem = (problem: ModDiagnosticMessage) =>
@@ -111,6 +116,11 @@ export const makeModPreviewRun = Effect.fnUntraced(function* ({
           if (fatal === true) failed = true;
           return {};
         });
+      case MOD_UI_METHODS.readStored:
+        return Effect.succeed({ values: stored, revision: written } satisfies ModStoredState);
+      case MOD_UI_METHODS.writeStored:
+        // Nothing else shares these values, so the view's own copy is the only one.
+        return Effect.sync(() => ({ revision: ++written }));
       case "tools/call":
         return callTool
           ? callTool(String(params.name), isRecord(params.arguments) ? params.arguments : {})

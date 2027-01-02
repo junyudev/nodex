@@ -191,6 +191,7 @@ describe("AgentRuntimeIpc", () => {
           Layer.mergeAll(
             Layer.succeed(AgentRuntimeApplication, application),
             Layer.succeed(AgentMessageOutbox, {
+              releaseFiles: () => Effect.void,
               ...application,
               settlements: Stream.never,
             } as unknown as AgentMessageOutbox["Service"]),

@@ -126,7 +126,7 @@ export function ReviewBody({
   const runsCode = preview.mcpServers.length > 0 || preview.hookCount > 0;
   const lines = (kind: string) => contributions.filter(({ key }) => key.startsWith(kind + ":"));
   const contributionRow = (
-    kind: "view" | "command" | "system-prompt" | "theme" | "nodex",
+    kind: "message" | "background" | "view" | "command" | "system-prompt" | "theme" | "nodex",
     label: string,
   ) =>
     lines(kind).length === 0 ? null : (
@@ -199,6 +199,10 @@ export function ReviewBody({
           </ReviewRow>
         ) : null}
         {contributionRow(
+          "message",
+          intl.formatMessage({ id: "mods.review.messages", defaultMessage: "Messages" }),
+        )}
+        {contributionRow(
           "view",
           intl.formatMessage({ id: "mods.review.views", defaultMessage: "Views" }),
         )}
@@ -218,10 +222,14 @@ export function ReviewBody({
           intl.formatMessage({ id: "mods.review.themes", defaultMessage: "Themes" }),
         )}
         {contributionRow(
+          "background",
+          intl.formatMessage({ id: "mods.review.background", defaultMessage: "Background" }),
+        )}
+        {contributionRow(
           "nodex",
           intl.formatMessage({
-            id: "mods.contributions.readsFromNodex",
-            defaultMessage: "Reads from Nodex",
+            id: "mods.contributions.getsFromNodex",
+            defaultMessage: "Gets from Nodex",
           }),
         )}
         {preview.skills.length === 0 ? null : (

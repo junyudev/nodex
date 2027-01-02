@@ -3734,6 +3734,8 @@ export interface CodexItemView extends CodexCommandExecutionAttachmentFields {
   /** The provider moderated this final answer; it decides what replaces or follows the text. */
   answerModeration?: import("./codex-answer-moderation").CodexAnswerModerationNotice;
   userInputIntent?: import("./codex-conversation-state/codex-conversation-state").CodexUserMessageInputIntent;
+  /** What Mods did to a message the person sent, when any took part. */
+  messageMods?: import("./mods/messages").SentMessageMods;
   contextCompaction?: CodexContextCompactionView;
   thought?: CodexThoughtView;
   requestId?: CodexAppServerRequestId;
@@ -3808,6 +3810,8 @@ export interface CodexTranscriptEntry extends CodexCommandExecutionAttachmentFie
   /** The provider moderated this final answer; it decides what replaces or follows the text. */
   answerModeration?: import("./codex-answer-moderation").CodexAnswerModerationNotice;
   userInputIntent?: import("./codex-conversation-state/codex-conversation-state").CodexUserMessageInputIntent;
+  /** What Mods did to a message the person sent, when any took part. */
+  messageMods?: import("./mods/messages").SentMessageMods;
   contextCompaction?: CodexContextCompactionView;
   thought?: CodexThoughtView;
   requestId?: CodexAppServerRequestId;

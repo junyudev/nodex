@@ -1,5 +1,6 @@
 import { readQuestionsBeforeMessage } from "./SessionAttention.ts";
 import { capturedSideChatForHandoff } from "../nodex/SideChat.ts";
+import { withoutPendingRewrite, writtenWords } from "../nodex/MessageWords.ts";
 import { summarizeWorkflowRun } from "./workflowRunPresentation.ts";
 import {
   SUBAGENT_OVERVIEW_BATCH_LIMIT,
@@ -102,6 +103,7 @@ import {
   OrchestrationV2HistoricalMessage as OrchestrationV2HistoricalMessageSchema,
   OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
   OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema,
+  OrchestrationV2MessageMods,
   OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
   OrchestrationV2ProviderSessionJson as OrchestrationV2ProviderSessionJsonSchema,
   OrchestrationV2ProviderThreadJson as OrchestrationV2ProviderThreadJsonSchema,
@@ -1398,6 +1400,8 @@ export interface ProjectionStoreV2Shape {
       readonly runId: string;
       readonly messageId: string;
       readonly text: string;
+      /** Present when Mods took part. `written` is as bounded as `text`. */
+      readonly mods?: OrchestrationV2MessageMods;
       readonly images: ReadonlyArray<Omit<ChatImageAttachment, "source">>;
       readonly pastedTexts: ReadonlyArray<ProjectionQueuedPastedText>;
     } | null,
@@ -2757,7 +2761,11 @@ function inheritedVisibleTurnItemsFromLocalItems(
     visibility: "inherited" as const,
     sourceThreadId: item.threadId,
     sourceItemId: item.id,
-    item,
+    // Only the source delivers its message, so a fork never shows one as waiting for its Mods.
+    item:
+      item.type === "user_message" && item.mods?.rewriting !== undefined
+        ? { ...item, mods: withoutPendingRewrite(item.mods) }
+        : item,
   }));
 }
 
@@ -5229,7 +5237,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ? sql<PayloadRow>`
                 SELECT ${
                   filter?.taskLifecycleInputs === true
-                    ? sql`json_set(json_remove(payload_json, '$.questionReplies', '$.context', '$.delegatedCompletion.inlinedResults'), '$.text', '', '$.attachments', json('[]'))`
+                    ? sql`json_set(json_remove(payload_json, '$.questionReplies', '$.context', '$.mods', '$.delegatedCompletion.inlinedResults'), '$.text', '', '$.attachments', json('[]'))`
                     : sql`payload_json`
                 } AS payload_json
                 FROM orchestration_v2_projection_messages
@@ -6098,7 +6106,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               );
             const messages =
               yield* sql<PayloadRow>`SELECT CASE WHEN message_id = ${run?.userMessageId ?? null} THEN payload_json
-            ELSE json_set(json_remove(payload_json, '$.context', '$.delegatedCompletion'), '$.text', '/compact', '$.attachments', json('[]')) END AS payload_json
+            ELSE json_set(json_remove(payload_json, '$.context', '$.mods', '$.delegatedCompletion'), '$.text', '/compact', '$.attachments', json('[]')) END AS payload_json
           FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId} AND (
             message_id = ${run?.userMessageId ?? null} OR message_id IN ${sql.in(handoffRuns.filter((r) => r.status === "completed").map((r) => r.userMessageId))})`.pipe(
                 Effect.flatMap(decodeRows(decodeMessagePayload, threadId)),
@@ -7684,6 +7692,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           }),
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+    const decodeQueuedMods = Schema.decodeUnknownEffect(OrchestrationV2MessageMods);
     const decodeQueuedImages = Schema.decodeUnknownEffect(Schema.Array(ChatImageAttachment));
     const decodeQueuedPastedTexts = Schema.decodeUnknownEffect(
       Schema.Array(ProjectionQueuedPastedText),
@@ -7694,10 +7703,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         run_id: string;
         message_id: string;
         text: string;
+        mods_json: string | null;
+        written: string | null;
         images_json: string;
         pasted_texts_json: string;
       }>`
       SELECT message.thread_id, run.run_id, message.message_id, substr(json_extract(message.payload_json,'$.text'),1,2048) AS text,
+      json_remove(json_extract(message.payload_json,'$.mods'),'$.written') AS mods_json,
+      substr(json_extract(message.payload_json,'$.mods.written'),1,2048) AS written,
       (SELECT json_group_array(json_object('type','image','id',json_extract(image.value,'$.id'),
         'name',json_extract(image.value,'$.name'),'mimeType',json_extract(image.value,'$.mimeType'),
         'sizeBytes',json_extract(image.value,'$.sizeBytes')))
@@ -7724,12 +7737,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             row.pasted_texts_json === "[]"
               ? Effect.succeed([])
               : decodeQueuedPastedTexts(parseEncodedPayload(row.pasted_texts_json));
-          return Effect.all({ images, pastedTexts }).pipe(
-            Effect.map((attachments) => ({
+          const mods =
+            row.mods_json === null
+              ? Effect.succeed({})
+              : decodeQueuedMods(parseEncodedPayload(row.mods_json)).pipe(
+                  Effect.map((kept) => ({
+                    mods: { ...kept, ...(row.written === null ? {} : { written: row.written }) },
+                  })),
+                );
+          return Effect.all({ images, pastedTexts, mods }).pipe(
+            Effect.map(({ mods, ...attachments }) => ({
               threadId: row.thread_id,
               runId: row.run_id,
               messageId: row.message_id,
               text: row.text.slice(0, 2048),
+              ...mods,
               ...attachments,
             })),
           );
@@ -9138,7 +9160,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             const maintenance = sql`json_array_length(payload_json,'$.attachments') = 0
           AND COALESCE(json_array_length(payload_json,'$.context.records'),0) = 0
           AND lower(trim(json_extract(payload_json,'$.text'),${trimChars})) IN ('/compact','/logout')`;
-            const controlMessage = sql`json_set(json_remove(payload_json,'$.context','$.notification','$.delegatedCompletion'), '$.attachments', json('[]'),
+            const controlMessage = sql`json_set(json_remove(payload_json,'$.context','$.mods','$.notification','$.delegatedCompletion'), '$.attachments', json('[]'),
           '$.text', CASE WHEN ${maintenance} THEN lower(trim(json_extract(payload_json,'$.text'),${trimChars})) ELSE '' END)`;
             const firstMessage = yield* sql<PayloadRow>`SELECT ${controlMessage} AS payload_json
           FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId} AND role = 'user'
@@ -9561,7 +9583,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 text: string | null;
                 scheduled: number;
               }>`SELECT turn_item_id,
-                substr(json_extract(${sql.literal(turnItemTextPayloadSql("item"))}, '$.text'), 1, ${THREAD_PROMPT_INDEX_PROMPT_CHARACTERS}) AS text,
+                substr(COALESCE(json_extract(payload_json, '$.mods.written'),
+                  json_extract(${sql.literal(turnItemTextPayloadSql("item"))}, '$.text')), 1, ${THREAD_PROMPT_INDEX_PROMPT_CHARACTERS}) AS text,
                 json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS scheduled
               FROM orchestration_v2_projection_turn_items AS item
               WHERE thread_id = ${threadId} AND turn_item_id IN ${sql.in(itemIds.slice(start, start + 500))}`;
@@ -12651,6 +12674,16 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                 runId,
                 messageId: message.id,
                 text: message.text.slice(0, 2048),
+                ...(message.mods === undefined
+                  ? {}
+                  : {
+                      mods: {
+                        ...message.mods,
+                        ...(message.mods.written === undefined
+                          ? {}
+                          : { written: message.mods.written.slice(0, 2048) }),
+                      },
+                    }),
                 images: message.attachments
                   .filter(
                     (attachment): attachment is ChatImageAttachment => attachment.type === "image",
@@ -13042,7 +13075,9 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             );
             const text = (itemId: string | null, characters: number) => {
               const item = itemId === null ? undefined : items.get(itemId);
-              return item?.type === "user_message" || item?.type === "assistant_message"
+              if (item?.type === "user_message")
+                return boundThreadPromptText(writtenWords(item), characters);
+              return item?.type === "assistant_message"
                 ? boundThreadPromptText(item.text, characters)
                 : "";
             };

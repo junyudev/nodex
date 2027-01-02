@@ -99,7 +99,12 @@ export type ProjectSessionCreateCommandInput =
 export type ProjectSessionEnsureDefaultDraftCommandInput =
   OperationIdentifiedCommand<ProjectSessionEnsureDefaultDraftCommandPayload>;
 export type ProjectSessionClaimDraftCommandInput = OperationIdentifiedCommand<
-  ProjectSessionIdentityPayload & { readonly title: string }
+  ProjectSessionIdentityPayload & {
+    /** The words that name the chat. They come whole, since a Mod could miss a secret cut in two. */
+    readonly words: string;
+    /** Mods the person left out of the message. */
+    readonly withoutMods?: readonly string[];
+  }
 >;
 export type ProjectSessionUpdateCommandInput =
   OperationIdentifiedCommand<ProjectSessionUpdateCommandPayload>;

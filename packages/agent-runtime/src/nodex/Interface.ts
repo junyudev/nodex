@@ -27,6 +27,8 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadShellSnapshot,
   OrchestrationV2ThreadStreamItem,
+  OrchestrationV2MessageMods,
+  OrchestrationV2ModRef,
   OrchestrationV2TurnItem,
   ProviderInstanceConfig,
   ServerProvider,
@@ -100,6 +102,16 @@ export type AgentHistoryPosition =
     };
 export type AgentShellSnapshot = AgentWire<OrchestrationV2ThreadShellSnapshot>;
 export type AgentTurnItem = AgentWire<OrchestrationV2TurnItem>;
+export type {
+  CheckedMessage,
+  MessageCheck,
+  MessageRewrite,
+  MessageWords,
+  RewrittenMessage,
+} from "@nodex/provider-core/server/ExecutionHost";
+/** What Mods did to a message. The `text` beside it is always what the Agent reads. */
+export type AgentMessageMods = AgentWire<OrchestrationV2MessageMods>;
+export type AgentModRef = AgentWire<OrchestrationV2ModRef>;
 export type AgentTimelinePage = AgentWire<
   import("../orchestration-v2/ProjectionStore.ts").ProjectionTimelineMetadataPage
 >;
@@ -589,12 +601,18 @@ export interface AgentRuntimeOperations
   readonly "text.generate-structured": {
     readonly input:
       | AgentWire<import("@nodex/provider-core/server/textGeneration").StructuredGenerationInput>
-      | {
+      /** Short writing, by the model the person chose for it or the one that fits. */
+      | ({
           readonly cwd: string;
-          readonly gitDraft: GitDraft;
           readonly writingModel: { readonly instanceId: string; readonly model: string } | null;
           readonly chatThreadId?: string;
-        };
+        } & (
+          | { readonly gitDraft: GitDraft }
+          | Pick<
+              import("@nodex/provider-core/server/textGeneration").StructuredGenerationInput,
+              "prompt" | "outputSchema" | "maxOutputBytes" | "timeoutMs"
+            >
+        ));
     readonly output: unknown;
   };
   readonly "project.close": {
@@ -742,6 +760,8 @@ export interface AgentRuntimeOperations
         { readonly type: "message.dispatch" }
       >["skillInvocations"];
       readonly context?: Extract<AgentCommand, { readonly type: "message.dispatch" }>["context"];
+      /** Mods' guards already checked these words. */
+      readonly guarded?: Extract<AgentCommand, { readonly type: "message.dispatch" }>["guarded"];
       readonly interactionMode?: Extract<
         AgentCommand,
         { readonly type: "thread.create" }
@@ -1040,6 +1060,7 @@ export interface AgentRuntimeOperations
       readonly runId: string;
       readonly messageId: string;
       readonly text: string;
+      readonly mods?: AgentMessageMods;
       readonly images: ReadonlyArray<AgentWire<Omit<ChatImageAttachment, "source">>>;
       readonly pastedTexts: ReadonlyArray<
         AgentWire<import("../orchestration-v2/ProjectionStore.ts").ProjectionQueuedPastedText>
@@ -1385,6 +1406,8 @@ export type AgentRuntimeResponse =
         readonly code?: string;
         readonly retryable?: boolean;
         readonly reason?: string;
+        /** The Mods whose guards stopped a message before it was stored. */
+        readonly heldBy?: readonly AgentModRef[];
         readonly acp?: import("./AcpManagementContract.ts").AgentAcpFailure;
       };
     };
@@ -1444,6 +1467,22 @@ export type AgentHostRequest =
       readonly operation: "message.admit";
       readonly identity: { readonly runtimeId: string; readonly runtimeGeneration: string };
       readonly message: import("@nodex/provider-core/server/ExecutionHost").RuntimeMessageAdmission;
+    }
+  /** Answered with a `CheckedMessage`. */
+  | {
+      readonly type: "host.request";
+      readonly id: string;
+      readonly operation: "message.check";
+      readonly identity: { readonly runtimeId: string; readonly runtimeGeneration: string };
+      readonly message: import("@nodex/provider-core/server/ExecutionHost").MessageCheck;
+    }
+  /** Answered with a `RewrittenMessage`. */
+  | {
+      readonly type: "host.request";
+      readonly id: string;
+      readonly operation: "message.rewrite";
+      readonly identity: { readonly runtimeId: string; readonly runtimeGeneration: string };
+      readonly message: import("@nodex/provider-core/server/ExecutionHost").MessageRewrite;
     }
   | {
       readonly type: "host.request";
@@ -1543,9 +1582,12 @@ export type AgentHostResult =
         readonly message: string;
         readonly code?:
           | typeof NODEX_FAILURE_CODES.claudeCodeUnavailable
-          | typeof NODEX_FAILURE_CODES.messageAdmissionMissing;
+          | typeof NODEX_FAILURE_CODES.messageAdmissionMissing
+          | typeof NODEX_FAILURE_CODES.messageHeld;
         /** False when the Host will refuse the same request again. */
         readonly retryable?: boolean;
+        /** The Mods whose guards stopped a message, with `messageHeld`. */
+        readonly heldBy?: readonly AgentModRef[];
       };
     };
 

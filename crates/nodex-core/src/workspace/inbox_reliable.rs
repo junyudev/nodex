@@ -827,8 +827,14 @@ pub(in crate::workspace) fn apply_reliable(
                     }
                     // Accepted transcript belongs to Agent Runtime; Core retains only its receipt identity.
                     connection.execute(
-                        "UPDATE inbox_handoffs SET final_text='',unavailable_skills_json=?2 WHERE proposal_id=?1",
+                        "UPDATE inbox_handoffs SET final_text='',question_response_json=json_set(question_response_json,'$.answer',''),unavailable_skills_json=?2 WHERE proposal_id=?1",
                         params![proposal_id,encode(&unavailable)?],
+                    )?;
+                    // A reply has no Page of its own, so its decision is the only other copy, and
+                    // the chat can have less of it than was written.
+                    connection.execute(
+                        "UPDATE inbox_proposals SET action_json=json_set(action_json,'$.prompt','') WHERE proposal_id=?1 AND EXISTS(SELECT 1 FROM page_turn_replies WHERE proposal_id=?1)",
+                        [&proposal_id],
                     )?;
                     super::chat_start_effects(
                         connection,

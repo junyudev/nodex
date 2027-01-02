@@ -281,6 +281,7 @@
     "@nodex/effect-codex-app-server": "workspace:*",
     "@nodex/insights-cards": "workspace:*",
     "@nodex/mobile-protocol": "workspace:*",
+    "@nodex/mod": "workspace:*",
     "@nodex/mod-ui": "workspace:*",
     "@nodex/query-lint-runtime": "workspace:*",
     "@nodex/search-kernel": "workspace:*",

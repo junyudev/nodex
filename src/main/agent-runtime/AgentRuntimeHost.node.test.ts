@@ -48,6 +48,7 @@ import { toCoreAgentTurnProvenance } from "../core-client/core-agent-execution-a
 import type { AgentRuntimeNativeTurn } from "./AgentRuntimeDesktopTools";
 import { make } from "./AgentRuntimeHost";
 import { makeMessageWithdrawals } from "./MessageWithdrawals";
+import { MessageHeld, type ModMessages } from "../../host/mods/ModMessages";
 import { renderPersonalInstructions } from "@nodex/agent-runtime/instructions";
 import type { InstructionTargetProvider } from "../../shared/agent-instruction-targets";
 import {
@@ -127,6 +128,7 @@ const makeFixture = Effect.fnUntraced(function* ({
   sideChatRootThreadId,
   startingTurn,
   withdrawals,
+  messageMods,
 }: {
   readonly readThread?: (
     threadId: string,
@@ -140,6 +142,7 @@ const makeFixture = Effect.fnUntraced(function* ({
   /** What the desktop waits for before it follows a Turn that starts. */
   readonly startingTurn?: Effect.Effect<void>;
   readonly withdrawals?: ReturnType<typeof makeMessageWithdrawals>;
+  readonly messageMods?: Pick<ModMessages["Service"], "check" | "rewrite">;
 } = {}) {
   const events = yield* PubSub.unbounded<AgentRuntimeProcessDelivery>();
   const ended = yield* Deferred.make<never>();
@@ -319,6 +322,7 @@ const makeFixture = Effect.fnUntraced(function* ({
       : {}),
     projectlessId: "projectless",
     ...(withdrawals ? { withdrawals } : {}),
+    ...(messageMods ? { messageMods } : {}),
     get providers() {
       return providers;
     },
@@ -580,6 +584,58 @@ it.effect("a message is either taken back or admitted, whichever came first", ()
     assert.lengthOf(f.coreWrites, 0);
     yield* admit("late");
     assert.isFalse(withdrawals.withdraw("late"));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a held message gives its reason to a person and only the Mod's name to an Agent", () =>
+  Effect.gen(function* () {
+    const projects: (string | null)[] = [];
+    const f = yield* makeFixture({
+      messageMods: {
+        check: ({ projectId }) => {
+          projects.push(projectId);
+          return Effect.fail(
+            new MessageHeld({
+              message: "It names the customer Acme.",
+              heldBy: [{ modId: "guard", name: "Customer names" }],
+            }),
+          );
+        },
+        rewrite: () => Effect.die("A held message is never rewritten"),
+      },
+    });
+    const check = (from: "person" | "agent") =>
+      f
+        .execute({
+          type: "host.request",
+          id: from,
+          operation: "message.check",
+          identity: { runtimeId: "runtime", runtimeGeneration: "lease" },
+          message: {
+            rootThreadId: "thread:root",
+            from,
+            without: [],
+            rewritable: true,
+            text: "Write to Acme",
+            parts: [],
+          },
+        })
+        .pipe(Effect.flip);
+    const refusal = {
+      code: NODEX_FAILURE_CODES.messageHeld,
+      retryable: false,
+      heldBy: [{ modId: "guard", name: "Customer names" }],
+    };
+    assert.deepInclude(yield* check("person"), {
+      ...refusal,
+      message: "It names the customer Acme.",
+    });
+    const forAgent = yield* check("agent");
+    assert.deepInclude(forAgent, refusal);
+    assert.include(forAgent.message, "Customer names");
+    assert.notInclude(forAgent.message, "Acme");
+    // The chat's own binding decides whose Mods take part.
+    assert.deepEqual(projects, ["current-project", "current-project"]);
   }).pipe(Effect.scoped),
 );
 

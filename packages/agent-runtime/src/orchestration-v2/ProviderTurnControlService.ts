@@ -1,5 +1,6 @@
 import { MessageDeliveryTiming, type DeliveryAttempt } from "./MessageDeliveryTiming.ts";
 import { readModelPolicyFailure } from "../../../../src/shared/model-policy.ts";
+import { awaitsRewrite, type AwaitsRewrite } from "../nodex/MessageMods.ts";
 import { providerMessageDelivery } from "./MessageDelivery.ts";
 import {
   MessageId,
@@ -86,8 +87,13 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerThreadId: ProviderThreadId;
     readonly providerTurnId: ProviderTurnId;
   }) => Effect.Effect<void, ProviderTurnControlError>;
+  /**
+   * Adds a message to the running provider turn. Hands over nothing while Mods still have to
+   * rewrite it, unless the caller gave up on them (`withoutRewrite`).
+   */
   readonly steer: (input: {
     readonly claimedAt?: bigint;
+    readonly withoutRewrite?: boolean;
     readonly beginDispatch?: (runId: RunId) => Effect.Effect<void, unknown>;
     readonly delivery: "prompt" | "boundary";
     readonly threadId: ThreadId;
@@ -96,7 +102,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelPolicyOrigin?: "person" | "nodex-agent" | "agent" | "automatic";
-  }) => Effect.Effect<DeliveryAttempt | void, ProviderTurnControlError>;
+  }) => Effect.Effect<DeliveryAttempt | AwaitsRewrite | void, ProviderTurnControlError>;
   readonly interruptAndAwaitTerminal: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -475,6 +481,8 @@ export const layer: Layer.Layer<
               delivery: "not_dispatched",
             });
           }
+          if (input.withoutRewrite !== true && awaitsRewrite(message))
+            return { awaitsRewrite: message.id };
           const timing = yield* MessageDeliveryTiming;
           const timeline =
             input.claimedAt === undefined

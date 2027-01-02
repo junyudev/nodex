@@ -91,7 +91,10 @@ updated.
 A Mod reads Nodex through **Nodex tools** it declares, approved when the person reviews it. A
 tool qualifies once it can run on the person's authority rather than an Agent turn; the first is
 `get_usage_history` ([ADR 0099](0099-insights-is-a-mod.md)). Page slash actions, a generic Page
-embed block, event subscriptions and more Nodex tools are later contributions. A Mod never adds a persisted Block type: Pages stay readable when a Mod is removed.
+embed block and more Nodex tools are later contributions. Code that runs in the background, events
+and messages are proposed in
+[ADR 0103](0103-mods-run-in-the-background-and-take-part-in-messages.md). A Mod never adds a
+persisted Block type: Pages stay readable when a Mod is removed.
 
 Nodex ships some Mods itself. A bundled Mod is read in place from the app, is on by default and
 updates with Nodex. The person can turn it off or remove it, and add a removed one back.

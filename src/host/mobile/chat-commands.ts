@@ -1,4 +1,3 @@
-import { firstMessageChatTitle } from "../../shared/session-title";
 import { CodexThreadReadState } from "../../main/codex-application/CodexThreadReadState";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
@@ -96,7 +95,7 @@ export const makeMobileChatCommands = Effect.fn("MobileChatCommands.make")(funct
           launchId,
           acceptedAt: Number.parseInt(launchId.slice(0, 8) + launchId.slice(9, 13), 16),
           projectId,
-          title: firstMessageChatTitle(text),
+          title: { words: text },
           modelSelection: {
             requested: JSON.stringify(
               agent && [agent.providerInstanceId, agent.model, agent.reasoningEffort],

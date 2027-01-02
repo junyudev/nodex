@@ -28,7 +28,11 @@ const encodeReceipt = Schema.encodeSync(receiptCodec);
 const failure = (error: unknown): ReturnType<typeof toolFailure> => {
   if (error && typeof error === "object") {
     if ("engineReason" in error && typeof error.engineReason === "string")
-      return toolFailure(error.engineReason);
+      return toolFailure(
+        error.engineReason,
+        // Which Mod held the message is the one thing the Agent can act on.
+        error.engineReason === "message_held" && error instanceof Error ? error.message : undefined,
+      );
     if ("reason" in error && typeof error.reason === "string" && error.reason !== "rejected")
       return toolFailure(error.reason, error instanceof Error ? error.message : undefined);
     if ("cause" in error && error.cause) return failure(error.cause);

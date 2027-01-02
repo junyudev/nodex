@@ -9,6 +9,7 @@ const authoringGuide = Effect.promise(() =>
   import("../mods/authoring-guide").then(({ AUTHORING_GUIDE }) => AUTHORING_GUIDE),
 );
 import { ModPreview } from "../mods/ModPreview";
+import { make as makeModTrial } from "../mods/ModTrial";
 import { modPreviewResult } from "../mods/mod-preview-result";
 import { captureHostedAppToolAuthority } from "./AppToolCaller";
 import { make as makeFullAccess } from "./AppToolFullAccess";
@@ -38,6 +39,7 @@ function summarize({ record, package: pkg }: ModAuthoringEntry) {
 export const make = Effect.gen(function* () {
   const authoring = Option.getOrUndefined(yield* Effect.serviceOption(ModAuthoring));
   const previews = Option.getOrUndefined(yield* Effect.serviceOption(ModPreview));
+  const trial = yield* makeModTrial;
   const hasFullAccess = yield* makeFullAccess;
 
   return Effect.fn("ModAppTools.execute")(
@@ -102,6 +104,14 @@ export const make = Effect.gen(function* () {
           return yield* previews.preview(request).pipe(
             Effect.map((result) => modPreviewResult(request, result)),
             Effect.catch((error) => Effect.succeed(toolFailure("preview_failed", error.message))),
+          );
+        }
+        case "try": {
+          if (!trial) return toolFailure("try_unavailable", "This host cannot run a Mod's code.");
+          const { operation: _, ...request } = args;
+          return yield* trial(request).pipe(
+            Effect.map((result) => toolSuccess({ ...result })),
+            Effect.catch(({ message }) => Effect.succeed(toolFailure("try_failed", message))),
           );
         }
         case "remove": {

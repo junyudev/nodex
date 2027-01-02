@@ -16,7 +16,9 @@ import type {
   ProjectUpdateCommandInput,
   SessionLinkedPageSummaryInput,
 } from "../../../shared/types";
+import { MessageHeld, ModMessages } from "../../../host/mods/ModMessages";
 import type {
+  ProjectSessionClaimDraftCommandInput,
   ProjectSessionOpenedCommandInput,
   ProjectSessionSettledCommandInput,
 } from "../../../shared/workspace-catalog-commands";
@@ -125,6 +127,7 @@ it.effect("owns Project and Project Session ingress with the Main Scope", () =>
       pageKey: "LAB-1",
     };
     const updateInputs: ProjectUpdateCommandInput[] = [];
+    const claimInputs: ProjectSessionClaimDraftCommandInput[] = [];
     const openedInputs: ProjectSessionOpenedCommandInput[] = [];
     const settlementInputs: ProjectSessionSettledCommandInput[] = [];
     const placementInputs: (readonly string[])[] = [];
@@ -152,6 +155,12 @@ it.effect("owns Project and Project Session ingress with the Main Scope", () =>
         Effect.sync(() => {
           settlementInputs.push(command);
           return { value: { changedSessionIds: ["session:one"] }, apply: applied };
+        }),
+      getProjectSession: () => Effect.succeed({ projectId: project.id }),
+      claimDraftProjectSession: (command: ProjectSessionClaimDraftCommandInput) =>
+        Effect.sync(() => {
+          claimInputs.push(command);
+          return { value: undefined, apply: applied };
         }),
       recordProjectSessionOpened: (command: ProjectSessionOpenedCommandInput) =>
         Effect.sync(() => {
@@ -194,6 +203,12 @@ it.effect("owns Project and Project Session ingress with the Main Scope", () =>
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ProjectWorkspace, workspace),
+            Layer.mock(ModMessages)({
+              check: ({ projectId, text, parts }) =>
+                projectId === project.id && !text.includes("hold")
+                  ? Effect.succeed({ text: text.replace("sk-live-42", "[key hidden]"), parts })
+                  : Effect.fail(new MessageHeld({ message: "Held", heldBy: [] })),
+            }),
             agentChatWorktreesLive,
             Layer.succeed(AgentRuntimeApplication, {} as AgentRuntimeApplication["Service"]),
             Layer.succeed(SessionFolders, {
@@ -365,6 +380,19 @@ it.effect("owns Project and Project Session ingress with the Main Scope", () =>
       value: undefined,
       localCommit: { status: "committed", commit: applied.commit, delivery: null },
     });
+
+    // A draft is named before its message is sent, so Mods see the words first.
+    const claim = (words: string) =>
+      handlers.get("project-sessions:claim-draft")!(rendererEvent(17), {
+        operationId: createBoundedOperationId("workspace.session.claim", 1_800_000_000_000),
+        payload: { sessionId: "session:one", words },
+      }).pipe(Effect.result);
+    yield* claim("Use sk-live-42");
+    yield* claim("hold sk-live-42");
+    assert.deepEqual(
+      claimInputs.map(({ payload }) => payload.words),
+      ["Use [key hidden]"],
+    );
 
     const batch = {
       operationId: createBoundedOperationId("workspace.sessions.settled", 1_800_000_000_000),

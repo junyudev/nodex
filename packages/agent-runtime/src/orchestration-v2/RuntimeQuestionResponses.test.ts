@@ -384,6 +384,8 @@ it.effect.each(["queue_after_active", "start_immediately"] as const)(
   "retains a refused steer's pending receipt through %s until provider acceptance",
   (type) => {
     let acceptances = 0;
+    let checks = 0;
+    const mods = { changes: [{ modId: "guard", name: "Key guard", kind: "hid" as const }] };
     const hostLayer = Layer.succeed(ExecutionHost, {
       threadCreationOwner: "host",
       prepareTurn: () => Effect.succeed({}),
@@ -392,6 +394,14 @@ it.effect.each(["queue_after_active", "start_immediately"] as const)(
           assert.deepEqual(requester, { kind: "member", proof: "steering-member" });
           acceptances++;
         }),
+      messageMods: {
+        checkMessage: ({ text, parts }) =>
+          Effect.sync(() => {
+            checks++;
+            return { text, parts, mods };
+          }),
+        rewriteMessage: () => Effect.die("No Mod rewrites here"),
+      },
     });
     return Effect.gen(function* () {
       const fixture = yield* seedQuestion(`steer-fallback:${type}`, true).pipe(
@@ -432,6 +442,9 @@ it.effect.each(["queue_after_active", "start_immediately"] as const)(
         messageIds: [original.id],
       });
       assert.equal(queued.messages[0]?.delivery, "pending");
+      // Sending the same message another way neither checks it again nor forgets what was done.
+      assert.deepEqual(queued.messages[0]?.mods, mods);
+      assert.equal(checks, 1);
       yield* fixture.orchestrator.dispatch({
         type: "message.delivery.update",
         commandId: CommandId.make(`accepted:${type}`),

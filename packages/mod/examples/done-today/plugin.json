@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "done-today",
+  "version": "1.0.0",
+  "description": "Keeps what your chats finished today, and writes it up when you ask."
+}

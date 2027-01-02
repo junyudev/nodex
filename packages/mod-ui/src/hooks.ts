@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ModUiSurface } from "../../../src/shared/mods/ui/protocol";
 import { CONTEXT_CHANGED, listen, readHostContext, request } from "./connection";
 import { readLaunch } from "./launch";
+import { readStored, subscribeStored, writeStored } from "./stored";
 
 export interface NodexContext {
   /** Where the view is open. */
@@ -25,32 +26,6 @@ export function useNodex(): NodexContext {
   return { surface, language: locale, theme, timeZone };
 }
 
-const STORED_PREFIX = "stored:";
-const storedListeners = new Set<() => void>();
-const subscribeStored = (changed: () => void) => {
-  storedListeners.add(changed);
-  window.addEventListener("storage", changed);
-  return () => {
-    storedListeners.delete(changed);
-    window.removeEventListener("storage", changed);
-  };
-};
-
-/** Puts a preview's sample values where `useStored` looks for them. */
-export function seedStored(values: Readonly<Record<string, unknown>>): void {
-  for (const [key, value] of Object.entries(values))
-    localStorage.setItem(STORED_PREFIX + key, JSON.stringify(value));
-}
-
-function parseStored<Value>(text: string | null, initial: Value): Value {
-  if (text === null) return initial;
-  try {
-    return JSON.parse(text) as Value;
-  } catch {
-    return initial;
-  }
-}
-
 /**
  * State that is still there when the view opens again. Every native view of the Mod in this Space
  * reads the same value under a key and follows it live.
@@ -59,20 +34,19 @@ export function useStored<Value>(
   key: string,
   initial: Value,
 ): [Value, (next: Value | ((previous: Value) => Value)) => void] {
-  const name = STORED_PREFIX + key;
-  const text = useSyncExternalStore(subscribeStored, () => localStorage.getItem(name));
   const [fallback] = useState(initial);
-  const value = useMemo(() => parseStored(text, fallback), [text, fallback]);
+  const read = useCallback(() => {
+    const value = readStored(key) as Value | undefined;
+    return value === undefined ? fallback : value;
+  }, [key, fallback]);
+  const value = useSyncExternalStore(subscribeStored, read);
   const store = useCallback(
-    (next: Value | ((previous: Value) => Value)) => {
-      const current = parseStored(localStorage.getItem(name), fallback);
-      const written =
-        typeof next === "function" ? (next as (previous: Value) => Value)(current) : next;
-      if (written === undefined) localStorage.removeItem(name);
-      else localStorage.setItem(name, JSON.stringify(written));
-      for (const changed of storedListeners) changed();
-    },
-    [name, fallback],
+    (next: Value | ((previous: Value) => Value)) =>
+      writeStored(
+        key,
+        typeof next === "function" ? (next as (previous: Value) => Value)(read()) : next,
+      ),
+    [key, read],
   );
   return [value, store];
 }

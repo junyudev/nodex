@@ -34,8 +34,11 @@ import { SessionSnoozeRuntime } from "../host-runtime/SessionSnoozeRuntime";
 import { ChatSearch, live as chatSearchLive } from "../chat-search/ChatSearch";
 import { live as usageHistoryLive } from "../usage-history/UsageHistory";
 import { live as externalHistoryLive } from "../external-history/ExternalHistory";
+import { ModWatchEvents } from "../../host/mods/ModWatchEvents";
+import { live as modWatchersLive } from "../../host/mods/ModWatchers";
 import { live as modNodexToolsLive } from "../mods/ModNodexToolsLive";
 import { live as modPreviewLive } from "../mods/ModPreviewLive";
+import { live as modReachLive } from "../mods/ModReachLive";
 import { live as modViewStorageCleanupLive } from "../mods/ModViewStorageCleanup";
 import * as Effect from "effect/Effect";
 import * as HostMarkdown from "../../host/HostMarkdown";
@@ -202,10 +205,11 @@ const interactionsGraph = ConversationApplicationLive.interactions.pipe(
       memoryRecorder,
       gitActions,
       modViewStorageCleanupLive,
+      modWatchersLive.pipe(Layer.provide(ModWatchEvents.live)),
     ).pipe(Layer.provideMerge(externalHistoryLive), Layer.provideMerge(executionGraph)),
   ),
   Layer.provideMerge(
-    Layer.merge(modNodexToolsLive, modPreviewLive).pipe(
+    Layer.merge(modReachLive.pipe(Layer.provideMerge(modNodexToolsLive)), modPreviewLive).pipe(
       Layer.provideMerge(usageHistoryLive),
       Layer.provideMerge(executionGraph),
     ),

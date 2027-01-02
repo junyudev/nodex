@@ -50,9 +50,11 @@ const Result = Schema.Union([
         Schema.Literals([
           NODEX_FAILURE_CODES.claudeCodeUnavailable,
           NODEX_FAILURE_CODES.messageAdmissionMissing,
+          NODEX_FAILURE_CODES.messageHeld,
         ]),
       ),
       retryable: Schema.optionalKey(Schema.Boolean),
+      heldBy: ExecutionHost.ExecutionHostError.fields.heldBy,
     }),
   }),
 ]);
@@ -105,6 +107,14 @@ const pluginError = (message = "Could not resolve this Session’s plugins.") =>
 
 const decodeResult = Schema.decodeUnknownEffect(Result);
 const decodePrepared = Schema.decodeUnknownEffect(ExecutionHost.HostTurnPreparation);
+const decodeCheckedMessage = Schema.decodeUnknownEffect(ExecutionHost.CheckedMessage);
+const decodeRewrittenMessage = Schema.decodeUnknownEffect(ExecutionHost.RewrittenMessage);
+/** Keeps a refusal as the Host gave it; an answer that does not decode becomes one. */
+const hostAnswerError =
+  (operation: string) => (error: ExecutionHost.ExecutionHostError | Schema.SchemaError) =>
+    error instanceof ExecutionHost.ExecutionHostError
+      ? error
+      : new ExecutionHost.ExecutionHostError({ operation, message: error.message });
 const decodeThreadConfig = Schema.decodeUnknownEffect(
   Schema.Struct({
     launch: Schema.optional(ExecutionHost.HostTurnPreparation),
@@ -691,6 +701,28 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
               identity: { runtimeId, runtimeGeneration },
               message,
             }).pipe(Effect.asVoid),
+          messageMods: {
+            checkMessage: (message: ExecutionHost.MessageCheck) =>
+              exchange({
+                type: "host.request",
+                operation: "message.check",
+                identity: { runtimeId, runtimeGeneration },
+                message,
+              }).pipe(
+                Effect.flatMap(decodeCheckedMessage),
+                Effect.mapError(hostAnswerError("message.check")),
+              ),
+            rewriteMessage: (message: ExecutionHost.MessageRewrite) =>
+              exchange({
+                type: "host.request",
+                operation: "message.rewrite",
+                identity: { runtimeId, runtimeGeneration },
+                message,
+              }).pipe(
+                Effect.flatMap(decodeRewrittenMessage),
+                Effect.mapError(hostAnswerError("message.rewrite")),
+              ),
+          } satisfies ExecutionHost.MessageModHost,
         }),
     promoteSideChat: (
       threadId: string,
@@ -830,6 +862,7 @@ export const layerExecutionHost = Layer.effect(
       ...(bridge.admitMessage
         ? { threadCreationOwner: "host" as const, admitMessage: bridge.admitMessage }
         : {}),
+      ...(bridge.messageMods ? { messageMods: bridge.messageMods } : {}),
       prepareTurn: bridge.prepareTurn,
       confirmTurn: bridge.confirmTurn,
       captureNativeToolCall: bridge.captureNativeToolCall,

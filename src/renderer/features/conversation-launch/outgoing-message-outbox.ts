@@ -1,6 +1,7 @@
 import type {
   AgentRuntimeOutgoingMessage,
   AgentRuntimeOutgoingSettlement,
+  AgentRuntimeResendInput,
   AgentRuntimeWithdrawInput,
 } from "../../../shared/agent-runtime-api";
 import {
@@ -14,6 +15,14 @@ import { resolveRendererTransport } from "../../lib/renderer-transport";
 const withdraw = defineRendererCommand({
   key: "agent_runtime.outgoing.withdraw",
   channel: "agent-runtime:outgoing:withdraw",
+  authority: "external",
+  owner: "OutgoingMessageOwner",
+  protocol: { kind: "returned_value" },
+  trace: { scopeKind: "session" },
+});
+const resend = defineRendererCommand({
+  key: "agent_runtime.outgoing.resend",
+  channel: "agent-runtime:outgoing:resend",
   authority: "external",
   owner: "OutgoingMessageOwner",
   protocol: { kind: "returned_value" },
@@ -40,6 +49,8 @@ export interface OutgoingMessageOutbox {
     listener: (settlement: AgentRuntimeOutgoingSettlement) => void,
   ) => () => void;
   readonly withdraw: (input: AgentRuntimeWithdrawInput) => Promise<{ readonly withdrawn: boolean }>;
+  /** Sends a refused message again as it was kept, and answers as its own send would have. */
+  readonly resend: (input: AgentRuntimeResendInput) => Promise<unknown>;
   readonly discard: (messageId: string) => Promise<unknown>;
 }
 
@@ -49,5 +60,6 @@ export const outgoingMessageOutbox: OutgoingMessageOutbox = {
   subscribe: (listener) =>
     resolveRendererTransport().subscribeAgentRuntimeOutgoingSettlements?.(listener) ?? (() => {}),
   withdraw: (input) => invokePlainCommand(withdraw, input),
+  resend: (input) => invokePlainCommand(resend, input),
   discard: (messageId) => invokePlainCommand(discard, { messageId }),
 };

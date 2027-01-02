@@ -1,3 +1,5 @@
+import type { ModMessageSender } from "./manifest";
+
 /**
  * Nodex installs Mods into its own registry in the Profile. Codex reads the registry as one more
  * marketplace and installs Agent plugins natively; every other Agent receives Mods from Nodex. A Mod's
@@ -45,22 +47,30 @@ export interface ModRecord {
   readonly digest: string;
   readonly source: ModSource;
   readonly enabled: boolean;
+  /**
+   * Whose messages it checks beside the person's. Kept here, because Nodex has to know that it
+   * checks messages even when its package cannot be read.
+   */
+  readonly guards?: readonly ModMessageSender[];
   readonly installedAt: string;
   readonly updatedAt: string;
 }
 
-/** One part of a package that Nodex left out. */
+/** One part of a package that Nodex left out, or something that went wrong while the Mod ran. */
 export interface ModDiagnosticMessage {
   /** Package-relative file, with `#` and the JSON path inside it when Nodex knows it. */
   readonly path: string;
   readonly message: string;
   /** Set when this Nodex has no such part, which can be fine in a Mod for a newer version. */
   readonly unknown?: true;
+  /** Set when it went wrong while the Mod ran. Nothing was left out. */
+  readonly ran?: true;
 }
 
 /**
- * What Nodex found reading a developing Mod, so its author can fix it. A `loaded` Mod works
- * without the parts its messages name; a `rejected` one adds nothing until it is fixed.
+ * What Nodex found reading a developing Mod, so its author can fix it, and what went wrong while a
+ * Mod ran. A `loaded` Mod works without the parts its messages name; a `rejected` one adds nothing
+ * until it is fixed.
  */
 export interface ModDiagnostics {
   readonly id: string;

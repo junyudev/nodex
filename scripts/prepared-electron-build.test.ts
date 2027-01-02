@@ -103,6 +103,7 @@ const makeFixture = (): {
     "packages/effect-codex-app-server/value.ts",
     "packages/nodex-app-tools-mcp/value.ts",
     "packages/agent-runtime/value.ts",
+    "packages/mod/src/guest.ts",
     "packages/mod-ui/src/main.ts",
     "packages/insights/scripts/build.ts",
     "packages/insights-cards/src/index.ts",

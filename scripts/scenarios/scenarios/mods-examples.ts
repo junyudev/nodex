@@ -12,23 +12,28 @@ import {
   type ScenarioSeedPort,
 } from "../contracts";
 
-export const MODS_PAGE_TOOLS_SCENARIO_ID = "mods/page-tools" as const;
-export const MODS_PAGE_TOOLS_PROJECT = "Field Guide";
-export const MODS_PAGE_TOOLS_PAGE_KEY = "launch";
-export const MODS_PAGE_TOOLS_PAGE_TITLE = "Launch plan";
+export const MODS_EXAMPLES_SCENARIO_ID = "mods/examples" as const;
+export const MODS_EXAMPLES_PROJECT = "Field Guide";
+export const MODS_EXAMPLES_PAGE_KEY = "launch";
+export const MODS_EXAMPLES_PAGE_TITLE = "Launch plan";
 
-const INSTALLED_MOD = "page-tools";
-export const MODS_PAGE_TOOLS_DEVELOPING_MOD = "focus";
+export const MODS_EXAMPLES_DEVELOPING_MOD = "focus";
 /** Seeds run from the repository root, like the Tinyboard source fixture. */
-const SOURCES = {
+const INSTALLED_MODS = {
   /** Shows views from a server and a file. */
-  [INSTALLED_MOD]: path.resolve("src/host/mods/fixtures/page-tools"),
-  /** Shows a native view, also in Home. */
-  [MODS_PAGE_TOOLS_DEVELOPING_MOD]: path.resolve("packages/mod-ui/examples/focus"),
+  "page-tools": path.resolve("src/host/mods/fixtures/page-tools"),
+  /** Hides keys and addresses from Agents. */
+  "keep-out": path.resolve("packages/mod/examples/keep-out"),
+  /** Translates messages for Agents. */
+  "in-english": path.resolve("packages/mod/examples/in-english"),
+  /** Watches chats, and runs a command without a server. */
+  "done-today": path.resolve("packages/mod/examples/done-today"),
 };
+/** Shows a native view, also in Home. */
+const DEVELOPING_SOURCE = path.resolve("packages/mod-ui/examples/focus");
 
 /** The seeded copy of a Mod, whose source a person or a test can edit. */
-export const modsPageToolsFolder = (workspace: string, name: string) =>
+export const seededModFolder = (workspace: string, name: string) =>
   path.join(workspace, "mods", name);
 
 const LAUNCH_PLAN = `Ship the field guide to the first three teams, then open it to everyone.
@@ -69,10 +74,10 @@ const materialize = async (
   port: ScenarioSeedPort,
   workspace: string,
 ): Promise<ScenarioManifest> => {
-  const project = await port.createProject({ name: MODS_PAGE_TOOLS_PROJECT, sources: [workspace] });
+  const project = await port.createProject({ name: MODS_EXAMPLES_PROJECT, sources: [workspace] });
   if (!project.defaultDatabaseViewId) throw new Error("Mods scenario needs its saved Board");
   const pages = [
-    { key: MODS_PAGE_TOOLS_PAGE_KEY, title: MODS_PAGE_TOOLS_PAGE_TITLE, markdown: LAUNCH_PLAN },
+    { key: MODS_EXAMPLES_PAGE_KEY, title: MODS_EXAMPLES_PAGE_TITLE, markdown: LAUNCH_PLAN },
     { key: "research", title: "Research notes", markdown: RESEARCH },
   ];
   const pageIdsByKey: Record<string, string> = {};
@@ -89,10 +94,10 @@ const materialize = async (
     });
     pageIdsByKey[page.key] = pageId;
   }
-  const primary = await port.readPage(project.id, pageIdsByKey[MODS_PAGE_TOOLS_PAGE_KEY]!);
+  const primary = await port.readPage(project.id, pageIdsByKey[MODS_EXAMPLES_PAGE_KEY]!);
   return {
     version: 1,
-    scenarioId: MODS_PAGE_TOOLS_SCENARIO_ID,
+    scenarioId: MODS_EXAMPLES_SCENARIO_ID,
     scenarioRevision: 1,
     projectId: project.id,
     databaseViewId: project.defaultDatabaseViewId,
@@ -103,9 +108,9 @@ const materialize = async (
 };
 
 /**
- * Installs Page Tools from a reviewed copy of its folder, the way a person would, and loads Focus
- * from its folder while it is developed. The folders live in the seeded workspace, never in the
- * checkout, so "Update from folder" and edits work on their own copies.
+ * Installs the example Mods from a reviewed copy of each folder, the way a person would, and loads
+ * Focus from its folder while it is developed. The folders live in the seeded workspace, never in
+ * the checkout, so "Update from folder" and edits work on their own copies.
  */
 const materializeProfile = async ({
   nodexHome,
@@ -114,28 +119,32 @@ const materializeProfile = async ({
   readonly nodexHome: string;
   readonly workspace: string;
 }) => {
-  const copyMod = async (name: keyof typeof SOURCES) => {
-    const folder = modsPageToolsFolder(workspace, name);
+  const copyMod = async (name: string, source: string) => {
+    const folder = seededModFolder(workspace, name);
     await mkdir(path.dirname(folder), { recursive: true });
-    await cp(SOURCES[name], folder, { recursive: true });
+    await cp(source, folder, { recursive: true });
     return folder;
   };
-  const installed = await copyMod(INSTALLED_MOD);
-  const developing = await copyMod(MODS_PAGE_TOOLS_DEVELOPING_MOD);
+  const installed = await Promise.all(
+    Object.entries(INSTALLED_MODS).map(([name, source]) => copyMod(name, source)),
+  );
+  const developing = await copyMod(MODS_EXAMPLES_DEVELOPING_MOD, DEVELOPING_SOURCE);
   await cp(
-    path.join(SOURCES[INSTALLED_MOD], "sample.outline"),
+    path.join(INSTALLED_MODS["page-tools"], "sample.outline"),
     path.join(workspace, "roadmap.outline"),
   );
   await runWithScenarioModRegistry(
     nodexHome,
     Effect.gen(function* () {
       const registry = yield* ModRegistry;
-      const review = yield* registry.prepareFolder(installed);
-      if (review.status !== "ready")
-        return yield* Effect.die(
-          new Error(`${INSTALLED_MOD} was rejected: ${review.reasons.join(" ")}`),
-        );
-      yield* registry.commit(review.preview.stagingId);
+      for (const folder of installed) {
+        const review = yield* registry.prepareFolder(folder);
+        if (review.status !== "ready")
+          return yield* Effect.die(
+            new Error(`${path.basename(folder)} was rejected: ${review.reasons.join(" ")}`),
+          );
+        yield* registry.commit(review.preview.stagingId);
+      }
       yield* registry.develop(developing);
     }),
   );
@@ -145,16 +154,16 @@ const inspect = async (
   port: ScenarioSeedPort,
   manifest: ScenarioManifest,
 ): Promise<ScenarioFacts> => {
-  const pageId = manifest.pageIdsByKey[MODS_PAGE_TOOLS_PAGE_KEY];
+  const pageId = manifest.pageIdsByKey[MODS_EXAMPLES_PAGE_KEY];
   if (!pageId) throw new Error("Mods scenario Page is missing");
   const page = await port.readPage(manifest.projectId, pageId);
-  if (page.title !== MODS_PAGE_TOOLS_PAGE_TITLE) throw new Error("Mods scenario Page is wrong");
-  return { scenarioId: MODS_PAGE_TOOLS_SCENARIO_ID, scenarioRevision: 1 };
+  if (page.title !== MODS_EXAMPLES_PAGE_TITLE) throw new Error("Mods scenario Page is wrong");
+  return { scenarioId: MODS_EXAMPLES_SCENARIO_ID, scenarioRevision: 1 };
 };
 
-/** A Project with Pages to outline, and the Page Tools and Focus Mods installed from folders. */
-export const modsPageToolsScenario: ScenarioDomainRecipe = {
-  id: MODS_PAGE_TOOLS_SCENARIO_ID,
+/** A Project with Pages to outline, and a Mod for each way a Mod can change Nodex. */
+export const modsExamplesScenario: ScenarioDomainRecipe = {
+  id: MODS_EXAMPLES_SCENARIO_ID,
   revision: 1,
   materialize,
   materializeProfile,

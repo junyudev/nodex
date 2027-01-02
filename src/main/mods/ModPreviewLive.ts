@@ -209,7 +209,7 @@ export const live = Layer.effect(
           input.file &&
           file && { file: { name: input.file.name, resourceUri: file.resourceUri } }),
       };
-      html = yield* modUiDocument(compiled, surface, launch, input.stored ?? {});
+      html = yield* modUiDocument(compiled, surface, launch);
       const session = yield* isolatedSession;
       const callTool =
         view.server === undefined
@@ -232,6 +232,7 @@ export const live = Layer.effect(
           locale: language,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
+        stored: input.stored,
         file,
         callTool,
         send: (message) =>

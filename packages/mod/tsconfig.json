@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "noUncheckedIndexedAccess": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "lib": ["ES2023"],
+    "types": [],
+    "incremental": true,
+    "tsBuildInfoFile": "../../.cache/typescript/mod.tsbuildinfo"
+  },
+  "include": ["src/index.ts", "src/guest.ts", "src/protocol.ts", "examples/*/*.ts"]
+}

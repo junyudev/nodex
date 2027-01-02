@@ -12,6 +12,7 @@ import { searchableMessageText } from "@nodex/runtime-shared/searchableMessageTe
 import {
   actionSearchText,
   messageItemRow,
+  messageSearchText,
   searchableMessageItem,
   searchableRun,
   searchableThread,
@@ -116,7 +117,7 @@ const sources = (sql: Sql, threadId: string, lane: Lane, filter: Fragment) => {
     ? sql`CASE WHEN item.rowid IS NOT NULL AND ${searchableMessageItem(sql)}
       AND source.streaming=0 AND source.role IN ('user','assistant') AND json_valid(source.payload_json)
       THEN CASE WHEN json_extract(source.payload_json,'$.notification') IS NULL
-        AND json_type(source.payload_json,'$.text')='text' THEN json_extract(source.payload_json,'$.text') END END`
+        AND json_type(source.payload_json,'$.text')='text' THEN ${messageSearchText(sql, "source")} END END`
     : sql`CASE WHEN source.status='completed' THEN ${actionSearchText(sql, "source")} END`;
   const order = message ? sql`source.at` : sql`source.ordinal`;
   return sql<Source>`WITH source AS (${selection})

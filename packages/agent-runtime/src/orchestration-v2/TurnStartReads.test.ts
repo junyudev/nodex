@@ -970,6 +970,11 @@ it.effect.each(["sqlite", "memory"] as const)(
             creationSource: "web",
             text: `${runId}: ${"context ".repeat(25)}`,
             attachments: [],
+            mods: {
+              changes: [],
+              rewriting: [{ modId: "writer", name: "Plain words" }],
+              checkedFrom: "person",
+            },
           },
         });
         return { runId, itemId };
@@ -1086,6 +1091,13 @@ it.effect.each(["sqlite", "memory"] as const)(
       assert.deepEqual(
         visible.filter((row) => row.item.type === "user_message").map((row) => row.sourceItemId),
         expected,
+      );
+      // A fork delivers only its own messages, so none that it inherits waits for a Mod.
+      assert.deepEqual(
+        visible.flatMap(({ item }) =>
+          item.type === "user_message" && item.mods?.rewriting ? [item.id] : [],
+        ),
+        [localFirst.itemId, localLast.itemId],
       );
       assert.deepEqual(
         (yield* store.getTimelinePage(childId, { view: "activity", limit: 20 })).items

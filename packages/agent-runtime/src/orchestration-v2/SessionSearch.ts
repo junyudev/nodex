@@ -25,6 +25,7 @@ import { refreshSessionSearch } from "../persistence/SessionSearchProjection.ts"
 import {
   actionSearchSource,
   messageItemRow,
+  messageSearchText,
   searchableMessageItem,
   searchableRun,
   searchableThread,
@@ -158,7 +159,7 @@ const candidateSource = (sql: SqlClient.SqlClient, action: boolean, native = fal
     };
   const text = action
     ? sql`source.text`
-    : sql`CASE WHEN json_valid(source.payload_json) THEN json_extract(source.payload_json,'$.text') END`;
+    : sql`CASE WHEN json_valid(source.payload_json) THEN ${messageSearchText(sql, "source")} END`;
   const item = action ? sql`source.turn_item_id` : sql`item.turn_item_id`;
   const messageId = action ? sql`NULL` : sql`source.message_id`;
   const run = action ? sql`source.run_id` : sql`item.run_id`;

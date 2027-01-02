@@ -376,3 +376,49 @@ it.live("keeps the delivered plugins when the Host cannot answer a revision chec
     yield* Fiber.join(closing);
   }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
 );
+
+it.live("a held message names its Mods, and an answer that is not one is a failure", () =>
+  Effect.gen(function* () {
+    const answers = [
+      {
+        success: false as const,
+        error: {
+          message: "It names a customer.",
+          code: NODEX_FAILURE_CODES.messageHeld,
+          retryable: false,
+          heldBy: [{ modId: "guard", name: "Key guard" }],
+        },
+      },
+      { success: true as const, output: { text: "checked" } },
+    ];
+    const bridge: Effect.Success<ReturnType<typeof make>> = yield* make(
+      { home: "/runtime", cwd: "/workspace", providers: {}, host: { tools: [] } },
+      (notification) =>
+        notification.type === "host.request"
+          ? Effect.suspend(() =>
+              bridge
+                .accept({ type: "host.result", id: notification.id, ...answers.shift()! })
+                .pipe(Effect.asVoid, Effect.orDie),
+            )
+          : Effect.void,
+    );
+    const check = bridge.messageMods!.checkMessage({
+      rootThreadId: "thread:test",
+      from: "person",
+      without: [],
+      rewritable: true,
+      text: "hello",
+      parts: ["part"],
+    });
+    expect(yield* Effect.flip(check)).toMatchObject({
+      message: "It names a customer.",
+      code: NODEX_FAILURE_CODES.messageHeld,
+      retryable: false,
+      heldBy: [{ modId: "guard", name: "Key guard" }],
+    });
+    expect(yield* Effect.flip(check)).toMatchObject({
+      _tag: "ExecutionHostError",
+      operation: "message.check",
+    });
+  }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
+);

@@ -32,6 +32,7 @@ import { buildTurnSteps } from "../../projection/turn-steps";
 import { TurnStepsPillContent } from "../shared/turn-steps";
 import { LocalConversationComposerShell } from "./local-conversation-composer-shell";
 import { ThreadComposer } from "./local-conversation-thread-composer";
+import { ComposerMessageMods } from "./composer-message-mods";
 import { LocalConversationFooter } from "../local-conversation-footer";
 import {
   EnsureLocalConversationThreadScrollController,
@@ -147,6 +148,92 @@ describe("IntelligenceSelectorTrigger layout", () => {
       expect(iconRect.left).toBeGreaterThanOrEqual(slotRect.left - 0.5);
       expect(iconRect.right).toBeLessThanOrEqual(label.getBoundingClientRect().left + 0.5);
     });
+  });
+});
+
+describe("Mods in the draft", () => {
+  const originalApi = window.api;
+  afterEach(() => {
+    window.api = originalApi;
+  });
+
+  test("previews a draft only when asked, and stops when the draft changes", async () => {
+    type Preview = { readonly requestId: string; readonly text: string };
+    const previews: Preview[] = [];
+    const answers = new Map<string, unknown>([
+      ["Fail", { ok: false, error: { message: "Translate took too long" } }],
+      [
+        "Hold",
+        {
+          ok: true,
+          value: {
+            status: "held",
+            message: "Keep Out: This looks like a key",
+            heldBy: [{ modId: "keep-out", name: "Keep Out" }],
+          },
+        },
+      ],
+    ]);
+    window.api = {
+      on: () => () => {},
+      invoke: async (channel, input) => {
+        if (channel !== "agent-plugins:message-preview") return null;
+        const preview = input as Preview;
+        previews.push(preview);
+        return answers.get(preview.text) ?? new Promise(() => {});
+      },
+    };
+    const tree = (draft: string) => (
+      <AppProviders>
+        <ComposerMessageMods
+          draft={draft}
+          choice={{
+            projectId: "project",
+            mods: [
+              {
+                id: "translate",
+                name: "Translate",
+                glyphUrl: null,
+                logoUrl: null,
+                hides: [],
+                rewrites: true,
+              },
+            ],
+            without: [],
+            setOn: () => {},
+          }}
+        />
+      </AppProviders>
+    );
+    const view = render(tree("Slow"));
+    const click = (name: string) =>
+      act(async () => {
+        await userEvent.click(view.getByRole("button", { name }));
+      });
+    await click("Mods in your messages: Translate");
+    await view.findByRole("switch", { name: "Use Translate in this chat" });
+    expect(previews).toEqual([]);
+
+    await click("Preview");
+    await view.findByText("Previewing…");
+    await act(async () => {
+      view.rerender(tree("Fail"));
+      await Promise.resolve();
+    });
+    await view.findByRole("button", { name: "Preview" });
+    await waitFor(() => expect(previews.map(({ text }) => text)).toEqual(["Slow", ""]));
+    expect(previews[1]!.requestId).toBe(previews[0]!.requestId);
+
+    await click("Preview");
+    expect((await view.findByRole("alert")).textContent).toBe("Translate took too long");
+    await view.findByRole("button", { name: "Try again" });
+
+    await act(async () => {
+      view.rerender(tree("Hold"));
+      await Promise.resolve();
+    });
+    await click("Preview");
+    await view.findByText("This would not be sent");
   });
 });
 

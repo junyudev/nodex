@@ -18,7 +18,8 @@ import type {
   ModPackagePreview,
   ModUpdateResult,
 } from "../../shared/codex-plugin-management";
-import { MOD_MANIFEST_PATH } from "../../shared/mods/manifest";
+import { MOD_MANIFEST_PATH, modMessageSenders, type ModManifest } from "../../shared/mods/manifest";
+import type { ModModules } from "../../shared/mods/module-loader";
 import {
   MODS_MARKETPLACE,
   MODS_MARKETPLACE_DISPLAY_NAME,
@@ -42,7 +43,7 @@ import {
   copyPackageSubtrees,
   packageFilesNode,
 } from "../agent-plugins/PackageFilesNode";
-import { compileModUi } from "./ModUiBundle";
+import { compileModMain, compileModUi } from "./ModUiBundle";
 import { checkoutModGit, modGitSubdirectory, type ModGitCommand } from "./ModGit";
 
 export class ModRegistryError extends Data.TaggedError("ModRegistryError")<{
@@ -61,6 +62,12 @@ export interface ModRegistryPlatform {
   readonly git: ModGitCommand;
   readonly folderChanges: (root: string) => Stream.Stream<void>;
   readonly linkDirectory: (source: string, link: string) => Promise<void>;
+  /** Starts a compiled background module to see whether it has what its manifest declares. */
+  readonly inspectMain?: (
+    digest: string,
+    program: ModModules,
+    manifest: ModManifest,
+  ) => Effect.Effect<readonly ModDiagnosticMessage[]>;
 }
 
 export interface RegisteredMod {
@@ -118,6 +125,7 @@ const records = z
         }),
       ]),
       enabled: z.boolean(),
+      guards: modMessageSenders.optional(),
       installedAt: z.iso.datetime(),
       updatedAt: z.iso.datetime(),
     }),
@@ -133,7 +141,8 @@ const registryState = z.union([
   records.transform((entries) => ({ entries, removedBundled: [] })),
 ]);
 const emptyRegistry = { entries: [], removedBundled: [] } satisfies z.output<typeof registryState>;
-const MAX_DIAGNOSTICS = 50;
+/** How many things that went wrong in one generation of a Mod Nodex remembers. */
+const MAX_PROBLEMS = 20;
 const NAME_TAKEN = "Another Mod already uses this name.";
 const registryError = (message: string, code: ModRegistryError["code"] = "invalid_input") =>
   new ModRegistryError({ code, message });
@@ -174,20 +183,34 @@ async function atomicJson(path: string, data: unknown) {
   }
 }
 
-/** Mistakes in the native views' code, so their author sees them without opening each view. */
-const nativeViewProblems = Effect.fnUntraced(function* (root: string, pkg: AgentPluginPackage) {
-  const sources = new Set(pkg.mod?.views.flatMap((view) => ("ui" in view ? [view.ui] : [])));
-  if (sources.size === 0) return [];
+/** Mistakes in the Mod's code, so its author sees them without opening or running each part. */
+const codeProblems = Effect.fnUntraced(function* (
+  root: string,
+  { mod, digest }: AgentPluginPackage,
+  inspectMain: ModRegistryPlatform["inspectMain"],
+) {
+  const views = new Set(mod?.views.flatMap((view) => ("ui" in view ? [view.ui] : [])));
+  if (!mod || (views.size === 0 && mod.main === undefined)) return [];
   const files = yield* packageFilesNode.open(root).pipe(Effect.mapError(packageError));
-  const compiled = yield* Effect.forEach(sources, (source) =>
+  const compiled = yield* Effect.forEach(views, (source) =>
     compileModUi(files, source).pipe(Effect.mapError(packageError)),
   );
-  // Views share files, and one mistake in a shared file is one message.
   const problems = compiled.flatMap((view) => view.problems);
+  if (mod.main !== undefined) {
+    const main = yield* compileModMain(files, mod.main).pipe(Effect.mapError(packageError));
+    problems.push(...main.problems);
+    if (main.problems.length === 0 && inspectMain)
+      problems.push(...(yield* inspectMain(digest, main.modules, mod)));
+  }
+  // Views share files, and one mistake in a shared file is one message.
   return [...new Map(problems.map((problem) => [JSON.stringify(problem), problem])).values()];
 });
 
-const readDevelop = Effect.fnUntraced(function* (path: string, name?: string) {
+const readDevelopFolder = Effect.fnUntraced(function* (
+  inspectMain: ModRegistryPlatform["inspectMain"],
+  path: string,
+  name?: string,
+) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const current = yield* io(() => realpath(path)).pipe(Effect.orElseSucceed(() => null));
   if (current !== path)
@@ -225,7 +248,7 @@ const readDevelop = Effect.fnUntraced(function* (path: string, name?: string) {
           ? { unknown: true }
           : {}),
       })),
-      ...(yield* nativeViewProblems(path, pkg)),
+      ...(yield* codeProblems(path, pkg, inspectMain)),
     ],
   };
 });
@@ -258,20 +281,36 @@ export type AvailableBundledMod = Pick<BundledMod, "root" | "package"> & {
   readonly availability: "removed" | "shadowed";
 };
 
-function bundledRecord(
-  { package: { identity, digest } }: BundledMod,
-  now: string,
-  previous?: ModRecord,
-): ModRecord {
+/** Whether a mistake keeps the package from saying that it checks messages. */
+const guardUnknown = ({ diagnostics }: AgentPluginPackage) =>
+  diagnostics.some(
+    ({ path, field }) =>
+      path === MOD_MANIFEST_PATH && (!field || /^(?:main|message)\b/u.test(field)),
+  );
+
+/**
+ * What the registry remembers of a package beside where it came from. A mistake in a later
+ * generation does not end a check that the one before made.
+ */
+const packageRecord = (pkg: AgentPluginPackage, previous?: ModRecord) => {
+  const message = pkg.mod?.message;
+  const guards = message?.guard ? message.from : guardUnknown(pkg) ? previous?.guards : undefined;
   return {
-    id: modId(identity.name),
-    name: identity.name,
-    digest,
-    version: identity.version ?? null,
+    id: modId(pkg.identity.name),
+    name: pkg.identity.name,
+    digest: pkg.digest,
+    version: pkg.identity.version ?? null,
+    ...(guards && { guards }),
+  };
+};
+
+function bundledRecord({ package: pkg }: BundledMod, now: string, previous?: ModRecord): ModRecord {
+  return {
+    ...packageRecord(pkg),
     source: { kind: "bundled" },
     enabled: previous?.enabled ?? true,
     installedAt: previous?.installedAt ?? now,
-    updatedAt: previous?.digest === digest ? previous.updatedAt : now,
+    updatedAt: previous?.digest === pkg.digest ? previous.updatedAt : now,
   };
 }
 
@@ -294,6 +333,8 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
   home: string,
   platform: ModRegistryPlatform,
 ) {
+  const readDevelop = (path: string, name?: string) =>
+    readDevelopFolder(platform.inspectMain, path, name);
   yield* io(() => mkdir(home, { recursive: true, mode: 0o700 }));
   const root = join(yield* io(() => realpath(home)), "mods");
   const staging = join(root, "staging");
@@ -304,6 +345,11 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
   const registryPath = join(root, "registry.json");
   const stages = new Map<string, Stage>();
   const developing = new Map<string, DevelopObservation>();
+  /** What went wrong while the current generation of each Mod ran, until Nodex closes. */
+  const problems = new Map<
+    string,
+    { readonly digest: string; readonly messages: readonly ModDiagnosticMessage[] }
+  >();
   const watchers = new Map<string, Scope.Closeable>();
   // A Session may keep any root published by its catalog for the lifetime of this Host.
   const referenced = new Set<string>();
@@ -631,6 +677,7 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
     const scope = watchers.get(id);
     watchers.delete(id);
     developing.delete(id);
+    problems.delete(id);
     // The watcher may be waiting for this same mutation lane.
     if (scope) yield* Scope.close(scope, Exit.void).pipe(Effect.forkIn(owner));
   });
@@ -650,18 +697,15 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
               const current = lookup(record.id);
               if (!current) return;
               const prior = developing.get(record.id);
-              const read = developObservation(record.id, result);
-              // Saving a file without a change keeps what its open views reported.
-              const same = prior?.package && prior.package.digest === result.package?.digest;
-              const observation = same
-                ? { ...prior, diagnostics: { ...prior.diagnostics, checkedAt: result.checkedAt } }
-                : read;
+              const observation = developObservation(record.id, result);
               developing.set(record.id, observation);
               if (result.package && result.package.digest !== current.digest) {
+                const { enabled, installedAt, source } = current;
                 yield* replace({
-                  ...current,
-                  digest: result.package.digest,
-                  version: result.package.identity.version ?? null,
+                  ...packageRecord(result.package, current),
+                  enabled,
+                  installedAt,
+                  source,
                   updatedAt: result.checkedAt,
                 });
               } else if (
@@ -720,10 +764,7 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
         if (nameTaken(name)) return yield* registryError(NAME_TAKEN);
         const previous = installedNamed(name);
         const record: ModRecord = {
-          id,
-          name,
-          digest: pkg.digest,
-          version: pkg.identity.version ?? null,
+          ...packageRecord(pkg, previous),
           enabled: previous?.enabled ?? true,
           installedAt: previous?.installedAt ?? checkedAt,
           updatedAt: checkedAt,
@@ -743,27 +784,18 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
       }).pipe(Effect.uninterruptible),
     );
   });
-  const reportViewProblem = Effect.fn("ModRegistry.reportViewProblem")(function* (
+  const reportProblem = Effect.fn("ModRegistry.reportProblem")(function* (
     id: string,
     digest: string,
-    problem: ModDiagnosticMessage,
+    { path, message }: ModDiagnosticMessage,
   ) {
-    yield* serialize(
-      Effect.gen(function* () {
-        const observation = developing.get(id);
-        if (!observation || observation.package?.digest !== digest) return;
-        const { diagnostics } = observation;
-        const { messages } = diagnostics;
-        const known = messages.some(
-          ({ path, message }) => path === problem.path && message === problem.message,
-        );
-        if (known || messages.length >= MAX_DIAGNOSTICS) return;
-        const next = { ...diagnostics, messages: [...messages, problem] };
-        developing.set(id, { ...observation, diagnostics: next });
-        revision++;
-        yield* emit;
-      }).pipe(Effect.uninterruptible),
-    );
+    if (lookup(id)?.digest !== digest) return;
+    const earlier = problems.get(id);
+    const messages = earlier?.digest === digest ? earlier.messages : [];
+    const known = messages.some((other) => other.path === path && other.message === message);
+    if (known || messages.length >= MAX_PROBLEMS) return;
+    problems.set(id, { digest, messages: [...messages, { path, message, ran: true }] });
+    yield* emit;
   });
   const commit = Effect.fn("ModRegistry.commit")(function* (id: string) {
     return yield* serialize(
@@ -795,11 +827,8 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
         }
         const now = DateTime.formatIso(yield* DateTime.now);
         const record: ModRecord = {
-          id: pluginId,
-          name: stage.name,
-          digest: stage.digest,
+          ...packageRecord(confirmed.package),
           source: stage.source,
-          version: confirmed.package.identity.version ?? null,
           enabled: previous?.enabled ?? true,
           installedAt: previous?.installedAt ?? now,
           updatedAt: now,
@@ -907,27 +936,38 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
     );
   });
 
+  /** Adds what went wrong while this generation ran to what Nodex found reading it. */
+  const withProblems = (
+    { id, updatedAt }: ModRecord,
+    pkg: AgentPluginPackage | null,
+    read: ModDiagnostics | null = null,
+  ): ModDiagnostics | null => {
+    const ran = problems.get(id);
+    if (!ran || ran.digest !== pkg?.digest) return read;
+    return {
+      ...(read ?? { id, checkedAt: updatedAt, status: "loaded" }),
+      messages: [...(read?.messages ?? []), ...ran.messages],
+    };
+  };
   const read = Effect.fnUntraced(function* (record: ModRecord): Effect.fn.Return<RegisteredMod> {
     if (record.source.kind === "bundled") {
       const { root, package: pkg } = bundled.get(record.id)!;
-      return { record, root, package: pkg, diagnostics: null };
+      return { record, root, package: pkg, diagnostics: withProblems(record, pkg) };
     }
-    if (record.source.kind === "develop")
+    if (record.source.kind === "develop") {
+      const { package: pkg = null, diagnostics } = developing.get(record.id) ?? {};
       return {
         record,
         root: record.source.path,
-        package: developing.get(record.id)?.package ?? null,
-        diagnostics: developing.get(record.id)?.diagnostics ?? null,
+        package: pkg,
+        diagnostics: withProblems(record, pkg, diagnostics),
       };
+    }
     const root = generation(record);
     const read = yield* pluginReader.read(root);
-    return {
-      record,
-      root,
-      package:
-        read.status === "loaded" && read.package.digest === record.digest ? read.package : null,
-      diagnostics: null,
-    };
+    const pkg =
+      read.status === "loaded" && read.package.digest === record.digest ? read.package : null;
+    return { record, root, package: pkg, diagnostics: withProblems(record, pkg) };
   });
   const readPackage = (id: string) =>
     serialize(
@@ -994,8 +1034,8 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
     preview,
     inspectDevelop,
     develop,
-    /** Adds what went wrong in an open view to the diagnostics of a developing Mod. */
-    reportViewProblem,
+    /** Remembers what went wrong in an open view or the background module of this generation. */
+    reportProblem,
     uninstall,
     installBundled,
     setEnabled,
@@ -1011,7 +1051,7 @@ interface DevelopObservation {
 
 function developObservation(
   id: string,
-  result: Effect.Success<ReturnType<typeof readDevelop>>,
+  result: Effect.Success<ReturnType<typeof readDevelopFolder>>,
 ): DevelopObservation {
   return {
     package: result.package,

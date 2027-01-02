@@ -1,0 +1,27 @@
+{
+  "name": "@nodex/mod",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What a Mod's background module imports, and the runtime around it in its engine",
+  "license": "Apache-2.0",
+  "type": "module",
+  "imports": {
+    "#engine-wasm-asset": "./src/engine-wasm-asset.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./engine": "./src/engine.ts",
+    "./engine-wasm": "./src/engine-wasm.ts",
+    "./protocol": "./src/protocol.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc-rs --project tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "quickjs-wasi": "3.12.0"
+  },
+  "devDependencies": {
+    "@nodex/mod-ui": "workspace:*",
+    "@types/react": "19.3.0"
+  }
+}

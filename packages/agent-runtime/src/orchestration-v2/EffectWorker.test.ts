@@ -29,7 +29,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+
+import { ExecutionHost } from "@nodex/provider-core/server/ExecutionHost";
 
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -90,6 +93,7 @@ function restartEffect(
 function layerExecutorFor(input: {
   readonly events: Ref.Ref<ReadonlyArray<string>>;
   readonly failFirstStart?: Ref.Ref<boolean>;
+  readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
@@ -133,19 +137,21 @@ function layerExecutorFor(input: {
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
-        start: () =>
-          Effect.gen(function* () {
-            yield* record("start");
-            if (
-              input.failFirstStart !== undefined &&
-              (yield* Ref.getAndSet(input.failFirstStart, false))
-            ) {
-              return yield* new ProviderTurnStartService.ProviderTurnStartError({
-                runId,
-                cause: "simulated first start failure",
-              });
-            }
-          }),
+        start:
+          input.start ??
+          (() =>
+            Effect.gen(function* () {
+              yield* record("start");
+              if (
+                input.failFirstStart !== undefined &&
+                (yield* Ref.getAndSet(input.failFirstStart, false))
+              ) {
+                return yield* new ProviderTurnStartService.ProviderTurnStartError({
+                  runId,
+                  cause: "simulated first start failure",
+                });
+              }
+            })),
       }),
     ),
     Layer.succeed(
@@ -165,7 +171,10 @@ function layerExecutorFor(input: {
     Layer.provide(
       Layer.mergeAll(
         layerDependencies,
-        Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+          ...input.threads,
+        }),
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
         ),
@@ -237,6 +246,104 @@ it.effect("parks an unknown steering delivery without scheduling another message
     assert.ok(receipt?.type === "message.delivery.update");
     assert.equal(receipt.messageId, messageId);
     assert.equal(receipt.delivery, "unknown");
+  }),
+);
+
+it.effect.each([
+  ["start", "kept"],
+  ["steer", "kept"],
+  ["restart", "kept"],
+  ["start", "refused"],
+  ["steer", "refused"],
+] as const)("a %s waits for its message's Mods, whose words are %s", ([way, outcome]) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const messageId = MessageId.make("message:rewrite");
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (event: string) => Ref.update(events, (all) => [...all, event]);
+    const pending = { changes: [], rewriting: [{ modId: "writer", name: "Plain words" }] };
+    let message: { readonly id: MessageId; readonly text: string; readonly mods?: unknown } = {
+      id: messageId,
+      text: "ship it",
+      mods: pending,
+    };
+    const deliver = ({ withoutRewrite }: { readonly withoutRewrite?: boolean }) =>
+      Effect.suspend(() =>
+        message.mods !== undefined && withoutRewrite !== true
+          ? Effect.succeed({ awaitsRewrite: messageId })
+          : record(`delivered: ${message.text}`),
+      );
+    const layer = layerExecutorFor({
+      events,
+      start: deliver,
+      steer: deliver,
+      threads: {
+        streamDomainEvents: Stream.never,
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { lineage: { rootThreadId: threadId } },
+            runs: [],
+            messages: [message],
+          } as never),
+        dispatch: (command) =>
+          Effect.gen(function* () {
+            yield* record(command.type);
+            if (command.type === "message.rewrite.record") {
+              if (outcome === "refused")
+                return yield* Effect.fail(new Error("The store is full") as never);
+              message = { id: messageId, text: command.text };
+            }
+            return undefined as never;
+          }),
+      },
+    }).pipe(
+      Layer.provide(
+        Layer.succeed(ExecutionHost, {
+          prepareTurn: () => Effect.succeed({}),
+          messageMods: {
+            checkMessage: () => Effect.die("Checked before it was stored"),
+            rewriteMessage: () =>
+              record("rewrite").pipe(Effect.as({ text: "Ship it.", notes: [], changes: [] })),
+          },
+        }),
+      ),
+    );
+    const restart = restartEffect(now, { type: "detach" });
+    const effect: EffectOutbox.OrchestrationEffectV2 = {
+      ...restart,
+      request:
+        way === "restart"
+          ? restart.request
+          : way === "start"
+            ? { type: "provider-turn.start", runId }
+            : {
+                type: "provider-turn.steer",
+                delivery: "prompt",
+                providerSessionId: oldSessionId,
+                providerThreadId,
+                providerTurnId,
+                messageId,
+              },
+    };
+    const interrupted = way === "restart" ? ["interrupt", "detach"] : [];
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      const wait = yield* executor.execute(effect);
+      assert.ok(wait);
+      // Nothing of a message counts as delivered while it waits.
+      assert.deepEqual(yield* Ref.get(events), interrupted);
+      yield* wait.until;
+      assert.isUndefined(yield* executor.execute(effect));
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(yield* Ref.get(events), [
+      ...interrupted,
+      "rewrite",
+      // What cannot be kept is tried once more as skipped, and then left.
+      ...Array(outcome === "kept" ? 1 : 2).fill("message.rewrite.record"),
+      ...interrupted,
+      `delivered: ${outcome === "kept" ? "Ship it." : "ship it"}`,
+      ...(way === "steer" ? ["message.delivery.update"] : []),
+    ]);
   }),
 );
 

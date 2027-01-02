@@ -42,6 +42,7 @@ import {
   ComposerResumeIcon,
   DeleteIcon,
   EditIcon,
+  PluginsIcon,
   QueueFailureIcon,
   ReadFilesIcon,
   QueuePauseIcon,
@@ -68,6 +69,7 @@ import { toastFailure } from "@/lib/failure-toast";
 import { useCanonicalOrderHandoff } from "@/lib/use-canonical-order-handoff";
 import { cn } from "@/lib/utils";
 import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
+import { HeldMessageActions, HeldMessageReason } from "@/features/conversation-launch/held-message";
 import {
   OutgoingMessageStatus,
   useSlowOutgoingMessage,
@@ -347,6 +349,31 @@ function QueueImagePreview({
   );
 }
 
+/** Says which Mods rewrite a waiting message once it leaves the queue. */
+function QueuedRewriteMark({
+  rewriting,
+}: {
+  readonly rewriting: NonNullable<ThreadComposerShellQueuedFollowUpRowModel["rewriting"]>;
+}) {
+  const intl = useIntl();
+  const label = intl.formatMessage(
+    { id: "messageMods.willRewrite", defaultMessage: "{names} will rewrite this" },
+    {
+      names: intl.formatList(
+        rewriting.map(({ name }) => name),
+        { type: "conjunction" },
+      ),
+    },
+  );
+  return (
+    <NodexTooltip side="top" tooltipContent={label}>
+      <span role="img" aria-label={label} className="flex shrink-0 text-token-text-tertiary">
+        <PluginsIcon className="icon-2xs" />
+      </span>
+    </NodexTooltip>
+  );
+}
+
 function QueuedFollowUpRow({
   row,
   actions,
@@ -377,6 +404,7 @@ function QueuedFollowUpRow({
   const isInFlight = row.isInFlight === true;
   const needsRefresh = queueReadFailed && outgoing !== undefined && outgoing.failure === null;
   const disabled = isInFlight || outgoing !== undefined;
+  const heldBy = outgoing?.held?.failure?.held;
   const slowOutgoing = useSlowOutgoingMessage(outgoing ? row.clientUserMessageId : null);
   const pastedTextCount = row.promptInput?.textAttachments?.length ?? 0;
 
@@ -480,19 +508,27 @@ function QueuedFollowUpRow({
                   })}
               </span>
             </div>
+            {heldBy ? <HeldMessageReason held={heldBy} className="block text-xs" /> : null}
           </div>
         </div>
         {isInFlight ? <ActivitySpinnerIcon className="icon-2xs shrink-0" /> : null}
+        {row.rewriting?.length && !isInFlight && !outgoing ? (
+          <QueuedRewriteMark rewriting={row.rewriting} />
+        ) : null}
         {outgoing?.failure ? (
           <div className="flex shrink-0 items-center gap-1">
-            <NodexTooltip tooltipContent={outgoing.failure}>
-              <span className="text-xs text-[var(--color-text-warning)]">
-                {intl.formatMessage({
-                  id: "conversation.localConversationComposerShell.followUpNotSent",
-                  defaultMessage: "Not sent",
-                })}
-              </span>
-            </NodexTooltip>
+            {heldBy && outgoing.held ? (
+              <HeldMessageActions message={outgoing.held} held={heldBy} />
+            ) : (
+              <NodexTooltip tooltipContent={outgoing.failure}>
+                <span className="text-xs text-[var(--color-text-warning)]">
+                  {intl.formatMessage({
+                    id: "conversation.localConversationComposerShell.followUpNotSent",
+                    defaultMessage: "Not sent",
+                  })}
+                </span>
+              </NodexTooltip>
+            )}
             <QueueActionButton
               ariaLabel={intl.formatMessage({
                 id: "conversation.localConversationComposerShell.dismissUnsentFollowUp",

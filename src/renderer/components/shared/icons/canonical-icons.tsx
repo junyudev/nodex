@@ -318,11 +318,24 @@ const AERIAL_VIEW_PATHS = lineGlyphPaths(
   "M6.75 4.75h6.5M4.75 6.75v5.5a3 3 0 0 0 3 3h5.5",
 );
 
+// Work inside an open outline: something runs, and no window holds it.
+const BACKGROUND_WORK_PATHS = [
+  ...lineGlyphPaths(
+    "M15.85 6.63a6.75 6.75 0 0 1 0 6.75M13.38 15.85a6.75 6.75 0 0 1-6.75 0M4.15 13.38a6.75 6.75 0 0 1 0-6.75M6.63 4.15a6.75 6.75 0 0 1 6.75 0",
+  ),
+  "M8 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+];
+
 const PROJECT_TASKS_PATHS = lineGlyphPaths(
   "M2.25 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 1 0-3.5 0M9 4.5h8.5",
   "M2.25 10a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 1 0-3.5 0M9 10h8.5",
   "M2.25 15.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 1 0-3.5 0M9 15.5h5.5",
 );
+
+/** Code that works while nothing of it is open. */
+export function BackgroundWorkIcon(props: CanonicalIconProps) {
+  return <CanonicalGlyph {...props} paths={BACKGROUND_WORK_PATHS} />;
+}
 
 export function ProjectTasksIcon(props: CanonicalIconProps) {
   return <CanonicalGlyph {...props} paths={PROJECT_TASKS_PATHS} />;

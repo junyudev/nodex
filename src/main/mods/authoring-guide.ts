@@ -1,5 +1,6 @@
 import { describeModUiElements } from "../../shared/mods/ui/elements";
 import { MOD_UI_ICONS } from "../../shared/mods/ui/icons";
+import { describeModPlaces, MOD_REQUESTS_AT_ONCE } from "../../shared/mods/places";
 
 /** How to write a Nodex Mod, returned to Agents by the `mods` tool. Loaded only on request. */
 export const AUTHORING_GUIDE = `# Writing a Nodex Mod
@@ -32,12 +33,14 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
   "displayName": "Page Tools",
   "icon": "./icon.svg",
   "glyph": "./glyph.svg",
+  "main": "./main.ts",
+  "nodex": ["write_text"],
   "localizations": {
     "zh-CN": {
       "displayName": "页面工具",
       "description": "查看页面大纲和字数。",
       "views": { "outline": "页面大纲" },
-      "commands": { "count-words": "统计字数" },
+      "commands": { "summarize": "总结页面", "count-words": "统计字数" },
       "systemPrompts": { "editor": "页面编辑" },
       "themes": { "fern": "蕨绿" }
     }
@@ -64,6 +67,7 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
     }
   ],
   "commands": [
+    { "id": "summarize", "title": "Summarize the Page", "context": ["page"] },
     {
       "id": "count-words",
       "title": "Count words",
@@ -121,6 +125,8 @@ When you finish, tell the person where to find each view.
 A view may have an \`icon\` path relative to the package, such as \`./icon.svg\`.
 Themes use six-digit hex accent colors. They show while the Mod applies to all Projects.
 \`accent.light\` is required and \`accent.dark\` is optional.
+
+\`main\`, \`message\` and \`watch\` are about the Mod's [background module](#background-module).
 
 Nodex reads the manifest part by part. It leaves out a contribution with a
 mistake, or one that repeats an earlier id, and the rest still works. The same
@@ -202,14 +208,17 @@ It runs while the section is open.
 \`@nodex/mod-ui\` also has:
 
 - \`useStored(key, initial)\`: \`useState\` that is kept on this computer. All
-  native views of the Mod read the same value and follow it live.
+  native views of the Mod read the same value and follow it live. Values are
+  JSON, up to 1 MB for the whole Mod.
 - \`useLoad(load, deps?)\`: \`{ data, error, loading, reload }\`.
 - \`useFile()\`: the text of the file the view is open for, as \`useLoad\` returns
   it, read again when the file changes.
 - \`useNodex()\`: \`{ surface, language, theme, timeZone }\`.
 - \`callTool(name, args?)\`: a tool on the view's own \`server\`. Add
   \`"server": "page-tools"\` beside \`ui\`. Returns structured content or text.
-- \`callNodex(name, args?)\`: a tool the Mod declares under \`nodex\`.
+- \`callNodex(name, args?)\`: a tool the Mod declares under \`nodex\`. A view can
+  ask \`write_text\` 30 times an hour, and freely right after the person did
+  something in it.
 - \`sendMessage(text)\`: sends a message as the person to the chat the view is
   beside. It goes out at once, or waits its turn while the Agent works, and
   rejects when the chat cannot take it.
@@ -267,12 +276,19 @@ composer is available. Use \`ui/open-link\` for links.
 
 ### Nodex host methods
 
-Declare the Nodex tools the views need in the top-level \`nodex\` array,
-for example \`"nodex": ["get_usage_history"]\`. Each name appears in the
-Mod review. Omit tools the views do not use.
+Declare the Nodex tools the Mod's views and background module need in the
+top-level \`nodex\` array, for example \`"nodex": ["get_usage_history"]\`. Each
+name appears in the Mod review. Omit tools the Mod does not use.
+
+- \`get_usage_history\`: how much the person's Agents were used.
+- \`write_text\` takes \`{ prompt }\` and returns \`{ text }\`, written by the small
+  model the person chose for titles and commit messages. It uses their plan, and
+  the prompt goes to that model's provider. An HTML view can ask 30 times an hour.
+
+An HTML view reaches them, and the rest of Nodex, with these methods:
 
 - \`app.jyu.nodex/tools/call\` takes \`{ name, arguments? }\` and returns
-  an MCP tool result. The current Nodex tool is \`get_usage_history\`.
+  an MCP tool result.
 - \`app.jyu.nodex/clipboard/write\` takes \`{ text }\` or
   \`{ image: "data:image/png;base64,..." }\` and returns \`{}\`.
 - \`app.jyu.nodex/files/save\` takes \`{ text, suggestedName, mimeType? }\`
@@ -308,12 +324,110 @@ function request(method, params) {
 }
 \`\`\`
 
+### Background module
+
+\`"main": "./main.ts"\` names a \`.ts\` or \`.js\` file that runs without a view
+being open. Use it for a command, to take part in messages on their way to
+Agents, and to notice what happens in Nodex. It needs no server, so the person
+does not have to trust a program with their computer.
+
+\`\`\`ts
+import { defineMod } from "@nodex/mod";
+
+export default defineMod({
+  commands: {
+    async summarize({ page }, { write }) {
+      if (!page) return "Open a Page first.";
+      return await write(\`Summarize in one sentence:\\n\${page.markdown}\`);
+    },
+  },
+  message: {
+    guard(part, { stored }) {
+      part.hide(/\\bsk-[\\w-]{16,}/g, "API key");
+      for (const word of stored.get<string[]>("words") ?? []) part.hide(word, "private word");
+    },
+    async rewrite({ text }, { write }) {
+      if (/^[\\x00-\\x7f]*$/.test(text)) return;
+      return { text: await write(\`Translate into English. Keep links as they are:\\n\${text}\`) };
+    },
+  },
+  watch: {
+    chat({ type, chat }, { stored }) {
+      if (type === "finished") stored.set("last", chat.title);
+    },
+  },
+});
+\`\`\`
+
+Nodex runs these functions, when \`mod.json\` declares them:
+
+${describeModPlaces()}
+
+Each function receives what it is about and \`nodex\`, which has:
+
+- \`write(prompt)\`: text from the person's small model. Needs
+  \`"nodex": ["write_text"]\`. Functions that nobody started, so those under
+  \`watch\`, can ask 30 times an hour.
+- \`callNodex(name, args?)\`: a Nodex tool the Mod declares under \`nodex\`.
+- \`callTool(server, name, args?)\`: a tool on one of the Mod's own servers.
+- \`stored.get(key)\` and \`stored.set(key, value)\`: the same JSON values that
+  \`useStored\` gives the Mod's views. Both sides follow a change at once, so after
+  an \`await\` read a value again before you change it. \`undefined\` removes a key.
+- \`language\`: Nodex's display language.
+
+The module has the JavaScript language and nothing else: no timers, \`fetch\`,
+\`URL\`, \`Intl\`, files or DOM. It can import \`@nodex/mod\` and files of its own
+package, including JSON. Variables may be gone by the next call, so keep what
+matters in \`stored\`. A call may use one second of its own running time and 32 MB;
+waiting does not count. Nodex answers ${MOD_REQUESTS_AT_ONCE} requests of one call at a time, and
+further ones wait for their turn. \`console.log\` shows up in \`try\`, up to 200
+lines, and nowhere else.
+
+\`watch.chat\` receives \`{ type, chat: { id, title, projectId } }\`, where \`type\` is
+\`started\`, \`waiting\`, \`finished\` or \`failed\`. \`watch.page\` receives
+\`{ type, page: { id, title, projectId } }\`, where \`type\` is \`created\`, \`changed\` or
+\`removed\`. Events come one at a time, in order. Nothing from before the Mod was
+loaded, or from while Nodex was closed, comes later. A module cannot send a
+message or start a chat by itself; work of that kind is an Automation.
+
+#### Messages
+
+A guard keeps things back. It runs at once, before a message enters the chat, on
+each part: the words, a long pasted text, an answer to the Agent, a piece of
+context. \`hide(what, label)\` takes a regular expression, a string or a
+\`[start, end]\` range, and the Agent reads \`[API key hidden]\` there.
+\`stop(reason)\` keeps the whole message back and tells the person why. A guard
+gets only \`stored.get\` and \`language\`, and cannot wait. List every label in
+\`"message": { "guard": ["API key", "private word"] }\`. When a guard fails, the
+message stays with the person, who can send it without the Mod. Diagnostics then say
+only where it failed, because an error can repeat the message. \`try\` shows all of it.
+
+A rewrite gives the Agent other \`text\`, a \`note\` beside the words, or both, when
+the message's turn comes. Return nothing to leave it alone, which should be the
+usual case. The person's own words stay in the chat, with a line that says what
+the Mod did and opens what the Agent read. Links such as
+\`[Plan](nodex://pages/ID)\` are mentions, files and skills: a rewrite that loses
+one, fails or takes longer than 90 seconds is left out. Guards check its result.
+
+Mods take part only in what the person sends. Add
+\`"from": ["automations", "agents"]\` beside \`guard\` and \`rewrite\` for messages
+from Automations and from other Agents. A rewrite changes what the person meant to
+say, so do it only for a Mod that is about that, and say so in its description.
+
 ### Commands
 
-A command runs from the command palette. Its \`context\` array selects
-\`page\`, \`chat\`, and/or \`project\`. An omitted array requests no context.
-The arguments contain only the requested context available where the person
-ran the command. Declare the corresponding shape in the tool's input schema.
+A command runs from the command palette. Without \`server\` and \`tool\` it runs
+the function of its id under \`commands\` in the [background
+module](#background-module). That function returns text for a notification, or
+\`{ text?, open?, newChat? }\`: \`open\` is the id of one of the Mod's views, and
+\`newChat\` is \`{ systemPrompt?, message? }\` for a new chat that the person sends.
+With \`server\` and \`tool\` it calls that tool, which Nodex keeps out of the
+Agent's tool list.
+
+Its \`context\` array selects \`page\`, \`chat\`, and/or \`project\`. An omitted array
+requests no context. The function's first argument, and the tool's \`context\`
+argument, have only the requested context available where the person ran the
+command. Declare the corresponding shape in the tool's input schema.
 
 \`\`\`ts
 {
@@ -327,8 +441,7 @@ ran the command. Declare the corresponding shape in the tool's input schema.
 
 Text in the tool result appears as a notification. To also open a view in
 this Mod, put its id in the result metadata, for example
-\`"_meta": { "app.jyu.nodex/open": "outline" }\`. Nodex keeps command tools
-out of the Agent's tool list.
+\`"_meta": { "app.jyu.nodex/open": "outline" }\`.
 
 To open a new chat instead, return
 \`"_meta": { "app.jyu.nodex/new-chat": { "systemPrompt": "editor", "message": "Read [Field notes](nodex://pages/PAGE_ID) and suggest what to change first." } }\`.
@@ -374,7 +487,9 @@ start with one.
 5. Look at every \`ui\` view with \`operation: "preview"\`, as described below.
    Do not control the screen or the person's Nodex to see it. For an HTML view,
    open its file in a browser of your own.
-6. Tell the person where the Mod appears. When they like it, they can **Keep** it
+6. Run each function of the background module with \`operation: "try"\`, as
+   described below.
+7. Tell the person where the Mod appears. When they like it, they can **Keep** it
    in Customize, which installs a copy, so the source folder may then move or go
    away. You can unload it with \`operation: "remove"\` and its id, which leaves
    the source folder on disk.
@@ -414,6 +529,31 @@ down messages, new chats, toasts, copies, saved files and links instead of doing
 
 Look at the view empty, with real-looking content and with a lot of it, in each
 of its places and languages, and do the main action once with \`steps\`.
+
+### Try the background module
+
+\`\`\`json
+{
+  "operation": "try",
+  "id": "page-tools@nodex-mods",
+  "message": "Use sk-a1b2c3d4e5f6g7h8i9 for Heron",
+  "stored": { "words": ["Heron"] }
+}
+\`\`\`
+
+It runs one of these and returns what came of it, what the Mod would store
+afterwards, what it logged and its problems:
+
+- \`message\`: words as the person would send them. Returns what the Agent would
+  read after the guard and the rewrite, or why the message would be held.
+- \`command\`: the id of a command without a server, with a sample \`context\` if it
+  needs one, such as \`{ "page": { "title": "Notes", "markdown": "…" } }\`.
+- \`event\`: \`{ "watch": "chats", "type": "finished", "title": "Ship it" }\`, or
+  \`"pages"\` with \`created\`, \`changed\` or \`removed\`.
+
+Nothing is sent and nothing is kept: it starts from the \`stored\` values you
+give. \`write\` and the Mod's servers are real. Try a message the Mod should leave
+alone too.
 
 Mods cannot add new Block types. Use a view for custom interactive content.
 `;

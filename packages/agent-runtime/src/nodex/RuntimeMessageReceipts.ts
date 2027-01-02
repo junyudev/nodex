@@ -4,6 +4,7 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
+  OrchestrationV2GuardedWords,
   OrchestrationV2RunStatus,
   OrchestrationV2ConversationMessage,
   ProviderInteractionMode,
@@ -51,6 +52,8 @@ export const RuntimeMessageLaunch = Schema.Struct({
     skillInvocations: OrchestrationV2ConversationMessage.fields.skillInvocations,
     attachments: Schema.Array(ChatAttachment),
     context: Schema.optional(OrchestrationMessageContext),
+    /** A launch is kept only once its words were checked. */
+    guarded: Schema.optional(OrchestrationV2GuardedWords),
     modelSelection: Schema.optional(ModelSelection),
     interactionMode: Schema.optional(ProviderInteractionMode),
   }),

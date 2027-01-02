@@ -37,6 +37,7 @@ export function projectCodexItemViewToTranscriptEntry(
     ...(item.heartbeatReply ? { heartbeatReply: item.heartbeatReply } : {}),
     ...(item.answerModeration ? { answerModeration: item.answerModeration } : {}),
     userInputIntent: item.userInputIntent,
+    ...(item.messageMods ? { messageMods: item.messageMods } : {}),
     contextCompaction: item.contextCompaction,
     thought: item.thought,
     requestId: item.requestId,

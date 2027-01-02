@@ -135,6 +135,7 @@ import {
 
 import type { ConversationContentSource } from "./conversation-runtime";
 import type { ConversationPromptTurn } from "./conversation-runtime";
+import { writtenWords } from "../../../shared/mods/messages";
 import { createAsyncQuestionRuntime } from "./async-question-runtime";
 import { questionDraftStore } from "./question-draft-store";
 import type { CodexCanonicalHookRun } from "../../../shared/codex-conversation-state/codex-conversation-state";
@@ -642,7 +643,7 @@ export class AgentRuntimeConversationOwner {
     if (!this.#queuePage?.entries.some((entry) => entry.runId === runId))
       throw new Error("This queued message is no longer available");
     return {
-      text: message.text,
+      text: writtenWords(message),
       images,
       ...(files.length ? { fileAttachments: files } : {}),
       ...(textAttachments.length ? { textAttachments } : {}),
@@ -687,7 +688,10 @@ export class AgentRuntimeConversationOwner {
    * an attached file, so only the clip itself is attached again.
    */
   readonly readMessageAudio = async (
-    message: Pick<NonNullable<AgentRuntimeRunMessage>, "id" | "threadId" | "attachments" | "text">,
+    message: Pick<
+      NonNullable<AgentRuntimeRunMessage>,
+      "id" | "threadId" | "attachments" | "text" | "mods"
+    >,
     keeps: (clip: {
       readonly id: string;
       /** Its link in the words, or null for a dictation, whose words are the message. */
@@ -701,7 +705,7 @@ export class AgentRuntimeConversationOwner {
     });
     const named = clips.filter(({ audio }) => !audio.dictation);
     const links = audioInputLinks(
-      message.text,
+      writtenWords(message),
       named.map(({ name }) => name),
     );
     for (const clip of clips) {
@@ -1564,6 +1568,7 @@ export class AgentRuntimeConversationOwner {
           let prompt = cached?.prompt;
           let images = cached?.promptInput?.images ?? [];
           let textAttachments = cached?.promptInput?.textAttachments ?? [];
+          let rewriting = cached?.rewriting;
           if (prompt === undefined) {
             const entityKey = runKey(this.#target.threadId, row.runId);
             const resident =
@@ -1572,6 +1577,7 @@ export class AgentRuntimeConversationOwner {
                 : null;
             if (resident?.type === "userMessage" && resident.clientId === row.userMessageId) {
               prompt = resident.content.find((part) => part.type === "text")?.text;
+              rewriting = resident.mods?.rewriting;
               images = resident.content.flatMap((part) =>
                 part.type === "image" && "url" in part ? [{ source: part.url }] : [],
               );
@@ -1590,7 +1596,8 @@ export class AgentRuntimeConversationOwner {
                 message?.messageId === row.userMessageId &&
                 message.threadId === this.#target.threadId
               ) {
-                prompt = message.text;
+                prompt = writtenWords(message);
+                rewriting = message.mods?.rewriting;
                 const sourceOf = (attachmentId: string) =>
                   buildAgentRuntimeAttachmentSource({
                     sourceThreadId: message.threadId,
@@ -1638,6 +1645,7 @@ export class AgentRuntimeConversationOwner {
             summary: null,
             // The reason follows the latest Run when the view is published.
             pause: row.held ? { kind: "held", reason: "" } : null,
+            ...(rewriting?.length ? { rewriting } : {}),
           });
         }
         if (

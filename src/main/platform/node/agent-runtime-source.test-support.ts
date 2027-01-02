@@ -1,4 +1,8 @@
 import { fileURLToPath } from "node:url";
+import * as Effect from "effect/Effect";
+import type { acquireAgentRuntimeProcess } from "./AgentRuntimeProcess";
+
+type Host = Parameters<typeof acquireAgentRuntimeProcess>[0]["host"];
 
 /** Node options reach the execution process only as arguments, never from its environment. */
 export const sourceNodeArguments = [`--import=${import.meta.resolve("tsx")}`] as const;
@@ -11,3 +15,11 @@ export const agentRuntimeSourceLaunch = {
   ),
   nodeArguments: sourceNodeArguments,
 } as const;
+
+/** A Host without Mods: a message passes its check as it was sent, and `host` answers the rest. */
+export const hostWithoutMods =
+  (host: Host): Host =>
+  (request) =>
+    request.operation === "message.check"
+      ? Effect.succeed({ text: request.message.text, parts: request.message.parts })
+      : host(request);

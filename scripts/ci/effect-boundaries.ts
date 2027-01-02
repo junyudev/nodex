@@ -139,6 +139,8 @@ const synchronousIngressUnsafeCalls = new Map<string, ReadonlySet<string>>([
     "src/main/core-runtime/DocumentLiveRuntime.ts",
     new Set(["Deferred.doneUnsafe", "Queue.offerUnsafe"]),
   ],
+  // A message from the worker thread settles the call that waits for it, which owns its timeout.
+  ["src/host/mods/ModEngine.ts", new Set(["Deferred.doneUnsafe"])],
   // Node pipe callbacks offer into Stream.callback's scoped, bounded sliding queue.
   ["src/main/host-runtime/ChromeControlRuntime.ts", new Set(["Queue.offerUnsafe"])],
   // Capture the renderer generation before an IPC Effect can start after navigation.

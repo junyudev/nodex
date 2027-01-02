@@ -114,7 +114,8 @@ export const returnToPerson = (
   });
 };
 
-const terminalStatus = (status: string | null): CodexNotificationTurnStatus | null => {
+/** How a Run ended. Providers call a stopped Run interrupted or cancelled. */
+export const terminalStatus = (status: string | null): CodexNotificationTurnStatus | null => {
   if (status === "completed" || status === "failed" || status === "interrupted") return status;
   return status === "cancelled" ? "interrupted" : null;
 };
@@ -129,7 +130,17 @@ const waitingFamily = (activity: AgentRuntimeSessionActivity | null) => {
 };
 
 /** What the chat itself is doing, apart from a side chat that asks through it. */
-const ownStatusOf = (activity: SessionActivity | null) => activity?.ownStatus ?? activity?.status;
+export const ownStatusOf = (activity: SessionActivity | null) =>
+  activity?.ownStatus ?? activity?.status;
+
+/** A settled Run is durable history; native execution authority may already be gone. */
+export const readRunOutcome = (
+  { connection, rootThreadId }: Pick<AgentRuntimeActivityTransition, "connection" | "rootThreadId">,
+  runId: string,
+) =>
+  connection
+    .request("run.outcome", { threadId: rootThreadId, runId })
+    .pipe(Effect.catchCause(() => Effect.succeed(null)));
 
 /**
  * Turns Session activity transitions into attention and desktop notifications. A foreground
@@ -147,14 +158,6 @@ const ownStatusOf = (activity: SessionActivity | null) => activity?.ownStatus ??
 export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
   options: AgentRuntimeSessionNotificationOptions,
 ) {
-  // A settled Run is durable history; native execution authority may already be gone.
-  const readOutcome = (transition: AgentRuntimeActivityTransition, runId: string) =>
-    transition.connection
-      .request("run.outcome", {
-        threadId: transition.rootThreadId,
-        runId,
-      })
-      .pipe(Effect.catchCause(() => Effect.succeed(null)));
   const finalReply = (
     transition: AgentRuntimeActivityTransition,
     outcome: AgentRuntimeOperations["run.outcome"]["output"],
@@ -174,7 +177,7 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
       const endedRun = transition.endedRun;
       const outcome =
         endedRun && endedRun.status === null
-          ? yield* readOutcome(transition, endedRun.runId)
+          ? yield* readRunOutcome(transition, endedRun.runId)
           : undefined;
       const status = terminalStatus(endedRun?.status ?? outcome?.status ?? null);
       const beforeFamily = waitingFamily(before);
@@ -219,7 +222,7 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
       const settledOutcome =
         endedRun && (turnCompleted || status === "failed")
           ? outcome === undefined
-            ? yield* readOutcome(transition, endedRun.runId)
+            ? yield* readRunOutcome(transition, endedRun.runId)
             : outcome
           : null;
       let completion: CodexTurnCompletedNotificationEvent | null = null;

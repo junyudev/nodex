@@ -34,7 +34,10 @@ import { PhoneRequests } from "./PhoneRequests";
 import { UserPresence } from "../UserPresence";
 import { testLayer } from "../../main/app/MainConfig";
 import { makeMobileTranscript as makeTranscriptOnHost } from "./transcript";
-import { agentRuntimeSourceLaunch } from "../../main/platform/node/agent-runtime-source.test-support";
+import {
+  agentRuntimeSourceLaunch,
+  hostWithoutMods,
+} from "../../main/platform/node/agent-runtime-source.test-support";
 
 /** This host writes paths the way a POSIX test machine does. */
 const makeMobileTranscript = (chats: Parameters<typeof makeTranscriptOnHost>[0]) =>
@@ -123,7 +126,7 @@ it.live(
               },
             },
           },
-          host: () => Effect.succeed({}),
+          host: hostWithoutMods(() => Effect.succeed({})),
         });
         const core = {
           workspace: {

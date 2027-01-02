@@ -40,6 +40,7 @@ import type {
   CodexUserRecordingAttachment,
 } from "../../../shared/types";
 import { storedAudioInput } from "../../../shared/audio-input";
+import { readModNotes, writtenWords, type SentMessageMods } from "../../../shared/mods/messages";
 import { storedPastedText } from "../../../shared/pasted-text-attachments";
 import { projectCodexCanonicalTurnViews } from "../../../shared/codex-canonical-item-projector";
 import { projectCodexItemViewToTranscriptEntry } from "../../../shared/codex-transcript-entry-projection";
@@ -771,6 +772,19 @@ function projectWebSearchAction(
   }
 }
 
+/** What Mods did to a message, beside the person's own words the transcript shows. */
+function sentMessageMods(
+  item: Extract<AgentTurnItem, { type: "user_message" }>,
+  { written: _written, ...mods }: NonNullable<typeof item.mods>,
+): SentMessageMods {
+  return {
+    ...mods,
+    messageId: item.messageId,
+    text: item.text,
+    notes: readModNotes(item.context),
+  };
+}
+
 export function projectAgentRuntimeItem(
   item: AgentTurnItem,
   cwd = "",
@@ -852,10 +866,11 @@ export function projectAgentRuntimeItem(
         ...(originals.length ? { imageOriginals: Object.fromEntries(originals) } : {}),
         ...(recordings.length ? { recordings } : {}),
         ...(pastedTexts.length ? { pastedTexts } : {}),
+        ...(item.mods ? { mods: sentMessageMods(item, item.mods) } : {}),
         content: [
           {
             type: "text",
-            text: item.text,
+            text: writtenWords(item),
             text_elements: emptyTextElements,
           },
           ...item.attachments
@@ -1276,7 +1291,7 @@ export function projectAgentRuntimeTurnDetails(input: {
           input: [
             {
               type: "text",
-              text: openingItem.text,
+              text: writtenWords(openingItem),
               text_elements: emptyTextElements,
             },
             ...openingItem.attachments

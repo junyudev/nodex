@@ -531,6 +531,33 @@ fn remote_members_read_and_reply_to_turns_with_member_bound_receipts() {
         assert_eq!(captured, "person");
 
         assert_eq!(count(&w, "SELECT count(*) FROM inbox_entries"), 0);
+
+        // The chat keeps what it took, which can be less than this; nothing here repeats it.
+        apply_host(
+            &w.module,
+            "reply-taken",
+            ProjectWorkspaceIntent::CompleteInboxDispatch {
+                proposal_id: delivery.proposal_id,
+                expected_revision: delivery.revision,
+                message_id: delivery.message_id,
+                unavailable_skill_names: vec![],
+                dispatched_thread_id: Some("thread:person".into()),
+            },
+        );
+        assert_eq!(
+            count(
+                &w,
+                "SELECT count(*) FROM inbox_proposals LEFT JOIN inbox_handoffs USING(proposal_id) WHERE concat(action_json,final_text,question_response_json) LIKE '%Proceed unchanged%'"
+            ),
+            0
+        );
+        assert_eq!(
+            count(
+                &w,
+                "SELECT count(*) FROM inbox_handoffs WHERE json_extract(question_response_json,'$.request_id') IS NOT NULL"
+            ),
+            i64::from(answer)
+        );
     }
 }
 #[test]

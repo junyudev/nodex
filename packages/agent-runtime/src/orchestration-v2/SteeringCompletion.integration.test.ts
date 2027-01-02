@@ -47,6 +47,7 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { derive } from "@nodex/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@nodex/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import { ExecutionHost } from "@nodex/provider-core/server/ExecutionHost";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
@@ -595,6 +596,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     readonly useThreadManagement?: boolean;
     readonly steer?: ProviderAdapter.ProviderAdapterV2SessionRuntime["steerTurn"];
     readonly interrupt?: ProviderAdapter.ProviderAdapterV2SessionRuntime["interruptTurn"];
+    readonly runtime?: ProviderReplayHarness.OrchestratorV2ProviderReplayOptions;
   } = {},
 ) {
   const cwd = yield* checkpointWorkspace(name);
@@ -720,7 +722,11 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerSingle(adapter),
-    { runEffectWorker: false, useThreadManagement: options.useThreadManagement === true },
+    {
+      runEffectWorker: false,
+      useThreadManagement: options.useThreadManagement === true,
+      ...options.runtime,
+    },
   );
   const createThread = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3075,4 +3081,362 @@ it.effect("a delegated result queued while the reply starts is delivered once in
       }).pipe(Effect.provide(layer));
     }),
   ),
+);
+
+/** A Host whose one Mod rewrites what starts with "Rewrite", and answers when the test says so. */
+const rewritingHost = Effect.gen(function* () {
+  const writer = { modId: "writer", name: "Plain words" };
+  const asked = yield* Queue.unbounded<Deferred.Deferred<string>>();
+  const ended = yield* Queue.unbounded<string>();
+  const layer = Layer.succeed(ExecutionHost, {
+    prepareTurn: () => Effect.succeed({}),
+    messageMods: {
+      checkMessage: ({ text, parts }) =>
+        Effect.succeed({
+          text,
+          parts,
+          ...(text.startsWith("Rewrite") ? { mods: { changes: [], rewriting: [writer] } } : {}),
+        }),
+      rewriteMessage: ({ text }) =>
+        Effect.gen(function* () {
+          const answer = yield* Deferred.make<string>();
+          yield* Queue.offer(asked, answer);
+          return {
+            text: yield* Deferred.await(answer),
+            notes: [],
+            changes: [{ ...writer, kind: "rewrote" as const }],
+          };
+        }).pipe(Effect.onInterrupt(() => Queue.offer(ended, text))),
+    },
+  });
+  return { asked, ended, layer };
+});
+
+/** Runs every effect that can run now. Unlike `drain`, it does not wait for a Mod. */
+const runDue = Effect.gen(function* () {
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  yield* worker.runOnce.pipe(Effect.tap(Effect.yieldNow), Effect.repeat({ while: (ran) => ran }));
+});
+
+const sendText = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  text: string,
+  steerRunId?: RunId,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`send:${text}`),
+    threadId,
+    messageId: MessageId.make(text),
+    text,
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+    dispatchMode: { type: "start_immediately" },
+    ...(steerRunId === undefined
+      ? {}
+      : {
+          deliveryIntent: "steer" as const,
+          steerTarget: { type: "run" as const, runId: steerRunId },
+        }),
+  });
+});
+
+it.effect("a rewrite holds back neither another chat nor Stop, and Stop ends it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const host = yield* rewritingHost;
+      const { layer, createThread, started } = yield* nextTurnSelectionHarness("rewrite-stop", {
+        useThreadManagement: true,
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { threadId, projectId } = yield* createThread;
+        const other = ThreadId.make("thread:rewrite-stop:other");
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-other"),
+          threadId: other,
+          projectId,
+          title: "Another chat",
+          modelSelection: runSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: thread.worktreePath,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* sendText(threadId, "Rewrite this");
+        yield* runDue;
+        const answer = yield* Queue.take(host.asked);
+
+        yield* sendText(other, "Go on");
+        yield* runDue;
+        assert.deepEqual(
+          started.map((turn) => turn.message.text),
+          ["Go on"],
+        );
+
+        const waiting = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        assert.equal(waiting.status, "starting");
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("stop"),
+          threadId,
+          runId: waiting.id,
+        });
+        assert.equal(yield* Queue.take(host.ended), "Rewrite this");
+        yield* Deferred.succeed(answer, "Too late");
+        yield* worker.drain();
+        const stopped = yield* orchestrator.getThreadProjection(threadId);
+        assert.notEqual(stopped.runs[0]?.status, "starting");
+        assert.equal(stopped.messages[0]?.text, "Rewrite this");
+        assert.equal(started.length, 1);
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(host.layer))));
+    }),
+  ),
+);
+
+it.effect("an approval passes a steer that waits for its Mods, and a later steer does not", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const host = yield* rewritingHost;
+      const { layer, started, startFirstTurn, steered } = yield* nextTurnSelectionHarness(
+        "rewrite-approval",
+        { useThreadManagement: true },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutboxV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        yield* sendText(threadId, "Rewrite this", first.runId);
+        yield* runDue;
+        const answer = yield* Queue.take(host.asked);
+
+        const requestId = RuntimeRequestId.make("approval");
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("approval:pending"),
+              type: "runtime-request.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: first.rootNodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: first.providerThread.providerSessionId!,
+                },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        const approve = CommandId.make("approve");
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: approve,
+          threadId,
+          requestId,
+          decision: "accept",
+        });
+        yield* sendText(threadId, "And then this", first.runId);
+        yield* runDue;
+        assert.deepEqual(
+          (yield* outbox.listByCommandId(approve)).map(({ request, status }) => [
+            request.type,
+            status,
+          ]),
+          [["runtime-request.respond", "succeeded"]],
+        );
+        assert.deepEqual(steered, []);
+
+        yield* Deferred.succeed(answer, "Rewritten");
+        yield* worker.drain();
+        assert.deepEqual(steered, ["Rewritten", "And then this"]);
+        assert.equal(yield* Queue.size(host.asked), 0);
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(host.layer))));
+    }),
+  ),
+);
+
+it.effect("a steer whose reply ends during its rewrite opens the next one, rewritten once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const host = yield* rewritingHost;
+      const { events, layer, started, startFirstTurn, steered } = yield* nextTurnSelectionHarness(
+        "rewrite-missed-steer",
+        { useThreadManagement: true },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        yield* sendText(threadId, "Rewrite this", first.runId);
+        yield* runDue;
+        const answer = yield* Queue.take(host.asked);
+
+        const settled = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === first.runId &&
+              event.payload.status === "waiting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal: first.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(settled);
+        // The reply settles without waiting for the Mod.
+        yield* runDue;
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+          "completed",
+        );
+
+        yield* Deferred.succeed(answer, "Rewritten");
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        assert.deepEqual(steered, []);
+        assert.deepEqual(
+          started.map((entry) => entry.message.text),
+          ["first", "Rewritten"],
+        );
+        assert.equal(yield* Queue.size(host.asked), 0);
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(host.layer))));
+    }),
+  ),
+);
+
+it.effect("a steer waits with the message it follows for as long as Mods rewrite that one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const host = yield* rewritingHost;
+      const { layer, createThread, started, steered } = yield* nextTurnSelectionHarness(
+        "rewrite-slow-opening",
+        { useThreadManagement: true },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { threadId } = yield* createThread;
+        yield* sendText(threadId, "Rewrite this");
+        yield* runDue;
+        const answer = yield* Queue.take(host.asked);
+        const opening = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* sendText(threadId, "And then this", opening.id);
+        for (let checks = 0; checks < 3; checks++) {
+          yield* TestClock.adjust("31 seconds");
+          yield* runDue;
+        }
+        const waiting = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          waiting.runs.map(({ status }) => status),
+          ["starting", "queued"],
+        );
+
+        yield* Deferred.succeed(answer, "Rewritten");
+        yield* worker.drain();
+        yield* TestClock.adjust("31 seconds");
+        yield* worker.drain();
+        assert.deepEqual(
+          started.map((turn) => turn.message.text),
+          ["Rewritten"],
+        );
+        assert.deepEqual(steered, ["And then this"]);
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(host.layer))));
+    }),
+  ),
+);
+
+it.effect.each(["during", "after"] as const)(
+  "a restart %s the rewrite hands over the rewritten words, once",
+  (moment) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* rewritingHost;
+        const database = Layer.succeedContext(yield* Layer.build(SqlitePersistence.layerMemory));
+        const { layer, createThread, started } = yield* nextTurnSelectionHarness(
+          `rewrite-restart-${moment}`,
+          { useThreadManagement: true, runtime: { databaseLayer: database } },
+        );
+        const runtime = Layer.merge(layer.pipe(Layer.provide(host.layer)), database);
+        const threadId = yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const pause = yield* SessionPause.make;
+          const { threadId } = yield* createThread;
+          yield* sendText(threadId, "Rewrite this");
+          yield* runDue;
+          const answer = yield* Queue.take(host.asked);
+          if (moment === "after") {
+            const kept = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) => event.type === "message.updated" && event.payload.text === "Rewritten",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            yield* Deferred.succeed(answer, "Rewritten");
+            yield* Fiber.join(kept);
+          }
+          // Only paused work survives the process that had it.
+          yield* pause.pause({ threadId, revision: "restart" });
+          return threadId;
+        }).pipe(Effect.scoped, Effect.provide(Layer.fresh(runtime)));
+        assert.deepEqual(started, []);
+
+        yield* Effect.gen(function* () {
+          const recovery = yield* ProviderRuntimeRecoveryService;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const pause = yield* SessionPause.make;
+          yield* recovery.reconcile("startup");
+          yield* runDue;
+          assert.deepEqual(started, []);
+          assert.deepEqual(yield* pause.resume({ threadId }), { status: "resumed" });
+          yield* runDue;
+          if (moment === "during")
+            yield* Deferred.succeed(yield* Queue.take(host.asked), "Rewritten");
+          yield* worker.drain();
+          assert.deepEqual(
+            started.map((turn) => turn.message.text),
+            ["Rewritten"],
+          );
+          assert.equal(yield* Queue.size(host.asked), 0);
+        }).pipe(Effect.provide(Layer.fresh(runtime)));
+      }),
+    ),
 );

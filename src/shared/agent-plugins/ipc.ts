@@ -1,9 +1,11 @@
 import type { McpRenderableResource } from "../mcp-app/mcp-app-resource-contract";
 import type { PluginAppCatalogEntry } from "./app-entrypoints";
-import type { ModPageContext, PluginAppLaunchInput } from "./launch-input";
+import type { PluginAppLaunchInput } from "./launch-input";
 import type { PluginAppBinding, PluginAppDestination } from "./app-binding";
 import type { ModLocalizations, ModTheme } from "../mods/manifest";
+import type { MessageModEntry, MessagePreview, MessagePreviewInput } from "../mods/messages";
 import type { ModNewChat } from "../mods/new-chat";
+import type { ModStoredChange } from "../mods/storage";
 import type { ModSystemPromptEntry } from "../system-prompts";
 
 export interface ModCommandEntry {
@@ -24,12 +26,6 @@ export interface ModCommandInvocation {
   readonly pageId?: string;
   readonly sessionId?: string;
   readonly file?: Extract<PluginAppBinding, { kind: "file" }>["file"];
-}
-
-export interface ModCommandContextInput {
-  readonly page?: ModPageContext;
-  readonly chat?: { readonly sessionId: string };
-  readonly project?: { readonly projectId: string };
 }
 
 export interface ModCommandResult {
@@ -72,7 +68,9 @@ export type PluginAppViewEvent =
       readonly viewId: string;
       readonly kind: "input-updated";
       readonly toolInput: PluginAppLaunchInput;
-    };
+    }
+  /** Something else of the Mod wrote a value that its native views share. */
+  | { readonly viewId: string; readonly kind: "stored-changed"; readonly change: ModStoredChange };
 
 export interface PluginAppIpcApi {
   "agent-plugins:mod-commands": {
@@ -82,6 +80,20 @@ export interface PluginAppIpcApi {
   "agent-plugins:mod-command-run": {
     args: [input: ModCommandInvocation];
     result: AgentPluginResult<ModCommandResult>;
+  };
+  /** The Mods that take part in what the person sends from this Project. */
+  "agent-plugins:message-mods": {
+    args: [projectId: string | null];
+    result: AgentPluginResult<readonly MessageModEntry[]>;
+  };
+  "agent-plugins:message-preview": {
+    args: [input: MessagePreviewInput];
+    result: AgentPluginResult<MessagePreview>;
+  };
+  /** Sends a message that is being rewritten as it was checked. */
+  "agent-plugins:message-skip-rewrite": {
+    args: [messageId: string];
+    result: AgentPluginResult<void>;
   };
   "agent-plugins:mod-themes": {
     args: [];
@@ -101,7 +113,15 @@ export interface PluginAppIpcApi {
   };
   "agent-plugins:app-close": { args: [viewId: string]; result: AgentPluginResult<void> };
   "agent-plugins:app-request": {
-    args: [input: { viewId: string; method: string; params?: unknown }];
+    args: [
+      input: {
+        viewId: string;
+        method: string;
+        params?: unknown;
+        /** Nodex saw the person do something in the view just before. */
+        afterAction: boolean;
+      },
+    ];
     result: AgentPluginResult<unknown>;
   };
 }

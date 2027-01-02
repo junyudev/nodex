@@ -1,4 +1,5 @@
 import { NODEX_PLUGIN_NAMESPACE } from "../../agent-plugins/types";
+import type { ModModules } from "../module-loader";
 
 /**
  * What a `ui` view and Nodex say to each other over the MCP Apps connection. The view's code runs
@@ -12,6 +13,12 @@ export const MOD_UI_METHODS = {
   report: `${NODEX_PLUGIN_NAMESPACE}/ui/report`,
   /** Nodex → view: `ModUiEvent`. */
   event: `${NODEX_PLUGIN_NAMESPACE}/ui/event`,
+  /** → `ModStoredState`. What the Mod keeps in this Space. */
+  readStored: `${NODEX_PLUGIN_NAMESPACE}/ui/stored/read`,
+  /** `ModUiStoredWrite` → `{ revision }`. */
+  writeStored: `${NODEX_PLUGIN_NAMESPACE}/ui/stored/write`,
+  /** Nodex → view: `ModStoredChange`, for what something other than this view wrote. */
+  storedChanged: `${NODEX_PLUGIN_NAMESPACE}/ui/stored/changed`,
 } as const;
 
 /** Why a view that acts by itself may not open a link or send a message. */
@@ -49,19 +56,16 @@ export interface ModUiProblem {
   readonly fatal?: boolean;
 }
 
+/** Without a value, the key is removed. */
+export interface ModUiStoredWrite {
+  readonly key: string;
+  readonly value?: unknown;
+}
+
 /** What the document of a `ui` view carries besides the runtime. */
-export interface ModUiProgram {
-  readonly entry: string;
-  /** CommonJS source by package-relative path. */
-  readonly modules: Readonly<Record<string, string>>;
-  /** Imported JSON and images, by path. */
-  readonly assets: Readonly<Record<string, unknown>>;
-  /** For each module, the path each relative import resolves to. */
-  readonly imports: Readonly<Record<string, Readonly<Record<string, string>>>>;
+export interface ModUiProgram extends ModModules {
   readonly surface: ModUiSurface;
   readonly launch: Readonly<Record<string, unknown>>;
-  /** What `useStored` finds at the start of a preview, which has nothing stored of its own. */
-  readonly stored?: Readonly<Record<string, unknown>>;
 }
 
 /** Where a view is open. */

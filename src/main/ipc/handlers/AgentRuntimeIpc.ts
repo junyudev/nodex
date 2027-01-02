@@ -279,13 +279,24 @@ export const live = Layer.effectDiscard(
     yield* ipc.handlePlainCommand("agent-runtime:outgoing:withdraw", (event, value) =>
       handle(event, Inputs.AgentRuntimeWithdrawSchema, value, outbox.withdraw),
     );
+    yield* ipc.handlePlainCommand("agent-runtime:outgoing:resend", (event, value) =>
+      handle(event, Inputs.AgentRuntimeResendSchema, value, outbox.resend),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:outgoing:discard", (event, value) =>
       handle(event, Inputs.AgentRuntimeDiscardSchema, value, ({ messageId }) =>
         outbox.discard(messageId),
       ),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:queue", (event, value) =>
-      handle(event, Inputs.AgentRuntimeQueueSchema, value, application.queue),
+      handle(event, Inputs.AgentRuntimeQueueSchema, value, (input) =>
+        application
+          .queue(input)
+          .pipe(
+            Effect.tap(() =>
+              input.action === "edit" ? outbox.releaseFiles(input.message) : Effect.void,
+            ),
+          ),
+      ),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:create-side-chat", (event, value) =>
       handle(event, Inputs.AgentRuntimeSideChatCreateSchema, value, application.createSideChat),
@@ -337,7 +348,11 @@ export const live = Layer.effectDiscard(
       handle(event, Inputs.AgentRuntimeClearContextSchema, value, application.clearContext),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:rewrite-message", (event, value) =>
-      handle(event, Inputs.AgentRuntimeRewriteMessageSchema, value, application.rewriteMessage),
+      handle(event, Inputs.AgentRuntimeRewriteMessageSchema, value, (input) =>
+        application
+          .rewriteMessage(input)
+          .pipe(Effect.tap(() => outbox.releaseFiles(input.message))),
+      ),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:retry-preparation", (event, value) =>
       handle(event, Inputs.AgentRuntimePreparationRetrySchema, value, application.retryPreparation),

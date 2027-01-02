@@ -20,11 +20,9 @@ export const CONTROL_EFFECT_TYPES = [
   "provider-session.detach",
   "delegated-tasks.stop",
 ];
-export const EXECUTION_EFFECT_TYPES = [
-  ...START_EFFECT_TYPES,
-  "provider-turn.steer",
-  "runtime-request.respond",
-];
+/** These hand a message to its Agent, or lead to one that does, in the order of the chat. */
+export const DELIVERY_EFFECT_TYPES = [...START_EFFECT_TYPES, "provider-turn.steer"];
+export const EXECUTION_EFFECT_TYPES = [...DELIVERY_EFFECT_TYPES, "runtime-request.respond"];
 
 /** Trusted activation evidence. Ordinals and message text never determine origin.
  * Root person messages/actions are person; all descendants and notification/completion,

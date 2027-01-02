@@ -43,8 +43,10 @@ words. A prompt that is gone stops the launch, which never falls back to another
 ## Consequences
 
 - One list, one picker and one page serve both kinds, and a Mod's prompt needs no interface of its own.
-- A Mod cannot tune ordinary chats. Knowledge for those belongs in a skill, which the Agent takes up
-  when it fits.
+- A Mod's system prompt cannot tune ordinary chats. Knowledge for those belongs in a skill, which the
+  Agent takes up when it fits. What a Mod may do to the messages of ordinary chats is a separate
+  question, with its own rules for what the person sees
+  ([ADR 0103](0103-mods-run-in-the-background-and-take-part-in-messages.md)).
 - Prompts built from live data are not possible. The Mod's tools give the Agent that data in the chat,
   or its command writes it into the message the person sends.
 - A system prompt never widens what an Agent may do. Permissions stay with the chat.

@@ -79,6 +79,7 @@ import {
   makeMessageWithdrawals,
   MessageWithdrawals,
 } from "../main/agent-runtime/MessageWithdrawals";
+import { ModMessages } from "./mods/ModMessages";
 import { HostDesktopTools } from "./HostDesktopTools";
 import {
   HostAgentPolicy,
@@ -257,6 +258,7 @@ const supervisor = Layer.effectContext(
     const codexLaunch = yield* CodexLocalLaunch;
     const settings = yield* ApplicationSettings;
     const withdrawals = makeMessageWithdrawals();
+    const messageMods = Option.getOrUndefined(yield* Effect.serviceOption(ModMessages));
     const nodexAccount = Option.getOrUndefined(yield* Effect.serviceOption(NodexAccount));
     const managedAccount = nodexAccount?.managed ?? Effect.succeed(null);
     const components = Option.getOrUndefined(yield* Effect.serviceOption(AppComponents));
@@ -493,6 +495,7 @@ const supervisor = Layer.effectContext(
       ),
       notifyExecutionHoldTarget,
       withdrawals,
+      ...(messageMods ? { messageMods } : {}),
       usageHistorySources: (connection) =>
         Effect.try(() => {
           const configuration = prepared.get(connection.identity);
@@ -934,6 +937,7 @@ const supervisor = Layer.effectContext(
           workspaceEnvironment: workspace.environment,
           presentation,
           withdrawals,
+          ...(messageMods ? { messageMods } : {}),
           projectlessId,
           get providers() {
             return prepared.get(connection.identity)?.providers ?? configuration.providers;
@@ -1311,6 +1315,7 @@ const supervisor = Layer.effectContext(
         activityChanges: activity.activityChanges,
         connection: runtime.connectionState,
         connectionChanges: runtime.connectionChanges,
+        transitions: activity.transitions,
       }),
       // Changed Agent settings can add, remove, or change subscription accounts.
       Context.add(AgentRuntimeProviderConfiguration, {

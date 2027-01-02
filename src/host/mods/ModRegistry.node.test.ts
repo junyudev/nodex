@@ -276,6 +276,13 @@ it.live(
             );
             const observed = yield* registry.readCatalog;
             const originalPath = observed.mods[0]!.root;
+            const problems = registry
+              .readPackage(id)
+              .pipe(Effect.map((mod) => mod?.diagnostics?.messages));
+            const problem = { path: "main.ts:3", message: "No words" };
+            yield* registry.reportProblem(id, original.digest, problem);
+            yield* registry.reportProblem(id, original.digest, problem);
+            expect(yield* problems).toEqual([{ ...problem, ran: true }]);
 
             yield* writePlugin(folder, "Two");
             const update = yield* registry.update(id);
@@ -303,6 +310,7 @@ it.live(
             });
             const second = yield* registry.commit(next.stagingId);
             expect(second.digest).not.toBe(original.digest);
+            expect(yield* problems).toBeUndefined();
             expect(JSON.parse(yield* Effect.promise(() => readFile(registryPath, "utf8")))).toEqual(
               {
                 entries: [second],

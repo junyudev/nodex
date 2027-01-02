@@ -215,6 +215,9 @@ export const live = Layer.effectDiscard(
           openingMessageId: messageId,
         }).pipe(Effect.as({ withdrawn: false })),
     );
+    yield* ipc.handlePlainCommand("agent-runtime:outgoing:resend", () =>
+      Effect.fail(new Error("This Space keeps no messages on this computer")),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:outgoing:discard", () =>
       Effect.succeed({ discarded: false }),
     );

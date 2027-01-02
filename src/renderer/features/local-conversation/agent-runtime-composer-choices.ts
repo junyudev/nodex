@@ -12,9 +12,10 @@ import {
   AgentRuntimeComposerChoiceSchema,
   AgentRuntimeComposerOptionsSchema,
   AgentRuntimeComposerSelectionSchema,
+  agentRuntimeChoiceKey,
 } from "../../../shared/agent-runtime-composer-choice-storage";
 
-export { agentRuntimeChoiceKey } from "../../../shared/agent-runtime-composer-choice-storage";
+export { agentRuntimeChoiceKey };
 
 type ModelOptions = NonNullable<AgentModelSelection["options"]>;
 
@@ -31,6 +32,8 @@ export interface AgentRuntimeComposerChoice {
    * over what the person starts the Project's chats with.
    */
   readonly systemPromptId?: string | null;
+  /** The Mods the person switched off for the chat's messages. */
+  readonly withoutMods?: readonly string[];
 }
 export type AgentRuntimeComposerChoices = Readonly<Record<string, AgentRuntimeComposerChoice>>;
 /** The options last chosen for each Agent model, by provider instance and then model. */
@@ -57,6 +60,15 @@ export function withAgentRuntimeComposerChoice(
   if (Object.keys(next).length === 0) return previous === undefined ? current : others;
   return Object.fromEntries([...Object.entries(others), [key, next]].slice(-CHOICE_LIMIT));
 }
+
+/** What a chat's messages carry for the Mods the person switched off in it. */
+export const modsLeftOut = (
+  choices: AgentRuntimeComposerChoices,
+  sessionId: string,
+): { readonly withoutMods?: readonly string[] } => {
+  const withoutMods = choices[agentRuntimeChoiceKey.messages(sessionId)]?.withoutMods;
+  return withoutMods?.length ? { withoutMods } : {};
+};
 
 /** The options last chosen for this Agent model, if any. */
 export function rememberedAgentModelOptions(

@@ -15,7 +15,7 @@ import {
 } from "./renderer-vite-shared";
 import { buildTopLevelRendererCsp } from "../src/shared/app-renderer-policy";
 import { createSentryPlugins, shouldEmitSentrySourceMaps } from "./sentry-build";
-import { modUiRuntimePlugin } from "./mod-ui-runtime";
+import { modRuntimesPlugin } from "./mod-runtimes";
 
 const repositoryRoot = resolve(__dirname, "..");
 
@@ -121,6 +121,10 @@ export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
             repositoryRoot,
             "crates/nodex-search-kernel/generated/nodex_search_kernel_bg.wasm?asset",
           ),
+          "#engine-wasm-asset": resolve(
+            repositoryRoot,
+            "packages/mod/node_modules/quickjs-wasi/quickjs.wasm?asset",
+          ),
         },
       },
       define: {
@@ -128,7 +132,7 @@ export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
           resolveNodexAccountBuildConfiguration(process.env),
         ),
       },
-      plugins: [modUiRuntimePlugin(), ...createSentryPlugins()],
+      plugins: [modRuntimesPlugin(), ...createSentryPlugins()],
       build: {
         // Bundle the card catalog so Main loads it like the App's other locale chunks.
         externalizeDeps: { exclude: ["@nodex/insights-cards"] },
@@ -145,6 +149,7 @@ export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
             ),
             "file-index-worker": resolve(repositoryRoot, "src/main/file-index-worker/entry.ts"),
             "git-worker": resolve(repositoryRoot, "src/main/git-worker/entry.ts"),
+            "mod-worker": resolve(repositoryRoot, "src/host/mod-worker/entry.ts"),
             "process-telemetry-worker": resolve(
               repositoryRoot,
               "src/main/process-telemetry/worker-entry.ts",

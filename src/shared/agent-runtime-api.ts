@@ -15,8 +15,10 @@ import type { ItemPatch } from "@nodex/agent-runtime/item-patch";
 import type { PastedTextInfo } from "@nodex/agent-runtime/pasted-text";
 import type { AgentRuntimeAttachmentVariant } from "./agent-runtime-attachments";
 import type { AgentUsage } from "./agent-usage";
+import type { ChatNaming } from "./session-title";
+import type { HeldMessage } from "./mods/messages";
 import type { AudioInput } from "./schemas/audio-input";
-export type { RuntimeMode } from "@nodex/agent-runtime/contracts";
+export type { AgentMessageMods, AgentModRef, RuntimeMode } from "@nodex/agent-runtime/contracts";
 
 type CreateThread = Extract<AgentCommand, { readonly type: "thread.create" }>;
 type DispatchMessage = Extract<AgentCommand, { readonly type: "message.dispatch" }>;
@@ -38,6 +40,8 @@ export interface AgentRuntimeMessage {
    * A local Agent may read a copy as a native attachment.
    */
   readonly uploads?: readonly AgentRuntimeMessageUpload[];
+  /** Mods the person left out of this message. Only a person sets it. */
+  readonly withoutMods?: readonly string[];
 }
 
 export interface AgentRuntimeMessageUpload {
@@ -70,7 +74,7 @@ export interface AgentRuntimeLaunch {
   /** The unstarted product Session is promoted without changing its identity. */
   readonly sessionId: string;
   readonly projectId: string | null;
-  readonly title: string;
+  readonly title: ChatNaming;
   /** Pages handed to the chat as its work: a Page in Triage or Todo moves to In progress. */
   readonly initialPageIds?: readonly string[];
   /**
@@ -99,6 +103,8 @@ export interface AgentRuntimeLaunch {
   readonly sender?: { readonly threadId: string; readonly runId?: string | null };
   /** Scheduled launches retain automatic provenance independently of Agent tool authority. */
   readonly messageOrigin?: "automation" | "host";
+  /** Who asked for a message that Nodex put together, which decides the Mods that check it. */
+  readonly requestedBy?: "person" | "automation" | "agent";
 }
 
 /**
@@ -109,6 +115,7 @@ export type AgentRuntimeHostLaunchField =
   | "automationExecution"
   | "messageFingerprint"
   | "messageOrigin"
+  | "requestedBy"
   | "modeLimit"
   | "resources"
   | "sender";
@@ -281,13 +288,24 @@ export interface AgentRuntimeOutgoingMessage {
   readonly pastedTexts: readonly import("./types").CodexPastedTextAttachment[];
   /** Why the chat refused it; null while it is still being delivered. */
   readonly refusal: string | null;
+  /** The Mods that held it, when a guard is why it was refused. */
+  readonly held?: HeldMessage;
 }
 /** How a kept message left its delivery, for every window that shows it. */
 export type AgentRuntimeOutgoingSettlement = { readonly messageId: string } & (
   | { readonly outcome: "delivered"; readonly threadId: string | null }
-  | { readonly outcome: "refused"; readonly reason: string }
+  | {
+      readonly outcome: "refused";
+      readonly reason: string;
+      readonly held?: HeldMessage;
+    }
   | { readonly outcome: "withdrawn" }
 );
+/** A refused message to send again as it was kept, without these Mods. */
+export interface AgentRuntimeResendInput {
+  readonly messageId: string;
+  readonly withoutMods: readonly string[];
+}
 export type AgentRuntimeWithdrawInput = AgentRuntimeSessionTarget & { readonly messageId: string };
 /** The reply waiting out a usage limit that should try again now instead of at the reset. */
 export type AgentRuntimeContinueNowInput = AgentRuntimeSessionTarget & { readonly runId: string };
@@ -305,6 +323,7 @@ export type AgentRuntimeResponseInput = AgentRuntimeSessionTarget &
     | "respondedBy"
     | "requirePending"
     | "responseFingerprint"
+    | "withoutMods"
   > & {
     readonly runId: string | null;
     /** One accepted answer batch; retries reuse it and later answers allocate a new identity. */
@@ -654,6 +673,13 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:outgoing:withdraw": {
     args: [input: AgentRuntimeWithdrawInput];
     result: { readonly withdrawn: boolean };
+  };
+  /** Answers as the message's own send would have. */
+  "agent-runtime:outgoing:resend": {
+    args: [input: AgentRuntimeResendInput];
+    result:
+      | AgentRuntimeLaunchResult
+      | { readonly sequence: number; readonly sideChatTitle?: string };
   };
   /** Forgets a refused message once the person has resent, edited or dismissed it. */
   "agent-runtime:outgoing:discard": {

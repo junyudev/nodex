@@ -4,6 +4,7 @@ import { AgentBackendBindingSchema } from "./schemas/agent-backend";
 import {
   AgentRuntimeInteractionModeSchema,
   AgentRuntimeModeSchema,
+  WithoutModsSchema,
 } from "./schemas/agent-runtime-mode";
 import { SystemPromptIdSchema } from "./system-prompt-limits";
 
@@ -18,6 +19,8 @@ export const agentRuntimeChoiceKey = {
   draft: (sessionId: string, modelProjectId: string | null) =>
     JSON.stringify([sessionId, modelProjectId]),
   chat: (threadId: string) => JSON.stringify(["thread", threadId]),
+  /** What every message of a chat keeps, from before the first one on. */
+  messages: (sessionId: string) => JSON.stringify(["messages", sessionId]),
 };
 
 export const AgentRuntimeComposerOptionsSchema = z
@@ -42,4 +45,6 @@ export const AgentRuntimeComposerChoiceSchema = z.strictObject({
   interactionMode: AgentRuntimeInteractionModeSchema.optional(),
   runtimeMode: AgentRuntimeModeSchema.optional(),
   systemPromptId: SystemPromptIdSchema.nullable().optional(),
+  /** Mods the person switched off for this chat's messages. */
+  withoutMods: WithoutModsSchema.optional(),
 });

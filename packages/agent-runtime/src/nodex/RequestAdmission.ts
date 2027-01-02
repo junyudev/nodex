@@ -1,12 +1,13 @@
 import * as Schema from "effect/Schema";
-import { GitDraftError } from "../textGeneration/GitDraftError.ts";
+import { NoWritingAgentError } from "../textGeneration/NoWritingAgentError.ts";
 import { acpFailure } from "./AcpFailures.ts";
 import { ModelPolicyError } from "./ModelPolicy.ts";
 import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";
+import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { READER_THREAD_MISSING } from "./ReaderProtocol.ts";
 import type { AgentRuntimeClient } from "./Service.ts";
 import { agentRuntimeRequestClass, isAgentRuntimeCancellableRequest } from "./WatchedReads.ts";
-import type { AgentRuntimeRequestClass, AgentRuntimeResponse } from "./Interface.ts";
+import type { AgentModRef, AgentRuntimeRequestClass, AgentRuntimeResponse } from "./Interface.ts";
 
 /** Per request class: running requests from every origin share these slots. */
 const MAX_ACTIVE_REQUESTS = 32;
@@ -34,11 +35,12 @@ const errorIdentity = (
   readonly code?: string;
   readonly retryable?: boolean;
   readonly message?: string;
+  readonly heldBy?: readonly AgentModRef[];
 } => {
   let current = error;
   let threadMissing = false;
   for (let depth = 0; depth < 16 && current instanceof Error; depth++, current = current.cause) {
-    if (Schema.is(ModelPolicyError)(current) || Schema.is(GitDraftError)(current))
+    if (Schema.is(ModelPolicyError)(current) || Schema.is(NoWritingAgentError)(current))
       return { tag: current._tag, code: current.code, message: current.message, retryable: false };
     threadMissing ||= Schema.is(ProjectionStoreThreadNotFoundError)(current);
   }
@@ -53,6 +55,9 @@ const errorIdentity = (
         tag: candidate._tag,
         ...("reason" in candidate && typeof candidate.reason === "string"
           ? { reason: candidate.reason }
+          : {}),
+        ...(Schema.is(OrchestratorDispatchError)(candidate) && candidate.heldBy !== undefined
+          ? { heldBy: candidate.heldBy }
           : {}),
         ...(threadMissing ? { code: READER_THREAD_MISSING } : {}),
       };
