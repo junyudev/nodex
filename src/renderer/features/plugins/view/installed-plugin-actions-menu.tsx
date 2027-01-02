@@ -64,7 +64,7 @@ export function InstalledPluginActionsMenu({
   const updateLabel = modUpdateLabel(row, intl);
   const isDisabledByAdmin = row.summary.availability === "DISABLED_BY_ADMIN";
   const forcedLabel = forcedInstallLabel(row, intl);
-  const canTry = row.summary.enabled && !isDisabledByAdmin;
+  const canTry = row.summary.enabled && !isDisabledByAdmin && !row.nodexOnly;
   const uninstallDisabled = forcedLabel !== null || !row.canUninstall;
 
   if (pending === "uninstalling") {

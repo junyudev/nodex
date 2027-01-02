@@ -95,6 +95,8 @@ export interface PluginRow {
   readonly localFolder: string | null;
   /** Nodex registry source. Codex-native plugins have no Mod origin. */
   readonly origin?: ModSource;
+  /** It only changes Nodex: no Agent can use it, so there is nothing to try in a chat. */
+  readonly nodexOnly?: true;
   readonly localizations?: ModLocalizations;
 }
 export interface PluginInventory<T = PluginListResponse | PluginInstalledResponse> {
@@ -171,7 +173,6 @@ export interface PersonalPlugins {
 export interface PluginDetailView {
   readonly mod?: ModManifest | null;
   readonly modDiagnostics?: ModDiagnostics | null;
-  readonly nodexOnly?: true;
   /** What reaches Agents other than Codex. */
   readonly agentSupport: PluginAgentSupport;
   readonly projectScope: PluginProjectScope;
@@ -280,6 +281,8 @@ export interface ModPackagePreview {
   readonly hookCount: number;
   readonly connectedAppCount: number;
   readonly agentSupport: PluginAgentSupport;
+  /** It only changes Nodex and gives Agents nothing. */
+  readonly nodexOnly?: true;
   /** The installed plugin this folder would replace, if its name is already installed. */
   readonly replacesPluginId: string | null;
   /** Problems that do not block installation. */

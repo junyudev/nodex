@@ -2351,7 +2351,7 @@ it.effect("uninstalls a bundled Mod from Customize and adds it back from Nodex",
           assert.deepEqual(yield* manager.query("available-from-nodex", context), []);
           const detail = yield* manager.query("read", { ...context, ...row.selector });
           assert.equal(detail.mod?.themes[0]?.id, "amber");
-          assert.isTrue(detail.nodexOnly);
+          assert.isTrue(detail.row.nodexOnly);
           const pluginId = row.nativeId;
           const result = yield* manager.command("set-enabled", {
             ...context,
