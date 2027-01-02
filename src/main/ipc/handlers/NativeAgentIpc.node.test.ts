@@ -662,9 +662,11 @@ describe("NativeSessionCatalogIpc", () => {
           "Failure",
         );
         yield* fixture.preview(trustedEvent(), { ...source, reference: id });
+        // Without a profile, a preview looks in every enabled one of that kind.
+        yield* fixture.preview(trustedEvent(), { backendKind: "antigravity", reference: id });
         assert.equal(
           (yield* fixture
-            .preview(trustedEvent(), { backendKind: "antigravity", reference: id })
+            .preview(trustedEvent(), { ...source, instanceConfigId: "", reference: id })
             .pipe(Effect.result))._tag,
           "Failure",
         );
