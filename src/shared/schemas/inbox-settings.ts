@@ -39,5 +39,6 @@ export const UpdateInboxSettingsInputSchema = z
     useModelGuide: z.boolean().optional(),
     showPageBesideNewChats: z.boolean().optional(),
     newChatsUseWorktrees: z.boolean().optional(),
+    suggestSavedWindows: z.boolean().optional(),
   })
   .strict() satisfies z.ZodType<UpdateInboxSettingsInput>;

@@ -55,6 +55,7 @@ import * as CoreAuthorityIpc from "../ipc/handlers/CoreAuthorityIpc";
 import * as ApplicationLocalStateIpc from "../ipc/handlers/ApplicationLocalStateIpc";
 import * as MiniCompanionIpc from "../ipc/handlers/MiniCompanionIpc";
 import * as MiniCompanion from "../mini/MiniCompanion";
+import * as WindowSaveRuntime from "../window-save/WindowSaveRuntime";
 import * as MiniIpc from "../ipc/handlers/MiniIpc";
 import * as ApplicationSettingsIpc from "../ipc/handlers/ApplicationSettingsIpc";
 import * as LinkFaviconsIpc from "../ipc/handlers/LinkFaviconsIpc";
@@ -207,4 +208,4 @@ export const live = Layer.mergeAll(
   StoreAdministrationIpc.live,
   WorktreeEnvironmentIpc.live,
   terminalIngress,
-).pipe(Layer.provide(MiniCompanion.live));
+).pipe(Layer.provide(Layer.mergeAll(MiniCompanion.live, WindowSaveRuntime.live)));

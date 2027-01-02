@@ -254,6 +254,7 @@ interface ServerTomlConfig {
   inbox_use_model_guide?: boolean;
   inbox_show_page_beside_new_chats?: boolean;
   inbox_new_chats_use_worktrees?: boolean;
+  inbox_suggest_saved_windows?: boolean;
   diagnostics_enabled?: boolean;
   diagnostics_dsn?: string;
   diagnostics_environment?: string;
@@ -1669,6 +1670,10 @@ function inboxSettingsFromConfig(config: ServerTomlConfig): InboxSettings {
       typeof config.inbox_new_chats_use_worktrees === "boolean"
         ? config.inbox_new_chats_use_worktrees
         : DEFAULT_INBOX_SETTINGS.newChatsUseWorktrees,
+    suggestSavedWindows:
+      typeof config.inbox_suggest_saved_windows === "boolean"
+        ? config.inbox_suggest_saved_windows
+        : DEFAULT_INBOX_SETTINGS.suggestSavedWindows,
   };
 }
 
@@ -1693,6 +1698,7 @@ export function updateInboxSettings(
     inbox_use_model_guide: next.useModelGuide,
     inbox_show_page_beside_new_chats: next.showPageBesideNewChats,
     inbox_new_chats_use_worktrees: next.newChatsUseWorktrees,
+    inbox_suggest_saved_windows: next.suggestSavedWindows,
   };
   delete server.inbox_suggestions_enabled;
   writeInboxChoice(server, "inbox_suggestion_model", next.suggestionAgent.model);

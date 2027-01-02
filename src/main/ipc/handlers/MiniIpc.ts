@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import type { IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { InboxScopeSchema } from "../../../shared/schemas/inbox-scope";
-import { miniDockWidth } from "../../../shared/mini";
+import { MINI_WINDOW_SAVE_ACTIONS, miniDockWidth } from "../../../shared/mini";
 import { MINI_WINDOW_WIDTH } from "../../mini/mini-geometry";
 import type { MiniOpenTarget } from "../../../shared/mini";
 import { RemoteHostedPipRuntime } from "../../host-runtime/RemoteHostedPipRuntime";
@@ -19,6 +19,7 @@ import { MainConfig } from "../../app/MainConfig";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
 import { WindowRuntime, type WindowRuntimeService } from "../../window-runtime/WindowRuntime";
+import { WindowSaveRuntime } from "../../window-save/WindowSaveRuntime";
 
 class MiniIpcError extends Schema.TaggedError<MiniIpcError>()("MiniIpcError", {
   operation: Schema.String,
@@ -40,8 +41,13 @@ const LayoutRect = z.strictObject({
   width: z.number().finite().positive().max(MINI_WINDOW_WIDTH),
   height: z.number().finite().positive(),
 });
-const DockWidth = z.literal([miniDockWidth(false), miniDockWidth(true)]);
+const DockWidth = z.literal(
+  [false, true].flatMap((dictate) =>
+    [false, true].map((saveWindow) => miniDockWidth({ dictate, saveWindow })),
+  ),
+);
 const Layout = z.strictObject({ content: LayoutRect, base: LayoutRect }).nullable();
+const WindowSaveAction = z.enum(MINI_WINDOW_SAVE_ACTIONS);
 const PreviewVisibility = z.enum(["shown", "hidden"]);
 const Drag = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("start"), x: ScreenCoordinate, y: ScreenCoordinate }),
@@ -71,6 +77,7 @@ export const live = Layer.effectDiscard(
     const mini = yield* MiniRuntime;
     const previews = yield* RemoteHostedPipRuntime;
     const companion = yield* MiniCompanion;
+    const windowSaves = yield* WindowSaveRuntime;
     const windows = yield* WindowRuntime;
     const links = yield* DeepLinkRuntime;
     const rendererClients = yield* RendererClientRuntime;
@@ -146,6 +153,14 @@ export const live = Layer.effectDiscard(
       run(event, "open", (panel) => ({ panel, target: Open.parse(input) })).pipe(
         Effect.flatMap(({ panel, target }) => openTarget(panel, target)),
       ),
+    );
+    yield* ipc.handleControl("mini:save-window", (event) =>
+      run(event, "save-window", () => undefined).pipe(Effect.andThen(windowSaves.save)),
+    );
+    yield* ipc.handleControl("mini:window-save-action", (event, id, action) =>
+      run(event, "window-save-action", () =>
+        windowSaves.act(Id.parse(id), WindowSaveAction.parse(action)),
+      ).pipe(Effect.flatten),
     );
     yield* ipc.handleControl("mini:menu", (event) =>
       run(event, "menu", (panel) => panel).pipe(

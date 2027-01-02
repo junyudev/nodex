@@ -9,9 +9,9 @@ you, a Turn that is your move, and what each action does read exactly as they do
 
 ## On screen
 
-- **Dock.** A small pill: the Nodex mark, then `New chat` and `Dictate` when dictation is
-  available. Pointing at `New chat` names the **Open Mini** shortcut beside it, while one is
-  assigned and works. A dot beside the mark tells how your chats stand: pulsing green while work
+- **Dock.** A small pill: the Nodex mark, then `New chat`, `Dictate` when dictation is
+  available and, on macOS, `Save window to Inbox`. Pointing at `New chat` or `Save window to Inbox`
+  names the shortcut that does the same from any app, while one is assigned and works. A dot beside the mark tells how your chats stand: pulsing green while work
   is under way, blue when something needs you, amber when something failed, none when all is quiet.
   Pressing the mark hides the current cards. With the cards hidden, it counts the reminders you
   can bring back, including finished chats. Press it again to show them. Work under way and
@@ -36,6 +36,11 @@ you, a Turn that is your move, and what each action does read exactly as they do
   beside the microphone, the model it runs on.
   Escape, the shortcut again or a click elsewhere give the keyboard back to the app you were in,
   and the composer folds back into the dock.
+- **Window saves.** Mini tells how [saving a window](inbox-behavior.md#saving-a-window) stands.
+  Mini at hand shows the notice beside the dock. Put away, Mini comes on screen with the notice
+  alone, without its dock or cards, and leaves with it. `Saved to Inbox` stays for about six
+  seconds and what needs explaining for about twelve, longer while the pointer rests on it. A
+  window that is not in the Inbox yet stays until it is, or until the person dismisses it.
 - **Motion.** Mini moves between these states rather than cutting: the dock and the composer are
   one surface that grows and folds, cards unfold from their stack and fold back behind the front
   one, and cards and notices fade as they come and go. With reduced motion, each state shows at
@@ -139,7 +144,7 @@ what brings it on screen. A card, a count of hidden reminders, a passing notice 
 `Saved to Inbox`, or the list while you have it open keeps it there. Work under way alone never does. A focused Mini, one shown
 only by its shortcut, and a locked screen leave the usual rules in place. Cards follow the same
 presence as those notifications: a chat in front of you has neither, and seeing a chat retires
-its card as it withdraws its notifications. Other chats and episodes, including Team Space Turns,
+its card as it withdraws its notifications. A notice about a window save changes none of this. Other chats and episodes, including Team Space Turns,
 follow the usual [Desktop notification rules](desktop-notification-behavior.md). Request
 resolution still withdraws any system notification already shown, and chat snooze notifications
 follow their usual rules.

@@ -47,6 +47,7 @@ const settings: InboxSettings = {
   useModelGuide: true,
   showPageBesideNewChats: true,
   newChatsUseWorktrees: true,
+  suggestSavedWindows: false,
 };
 const provider = (binding: InboxAgentBinding = { instanceId: "codex" }): Provider => ({
   instanceId: binding.instanceId,

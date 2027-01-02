@@ -1,5 +1,9 @@
-import type { CommandKeybindingRejection } from "../../../shared/command-keybindings";
+import type {
+  CommandKeybindingRejection,
+  CommandKeymapState,
+} from "../../../shared/command-keybindings";
 import { MiniRuntime } from "../../mini/MiniRuntime";
+import { WindowSaveRuntime } from "../../window-save/WindowSaveRuntime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -104,6 +108,8 @@ it.effect("validates and persists settings with the owning window authority", ()
       publishHistory: () => Effect.void,
     });
     let miniRegistrationIssue: CommandKeybindingRejection | null = null;
+    let miniKeymap: CommandKeymapState | null = null;
+    let windowSaveRegistrationIssue: CommandKeybindingRejection | null = null;
     let restoredDictationKeymaps = 0;
     let keymapAdmissionsInFlight = 0;
     let peakKeymapAdmissions = 0;
@@ -181,10 +187,19 @@ it.effect("validates and persists settings with the owning window authority", ()
               setPreviewsDocked: () => Effect.void,
               restingCoverage: () => ({ chats: [], turns: [], showing: false }),
               presentReadback: () => false,
-              syncCommandKeymap: () => Effect.sync(() => miniRegistrationIssue),
-              restoreCommandKeymap: () => Effect.void,
+              syncCommandKeymap: (state) =>
+                Effect.sync(() => {
+                  miniKeymap = state;
+                  return miniRegistrationIssue;
+                }),
               decorateKeymap: (state) => state,
               withDialog: (_, open) => open(),
+            }),
+            Layer.succeed(WindowSaveRuntime, {
+              save: Effect.void,
+              act: () => Effect.void,
+              syncCommandKeymap: () => Effect.sync(() => windowSaveRegistrationIssue),
+              decorateKeymap: (state) => state,
             }),
             Layer.succeed(DesktopNotificationRuntime, {
               authorization: {
@@ -585,6 +600,19 @@ it.effect("validates and persists settings with the owning window authority", ()
     assert.deepEqual((yield* settings.snapshot()).commandKeymap, savedKeymap);
     assert.strictEqual(restoredDictationKeymaps, 1);
     miniRegistrationIssue = null;
+    // A shortcut one feature cannot take leaves every other feature on its saved one.
+    windowSaveRegistrationIssue = {
+      kind: "shortcut-unavailable",
+      message: "This shortcut is already in use or unavailable.",
+    };
+    assert.deepEqual(yield* handlers.get("reset-codex-command-keybindings")!(event), {
+      type: "rejected",
+      state: savedKeymap,
+      reason: windowSaveRegistrationIssue,
+    });
+    assert.deepEqual(miniKeymap, savedKeymap);
+    assert.strictEqual(restoredDictationKeymaps, 2);
+    windowSaveRegistrationIssue = null;
 
     const keybindingResults = yield* Effect.all(
       [

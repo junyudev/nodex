@@ -301,6 +301,41 @@ asks the Agent to open with one or two sentences the reader can decide from,
 put the evidence after them, and write in the reader's language; see
 [Agent Interface Behavior](agent-interface-behavior.md).
 
+## Saving a window
+
+On macOS, `Save window to Inbox` saves the window in front of the person, its picture and its
+text, as one Library Inbox message. `Shift+Option+S` does it from any app, and so does the window
+button on [Mini's dock](./mini-behavior.md#on-screen); the person never leaves the app they are in.
+
+- **Only when asked.** Finding, picturing and reading a window all happen inside that one request.
+  Nodex never watches other apps, and nothing else starts a save.
+- **Which window.** The frontmost window that is not Nodex's own. While a Nodex window is in front,
+  the save says so instead of taking a window hidden behind it.
+- **The message.** It opens with the picture, a Library File, then one line with the window's title,
+  its app and when it was saved. The window's text comes last, in a closed fold named
+  `Window text`, so a long window never fills the Inbox. The text is literal: nothing a window says
+  reads as markup, a mention or a link. Search finds it, and a chat the message goes to receives
+  all of it.
+- **The text** is what the app offers assistive technology: what is on screen first, then what the
+  same window holds beyond it, up to 40,000 bytes. Password fields are left out. Past that, the
+  fold reads `Window text, shortened`. An app that offers no text gives its picture alone.
+- **Who reads it.** A saved window can hold anything, so Nodex's Agent never sees it on its own,
+  however `Suggestions` is set: the row says so, and its picture and text go to an Agent only when the
+  person asks with `Suggest`, `Suggest together` or a selection. Grouping the whole Inbox leaves it
+  out. `Settings → Inbox → Include windows you save` treats saved windows like other messages.
+  Either way, a decision about one always waits for the person to confirm it.
+- **Where it goes.** It lands in the Library Inbox of this desktop's own Space, whichever Space a
+  window shows, and is seen there like any other message: on the person's paired phones, by any
+  [Member](team-space-behavior.md) who joined that Space, and by an Agent asked to look.
+- **Nothing captured is lost.** The capture is kept on this computer before it is sent. When the
+  Inbox cannot take it, or has not within a few seconds, Nodex says so and keeps trying, also after
+  a restart, until the same message arrives once.
+- **Feedback** shows on Mini, also while Mini is hidden: that the save is under way, then
+  `Saved to Inbox` with `Undo` and `Open`. `Undo` deletes the message and moves its picture to
+  Trash. A window that gives only its picture or only its text is saved with what it gave, and the
+  notice says what is missing. Missing Screen Recording or Accessibility permission offers
+  `Allow…`, which opens that page of System Settings; Nodex never asks for either by itself.
+
 ## Editing a message
 
 `Edit` rewrites a message that is still waiting in the Inbox, in its own bubble,
@@ -803,7 +838,7 @@ one on its own. The `Suggestions` preference chooses when they run:
 
 - **Automatically**, the default: each message gets advice once, when it is
   sent or its rewrite in the stream is saved. [Follow-ups](#batches) wait to be
-  grouped instead.
+  grouped instead. [Saved windows](#saving-a-window) wait to be asked about.
 - **When I ask:** a message gets advice only when the user asks with `Suggest`,
   `Suggest again`, `Retry`, or `Suggest together`.
 - **Off:** nothing suggests, and the Inbox offers no way to ask.
@@ -1071,7 +1106,9 @@ and its row show one of these:
   failure says so in place of the note, and the same button retries. Editing the
   text back makes the suggestion current again.
 - **No advice requested, or suggestions off:** `Handle manually`, `Suggest`
-  unless suggestions are off, and `Add to Todo` or `Save to Notes` by kind.
+  unless suggestions are off, and `Add to Todo` or `Save to Notes` by kind. A
+  [saved window](#saving-a-window) also says that Nodex's Agent has not seen it and
+  what `Suggest` would send.
 
 The row ends with its decision, flush with the card's right edge, so the step
 the row recommends is always in the same horizontal place. A labeled action

@@ -1336,6 +1336,18 @@ export const CODEX_COMMAND_REGISTRY = [
     },
   ),
   command(
+    "saveWindowToInbox",
+    "Save window to Inbox",
+    "The front window’s picture and text, as a message",
+    315,
+    "os-global",
+    SURFACE_SHORTCUT,
+    ["Shift+Alt+S"],
+    {
+      available: false,
+    },
+  ),
+  command(
     "globalDictationHold",
     "Dictation shortcut",
     "Hold to dictate or double-tap for hands-free dictation",
@@ -1717,6 +1729,10 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.openMini.title",
     defaultMessage: "Open Mini",
   },
+  saveWindowToInbox: {
+    id: "command.saveWindowToInbox.title",
+    defaultMessage: "Save window to Inbox",
+  },
   globalDictationHold: {
     id: "command.globalDictationHold.title",
     defaultMessage: "Dictation shortcut",
@@ -2035,6 +2051,10 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
     id: "command.openMini.description",
     defaultMessage: "Show Mini over any app",
   },
+  saveWindowToInbox: {
+    id: "command.saveWindowToInbox.description",
+    defaultMessage: "The front window’s picture and text, as a message",
+  },
   globalDictationHold: {
     id: "command.globalDictationHold.description",
     defaultMessage: "Hold to dictate or double-tap for hands-free dictation",
@@ -2065,6 +2085,12 @@ export function commandDescriptionMessage(entry: {
   return { id, defaultMessage };
 }
 
+/** Commands whose shortcut works in every app: each needs a chord the system lets Nodex own. */
+const isOsGlobalCommand = (commandId: string): boolean =>
+  commandId === "openMini" ||
+  commandId === "saveWindowToInbox" ||
+  isGlobalDictationCommand(commandId);
+
 export function normalizeCommandKeybindingOverrides(
   value: unknown,
   platform: RuntimePlatform = resolveRuntimePlatform(),
@@ -2076,7 +2102,7 @@ export function normalizeCommandKeybindingOverrides(
   return Object.entries(value as Record<string, unknown>).reduce<CommandKeybindingOverrides>(
     (acc, [commandId, rawKeys]) => {
       if (!Array.isArray(rawKeys)) return acc;
-      const isGlobal = commandId === "openMini" || isGlobalDictationCommand(commandId);
+      const isGlobal = isOsGlobalCommand(commandId);
       const normalized = rawKeys
         .filter((rawKey): rawKey is string => typeof rawKey === "string")
         .map((rawKey) =>
@@ -2114,8 +2140,9 @@ export function createCommandKeymapState(
         ...entry,
         available:
           entry.available ||
-          ((platform === "macOS" || platform === "windows") &&
-            (entry.id === "openMini" || isGlobalDictationCommand(entry.id))),
+          (entry.id === "saveWindowToInbox"
+            ? platform === "macOS"
+            : (platform === "macOS" || platform === "windows") && isOsGlobalCommand(entry.id)),
         defaultKeybindings: entry.defaultKeybindings.map(cloneKeybinding),
         keybindings: keybindings.map(cloneKeybinding),
         customKeybindings: customKeybindings?.map(cloneKeybinding) ?? null,
@@ -2478,9 +2505,7 @@ export function findCommandKeybindingConflict(
     for (const binding of entry.keybindings) {
       const key = binding.key ? normalizeAccelerator(binding.key) : "";
       if (!key) continue;
-      const bothOsGlobal =
-        entry.shortcutScope === "os-global" &&
-        (commandId === "openMini" || isGlobalDictationCommand(commandId));
+      const bothOsGlobal = entry.shortcutScope === "os-global" && isOsGlobalCommand(commandId);
       if (bothOsGlobal && areOsGlobalShortcutsEqual(normalized, key, state.platform)) {
         return { commandId: entry.id, commandTitle: entry.title, key };
       }

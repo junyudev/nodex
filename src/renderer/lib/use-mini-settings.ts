@@ -44,9 +44,28 @@ export function subscribeMiniSettings(client: QueryClient): () => void {
 
 /** The shortcut that opens Mini now; null while it is unassigned or another app or Nodex holds it. */
 export function useMiniShortcut(): CommandShortcutPresentation | null {
+  return useGlobalCommand("openMini").shortcut;
+}
+
+/** Saving the window in front to the Inbox: whether this computer can, and its shortcut now. */
+export const useSaveWindowCommand = (): GlobalCommand => useGlobalCommand("saveWindowToInbox");
+
+interface GlobalCommand {
+  readonly available: boolean;
+  /** Null while it is unassigned or another app or Nodex holds it. */
+  readonly shortcut: CommandShortcutPresentation | null;
+}
+
+function useGlobalCommand(commandId: string): GlobalCommand {
   const keymap = useCommandKeymapState().data;
-  if (!keymap || getCommandEntry(keymap, "openMini")?.registrationIssue) return null;
-  return resolveCommandShortcutPresentation(keymap, "openMini");
+  const entry = keymap ? getCommandEntry(keymap, commandId) : undefined;
+  return {
+    available: entry?.available === true,
+    shortcut:
+      keymap && entry && !entry.registrationIssue
+        ? resolveCommandShortcutPresentation(keymap, commandId)
+        : null,
+  };
 }
 
 /** Whether Mini is shown over other apps and how it rests, as the Profile keeps it. */

@@ -3,12 +3,14 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { render, settleAsyncRender } from "@/test/dom";
+import { createCommandKeymapState } from "../../../shared/command-keybindings";
 import { DEFAULT_INBOX_SETTINGS, type InboxChat } from "../../../shared/inbox";
 import type { Project } from "../../../shared/types";
 import { readInboxSettings, updateInboxSettings } from "@/lib/inbox-runtime";
 import type { FindPhase, FindRequest, FindResponse } from "../../../shared/find";
 import { chatFindHit, findFixture } from "@/test/find-fixture";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
+import { commandKeymapStateQueryOptions } from "@/lib/query-options";
 import { agentRuntimeProvidersQueryOptions } from "@/lib/use-agent-runtime-providers";
 import {
   InboxDispatchEditor,
@@ -71,13 +73,17 @@ vi.mock("@/lib/renderer-transport", () => ({
       return () => agentSettingsListeners.delete(listener);
     },
     subscribeModelPolicyChanges: () => () => {},
+    subscribeCommandKeymapChanges: () => () => {},
   }),
 }));
 
 const renderQuery = (
   children: ReactNode,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-) => render(<QueryClientProvider client={client}>{children}</QueryClientProvider>);
+) => {
+  client.setQueryData(commandKeymapStateQueryOptions().queryKey, createCommandKeymapState());
+  return render(<QueryClientProvider client={client}>{children}</QueryClientProvider>);
+};
 /** The editor with an owner for its draft, as every message, selection and batch has one. */
 function DispatchEditor({
   initial,

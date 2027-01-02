@@ -502,8 +502,8 @@ override captured during bootstrap remains effective and the UI marks the
 affected control as managed. Backup scheduling reapplies immediately; settings
 that require restart say so in the UI.
 
-Settings → Inbox keeps the suggestion mode, Agent, concurrency, and routing
-preferences in the Profile. The **Nodex may, without asking** choices belong to
+Settings → Inbox keeps the suggestion mode, whether it includes saved windows, its Agent,
+concurrency, and routing preferences in the Profile. The **Nodex may, without asking** choices belong to
 each Member of each Space and are saved in Core. All four choices are off by
 default.
 

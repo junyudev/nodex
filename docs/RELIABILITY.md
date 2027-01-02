@@ -198,6 +198,13 @@ Core and the Runtime recognize the message identity, so a lost answer cannot sen
 outbox holds no chat history: a message leaves it once its chat takes it, the person takes it back,
 or a refusal has been shown.
 
+A window the person [saves to the Inbox](product-specs/inbox-behavior.md#saving-a-window) cannot be
+captured again once it has changed, so Main keeps it the same way: one private folder with the
+picture and the message's identities, written before Core hears of it and removed once Core confirms
+the message. The message's words are settled and kept before the first send, so a repeat is the same
+message in any display language or time zone. Delivery repeats after 15 seconds, one minute, five minutes and then every 30, and at
+launch. When the disk refuses the copy, the save still tries the Inbox at once.
+
 Store migrations accept only exact catalog identities. Core validates the
 source, creates a content-addressed SQLite Online Backup, applies the selected
 forward step in one atomic live-Store transaction, and validates exact current

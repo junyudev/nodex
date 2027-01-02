@@ -2853,8 +2853,8 @@ export interface components {
                 readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
                 readonly batch?: components["schemas"]["InboxBatch"] | null;
                 /**
-                 * @description The message as the stream shows it, in Nodex Markdown: the Page body when it
-                 *     fits the stream budget, otherwise the opening of its text as paragraphs.
+                 * @description The message as the stream shows it, in Nodex Markdown: the Page body when it fits the stream
+                 *     budget, otherwise its opening, which keeps the message's images and folds.
                  */
                 readonly body: string;
                 /**
@@ -2885,6 +2885,8 @@ export interface components {
                 readonly snooze: components["schemas"]["InboxSnooze"] | null;
                 readonly source: components["schemas"]["ProjectWorkspaceInboxSource"];
                 readonly submitted_at: string;
+                /** @description Nodex reads this message for a suggestion only when a person asks for one. */
+                readonly suggest_on_request?: boolean;
                 readonly suggestion_error?: string | null;
                 readonly suggestion_state: components["schemas"]["ProjectWorkspaceInboxSuggestionState"];
                 readonly title: string;
@@ -9738,6 +9740,8 @@ export interface components {
                 /** @description The sender saved this for later. Standing consent cannot decide it for them. */
                 readonly require_confirmation?: boolean;
                 readonly start?: components["schemas"]["ProjectWorkspaceInboxStartRequest"] | null;
+                /** @description Nodex reads this message for a suggestion only when a person asks for one. */
+                readonly suggest_on_request?: boolean;
                 readonly title?: string | null;
             } | {
                 /** @enum {string} */
@@ -12405,8 +12409,8 @@ export interface components {
             readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
             readonly batch?: components["schemas"]["InboxBatch"] | null;
             /**
-             * @description The message as the stream shows it, in Nodex Markdown: the Page body when it
-             *     fits the stream budget, otherwise the opening of its text as paragraphs.
+             * @description The message as the stream shows it, in Nodex Markdown: the Page body when it fits the stream
+             *     budget, otherwise its opening, which keeps the message's images and folds.
              */
             readonly body: string;
             /**
@@ -12437,6 +12441,8 @@ export interface components {
             readonly snooze: components["schemas"]["InboxSnooze"] | null;
             readonly source: components["schemas"]["ProjectWorkspaceInboxSource"];
             readonly submitted_at: string;
+            /** @description Nodex reads this message for a suggestion only when a person asks for one. */
+            readonly suggest_on_request?: boolean;
             readonly suggestion_error?: string | null;
             readonly suggestion_state: components["schemas"]["ProjectWorkspaceInboxSuggestionState"];
             readonly title: string;
@@ -13383,6 +13389,8 @@ export interface components {
             /** @description The sender saved this for later. Standing consent cannot decide it for them. */
             readonly require_confirmation?: boolean;
             readonly start?: components["schemas"]["ProjectWorkspaceInboxStartRequest"] | null;
+            /** @description Nodex reads this message for a suggestion only when a person asks for one. */
+            readonly suggest_on_request?: boolean;
             readonly title?: string | null;
         } | {
             /** @enum {string} */

@@ -92,6 +92,7 @@ fn automatic_inbox_confirmation_enforces_source_intent_basis_and_action_in_the_t
         );
         let send = ProjectWorkspaceIntent::SendInboxMessage {
             require_confirmation: case == "saved-for-later",
+            suggest_on_request: false,
             agent: None,
             start: None,
             reply_to_page_id: None,
@@ -1563,6 +1564,82 @@ fn tidy_item(module: &ProjectWorkspaceModule, page: &str) -> ProjectWorkspaceInb
     *item
 }
 
+#[test]
+fn a_message_that_waits_to_be_asked_is_read_only_when_a_person_asks() {
+    let w = seeded_workspace();
+    let m = &w.module;
+    let capture = |id: &str| ProjectWorkspaceIntent::SendInboxMessage {
+        require_confirmation: false,
+        suggest_on_request: true,
+        agent: None,
+        start: None,
+        reply_to_page_id: None,
+        expected_store_epoch: None,
+        page_id: format!("page:{id}"),
+        document_id: format!("document:{id}"),
+        body: "What another window showed".into(),
+        title: Some("Another window".into()),
+        project_id: None,
+    };
+    apply_host(m, "capture", capture("private"));
+    let read = || tidy_item(m, "page:private");
+    assert!(read().suggest_on_request);
+    assert_eq!(
+        read().suggestion_state,
+        ProjectWorkspaceInboxSuggestionState::None
+    );
+    let edited = read();
+    apply_host(
+        m,
+        "edit",
+        ProjectWorkspaceIntent::EditInboxMessage {
+            page_id: edited.page_id,
+            basis: edited.basis,
+            original_body: edited.body,
+            body: "What another window showed, and why it matters".into(),
+        },
+    );
+    // Neither the automatic pass nor tidying the whole Inbox reads it, before or after an edit.
+    super::prepare_stop_test_batch(m, "request:automatic");
+    assert!(requests(m).is_empty());
+    send(m, "ordinary", "An ordinary message");
+    tidy(
+        m,
+        "tidy:all",
+        ProjectWorkspaceInboxScope::Library,
+        None,
+        None,
+    );
+    assert_eq!(requests(m).len(), 1);
+    assert_eq!(requests(m)[0].page_ids, ["page:ordinary"]);
+    assert_eq!(
+        read().suggestion_state,
+        ProjectWorkspaceInboxSuggestionState::None
+    );
+    // Choosing it is asking.
+    tidy(
+        m,
+        "tidy:chosen",
+        ProjectWorkspaceInboxScope::Library,
+        None,
+        Some(&["page:private"]),
+    );
+    assert_eq!(
+        read().suggestion_state,
+        ProjectWorkspaceInboxSuggestionState::Pending
+    );
+    grouped_request(m, "suggest:chosen", vec!["page:private".into()]);
+    assert!(requests(m).iter().any(|request| {
+        request.request_id == "suggest:chosen" && request.page_ids == ["page:private"]
+    }));
+    // An Agent's message reaches its person with advice; it cannot hold that back.
+    runtime_session(m, "source", None);
+    assert_eq!(
+        apply_host_error(m, "agent", agent_command("source", capture("agent"))),
+        CoreErrorCode::InvalidInput
+    );
+}
+
 fn observe_tidy_chat(
     m: &ProjectWorkspaceModule,
     operation: &str,
@@ -2461,6 +2538,7 @@ fn automatic_filing_requires_file_consent_and_rechecks_it_before_confirming() {
             "source",
             ProjectWorkspaceIntent::SendInboxMessage {
                 require_confirmation: false,
+                suggest_on_request: false,
                 page_id: "page:agent-report".into(),
                 document_id: "document:agent-report".into(),
                 body: "A completed report.".into(),
@@ -2551,6 +2629,7 @@ fn automatic_follow_ups_require_one_source_and_strip_extras() {
                 source,
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     page_id: format!("page:{id}"),
                     document_id: format!("document:{id}"),
                     body: "Follow-up.".into(),

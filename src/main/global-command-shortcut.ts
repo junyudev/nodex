@@ -9,32 +9,42 @@ import {
   toElectronAccelerator,
   type CommandKeybindingRejection,
   type CommandKeymapState,
-} from "../../shared/command-keybindings";
+} from "../shared/command-keybindings";
 import {
   acquireDesktopShortcutOwnership,
   type DesktopShortcutOwnershipLease,
-} from "../dictation/global-dictation-ownership-lock";
+} from "./dictation/global-dictation-ownership-lock";
 
-const commandId = "openMini";
 const unavailable = (message: string): CommandKeybindingRejection => ({
   kind: "shortcut-unavailable",
   message,
 });
 
-/** Electron and the machine-wide lease both have to admit the configured chord. */
-export class GlobalMiniShortcut {
+/**
+ * Keeps one command's chord registered with the system, so it works while another app is in front.
+ * Electron and a machine-wide lease both have to admit it.
+ */
+export class GlobalCommandShortcut {
   #lease: DesktopShortcutOwnershipLease | null = null;
   #registered: string | undefined;
   #issue: CommandKeybindingRejection | null = null;
 
-  constructor(private readonly onShortcut: () => void) {}
+  constructor(
+    private readonly options: {
+      readonly commandId: string;
+      /** Names the machine-wide lease that keeps two Nodex instances off one chord. */
+      readonly lockName: string;
+      readonly onPressed: () => void;
+    },
+  ) {}
 
   #loseOwnership = (): void => {
     this.dispose();
-    this.#issue = unavailable("Another Nodex instance owns the Mini shortcut.");
+    this.#issue = unavailable("Another Nodex instance owns this shortcut.");
   };
 
   sync(state: CommandKeymapState): CommandKeybindingRejection | null {
+    const { commandId } = this.options;
     const key = getCommandEntry(state, commandId)?.available
       ? getPrimaryCommandAccelerator(state, commandId)
       : null;
@@ -64,16 +74,16 @@ export class GlobalMiniShortcut {
     }
     if (this.#lease && !this.#lease.isOwner()) this.dispose();
     this.#lease ??= acquireDesktopShortcutOwnership(
-      join(tmpdir(), "nodex-open-mini.lock"),
+      join(tmpdir(), `${this.options.lockName}.lock`),
       this.#loseOwnership,
     );
     if (!this.#lease) {
-      return this.#reject(unavailable("Another Nodex instance owns the Mini shortcut."));
+      return this.#reject(unavailable("Another Nodex instance owns this shortcut."));
     }
 
     const accelerator = toElectronAccelerator(key);
     if (!accelerator || !this.#register(accelerator)) {
-      return this.#reject(unavailable("The Mini shortcut is already in use or unavailable."));
+      return this.#reject(unavailable("This shortcut is already in use or unavailable."));
     }
     if (this.#registered) globalShortcut.unregister(this.#registered);
     this.#registered = accelerator;
@@ -91,7 +101,7 @@ export class GlobalMiniShortcut {
   }
 
   #onPressed = (): void => {
-    if (this.#lease?.isOwner()) this.onShortcut();
+    if (this.#lease?.isOwner()) this.options.onPressed();
   };
 
   #reject(issue: CommandKeybindingRejection): CommandKeybindingRejection {
@@ -109,7 +119,7 @@ export class GlobalMiniShortcut {
     return {
       ...state,
       entries: state.entries.map((entry) =>
-        entry.id === commandId ? { ...entry, registrationIssue: issue } : entry,
+        entry.id === this.options.commandId ? { ...entry, registrationIssue: issue } : entry,
       ),
     };
   }

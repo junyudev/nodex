@@ -29,6 +29,7 @@ import {
 } from "../../../shared/mini";
 import { MiniCompanion } from "../../mini/MiniCompanion";
 import { MiniRuntime } from "../../mini/MiniRuntime";
+import { WindowSaveRuntime } from "../../window-save/WindowSaveRuntime";
 import type { MiniWindowController } from "../../mini/mini-window-controller";
 import { DeepLinkRuntime } from "../../host-runtime/DeepLinkRuntime";
 import { RemoteHostedPipRuntime } from "../../host-runtime/RemoteHostedPipRuntime";
@@ -284,6 +285,7 @@ it.effect("only the owned Mini document can submit bounded layout and preview vi
             Layer.succeed(ElectronIpc, ipc),
             Layer.succeed(MiniRuntime, mini),
             Layer.succeed(MiniCompanion, {} as MiniCompanion["Service"]),
+            Layer.succeed(WindowSaveRuntime, {} as WindowSaveRuntime["Service"]),
             Layer.succeed(DeepLinkRuntime, {} as DeepLinkRuntime["Service"]),
             Layer.succeed(RendererClientRuntime, {} as RendererClientRuntime["Service"]),
             Layer.succeed(ScopedCallbackRuntime, {} as ScopedCallbackRuntime["Service"]),
@@ -307,7 +309,7 @@ it.effect("only the owned Mini document can submit bounded layout and preview vi
     const setVisibility = handlers.get("mini:preview-visibility")!;
     const base = { x: 100, y: 1400, width: 120, height: 45 };
     const layout = { content: { ...base, y: 500, height: 945 }, base };
-    const dockWidth = miniDockWidth(false);
+    const dockWidth = miniDockWidth({ dictate: false, saveWindow: true });
 
     assert.isTrue(Exit.isFailure(yield* Effect.exit(report(event(41), layout, dockWidth))));
     assert.isTrue(

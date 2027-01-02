@@ -831,6 +831,7 @@ describe("ApplicationSettings", () => {
           useModelGuide: true,
           showPageBesideNewChats: true,
           newChatsUseWorktrees: true,
+          suggestSavedWindows: false,
         });
         const chosen = {
           instanceId: "codex",
@@ -868,6 +869,7 @@ describe("ApplicationSettings", () => {
             useModelGuide: false,
             showPageBesideNewChats: false,
             newChatsUseWorktrees: false,
+            suggestSavedWindows: true,
           },
         });
         assert.deepInclude(
@@ -878,6 +880,7 @@ describe("ApplicationSettings", () => {
             useModelGuide: false,
             showPageBesideNewChats: false,
             newChatsUseWorktrees: false,
+            suggestSavedWindows: true,
           },
         );
         assert.notProperty(server, "inbox_chat_model");

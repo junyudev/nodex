@@ -20,6 +20,18 @@ export interface LibraryUpload {
 export const makeLibraryUploads = Effect.gen(function* () {
   const library = yield* LibraryModule;
   const authority = yield* CoreAuthority;
+  const current = (fileId: string) =>
+    library.read(libraryContentRoute, { read: { mode: "file", file_id: fileId } }).pipe(
+      Effect.flatMap((result) => {
+        if (!result.ok)
+          return result.error.code === "resource_not_found"
+            ? Effect.succeed(null)
+            : Effect.fail(new Error(result.error.message));
+        return result.value.value.kind === "file"
+          ? Effect.succeed(result.value.value.value)
+          : Effect.fail(new Error("The Library returned another kind of record"));
+      }),
+    );
   const save = Effect.fn("LibraryUploads.save")(function* (purpose: string, upload: LibraryUpload) {
     const etag = contentFingerprint(upload.bytes);
     const holdsUpload = (file: LibraryFile) =>
@@ -27,18 +39,6 @@ export const makeLibraryUploads = Effect.gen(function* () {
       file.blob_etag === etag &&
       file.mime_type === upload.mimeType &&
       file.byte_length === upload.bytes.byteLength;
-    const current = (fileId: string) =>
-      library.read(libraryContentRoute, { read: { mode: "file", file_id: fileId } }).pipe(
-        Effect.flatMap((result) => {
-          if (!result.ok)
-            return result.error.code === "resource_not_found"
-              ? Effect.succeed(null)
-              : Effect.fail(new Error(result.error.message));
-          return result.value.value.kind === "file"
-            ? Effect.succeed(result.value.value.value)
-            : Effect.fail(new Error("The Library returned another kind of record"));
-        }),
-      );
     for (let candidate = 0; ; candidate++) {
       const fileId = stableId(
         purpose,
@@ -78,5 +78,18 @@ export const makeLibraryUploads = Effect.gen(function* () {
       if (saved && holdsUpload(saved)) return fileId;
     }
   });
-  return { save };
+  /** Moves a File this upload made to the Library trash; one already gone stays gone. */
+  const trash = Effect.fn("LibraryUploads.trash")(function* (fileId: string) {
+    const file = yield* current(fileId);
+    if (file?.lifecycle !== "live") return;
+    yield* library.apply(libraryContentRoute, {
+      operationId: createOperationId("library.upload"),
+      storeEpoch: authority.identity.storeEpoch,
+      operation: {
+        kind: "apply_file_change",
+        change: { kind: "trash", file_id: fileId, expected_revision: file.revision },
+      },
+    });
+  });
+  return { save, trash };
 });

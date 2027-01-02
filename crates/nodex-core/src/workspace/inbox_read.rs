@@ -942,11 +942,12 @@ fn read_item(
     let row = read_entry(connection, page_id, MAX_STREAM_BODY_BYTES)?;
     let (body, body_truncated) = stream_body(&row);
     let location = location(connection, home, &row)?;
-    let (important, moved_to_inbox, follow_up) = connection.query_row(
-        "SELECT entry.important,entry.moved_to_inbox,COALESCE((SELECT follow_up FROM inbox_intake WHERE page_id=?1),0)
+    let (important, moved_to_inbox, follow_up, suggest_on_request) = connection.query_row(
+        "SELECT entry.important,entry.moved_to_inbox,COALESCE((SELECT follow_up FROM inbox_intake WHERE page_id=?1),0),
+           entry.suggest_on_request
          FROM inbox_entries entry WHERE entry.page_id=?1",
         [page_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, bool>(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, bool>(2)?, row.get(3)?)),
     )?;
     let proposal = row
         .current_proposal_id
@@ -995,6 +996,7 @@ fn read_item(
                 "SELECT COALESCE((SELECT in_inbox FROM inbox_rows WHERE row_kind='intake' AND page_id=?1),0)",
                 [page_id], |r| r.get(0),
             )?,
+            suggest_on_request,
             suggestion_state: if preparation_error.is_some() {
                 ProjectWorkspaceInboxSuggestionState::Failed
             } else {
@@ -2227,6 +2229,7 @@ mod tests {
             "large-capture",
             ProjectWorkspaceIntent::SendInboxMessage {
                 require_confirmation: false,
+                suggest_on_request: false,
                 agent: None,
                 start: None,
                 reply_to_page_id: None,

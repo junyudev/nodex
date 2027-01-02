@@ -547,6 +547,13 @@ together. The helper answers one request and exits. The runtime's `Ref` owns the
 recently offered target handles, and renderer IPC borrows the runtime without a
 second cache or scheduler.
 
+Saving a window to the Inbox borrows that runtime for one finding and one capture, and Main owns
+the rest: the helper writes the picture straight into a private outbox folder in the Profile, the
+outbox record fixes the message's Page, Document and operation identities, and Library and Inbox
+commands replay from it until Core confirms the message. The outbox holds no content authority and
+is empty between saves. Mini presents the outcome and owns none of it. See
+[Saving a window](product-specs/inbox-behavior.md#saving-a-window).
+
 Native application MCP invocation admission belongs to the exact Codex Endpoint generation's
 request inbox Scope. Only canonical protocol notifications admitted after Turn authority capture
 can establish invocation identity; MCP metadata must match the observed Thread, Turn, call, tool,

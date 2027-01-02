@@ -41,10 +41,54 @@ export interface MiniSeen {
  */
 export const MINI_READBACK_CHANNEL = "mini:readback";
 
+/**
+ * Main → panel renderer: how saving a window to the Inbox stands, or null once there is nothing
+ * to say. Sent whenever it changes and again whenever the panel renderer reports ready.
+ */
+export const MINI_WINDOW_SAVE_CHANNEL = "mini:window-save";
+
+/** A system permission that a saved window needs: its picture, then its text. */
+export type WindowSavePermission = "screen-recording" | "accessibility";
+
+/** How saving the window in front of the person to the Inbox stands. */
+export type MiniWindowSave = { readonly id: string } & (
+  | { readonly kind: "saving"; readonly appName: string }
+  | {
+      readonly kind: "saved";
+      readonly title: string;
+      /** A small data URL of the picture. */
+      readonly picture: string | null;
+      /** What this window did not give, and the permission that would, if one is missing. */
+      readonly missing: {
+        readonly part: "picture" | "text";
+        readonly permission: WindowSavePermission | null;
+      } | null;
+    }
+  /** Captured and safe on this computer, but not in the Inbox yet. */
+  | { readonly kind: "kept"; readonly title: string; readonly picture: string | null }
+  | {
+      readonly kind: "failed";
+      readonly reason: "nodex-in-front" | "no-window" | "unreadable" | "not-kept";
+    }
+  | { readonly kind: "needs-permission"; readonly permission: WindowSavePermission }
+);
+
+/** What a person does about a window save from the panel. */
+export const MINI_WINDOW_SAVE_ACTIONS = ["dismiss", "undo", "retry", "allow"] as const;
+
+export type MiniWindowSaveAction = (typeof MINI_WINDOW_SAVE_ACTIONS)[number];
+
 export const MINI_DOCK_HEIGHT = 40;
 
-/** Width of the pill with its optional dictation button, in DIP. */
-export const miniDockWidth = (canDictate: boolean): number => (canDictate ? 115 : 81);
+/** What the dock offers beside starting a chat. */
+export interface MiniDockOffers {
+  readonly dictate: boolean;
+  readonly saveWindow: boolean;
+}
+
+/** Width of the pill with its optional buttons, in DIP. */
+export const miniDockWidth = ({ dictate, saveWindow }: MiniDockOffers): number =>
+  81 + (dictate ? 34 : 0) + (saveWindow ? 34 : 0);
 
 export interface MiniPoint {
   readonly x: number;
@@ -145,6 +189,14 @@ export type MiniPresentationEvent =
   | ({
       /** On screen without the keyboard: the dock and its cards. */
       readonly kind: "resting";
+      readonly generation: number;
+    } & MiniGeometry)
+  | ({
+      /**
+       * On screen without the keyboard only to say how a window save stands, while Mini is
+       * otherwise put away: no dock and no cards.
+       */
+      readonly kind: "notice";
       readonly generation: number;
     } & MiniGeometry)
   | {
@@ -250,6 +302,10 @@ export interface MiniIpcApi {
   "mini:release": { args: [generation: number]; result: void };
   /** Bring a Nodex window forward showing the target; Mini keeps resting. */
   "mini:open": { args: [target: MiniOpenTarget]; result: void };
+  /** Save the window behind Mini to the Inbox, as its shortcut does. */
+  "mini:save-window": { args: []; result: void };
+  /** Act on the window save the panel shows; one it no longer shows is left alone. */
+  "mini:window-save-action": { args: [id: string, action: MiniWindowSaveAction]; result: void };
   /** Offer Mini's own menu at the pointer: Settings, and showing or hiding Mini. */
   "mini:menu": { args: []; result: void };
   /** One Member companion call, as the personal Space's owner on this desktop. */

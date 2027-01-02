@@ -12,6 +12,10 @@ The editable settings tab covers Nodex-supported command ids only. Page editor `
 
 **Shift+Alt+Space** (Shift+Option+Space on macOS) opens Mini over the current app on macOS and Windows. Edit or unassign the shortcut in **Settings → Keyboard shortcuts**. Mini uses a distinct chord from global dictation. See [Mini](product-specs/mini-behavior.md).
 
+## Save Window to Inbox
+
+**Shift+Option+S** saves the window in front of you, its picture and text, as an Inbox message, from any app on macOS. Edit or unassign it in **Settings → Keyboard shortcuts**; while it is assigned, no app receives the chord, so reassign it if your keyboard layout types a character with it. See [Saving a window](product-specs/inbox-behavior.md#saving-a-window).
+
 ## Focus and Typing
 
 Chat, navigation, and panel modifier shortcuts work while focus is in the chat

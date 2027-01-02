@@ -76,7 +76,7 @@ system runtimes and the Profile are left intact. If those files cannot be
 released, maintenance fails before replacing or removing them.
 
 Background service installation, Browser control,
-Computer control, Appshot and Apple DeviceCheck are unavailable on Windows.
+Computer control, Appshot, saving a window to the Inbox and Apple DeviceCheck are unavailable on Windows.
 Main's host capability policy gates native acquisition. Existing typed feature
 availability observations govern renderer actions; an unavailable integration
 cannot load a macOS native bridge or prevent local startup.

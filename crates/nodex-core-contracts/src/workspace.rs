@@ -2887,6 +2887,9 @@ pub enum ProjectWorkspaceIntent {
         /// The sender saved this for later. Standing consent cannot decide it for them.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         require_confirmation: bool,
+        /// Nodex reads this message for a suggestion only when a person asks for one.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        suggest_on_request: bool,
         /// The Agent Assignee of this new message Page.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<crate::library::AgentWorkSelection>,

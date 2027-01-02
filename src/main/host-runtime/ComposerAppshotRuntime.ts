@@ -18,6 +18,7 @@ import {
   makeComposerAppshotLivePlatform,
   resolveComposerAppshotCaptureSize,
   resolveComposerAppshotWindowTitle,
+  type AppshotWindowCapture,
   type ComposerAppshotHelperTarget,
   type ComposerAppshotPlatform,
 } from "../composer-appshot-platform";
@@ -52,6 +53,16 @@ export class ComposerAppshotRuntime extends Context.Service<
     readonly capture: (
       targetId: string,
     ) => Effect.Effect<CodexComposerAppshotContext, ComposerAppshotRuntimeError>;
+    /** Names the window behind Nodex without reading what it shows; null when there is none. */
+    readonly findWindow: Effect.Effect<
+      ComposerAppshotHelperTarget | null,
+      ComposerAppshotRuntimeError
+    >;
+    /** Saves that window's picture to the path and reads its text, without storing either here. */
+    readonly captureWindow: (
+      target: ComposerAppshotHelperTarget,
+      picturePath: string,
+    ) => Effect.Effect<AppshotWindowCapture, ComposerAppshotRuntimeError>;
   }
 >()("nodex/main/host-runtime/ComposerAppshotRuntime") {}
 
@@ -219,7 +230,17 @@ export const liveWithPlatform = (
         });
       });
 
-      return ComposerAppshotRuntime.of({ capture, readTarget });
+      const findWindow = Effect.gen(function* () {
+        if (!(yield* available)) return null;
+        return yield* fromPlatformPromise("find-window-behind", platform.findWindowBehind);
+      });
+
+      const captureWindow = (target: ComposerAppshotHelperTarget, picturePath: string) =>
+        fromPlatformPromise("capture-window", (signal) =>
+          platform.captureWindow(target, picturePath, signal),
+        );
+
+      return ComposerAppshotRuntime.of({ capture, captureWindow, findWindow, readTarget });
     }),
   );
 

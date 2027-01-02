@@ -332,6 +332,14 @@ export const settingsMessages = defineMessages({
     id: "settings.search.inbox.suggestWithDescription",
     defaultMessage: "The Agent and model that write suggestions.",
   },
+  inboxSearchSavedWindows: {
+    id: "settings.search.inbox.savedWindows",
+    defaultMessage: "Include windows you save",
+  },
+  inboxSearchSavedWindowsDescription: {
+    id: "settings.search.inbox.savedWindowsDescription",
+    defaultMessage: "Let automatic suggestions read a saved window's picture and text.",
+  },
   inboxSearchAutoStart: {
     id: "settings.search.inbox.autoStart",
     defaultMessage: "Let Nodex start chats for me",
@@ -2399,6 +2407,11 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.inboxSearchSuggestWith,
             settingsMessages.inboxSearchSuggestWithDescription,
             ["suggestion agent", "codex", "claude", "model"],
+          ),
+          entry(
+            settingsMessages.inboxSearchSavedWindows,
+            settingsMessages.inboxSearchSavedWindowsDescription,
+            ["save window", "appshot", "screenshot", "privacy"],
           ),
           entry(
             settingsMessages.inboxSearchAutoStart,

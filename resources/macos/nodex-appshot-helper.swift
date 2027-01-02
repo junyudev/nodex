@@ -2,6 +2,7 @@ import ApplicationServices
 import AppKit
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 private let maximumAccessibilityCharacters = 24_000
 private let maximumAccessibilityDepth = 8
@@ -9,6 +10,12 @@ private let maximumAccessibilityNodes = 400
 private let maximumTraversalSeconds: TimeInterval = 8
 private let identityMessagingSeconds: Float = 0.5
 private let contentMessagingSeconds: Float = 4
+private let maximumPictureDimension = 4_096
+private let maximumTextBytes = 40_000
+private let maximumTextNodes = 6_000
+private let maximumTextDepth = 80
+private let maximumTextSeconds: TimeInterval = 3
+private let buildingPauses: [TimeInterval] = [0.1, 0.2, 0.4]
 
 private struct WindowBounds: Codable {
     let x: Double
@@ -28,6 +35,22 @@ private struct WindowIdentity: Codable {
 
 private struct WindowContent: Codable {
     let axTree: String
+}
+
+/// One window as its picture and its readable text. Either can be missing without losing the other.
+private struct WindowCapture: Codable {
+    enum PictureOutcome: String, Codable {
+        case saved, permission, failed
+    }
+
+    enum TextOutcome: String, Codable {
+        case read, permission, unreadable
+    }
+
+    let picture: PictureOutcome
+    let text: String
+    let textOutcome: TextOutcome
+    let textTruncated: Bool
 }
 
 private struct ScreenWindow {
@@ -95,7 +118,7 @@ private enum HelperFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidArguments:
-            return "usage: nodex-appshot-helper window-behind <pid> | window-content <pid> <window-id>"
+            return "usage: nodex-appshot-helper window-behind <pid> | window-content <pid> <window-id> | window-capture <pid> <window-id> <picture-path>"
         case .windowUnavailable:
             return "The window is no longer available"
         }
@@ -105,7 +128,7 @@ private enum HelperFailure: LocalizedError {
 /// Each invocation answers one question and exits, so Appshot costs nothing between requests.
 @main
 private enum NodexAppshotHelper {
-    static func main() {
+    static func main() async {
         do {
             let arguments = Array(CommandLine.arguments.dropFirst())
             switch arguments.first {
@@ -128,6 +151,20 @@ private enum NodexAppshotHelper {
                     try readWindowContent(
                         processIdentifier: processIdentifier,
                         windowId: windowId
+                    )
+                )
+            case "window-capture" where arguments.count == 4:
+                guard let processIdentifier = Int32(arguments[1]),
+                      let windowId = UInt32(arguments[2])
+                else {
+                    throw HelperFailure.invalidArguments
+                }
+                limitAccessibilityMessaging(contentMessagingSeconds)
+                emit(
+                    try await captureWindow(
+                        processIdentifier: processIdentifier,
+                        windowId: windowId,
+                        picturePath: arguments[3]
                     )
                 )
             default:
@@ -202,10 +239,7 @@ private func identity(
     )
 }
 
-private func readWindowContent(
-    processIdentifier: Int32,
-    windowId: UInt32
-) throws -> WindowContent {
+private func findScreenWindow(processIdentifier: Int32, windowId: UInt32) throws -> ScreenWindow {
     let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowId)
         as? [[String: Any]] ?? []
     guard let window = info.lazy.compactMap(ScreenWindow.init).first(where: {
@@ -213,6 +247,355 @@ private func readWindowContent(
     }) else {
         throw HelperFailure.windowUnavailable
     }
+    return window
+}
+
+/// Takes the picture and reads the text at the same moment. Permission is only checked here:
+/// asking for it belongs to the person's own choice in Nodex.
+private func captureWindow(
+    processIdentifier: Int32,
+    windowId: UInt32,
+    picturePath: String
+) async throws -> WindowCapture {
+    let window = try findScreenWindow(processIdentifier: processIdentifier, windowId: windowId)
+    async let picture = capturePicture(windowId: windowId, path: picturePath)
+    let reading = await Task.detached { readWindowText(window) }.value
+    return WindowCapture(
+        picture: await picture,
+        text: reading.text,
+        textOutcome: reading.outcome,
+        textTruncated: reading.truncated
+    )
+}
+
+/// Captures this one window, without the windows over it, as a PNG only the person can read.
+private func capturePicture(windowId: UInt32, path: String) async -> WindowCapture.PictureOutcome {
+    guard CGPreflightScreenCaptureAccess() else {
+        return .permission
+    }
+    // ScreenCaptureKit needs the process connected to the window server.
+    await MainActor.run { _ = NSApplication.shared }
+    do {
+        let content = try await SCShareableContent.excludingDesktopWindows(
+            true,
+            onScreenWindowsOnly: true
+        )
+        guard let window = content.windows.first(where: { $0.windowID == windowId }) else {
+            return .failed
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let scale = CGFloat(filter.pointPixelScale)
+        let width = filter.contentRect.width * scale
+        let height = filter.contentRect.height * scale
+        let fit = min(1, CGFloat(maximumPictureDimension) / max(width, height, 1))
+        let configuration = SCStreamConfiguration()
+        configuration.width = max(1, Int((width * fit).rounded()))
+        configuration.height = max(1, Int((height * fit).rounded()))
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: filter,
+            configuration: configuration
+        )
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+              FileManager.default.createFile(
+                  atPath: path,
+                  contents: data,
+                  attributes: [.posixPermissions: 0o600]
+              )
+        else {
+            return .failed
+        }
+        return .saved
+    } catch {
+        return (error as? SCStreamError)?.code == .userDeclined ? .permission : .failed
+    }
+}
+
+private struct WindowReading {
+    let outcome: WindowCapture.TextOutcome
+    let text: String
+    let truncated: Bool
+}
+
+private func readWindowText(_ window: ScreenWindow) -> WindowReading {
+    guard AXIsProcessTrusted() else {
+        return WindowReading(outcome: .permission, text: "", truncated: false)
+    }
+    guard let root = findAccessibilityWindow(for: window)?.element else {
+        return WindowReading(outcome: .unreadable, text: "", truncated: false)
+    }
+    var reader = WindowTextReader(window: window)
+    var text = reader.read(root)
+    // A browser describes a page only after something first asks for it, a moment later.
+    for pause in buildingPauses where reader.foundBlankArea {
+        Thread.sleep(forTimeInterval: pause)
+        reader = WindowTextReader(window: window)
+        text = reader.read(root)
+    }
+    return WindowReading(
+        outcome: text.isEmpty ? .unreadable : .read,
+        text: text,
+        truncated: reader.truncated
+    )
+}
+
+/// The words a window shows, in reading order, without the roles and nesting that carry them.
+/// What is in view is read first; what is scrolled out of view fills the remaining budget, so a
+/// long document never pushes out the part the person was looking at.
+private final class WindowTextReader {
+    private final class Node {
+        var label: String?
+        /// A control's caption, shown when nothing inside it already says the same.
+        var caption: String?
+        var frame: CGRect?
+        var children: [Node] = []
+        var isTable = false
+        var deferred: (element: AXUIElement, clip: CGRect, depth: Int)?
+    }
+
+    private let title: String?
+    private let bounds: CGRect
+    private let deadline = Date(timeIntervalSinceNow: maximumTextSeconds)
+    private var nodes = 0
+    private var bytes = 0
+    private(set) var truncated = false
+    /// A large part of the window names nothing inside it.
+    private(set) var foundBlankArea = false
+
+    init(window: ScreenWindow) {
+        title = window.title
+        bounds = CGRect(
+            x: window.bounds.x,
+            y: window.bounds.y,
+            width: window.bounds.width,
+            height: window.bounds.height
+        )
+    }
+
+    func read(_ root: AXUIElement) -> String {
+        let tree = Node()
+        visit(root, into: tree, clip: bounds, depth: 0, showing: true)
+        readDeferred(tree)
+        var lines: [(text: String, frame: CGRect?)] = []
+        collect(tree, into: &lines)
+        let text = lines.map(\.text).joined(separator: "\n")
+        // Captions and line breaks come on top of the labels the budget counted.
+        guard text.utf8.count > maximumTextBytes else {
+            return text
+        }
+        truncated = true
+        return prefix(text, bytes: maximumTextBytes)
+    }
+
+    private var exhausted: Bool {
+        nodes >= maximumTextNodes || bytes >= maximumTextBytes || Date() >= deadline
+    }
+
+    private func visit(
+        _ element: AXUIElement,
+        into node: Node,
+        clip: CGRect,
+        depth: Int,
+        showing: Bool
+    ) {
+        guard depth <= maximumTextDepth, !exhausted else {
+            truncated = true
+            return
+        }
+        nodes += 1
+        let values = copyAccessibilityValues(
+            element,
+            attributes: [
+                kAXRoleAttribute,
+                kAXSubroleAttribute,
+                kAXTitleAttribute,
+                kAXDescriptionAttribute,
+                kAXValueAttribute,
+                kAXPositionAttribute,
+                kAXSizeAttribute,
+                kAXChildrenAttribute,
+            ]
+        )
+        let role = accessibilityString(values[kAXRoleAttribute]) ?? ""
+        // A password field's value never leaves the other app, and neither does its length. A
+        // table's columns repeat the cells its rows hold.
+        guard accessibilityString(values[kAXSubroleAttribute]) != kAXSecureTextFieldSubrole,
+              role != kAXScrollBarRole, role != kAXMenuBarRole, role != kAXColumnRole
+        else {
+            return
+        }
+        node.frame = accessibilityFrame(
+            position: values[kAXPositionAttribute],
+            size: values[kAXSizeAttribute]
+        )
+        if showing, depth > 0, let frame = node.frame, !isInView(frame, clip: clip) {
+            node.deferred = (element, clip, depth)
+            return
+        }
+        switch role {
+        case kAXStaticTextRole:
+            let value = accessibilityScalarDescription(values[kAXValueAttribute])
+                ?? accessibilityString(values[kAXTitleAttribute])
+                ?? accessibilityString(values[kAXDescriptionAttribute])
+            // The title bar repeats the window's title.
+            if depth > 1 || value != title {
+                node.label = readableValue(element, value: value)
+            }
+        case kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole,
+             kAXPopUpButtonRole:
+            node.label = readableValue(element, value: accessibilityString(values[kAXValueAttribute]))
+        default:
+            guard depth > 0 else {
+                break
+            }
+            // Icon buttons describe themselves for assistive apps; the window shows no such words.
+            node.caption = accessibilityString(values[kAXTitleAttribute])
+                ?? (role == kAXImageRole
+                    ? accessibilityString(values[kAXDescriptionAttribute])
+                    : nil)
+        }
+        bytes += (node.label ?? "").utf8.count
+        node.isTable = role == kAXTableRole
+        guard let children = accessibilityElements(values[kAXChildrenAttribute]), !children.isEmpty
+        else {
+            if node.label == nil, node.caption == nil, let frame = node.frame?.intersection(clip),
+               frame.width * frame.height > bounds.width * bounds.height / 4
+            {
+                foundBlankArea = true
+            }
+            return
+        }
+        let inner = role == kAXScrollAreaRole
+            ? node.frame.map(clip.intersection) ?? clip
+            : clip
+        for child in children {
+            guard !exhausted else {
+                truncated = true
+                return
+            }
+            let next = Node()
+            node.children.append(next)
+            visit(child, into: next, clip: inner, depth: depth + 1, showing: showing)
+        }
+    }
+
+    private func readDeferred(_ node: Node) {
+        if let deferred = node.deferred {
+            node.deferred = nil
+            visit(
+                deferred.element,
+                into: node,
+                clip: deferred.clip,
+                depth: deferred.depth,
+                showing: false
+            )
+            return
+        }
+        for child in node.children {
+            readDeferred(child)
+        }
+    }
+
+    private func isInView(_ frame: CGRect, clip: CGRect) -> Bool {
+        // An element without a size holds others, and says nothing about where they are.
+        frame.width < 1 || frame.height < 1 || frame.intersects(clip)
+    }
+
+    /// A text that passes the budget, such as a terminal's history, is read from the part in view.
+    private func readableValue(_ element: AXUIElement, value: String?) -> String? {
+        guard let value else {
+            return nil
+        }
+        let budget = maximumTextBytes - bytes
+        guard value.utf8.count > budget else {
+            return value
+        }
+        truncated = true
+        let text = value as NSString
+        var start = 0
+        if let range = copyAccessibilityValue(
+            element,
+            attribute: kAXVisibleCharacterRangeAttribute as CFString
+        ), CFGetTypeID(range) == AXValueGetTypeID() {
+            var visible = CFRange()
+            if AXValueGetValue(unsafeBitCast(range, to: AXValue.self), .cfRange, &visible),
+               visible.location >= 0, visible.location < text.length
+            {
+                start = visible.location
+            }
+        }
+        let tail = text.substring(from: text.rangeOfComposedCharacterSequence(at: start).location)
+        return prefix(tail, bytes: max(0, budget))
+    }
+
+    private func prefix(_ value: String, bytes: Int) -> String {
+        var end = value.startIndex
+        var length = 0
+        for index in value.indices {
+            length += value[index].utf8.count
+            if length > bytes { break }
+            end = value.index(after: index)
+        }
+        return String(value[..<end])
+    }
+
+    private func collect(_ node: Node, into lines: inout [(text: String, frame: CGRect?)]) {
+        if let label = node.label {
+            append(label, frame: node.frame, to: &lines)
+            return
+        }
+        let before = lines.count
+        let last = lines.last?.text
+        for child in node.children {
+            collect(child, into: &lines)
+        }
+        if let caption = node.caption, lines.count == before, lines.last?.text == last {
+            append(caption, frame: node.frame, to: &lines)
+        }
+        // A web table names its header row again after its rows.
+        if node.isTable, let end = lines.last?.text, lines.count > before,
+           lines[before..<(lines.count - 1)].contains(where: { $0.text == end })
+        {
+            lines.removeLast()
+        }
+    }
+
+    /// Runs on one visual line, such as a sentence's link or a table's row, read as one line.
+    private func append(
+        _ value: String,
+        frame: CGRect?,
+        to lines: inout [(text: String, frame: CGRect?)]
+    ) {
+        let text = value
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            return
+        }
+        if let frame, let last = lines.last, let previous = last.frame,
+           !text.contains("\n"), !last.text.contains("\n"),
+           frame.minX >= previous.maxX - 2,
+           frame.midY > previous.minY, frame.midY < previous.maxY,
+           previous.midY > frame.minY, previous.midY < frame.maxY
+        {
+            lines[lines.count - 1] = ("\(last.text) \(text)", previous.union(frame))
+            return
+        }
+        guard lines.last?.text != text else {
+            return
+        }
+        lines.append((text, frame))
+    }
+}
+
+private func readWindowContent(
+    processIdentifier: Int32,
+    windowId: UInt32
+) throws -> WindowContent {
+    let window = try findScreenWindow(processIdentifier: processIdentifier, windowId: windowId)
     let accessibilityWindow = findAccessibilityWindow(for: window)
     return WindowContent(
         axTree: buildAccessibilityTree(
@@ -428,9 +811,18 @@ private func copyAccessibilityPoint(
     _ element: AXUIElement,
     attribute: CFString
 ) -> CGPoint? {
-    guard let value = copyAccessibilityValue(element, attribute: attribute),
-          CFGetTypeID(value) == AXValueGetTypeID()
-    else {
+    accessibilityPoint(copyAccessibilityValue(element, attribute: attribute))
+}
+
+private func accessibilityFrame(position: CFTypeRef?, size: CFTypeRef?) -> CGRect? {
+    guard let origin = accessibilityPoint(position), let size = accessibilitySize(size) else {
+        return nil
+    }
+    return CGRect(origin: origin, size: size)
+}
+
+private func accessibilityPoint(_ value: CFTypeRef?) -> CGPoint? {
+    guard let value, CFGetTypeID(value) == AXValueGetTypeID() else {
         return nil
     }
     let axValue = unsafeBitCast(value, to: AXValue.self)
@@ -448,9 +840,11 @@ private func copyAccessibilitySize(
     _ element: AXUIElement,
     attribute: CFString
 ) -> CGSize? {
-    guard let value = copyAccessibilityValue(element, attribute: attribute),
-          CFGetTypeID(value) == AXValueGetTypeID()
-    else {
+    accessibilitySize(copyAccessibilityValue(element, attribute: attribute))
+}
+
+private func accessibilitySize(_ value: CFTypeRef?) -> CGSize? {
+    guard let value, CFGetTypeID(value) == AXValueGetTypeID() else {
         return nil
     }
     let axValue = unsafeBitCast(value, to: AXValue.self)
