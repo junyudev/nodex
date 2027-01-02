@@ -167,6 +167,7 @@ export function Decision({
   disabledReason,
   icon: Icon,
   variant = "primary",
+  arriving = false,
   menu = null,
   onClick,
 }: {
@@ -178,6 +179,8 @@ export function Decision({
   readonly disabledReason?: string;
   readonly icon: InboxIcon;
   readonly variant?: DecisionVariant;
+  /** It has just taken the place of something else, so a click now was meant for that. */
+  readonly arriving?: boolean;
   /** The other half of a split decision, which changes how it runs rather than running it. */
   readonly menu?: ReactNode;
   readonly onClick: () => void;
@@ -193,7 +196,8 @@ export function Decision({
         menu && "rounded-e-none",
         menu && variant === "outline" && "border-e-0",
       )}
-      onClick={onClick}
+      onClick={arriving ? undefined : onClick}
+      aria-disabled={arriving || undefined}
       disabled={Boolean(disabledReason)}
     >
       <Icon className="icon-xs shrink-0" />

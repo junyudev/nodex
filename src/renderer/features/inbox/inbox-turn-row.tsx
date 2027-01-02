@@ -22,6 +22,7 @@ import {
 import { Reply, SendIcon } from "@/components/shared/icons/generic-icons";
 import { InboxIconAction, InboxIconActions } from "./inbox-icon-action";
 import { SnoozeMenu } from "@/components/shared/snooze-menu";
+import { useAdviceArriving } from "./use-advice-arriving";
 import { useInboxClock } from "./use-inbox-clock";
 import { FileReadBoundary } from "@/components/board/editor/file-runtime";
 import { BriefText } from "@/components/message/brief-text";
@@ -95,6 +96,10 @@ export function InboxTurnRow({
   const hostAvailable = useSpaceHostAvailable();
   const nowMs = useInboxClock();
   const backFromSnooze = describeBackFromSnooze(item.snooze, new Date(nowMs), intl.locale);
+  const advising = item.suggestionState === "pending" || item.suggestionState === "waiting";
+  const advice = advising ? null : inboxCurrentTurnAdvice(item);
+  const adviceId = advice?.advice_id ?? null;
+  const arriving = useAdviceArriving(adviceId);
   const data = item.turn;
   if (!data) return null;
   const reason = data.turn.reason;
@@ -125,11 +130,8 @@ export function InboxTurnRow({
     reason === "stalled";
   const unavailable = replyable && !data.active_chat;
 
-  const advising = item.suggestionState === "pending" || item.suggestionState === "waiting";
   const adviceFailed = !advising && item.suggestionState === "failed";
-  const advice = advising ? null : inboxCurrentTurnAdvice(item);
   const decision = advice ? inboxTurnDecisionOf(advice) : null;
-  const adviceId = advice?.advice_id ?? null;
   const advisedReply = decision?.type === "reply" ? decision.body : null;
   // A question's advised answer is one of its options: that option becomes the decision.
   const advisedOption =
@@ -241,7 +243,10 @@ export function InboxTurnRow({
       size="xs"
       variant={advised ? "primary" : "outline"}
       disabled={pending}
-      onClick={() => decide({ type: "reply", body: label }, advised)}
+      aria-disabled={(advised && arriving) || undefined}
+      onClick={
+        advised && arriving ? undefined : () => decide({ type: "reply", body: label }, advised)
+      }
     >
       {label}
     </NodexButton>
@@ -425,6 +430,7 @@ export function InboxTurnRow({
               target={null}
               icon={SendIcon}
               why={why}
+              arriving={arriving}
               disabledReason={
                 !data.active_chat
                   ? intl.formatMessage({
@@ -445,6 +451,7 @@ export function InboxTurnRow({
               target={null}
               icon={NewChatIcon}
               why={why}
+              arriving={arriving}
               onClick={() => decide(decision, true)}
             />
           ) : null}
@@ -464,6 +471,7 @@ export function InboxTurnRow({
               target={null}
               icon={CheckmarkIcon}
               why={why}
+              arriving={arriving}
               onClick={() => decide(decision, true)}
             />
           ) : null}
@@ -473,6 +481,7 @@ export function InboxTurnRow({
               target={null}
               icon={CheckmarkIcon}
               why={why}
+              arriving={arriving}
               onClick={() => decide(decision, true)}
             />
           ) : null}
@@ -488,6 +497,7 @@ export function InboxTurnRow({
               )}
               icon={SnoozeIcon}
               why={why}
+              arriving={arriving}
               disabledReason={
                 snoozeTimePassed
                   ? intl.formatMessage({
