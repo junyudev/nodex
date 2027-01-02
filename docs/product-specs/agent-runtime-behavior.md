@@ -37,11 +37,14 @@ own new one or the checkout of its
 [Page Workspace](codex-managed-worktree-lifecycle-behavior.md#page-workspaces), is prepared
 after the first message is durable: its Run waits as preparing, shows worktree progress in
 the transcript and starts once the Thread records the new location. A failed preparation
-leaves the Run failed with its reason and with Retry, which prepares the worktree again, and
-Work locally, which starts the Run in the source checkout. A Page Workspace's preparation
-resumes after an application restart, since Core keeps the chat's claim. A worktree of the
-chat's own fails with that reason instead; Retry then creates it from the source checkout's
-current branch.
+leaves the Run failed with its reason. The notice above the composer shows that reason with
+Retry, which prepares the worktree again, and Work locally, which starts the Run in the source
+checkout. The transcript keeps one failure row that opens to the full reason and offers no
+Continue, since the message never reached its Agent; sending it again clears the row.
+
+A Page Workspace's preparation resumes after an application restart, since Core keeps the
+chat's claim. A worktree of the chat's own fails with that reason instead; Retry then creates
+it from the source checkout's current branch.
 
 **Writing model** in Settings → General chooses the model for chat titles, commit messages
 and pull request descriptions. Nodex uses the chosen model when available, then the

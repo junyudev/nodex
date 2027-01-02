@@ -8,6 +8,10 @@ export type ConversationRecoveryState = "retrying" | "recovered" | "failed" | "s
 /** The cause the Agent runtime's recovery policy reads, so labels and retries never disagree. */
 export type ConversationRecoveryReason = ProviderFailureCause;
 
+/** The message never reached its Agent; giving the chat a working directory sends it again. */
+export const isWorkspaceFailure = (reason: ConversationRecoveryReason): boolean =>
+  reason === "workspace_missing" || reason === "workspace_preparation";
+
 /** Current request recovery, separate from the diagnostic event that started it. */
 export interface ConversationRecovery {
   readonly state: ConversationRecoveryState;

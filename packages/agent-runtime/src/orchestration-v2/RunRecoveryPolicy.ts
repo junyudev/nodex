@@ -79,6 +79,7 @@ export function classifyRunRecovery(failure: OrchestrationV2ProviderFailure): Ru
     case "refused":
     case "unrecoverable":
     case "workspace_missing":
+    case "workspace_preparation":
       return "none";
   }
 }

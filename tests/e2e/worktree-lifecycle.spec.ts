@@ -400,11 +400,12 @@ test("a worktree that cannot be prepared offers Retry and Work locally, and runs
     );
     await sendButton.click();
 
-    // The composer says what stands in the way, and the transcript keeps Git's own reason.
-    await expect(page.getByText("Couldn’t prepare the worktree", { exact: true })).toBeVisible({
-      timeout: 45_000,
-    });
-    await page.getByRole("button", { name: "Request failed", exact: true }).click();
+    // The composer says what stands in the way and why, and the transcript keeps Git's own words.
+    const notice = page.locator("[data-composer-notice]");
+    await expect(notice).toContainText("Couldn’t prepare the worktree", { timeout: 45_000 });
+    await expect(notice).toContainText("invalid reference");
+    await expect(page.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Workspace preparation failed", exact: true }).click();
     await expect(page.getByRole("region", { name: "Recovery diagnostics" })).toContainText(
       "fatal: invalid reference",
     );

@@ -1,7 +1,10 @@
 import { formatCompactDurationUnit } from "../thread-worked-for-time";
 import { formatWaitTime } from "@/lib/chat-wait";
 import { defineMessage, getIntl, type IntlShape } from "@/lib/i18n";
-import type { ConversationRecovery } from "../../../../shared/conversation-recovery";
+import {
+  isWorkspaceFailure,
+  type ConversationRecovery,
+} from "../../../../shared/conversation-recovery";
 import type { CodexTranscriptEntry } from "../../../../shared/types";
 
 export const RECOVERY_REVEAL_DELAY_MS = 250;
@@ -101,6 +104,11 @@ export function recoveryStatusMessage(recovery: ConversationRecovery) {
         return defineMessage({
           id: "conversation.conversationRecoveryPresentation.workingDirectoryMissing",
           defaultMessage: "Working directory missing",
+        });
+      case "workspace_preparation":
+        return defineMessage({
+          id: "conversation.conversationRecoveryPresentation.workspacePreparationFailed",
+          defaultMessage: "Workspace preparation failed",
         });
       case "refused":
         return defineMessage({
@@ -232,7 +240,7 @@ export function recoveryAction(
   // Continuing would ask the provider to reopen the same conversation again.
   if (recovery.reason === "unrecoverable") return null;
   // The composer offers the fix; once the chat has a working directory the same message runs.
-  if (recovery.reason === "workspace_missing") return null;
+  if (isWorkspaceFailure(recovery.reason)) return null;
   if (recovery.reason === "message_admission") return null;
   if (recovery.reason === "context_window") return "compact-and-retry";
   if (recovery.reason === "authentication" || recovery.reason === "usage_limit")

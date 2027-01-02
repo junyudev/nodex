@@ -50,7 +50,11 @@ describe("Runtime chat workspace preparation", () => {
   });
 
   it("offers recovery only for the latest Run that failed before it started", () => {
-    expect(failedWorkspacePreparation([run({})])).toBe("run:1");
+    const reason = "This repository has no commits yet";
+    expect(failedWorkspacePreparation([run({ workspacePreparationFailure: reason })])).toEqual({
+      runId: "run:1",
+      reason,
+    });
     // A Run that started and later failed is an ordinary provider failure.
     expect(failedWorkspacePreparation([run({ startedAt: "2026-10-15T00:00:00Z" })])).toBeNull();
     expect(failedWorkspacePreparation([run({ workspacePreparation: undefined })])).toBeNull();

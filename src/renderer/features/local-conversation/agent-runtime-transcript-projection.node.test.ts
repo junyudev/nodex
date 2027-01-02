@@ -233,6 +233,30 @@ describe("Runtime request recovery", () => {
     });
   });
 
+  test("a failed preparation is one row with its reason until its message is sent again", () => {
+    const unprepared = error({
+      status: "failed",
+      retry: undefined,
+      failure: { ...failure, code: "workspace_preparation_failed", message: "No commits yet" },
+    });
+    expect(projectAgentRuntimeItem(unprepared)).toMatchObject({
+      message: "No commits yet",
+      recovery: { state: "failed", reason: "workspace_preparation" },
+    });
+    expect(projectAgentRuntimeItem({ ...unprepared, status: "cancelled" })).toMatchObject({
+      recovery: { state: "recovered" },
+    });
+    const { failure: _failure, ...shared } = unprepared;
+    expect(
+      projectAgentRuntimeItem({
+        ...shared,
+        type: "command_execution",
+        input: "Prepare workspace",
+        noticeCode: "failed",
+      }),
+    ).toBeNull();
+  });
+
   test("a Nodex-originated failure keeps its bounded diagnostic for Copy diagnostics", () => {
     expect(
       projectAgentRuntimeItem(

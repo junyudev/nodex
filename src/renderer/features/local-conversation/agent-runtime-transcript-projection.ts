@@ -64,6 +64,7 @@ import { localMarkdownImagePaths } from "@nodex/agent-runtime/markdown-images";
 import { isHostedChat } from "@/lib/hosted-chat";
 import {
   isWaitingForNetworkMessage,
+  isWorkspaceFailure,
   type ConversationRecovery,
 } from "../../../shared/conversation-recovery";
 
@@ -365,10 +366,10 @@ function projectRuntimeMcpToolCall(
 type RuntimeNoticePresentation =
   | {
       readonly kind: "runtime";
-      readonly code: NonNullable<
-        Extract<AgentTurnItem, { type: "command_execution" | "notification" }>["noticeCode"]
+      readonly code: Exclude<
+        Extract<AgentTurnItem, { type: "command_execution" | "notification" }>["noticeCode"],
+        "failed" | undefined
       >;
-      readonly detail?: string;
     }
   | {
       readonly kind: "declined";
@@ -548,6 +549,9 @@ function notificationNotice(
 function runtimeRecoveryState(
   item: Extract<AgentTurnItem, { type: "error" }>,
 ): ConversationRecovery["state"] {
+  // Only sending the message again cancels a workspace failure; the reply goes on from there.
+  if (item.status === "cancelled" && isWorkspaceFailure(providerFailureCause(item.failure)))
+    return "recovered";
   if (item.status === "cancelled" || item.status === "interrupted") return "stopped";
   if (!item.retry) return "failed";
   if (isLive(item.status)) return "retrying";
@@ -898,13 +902,14 @@ export function projectAgentRuntimeItem(
     case "proposed_plan":
       return { type: "plan", id, text: item.markdown };
     case "command_execution":
+      // The error a failed preparation leaves says it with the reason.
+      if (item.noticeCode === "failed") return null;
       if (item.noticeCode)
         return notice(item, item.title ?? item.input, {
           kind: "info",
           presentation: {
             kind: "runtime",
             code: item.noticeCode,
-            ...(item.noticeCode === "failed" && item.output ? { detail: item.output } : {}),
           },
         });
       return {

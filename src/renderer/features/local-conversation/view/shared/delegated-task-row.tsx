@@ -402,10 +402,6 @@ const runtimeMessages = defineMessages({
   worktree: { id: "conversation.runtimeNotice.worktree", defaultMessage: "Preparing worktree" },
   setup: { id: "conversation.runtimeNotice.setup", defaultMessage: "Starting setup script" },
   ready: { id: "conversation.runtimeNotice.ready", defaultMessage: "Workspace ready" },
-  failed: {
-    id: "conversation.runtimeNotice.failed",
-    defaultMessage: "Workspace preparation failed",
-  },
   interrupted: {
     id: "conversation.runtimeNotice.interrupted",
     defaultMessage: "Workspace preparation interrupted",
@@ -434,13 +430,7 @@ function runtimeNoticeMessage(
   const presentation = notice?.presentation;
   if (!presentation) return message;
   if (presentation.kind === "runtime") {
-    const label = intl.formatMessage(runtimeMessages[presentation.code]);
-    return presentation.detail
-      ? intl.formatMessage(
-          { id: "conversation.runtimeNotice.detail", defaultMessage: "{label}: {detail}" },
-          { label, detail: presentation.detail },
-        )
-      : label;
+    return intl.formatMessage(runtimeMessages[presentation.code]);
   }
   const action =
     presentation.action ||

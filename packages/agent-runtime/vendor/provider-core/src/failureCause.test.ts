@@ -47,6 +47,7 @@ describe("providerFailureCause", () => {
     ["unconfirmed history delivery", { code: "context_handoff_delivery_uncertain" }, "refused"],
     ["unreopenable conversation", { code: "native_session_unrecoverable" }, "unrecoverable"],
     ["missing working directory", { code: "workspace_missing" }, "workspace_missing"],
+    ["unprepared worktree", { class: "transport_error", code: "workspace_preparation_failed" }, "workspace_preparation"],
     ["no evidence", {}, "unknown"],
     ["other without disconnect evidence", { code: "other", message: "Something broke." }, "unknown"],
     ["unnamed code", { code: "future_provider_error" }, "unknown"],

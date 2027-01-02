@@ -222,12 +222,14 @@ const connectionViews = new WeakMap<AgentRuntimeConnectionState, CodexConnection
 
 /**
  * The latest Run failed while its workspace was being prepared: it records a preparation
- * strategy and never started. Returns its id so the user can retry or work locally.
+ * strategy and never started. Names it with its reason so the user can retry or work locally.
  */
-export function failedWorkspacePreparation(runs: readonly UnstartedRunEvidence[]): string | null {
+export function failedWorkspacePreparation(
+  runs: readonly UnstartedRunEvidence[],
+): { readonly runId: string; readonly reason: string | null } | null {
   const latest = latestByOrdinal(runs);
   return latest?.status === "failed" && latest.workspacePreparation && !latest.startedAt
-    ? latest.id
+    ? { runId: latest.id, reason: latest.workspacePreparationFailure ?? null }
     : null;
 }
 
@@ -237,6 +239,7 @@ interface UnstartedRunEvidence {
   readonly status: string;
   readonly startedAt?: string | null;
   readonly workspacePreparation?: unknown;
+  readonly workspacePreparationFailure?: string;
 }
 
 function latestByOrdinal<T extends { readonly ordinal: number }>(runs: readonly T[]): T | null {
@@ -2752,7 +2755,7 @@ export function useAgentRuntimeConversationAdapter(input: {
   // connection, then the Agents it can use.
   const composerNotice: ComposerNotice | null = preparationFailure
     ? {
-        key: `worktree-preparation:${preparationFailure}`,
+        key: `worktree-preparation:${preparationFailure.runId}`,
         tone: "danger",
         title: intl.formatMessage({
           id: "conversation.agentRuntimeConversationAdapter.worktreePreparationFailed",
@@ -2761,6 +2764,7 @@ export function useAgentRuntimeConversationAdapter(input: {
         ...(hosted
           ? { detail: intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.hostedChat), actions: [] }
           : {
+              detail: preparationFailure.reason,
               actions: [
                 {
                   label: intl.formatMessage({
@@ -2771,7 +2775,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                     id: "conversation.agentRuntimeConversationAdapter.retrying",
                     defaultMessage: "Retrying…",
                   }),
-                  run: () => retryPreparation(preparationFailure, false),
+                  run: () => retryPreparation(preparationFailure.runId, false),
                 },
                 {
                   label: intl.formatMessage({
@@ -2782,7 +2786,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                     id: "conversation.agentRuntimeConversationAdapter.starting",
                     defaultMessage: "Starting…",
                   }),
-                  run: () => retryPreparation(preparationFailure, true),
+                  run: () => retryPreparation(preparationFailure.runId, true),
                 },
               ],
             }),

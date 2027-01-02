@@ -23,6 +23,8 @@ export type ProviderFailureCause =
   | "message_admission"
   /** The working directory must exist before the original message can be sent. */
   | "workspace_missing"
+  /** The working directory could not be prepared, so the original message waits for a retry. */
+  | "workspace_preparation"
   /** The provider rejected this request; sending it again cannot help. */
   | "refused"
   /** The provider cannot reopen the captured conversation. */
@@ -39,6 +41,8 @@ export type ProviderFailureEvidence = Pick<
 export const NODEX_FAILURE_CODES = {
   /** The chat's working directory was missing, so its message could not be sent. */
   workspaceMissing: "workspace_missing",
+  /** The chat's worktree could not be prepared, so its message was not sent. */
+  workspacePreparationFailed: "workspace_preparation_failed",
   /** The Agent process exited before the reply finished. */
   processExited: "provider_process_exited",
   /** The Agent never confirmed that the reply started. */
@@ -132,6 +136,7 @@ export function providerFailureHttpStatus(failure: ProviderFailureEvidence): num
 export function providerFailureCause(failure: ProviderFailureEvidence): ProviderFailureCause {
   const code = failure.code;
   if (code === NODEX_FAILURE_CODES.workspaceMissing) return "workspace_missing";
+  if (code === NODEX_FAILURE_CODES.workspacePreparationFailed) return "workspace_preparation";
   if (code === NODEX_FAILURE_CODES.modelNotApplied) return "model_not_applied";
   if (code === NODEX_FAILURE_CODES.messageAdmissionMissing) return "message_admission";
   if (code !== null && CONTEXT_WINDOW_CODES.has(code)) return "context_window";

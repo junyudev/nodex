@@ -56,7 +56,6 @@ import {
   legacyThreadPullRequestKey,
 } from "@nodex/runtime-shared/threadPullRequests";
 import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   hasImportedThreadHistory,
   CommandId,
@@ -660,6 +659,11 @@ function withoutPreparationResult(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>,
 ) {
   const { output: _output, exitCode: _exitCode, outputIndicatesFailure: _failure, ...rest } = item;
+  return rest;
+}
+
+function withoutPreparationFailure(run: OrchestrationV2Run): OrchestrationV2Run {
+  const { workspacePreparationFailure: _failure, ...rest } = run;
   return rest;
 }
 
@@ -11158,7 +11162,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "error",
           failure: {
             ...command.failure,
-            code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+            code: NODEX_FAILURE_CODES.workspacePreparationFailed,
           },
         },
       });
@@ -11169,7 +11173,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: state.rootNode.id,
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
-        payload: { ...state.run, status: "failed", completedAt: now },
+        payload: {
+          ...state.run,
+          status: "failed",
+          workspacePreparationFailure: command.failure.message,
+          completedAt: now,
+        },
       });
     });
 
@@ -11193,7 +11202,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "error" }> =>
           candidate.type === "error" &&
           candidate.status === "failed" &&
-          candidate.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+          candidate.failure.code === NODEX_FAILURE_CODES.workspacePreparationFailed,
       );
       if (
         state === null ||
@@ -11254,7 +11263,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* emitEvent({
         ...scope,
         type: "run.updated",
-        payload: { ...state.run, status: "preparing", completedAt: null },
+        payload: {
+          ...withoutPreparationFailure(state.run),
+          status: "preparing",
+          completedAt: null,
+        },
       });
       // Messages held when this preparation failed follow the run again. A hold
       // from a later run (a stop, say) is not this failure's to release.

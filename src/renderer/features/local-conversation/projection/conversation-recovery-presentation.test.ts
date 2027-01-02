@@ -95,6 +95,8 @@ describe("conversation recovery presentation", () => {
     expect(recoveryAction(failed, false, false)).toBeNull();
     expect(recoveryAction(failed, true, true)).toBeNull();
     expect(recoveryAction(failed, true, false)).toBe("continue");
+    // The message never reached its Agent; the composer sends it again once the workspace is fixed.
+    expect(recoveryAction({ ...failed, reason: "workspace_preparation" }, true, false)).toBeNull();
     expect(recoveryAction({ ...failed, reason: "authentication" }, true, false)).toBe(
       "manage-provider",
     );
