@@ -155,6 +155,7 @@ import type {
   AgentRuntimeTaskCancelInput,
   AgentRuntimeSendMessageResult,
   AgentRuntimeIpcApi,
+  AgentRuntimeUsageInput,
 } from "../../shared/agent-runtime-api";
 export type {
   AgentRuntimeMessage,
@@ -6723,6 +6724,18 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             threadId: loaded.threadId,
             ...(input.activeCursor === undefined ? {} : { activeCursor: input.activeCursor }),
             ...(input.terminalCursor === undefined ? {} : { terminalCursor: input.terminalCursor }),
+          });
+        }),
+      ),
+    usage: (input: AgentRuntimeUsageInput) =>
+      ownedOpenRead(
+        "usage",
+        Effect.gen(function* () {
+          const connection = yield* options.connect;
+          const loaded = yield* targetInfo(connection, input);
+          return yield* connection.request("thread.usage", {
+            threadId: loaded.threadId,
+            ...(input.runId === undefined ? {} : { runId: input.runId }),
           });
         }),
       ),

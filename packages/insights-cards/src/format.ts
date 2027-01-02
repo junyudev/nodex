@@ -1,9 +1,13 @@
 import type { IntlShape } from "@formatjs/intl";
 
 export function compactNumber<RichText>(value: number, intl: IntlShape<RichText>): string {
-  if (intl.locale !== "en-US") {
-    return intl.formatNumber(value, { notation: "compact", maximumFractionDigits: 1 });
-  }
+  return intl.locale === "en-US"
+    ? metricNumber(value, intl)
+    : intl.formatNumber(value, { notation: "compact", maximumFractionDigits: 1 });
+}
+
+/** K, M, B and T in every language, as models name their context windows. */
+export function metricNumber<RichText>(value: number, intl: IntlShape<RichText>): string {
   const trimmed = (scaled: number, digits: number) =>
     intl.formatNumber(scaled, { maximumFractionDigits: digits, useGrouping: false });
   const absolute = Math.abs(value);

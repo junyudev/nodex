@@ -199,6 +199,7 @@ ${payload}
           assistantAfterBlocks: [
             {
               id: "output",
+              threadId: "thread",
               turnId: "turn",
               createdAt: 1,
               updatedAt: 2,

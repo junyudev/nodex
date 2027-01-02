@@ -5,6 +5,7 @@ import type {
   CodexConversationLiveRequest,
   CodexConversationSnapshot,
 } from "../../../shared/types";
+import type { AgentUsage } from "../../../shared/agent-usage";
 import type { LocalConversationAttachmentState } from "./conversation-attachment-state";
 import type { CodexTranscriptReadOwner } from "./normalized-transcript-read-owner";
 import type { AsyncQuestionDelivery, AsyncQuestionRuntime } from "./async-question-runtime";
@@ -90,6 +91,11 @@ export interface ConversationDelegatedTaskPort {
   ) => Promise<void>;
 }
 
+/** What a conversation or one of its Turns used. Read on demand; nothing keeps it up to date. */
+export interface ConversationUsagePort {
+  readonly read: (threadId: string, turnId?: string) => Promise<AgentUsage>;
+}
+
 /** Product conversation reads and lifecycle; protocol ownership stays in each Adapter. */
 export interface ConversationRuntime {
   readonly approvals?: import("./agent-approval-runtime").AgentApprovalRuntime;
@@ -99,6 +105,8 @@ export interface ConversationRuntime {
   readonly delegatedTasks?: ConversationDelegatedTaskPort;
   /** Present where the execution owner holds asynchronous questions; native chats use their manager. */
   readonly asyncQuestions?: ConversationAsyncQuestionPort;
+  /** Present where the execution owner records what its Agents used. */
+  readonly usage?: ConversationUsagePort;
   /** Provider presentation only; reads and lifecycle must use this runtime's owner ports. */
   readonly kind: string;
   readonly hostId: string;

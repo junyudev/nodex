@@ -50,6 +50,7 @@ import {
 } from "@/features/dictation/composer-dictation-controls";
 import { useComposerRealtimeVoice } from "@/features/realtime-voice/realtime-voice-window";
 import { RealtimeVoiceControls } from "@/features/realtime-voice/realtime-voice-controls";
+import { agentDefinition } from "../../../../../shared/agents/registry";
 import { resolveConversationImageInput } from "../../conversation-image-input";
 import { supportsConversationProviderControl } from "../../conversation-provider-controls";
 import { useComposerPrediction } from "./use-composer-prediction";
@@ -1611,6 +1612,7 @@ function HydratedThreadComposer({
   const [inlineSlashHighlightIntent, setInlineSlashHighlightIntent] =
     useState<ComposerSlashHighlightIntent>(PROGRAMMATIC_SLASH_HIGHLIGHT);
   const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
+  const [usageCardOpen, setUsageCardOpen] = useState(false);
   const [planKeywordSuggestionDismissed, setPlanKeywordSuggestionDismissed] = useState(false);
   const [previousPlanSuggestionInput, setPreviousPlanSuggestionInput] = useState({
     prompt,
@@ -3687,6 +3689,7 @@ function HydratedThreadComposer({
       onMiniToggle: handleToggleMini,
       activateGoalMode,
       openFeedback: () => setFeedbackDialogOpen(true),
+      openUsage: () => setUsageCardOpen(true),
       mcp: {
         statuses: mcpStatuses.data?.data,
         loading: mcpStatuses.isPending,
@@ -4416,12 +4419,26 @@ function HydratedThreadComposer({
       }}
     />
   );
+  const usageThreadId = model.conversation?.threadId;
+  const usageScope = usageThreadId ? { threadId: usageThreadId } : null;
+  const compactCommand = slashCommands.find((command) => command.id === "compact");
+  const compactAction =
+    compactCommand?.isVisible &&
+    compactCommand.isEnabled !== false &&
+    compactCommand.action.kind === "run"
+      ? compactCommand.action.run
+      : null;
   const intelligenceControls = (
     <>
       <ContextWindowIndicator
         state={contextWindowIndicatorState}
-        account={!model.provider || model.provider.kind === "codex" ? model.account : null}
-        showFallbackLabel={false}
+        scope={usageScope}
+        compactsAutomatically={
+          agentDefinition(model.provider?.kind).capabilities.compactsFullContext === true
+        }
+        {...(compactAction ? { onCompact: compactAction } : {})}
+        open={usageCardOpen}
+        onOpenChange={setUsageCardOpen}
       />
       <ModelSelectorDropdown model={model} controller={intelligenceController} />
     </>

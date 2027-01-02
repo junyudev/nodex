@@ -71,6 +71,8 @@ import {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionLocation,
 } from "@nodex/runtime-contracts";
+import * as ModelRates from "../usage/ModelRates.ts";
+import { readThreadUsage } from "../usage/ThreadUsage.ts";
 import * as UsageLedger from "../usage/UsageLedger.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Effect from "effect/Effect";
@@ -440,6 +442,7 @@ const AgentRequest = Schema.Union([
       terminalCursor: Schema.optional(Schema.String),
     }),
   ),
+  request("thread.usage", Schema.Struct({ threadId: ThreadId, runId: Schema.optional(RunId) })),
   request(
     "tasks.overviews",
     Schema.Struct({
@@ -1121,10 +1124,10 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const providerConfiguration = yield* ProviderConfiguration.make(yield* providerPolicy.current);
   const processScope = yield* Scope.make("parallel");
   yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
-  const usageLedger = yield* UsageLedger.make({
+  const modelRates = yield* ModelRates.make({
     stateDir: (yield* Configuration.ServerConfig).stateDir,
-    scope: processScope,
   }).pipe(Effect.provide(FetchHttpClient.layer));
+  const usageLedger = yield* UsageLedger.make({ scope: processScope, rates: modelRates });
   const acp = yield* AcpManagement.make(identity.runtimeGeneration);
   const providerManagement = yield* ProviderManagement.make();
   const providerUpdate = yield* ProviderUpdate.make();
@@ -1634,6 +1637,16 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
               : { terminalCursor: input.input.terminalCursor }),
           })
           .pipe(Effect.flatMap(encodeOverview));
+      case "thread.usage": {
+        yield* modelRates.refresh.pipe(Effect.forkIn(processScope));
+        const { table } = yield* modelRates.current;
+        const { threadId, runId } = input.input;
+        return yield* readThreadUsage({
+          threadId,
+          ...(runId === undefined ? {} : { runId }),
+          rates: table,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      }
       case "tasks.overviews": {
         const rows = yield* projections.getThreadSubagentOverviews(input.input);
         return yield* Effect.forEach(rows, ({ overview, ...counts }) =>

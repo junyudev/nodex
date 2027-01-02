@@ -1160,6 +1160,61 @@ usage is shown as unavailable, never as zero or 100% remaining. A measured zero 
 valid. Context observations travel with bounded control metadata and live events;
 reading or updating the ring does not hydrate transcript bodies.
 
+From 80% of the capacity the ring shows its percentage beside it. Below that the ring alone is
+enough, so the Composer carries no other number about usage.
+
+### Chat and Turn usage
+
+Hovering or choosing the ring, or running `/status`, opens one card about the chat in three parts:
+where its Agents' time went, what they used and, next to the ring, what its context holds. Hovering
+a finished Turn's [`Worked for` row](codex-thread-transcript-behavior.md#collapse-and-search) opens
+the same card for that Turn without the context, which belongs to the whole chat.
+
+Every part adds up to the total above it. What nothing accounts for is named rather than spread
+over the other parts, and an Agent that does not report something leaves it out; no number is an
+estimate unless it says so. The card stays short: a bar and one line of names under it, with what a
+number rests on told on hover.
+
+- **Time** counts each moment of the working time once, for the first of these that applies:
+  waiting for the person, the model, tools, subagents. Starting up and retrying are `Other`. An
+  Agent that does not tell when its model works has one part, `Model and other`, for what its tools
+  and waiting leave. Times are whole seconds, and whole minutes once the total reaches an hour. The
+  request count beside the heading is the chat's own Agent's.
+- **Usage** is every token the chat's models processed: new input, which includes what was written
+  to a cache, input read from the cache, and output, which includes reasoning. Subagents' work
+  counts, at any depth, and hovering the total tells its share. The cost always reads
+  `at API prices`, as [usage history](usage-history-behavior.md) labels it: it never claims anyone
+  spent it. A model without a known price makes the cost a lower bound, shown with `≥`.
+  - The cache hit rate beside the input read from the cache is that input's share of all input.
+    Cached input costs a fraction of new input, so the rate shows tenths of a percent and is never
+    rounded up to a full hit.
+  - **Speed** follows the [usage history's rule](usage-history-behavior.md#what-is-counted): output
+    tokens over the time from a reply's first output to its last. It covers the chat's own Agent,
+    with every model and service tier it used together, and not its subagents. Hovering it tells how
+    long replies take to begin. Without a reply long enough to time, there is no speed.
+- **Context** divides what is in use into the system prompt, tool definitions, instruction files,
+  skill and subagent descriptions, and the conversation. Only Claude Code tells how much each fixed
+  part takes, so other Agents show the total alone. The conversation is the measured total less
+  those parts. From 80% the card says whether the Agent compacts by itself and offers
+  `Compact now`.
+
+Work that happened stays counted: undoing a Turn does not lower the numbers. A fork starts at zero,
+because the work before it belongs to the chat it came from, and a side chat counts for itself.
+When an Agent reports less than it used, such as in a Turn cut short, the total is shown with `≥`. A
+Turn recorded before Nodex kept requests uses the Agent's own total for the Turn and has no request
+count.
+
+Codex, Claude Code and OpenCode report each model request. The Runtime records what one processed,
+when it was sent, when its output began and when it ended, apart from the conversation's history:
+nothing in a chat depends on these measurements, and failing to store one never costs the reply it
+measures. Codex and OpenCode report a response only after its tools have finished, so its end is
+the last thing the model said or asked for. Claude Code bills some requests it never shows, such as
+a summary or a subagent's last reply; the difference between its own totals and the requests seen
+is recorded as the rest of that Turn. ACP Agents report totals at most.
+
+Numbers are read when a card opens, and again every few seconds while it stays open on a working
+chat. Nothing is computed in the background.
+
 ### Goals
 
 Codex and Claude Code can keep working toward a goal on their own, whether the person sets it

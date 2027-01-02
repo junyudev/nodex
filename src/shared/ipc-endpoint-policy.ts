@@ -120,6 +120,7 @@ type QueryEndpointPolicy =
   | "agent-runtime:thread:identity"
   | "agent-runtime:thread:now"
   | "agent-runtime:session:overview"
+  | "agent-runtime:session:usage"
   | "agent-runtime:session:delegation"
   | "agent-runtime:session:background-output"
   | "agent-runtime:session:native-child-work"

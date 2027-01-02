@@ -12,6 +12,7 @@ import { LocalConversationCreatedThreadCards } from "../local-conversation-creat
 import { readAssistantCreatedThreadResults } from "../../projection/assistant-created-thread-results";
 import { useCreatedThreadSourceAeon } from "../../created-thread-host-hooks";
 import { HookStatsIndicator } from "../shared/hook-stats-indicator";
+import { TurnUsageHoverCard } from "../shared/usage-card";
 import { useCallback, useContext, useEffect, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { SendIcon } from "@/components/shared/icons/generic-icons";
@@ -1576,7 +1577,9 @@ export function ThreadWorkedForBlock({ block }: { block: ThreadWorkedForBlockMod
         style={{ overflow: "hidden" }}
       >
         <div className="text-size-chat flex min-h-0 flex-col items-start gap-2 overflow-hidden text-token-text-secondary">
-          <span className="text-token-foreground/60">{label}</span>
+          <TurnUsageHoverCard threadId={block.threadId} turnId={block.turnId}>
+            <span className="text-token-foreground/60">{label}</span>
+          </TurnUsageHoverCard>
           <div className="w-full border-t border-current/20" />
         </div>
       </motion.div>

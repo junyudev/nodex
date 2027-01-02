@@ -71,6 +71,8 @@ interface BuildSlashCommandsInput {
   onMiniToggle: () => void | Promise<void>;
   activateGoalMode: () => void;
   openFeedback: () => void;
+  /** Opens the chat's usage card, whose ring the Composer shows. */
+  openUsage: () => void;
   mcp: ComposerSlashMcpStatus;
   /** Skills the draft can mention; absent where messages carry only words. */
   skills?: ComposerSkillSlashCommandsInput;
@@ -533,32 +535,13 @@ export function buildComposerSlashCommands(
       }),
       description: intl.formatMessage({
         id: "conversation.slashCommandRegistry.statusDescription",
-        defaultMessage: "Show chat id, context usage, and rate limits",
+        defaultMessage: "Show this chat's context, usage and time",
       }),
       icon: <SlashStatusIcon className={iconClassName} />,
       supersedes: ["status", "context", "usage", "cost", "stats"],
       requiresEmptyComposer: true,
       isVisible: canUseThread,
-      action: {
-        kind: "run",
-        run: () => {
-          if (!threadId) return;
-          if (actions.onOpenStatusPanel) {
-            actions.onOpenStatusPanel(threadId);
-            return;
-          }
-          toast.info(
-            getIntl().formatMessage(
-              {
-                id: "conversation.slashCommandRegistry.threadId",
-                defaultMessage: "Thread {threadId}",
-              },
-              { threadId },
-            ),
-            { description: model.conversation?.statusType ?? "idle" },
-          );
-        },
-      },
+      action: { kind: "run", run: input.openUsage },
     },
   ];
 

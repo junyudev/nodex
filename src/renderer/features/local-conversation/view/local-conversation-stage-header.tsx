@@ -557,7 +557,7 @@ function NativeStatusMenuItem({
       leftSlot={<SlashStatusIcon className={menuIconClassName} />}
       onSelect={() => onSelect(showDiagnostics)}
     >
-      <FormattedMessage id="conversation.stageHeader.status" defaultMessage="Status" />
+      <FormattedMessage id="conversation.stageHeader.claudeStatus" defaultMessage="Claude status" />
     </NodexDropdownItem>
   );
 }

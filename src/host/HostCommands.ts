@@ -129,6 +129,8 @@ export const executeHostCommand = (
         return yield* host.attachments.read(Inputs.HostedChatAttachmentReadSchema.parse(input));
       case "session_overview":
         return yield* sessions.overview(Inputs.AgentRuntimeOverviewSchema.parse(input));
+      case "session_usage":
+        return yield* sessions.usage(Inputs.AgentRuntimeUsageSchema.parse(input));
       // Read with the Member's invocation, so only chats they may read answer.
       case "session_reply_previews":
         return yield* sessions.replyPreviews(Inputs.AgentRuntimeReplyPreviewsSchema.parse(input));

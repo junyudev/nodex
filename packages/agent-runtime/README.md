@@ -56,6 +56,9 @@ remain subject to their separate aggregate budget.
 
 `thread.read` and `thread.authority` expose control metadata without hydrating history.
 Authority includes the Thread's resolved execution directory, branch and workspace path.
+`thread.usage` adds up what a chat and its subagents used and where its working time went, or one Run's
+part of it. It reads the per-request records in `orchestration_v2_model_requests`, which adapters
+report through `model_request.reported` and which never enter the event log.
 `tasks.overview` pages active and completed task metadata independently, starting with four active
 and ten completed tasks; prompts, progress and result bodies are never read for this overview.
 `execution.activity` exposes the active Run's durable Readback: its first complete root-execution

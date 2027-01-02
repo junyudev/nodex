@@ -28,6 +28,8 @@ export interface AgentCapabilities {
   readonly desktopCatalogs?: true;
   readonly subscriptionUsage?: true;
   readonly modelsOptIn?: true;
+  /** It summarizes a full context by itself, so a long chat goes on without the person. */
+  readonly compactsFullContext?: true;
   /**
    * How a person steers the Agent's native `/goal`. `pause` lets an active goal pause at once and
    * a stopped one resume with `/goal resume`. `clear` is `control` when the Runtime clears the

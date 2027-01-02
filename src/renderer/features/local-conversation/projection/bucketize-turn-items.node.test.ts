@@ -35,6 +35,7 @@ function buildWorkedForItem(
 ): ThreadWorkedForBlockModel {
   return {
     id: "worked_for",
+    threadId: "thread_1",
     turnId: "turn_1",
     createdAt: 2,
     updatedAt: 2,
