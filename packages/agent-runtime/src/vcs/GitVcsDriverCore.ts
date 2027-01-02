@@ -975,6 +975,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Status polling runs beside the user's own git commands; without this,
           // `git status` takes index.lock to save its refreshed index.
           GIT_OPTIONAL_LOCKS: "0",
+          // Git's outcomes are read from its messages, so they must not be translated.
+          LANGUAGE: "C",
           ...input.env,
           ...trace2Monitor.env,
         };

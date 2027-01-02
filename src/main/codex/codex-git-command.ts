@@ -1,5 +1,6 @@
 import { observeChildStdioErrors } from "../platform/node/child-stdio-errors";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolveGitLaunch } from "../platform/node/git-launch";
 import {
   hasWindowsProcessTreeReleaseFailure,
@@ -194,7 +195,11 @@ export function runCodexGitCommand(
     const finishClose = (code: number | null) => {
       if (settled) return;
       if (childError) {
-        rejectOnce(childError);
+        // Starting any program in a missing folder is reported as that program missing.
+        const folderMissing = "code" in childError && childError.code === "ENOENT";
+        rejectOnce(
+          folderMissing && !existsSync(cwd) ? new Error(`Folder not found: ${cwd}`) : childError,
+        );
         return;
       }
       if (aborted || signal?.aborted) {

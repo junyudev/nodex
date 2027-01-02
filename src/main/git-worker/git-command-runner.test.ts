@@ -71,8 +71,6 @@ describe("GitCommandRunner", () => {
               TOKEN: "current",
               GIT_OPTIONAL_LOCKS: "0",
               GIT_TERMINAL_PROMPT: "0",
-              LANGUAGE: "C",
-              LC_MESSAGES: "C",
             });
             return processResult();
           }),

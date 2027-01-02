@@ -2,7 +2,7 @@ import { escapeWindowsShellArg } from "@nodex/agent-runtime/windows-shell";
 import { statSync } from "node:fs";
 import { win32 } from "node:path";
 import { executableCandidates, hostEnvironmentValue } from "./HostExecutableSearch";
-import { childProcessEnvironment } from "./child-process-environment";
+import { childProcessEnvironment, mergeProcessEnvironments } from "./child-process-environment";
 
 const isFile = (file: string): boolean => {
   try {
@@ -19,7 +19,13 @@ export function resolveGitLaunch(
   platform: string = process.platform,
   exists: (file: string) => boolean = isFile,
 ) {
-  const env = childProcessEnvironment(environment, platform);
+  // Nodex reads Git's outcomes, such as a folder outside any repository, from its messages, so
+  // every launch asks for the untranslated ones. LANGUAGE outranks LC_ALL for messages alone and
+  // leaves text encoding to the person's locale.
+  const env = mergeProcessEnvironments(platform, childProcessEnvironment(environment, platform), {
+    LANGUAGE: "C",
+    LC_MESSAGES: "C",
+  });
   if (platform !== "win32") return { command: "git", args: [...args], env, shell: false as const };
   const candidates = [
     ...executableCandidates("git.exe", env, platform),

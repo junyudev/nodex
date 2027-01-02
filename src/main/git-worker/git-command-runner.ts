@@ -371,8 +371,6 @@ class GitCommandRunnerState implements GitCommandRunner {
         environment: mergeProcessEnvironments(hostPlatform, environment, options.env ?? {}, {
           GIT_OPTIONAL_LOCKS: "0",
           GIT_TERMINAL_PROMPT: "0",
-          LANGUAGE: "C",
-          LC_MESSAGES: "C",
         }),
         outputBytesCap: options.outputBytesCap,
         stdin: options.stdin,

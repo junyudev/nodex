@@ -60,8 +60,6 @@ function shouldResolveSafeFsmonitor(hostId: string): boolean {
 function gitRootEnvironment(): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    LC_MESSAGES: "C",
-    LANGUAGE: "C",
     GIT_TERMINAL_PROMPT: "0",
     GIT_OPTIONAL_LOCKS: "0",
   };
