@@ -241,26 +241,6 @@ export function SidebarHiddenIcon(props: IconProps) {
     </svg>
   );
 }
-
-// PanelBottomHiddenIcon, components/shared/icons/app-icons.tsx.
-export function PanelIcon(props: IconProps) {
-  return (
-    <svg {...base(props, "0 0 20 20", 20, 20)} fill="none">
-      <path
-        d="M13.334 12.2529C13.701 12.2533 13.999 12.5509 13.999 12.918C13.9988 13.2849 13.7008 13.5827 13.334 13.583H6.66699C6.29984 13.583 6.00215 13.2851 6.00195 12.918C6.00195 12.5507 6.29972 12.2529 6.66699 12.2529H13.334Z"
-        fill="currentColor"
-      />
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M15 3.08594C16.748 3.08594 18.165 4.503 18.165 6.25098V13.751C18.165 15.499 16.748 16.916 15 16.916H5C3.25202 16.916 1.83496 15.499 1.83496 13.751V6.25098C1.83496 4.503 3.25202 3.08594 5 3.08594H15ZM5 4.41602C3.98656 4.41602 3.16504 5.23753 3.16504 6.25098V13.751C3.16504 14.7644 3.98656 15.5859 5 15.5859H15C16.0134 15.5859 16.835 14.7644 16.835 13.751V6.25098C16.835 5.23753 16.0134 4.41602 15 4.41602H5Z"
-        fill="currentColor"
-      />
-    </svg>
-  );
-}
-
-// CloseGlyph, components/shared/icons/app-icons.tsx.
 export function CloseIcon(props: IconProps) {
   return (
     <svg {...base(props, "0 0 21 21", 21, 21)} fill="none">

@@ -20,7 +20,6 @@ import {
   OpenAIMark,
   OpenCodeMark,
   PagesIcon,
-  PanelIcon,
   PluginsIcon,
   PlusIcon,
   SidebarHiddenIcon,
@@ -42,9 +41,8 @@ export { cx };
 // Shell measurements follow the 1440px desktop at the demos' 0.82 scale.
 const RAIL = 42.64;
 const SIDEBAR = 236.16;
-// The content frame's right inset, and the bottom-panel toggle the outermost tab group leaves room for.
+// The content frame's right inset.
 const FRAME_INSET = 3.28;
-const PANEL_TOGGLE = 29.52;
 const SIDE_OPEN = { duration: 0.45, ease: [0.2, 0.8, 0.2, 1] } as const;
 
 /** A second tab group open beside the main one, such as a chat's Page on the right. */
@@ -85,12 +83,9 @@ export function AppWindow({
   readonly children: ReactNode;
   readonly className?: string;
 }) {
-  const copy = useReplicaCopy();
   // One width drives the side pane and its titlebar strip, so their edges stay together as it opens.
   const sideWidth = useMotionValue(0);
-  const sideStrip = useTransform(sideWidth, (width) =>
-    Math.max(0, width + FRAME_INSET - PANEL_TOGGLE),
-  );
+  const sideStrip = useTransform(sideWidth, (width) => width + FRAME_INSET);
   const sideTarget = side?.width ?? 0;
   useEffect(() => {
     const opening = animate(sideWidth, sideTarget, SIDE_OPEN);
@@ -144,12 +139,6 @@ export function AppWindow({
             <TabStrip className="flex-1">{side.tabs}</TabStrip>
           </motion.div>
         ) : null}
-        <span
-          aria-label={copy.toggleBottomPanel}
-          className="mr-[6.56px] flex size-[22.96px] shrink-0 items-center justify-center text-app-faint"
-        >
-          <PanelIcon className="size-[14.76px]" />
-        </span>
       </div>
       <div className="relative flex min-h-0 flex-1 pr-[3.28px] pb-[3.28px]">
         {rail ? <Rail usage={usage ?? USAGE_LEFT} focused={focusedUsage} /> : null}
