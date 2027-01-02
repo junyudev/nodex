@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ReplyHtmlPictures } from "../../host/ReplyHtmlPictures";
 import { buildStandaloneReplyHtml } from "../../shared/reply-html-document/document";
 import { isReplyHtmlDocument, replyHtmlName } from "../../shared/reply-html";
 import type {
@@ -12,15 +13,18 @@ import type {
 } from "../../shared/types";
 import { MainConfig } from "../app/MainConfig";
 import { getMainIntl } from "../i18n/main-intl";
+import { ElectronHtmlPictures } from "../platform/electron/ElectronHtmlPictures";
 import { NodeVisualizationFiles } from "../platform/node/NodeVisualizationFiles";
 import { CodexVisualizationError, CodexVisualizations } from "./CodexVisualizations";
 
+/** Changes whenever the same view would be drawn differently. */
+const PICTURE_STYLE = "1";
 const contentHash = (...parts: readonly string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 
 /**
- * A reply's view outside its chat: a page that opens in any browser, kept beside the reply's own
- * copy until its chat is deleted.
+ * A reply's view outside its chat: a page that opens in any browser, and a picture for a surface
+ * that cannot run one. Both are kept beside the reply's own copy and go when its chat is deleted.
  */
 export class ReplyHtmlCopies extends Context.Service<
   ReplyHtmlCopies,
@@ -32,14 +36,14 @@ export class ReplyHtmlCopies extends Context.Service<
 >()("nodex/main/codex-application/ReplyHtmlCopies") {}
 
 export const live: Layer.Layer<
-  ReplyHtmlCopies,
+  ReplyHtmlCopies | ReplyHtmlPictures,
   never,
-  CodexVisualizations | MainConfig | NodeVisualizationFiles
-> = Layer.effect(
-  ReplyHtmlCopies,
+  CodexVisualizations | ElectronHtmlPictures | MainConfig | NodeVisualizationFiles
+> = Layer.effectContext(
   Effect.gen(function* () {
     const config = yield* MainConfig;
     const files = yield* NodeVisualizationFiles;
+    const pictures = yield* ElectronHtmlPictures;
     const views = yield* CodexVisualizations;
     const failed = (operation: string) => (cause: unknown) =>
       cause instanceof CodexVisualizationError
@@ -96,6 +100,34 @@ export const live: Layer.Layer<
       Effect.mapError(failed("copy")),
     );
 
-    return { page };
+    const picture = Effect.fn("ReplyHtmlCopies.picture")(function* (input: ReplyHtmlCopyInput) {
+      const view = yield* readView(input);
+      const kept = yield* copies(input);
+      const name = [`${contentHash(PICTURE_STYLE, view.contents)}.png`];
+      const existing = yield* kept.read(name);
+      if (existing) return existing;
+      const drawn = yield* pictures.draw((yield* writePage(input, view)).path);
+      yield* kept
+        .write(name, drawn)
+        .pipe(Effect.catch((cause) => Effect.logDebug("A view's picture was not kept", cause)));
+      return drawn;
+    });
+
+    return Context.make(ReplyHtmlCopies, { page }).pipe(
+      Context.add(ReplyHtmlPictures, {
+        read: ({ threadId, runId, file, title }) =>
+          picture({
+            hostId: "local",
+            sourceThreadId: threadId,
+            file,
+            title,
+            ...(runId ? { turnId: runId } : {}),
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logDebug("A reply's view has no picture", cause).pipe(Effect.as(null)),
+            ),
+          ),
+      }),
+    );
   }),
 );

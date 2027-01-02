@@ -9,4 +9,4 @@ Agents can show interactive views right inside their replies. Ask how something 
 want to compare or try something, and any Agent can draw a diagram, chart or simulator where its
 reply refers to it, in your theme. Open a view fullscreen or beside the chat, copy it as an image,
 or save it to a Page or as a file that opens in any browser. The reply keeps its view even if the
-file is later changed or deleted.
+file is later changed or deleted, and Nodex on your phone shows a picture of it.

@@ -875,6 +875,10 @@ provides attribution, and removing it drops Agent authorship.
   initialization, business RPC travels directly over MessagePorts; guest
   preload exposes neither Electron IPC nor Node to widget JavaScript.
 - Inline visualizations use the same isolated Electron guest with a local shell. The preload owns the ports and places authored HTML in an opaque, scripts-only frame with a fixed resource policy. Only response actions from that frame reach the owning renderer. Native gesture and presentation checks still apply. Saved HTML has the same authority as a fresh document. Any HTML file a reply names may be shown, because the frame, not the file's location, is what contains it.
+- A view's picture for a phone is drawn in a hidden, sandboxed window with its own in-memory session,
+  no preload, denied permissions, native dialogs, downloads, pop-ups and navigation, and no requests
+  except the page itself and the passive resources the frame's policy allows. One is drawn at a time,
+  for at most 15 seconds, and the window is destroyed afterwards.
 - MCP App proxy authority is fixed to the owning thread and server. Tool calls
   resolve the latest server status for every call/list operation; Codex Apps
   remain within the origin tool's trusted connector or target while ordinary

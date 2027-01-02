@@ -333,6 +333,10 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   photos in messages, pictures in replies and pictures Agents view, generate or receive from tools. An inspection
   step shows a photo icon and names the image the Agent viewed. A generation step reads
   `Generating image`, `Generated image` or `Couldn't generate image`.
+  An interactive HTML view in a reply shows as a picture of it in light appearance at a phone's
+  width, which the chat's desktop draws when the phone first shows it. A tall view's picture ends
+  after about three phone screens. Where the host cannot draw, such as a headless one, the reply
+  names the view instead.
   Other tool steps keep their own titles and show the pictures they returned.
 - A collapsed stretch of work shows its first three available pictures in the header and a count
   of any more. Tapping a picture opens it full screen, where a swipe moves through the pictures the

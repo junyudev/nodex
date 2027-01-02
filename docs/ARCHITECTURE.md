@@ -820,7 +820,7 @@ written before Main's application Scope closes.
 Rebuilding the Main application owner
 reopens durable values from disk with a fresh delivery revision and never
 inherits a module cache or test path override.
-Main preserves ordinary interactive reply documents in the Profile at completion or first historical read. The isolated guest runs the bundled response runtime, and a copy that leaves the chat is completed with the same shared document kit. Renderer preview images are disposable. See [interactive replies](product-specs/codex-thread-transcript-behavior.md).
+Main preserves ordinary interactive reply documents in the Profile at completion or first historical read. The isolated guest runs the bundled response runtime, and a copy that leaves the chat is completed with the same shared document kit. Renderer preview images are disposable. A phone receives a picture Main draws from that copy through a picture port the host kernel declares; a headless host has none and sends the view's title. See [interactive replies](product-specs/codex-thread-transcript-behavior.md).
 
 The conversation visualization-state Module performs bounded single-file mutations in that repository;
 guest documents cannot choose another file's state identity or replace a whole Thread state record.

@@ -1,6 +1,7 @@
 import { CoreRequestClass } from "../../main/core-runtime/CoreRequestClass";
 import { MainConfig } from "../../main/app/MainConfig";
 import { hostPathFlavor } from "../host-paths";
+import { ReplyHtmlPictures } from "../ReplyHtmlPictures";
 import { mobileAgentModel, mobileModelEffort } from "./agent-model";
 import { isForegroundRunStatus, type AgentSnapshot } from "@nodex/agent-runtime/contracts";
 import type { ThreadItem } from "@nodex/codex-app-server-protocol/v2";
@@ -129,7 +130,10 @@ export const makeMobileTranscript = Effect.fn("MobileTranscript.make")(function*
   const runtime = yield* AgentRuntimeApplication;
   const activity = yield* AgentRuntimeSessionActivity;
   const observe = yield* makeSessionObservation;
-  const projectRuntimeItem = runtimeItemProjector(hostPathFlavor((yield* MainConfig).platform));
+  const projectRuntimeItem = runtimeItemProjector(
+    hostPathFlavor((yield* MainConfig).platform),
+    Option.isSome(yield* Effect.serviceOption(ReplyHtmlPictures)),
+  );
   const nativeGateway = yield* Effect.serviceOption(CodexGateway);
   const nativeLookup = yield* Effect.serviceOption(CodexNativeThreadLookup);
   const resolveNative =

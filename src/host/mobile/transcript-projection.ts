@@ -6,6 +6,8 @@ import {
   rebindMarkdownImages,
 } from "@nodex/agent-runtime/markdown-images";
 import { replyPictureAttachmentId } from "../../shared/agent-runtime-attachments";
+import { replyHtmlTitle } from "../../shared/reply-html";
+import { replaceReplyHtmlViews, type ReplyHtmlView } from "../../shared/response-visualizations";
 import { nativeSessionMediaResources } from "@nodex/agent-runtime/native-attachment-resource";
 import {
   resolveAgentApprovalOptions,
@@ -354,9 +356,22 @@ export const nativeActivity = (
   };
 };
 
-/** Projects Runtime items for a host that writes paths as `hostPaths`, as its replies do. */
+/** A phone shows a view as a picture, or names it where no picture can be made. */
+function replyViewPicture(
+  view: ReplyHtmlView,
+  attachmentId: string | null,
+  ref: (attachmentId: string) => string,
+): string {
+  const title = replyHtmlTitle(view).replace(/[\\[\]*_]/gu, "\\$&");
+  return attachmentId === null ? `*${title}*` : `![${title}](<${ref(attachmentId)}>)`;
+}
+
+/**
+ * Projects Runtime items for a host that writes paths as `hostPaths`, as its replies do.
+ * `drawsViews` says it can make a picture of an HTML view a reply shows.
+ */
 export const runtimeItemProjector =
-  (hostPaths: HostPathFlavor) =>
+  (hostPaths: HostPathFlavor, drawsViews: boolean) =>
   (
     sessionId: string,
     item: AgentTurnItem,
@@ -451,7 +466,16 @@ export const runtimeItemProjector =
           ]),
         );
         // Any other picture it shows from a file on this host is read from here, as the Member.
-        for (const address of localMarkdownImagePaths(item.text, hostPaths)) {
+        const authored = replaceReplyHtmlViews(item.text, (view) =>
+          replyViewPicture(
+            view,
+            drawsViews && (view.threadId === null || view.threadId === item.threadId)
+              ? replyPictureAttachmentId(view.file)
+              : null,
+            ref,
+          ),
+        );
+        for (const address of localMarkdownImagePaths(authored, hostPaths)) {
           if (destinations.has(address)) continue;
           const picture = replyPictureAttachmentId(address);
           destinations.set(address, picture === null ? null : ref(picture));
@@ -460,7 +484,7 @@ export const runtimeItemProjector =
         if (moderation && codexAnswerModerationWithholdsText(moderation))
           return { ...base, ...moderatedAnswerNotice(moderation) };
         const reply = withAnswerModerationNote(
-          rebindMarkdownImages(item.text, destinations),
+          rebindMarkdownImages(authored, destinations),
           moderation,
         );
         const images = files((item.attachments ?? []).filter(({ id }) => !linked.has(id))).filter(

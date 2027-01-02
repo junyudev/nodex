@@ -19,7 +19,7 @@ import {
   utf8Tail,
 } from "./transcript-projection";
 
-const projectRuntimeItem = runtimeItemProjector("posix");
+const projectRuntimeItem = runtimeItemProjector("posix", true);
 import type { MobileProviders } from "./agent-model";
 import { parseAttachmentRef } from "./files";
 

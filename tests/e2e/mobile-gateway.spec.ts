@@ -60,7 +60,7 @@ async function waitForIdle(phone: PhoneChannel, sessionId: string, replies: numb
           requests: state.requests,
           queuedCount: state.queuedCount,
           replies: items.filter(
-            (item) => item.kind === "assistant" && item.text === REPLY && !item.streaming,
+            (item) => item.kind === "assistant" && item.text.startsWith(REPLY) && !item.streaming,
           ).length,
         };
       },
@@ -102,6 +102,8 @@ test("a paired phone captures once, follows Agent Runs, answers approvals and lo
     );
     const page = await harness.launch();
     desktop = page;
+    const viewPath = path.join(harness.profile.runRoot, "phone-view.html");
+    writeFileSync(viewPath, '<div class="card" style="height:900px">Phone view</div>');
     const observationPath = path.join(harness.profile.runRoot, "acp-observations.json");
     const scenario: ScriptedAcpScenario = {
       sessionId: "mobile-gateway-agent",
@@ -112,7 +114,7 @@ test("a paired phone captures once, follows Agent Runs, answers approvals and lo
         currentValue: "default",
         values: ["default"],
       },
-      beforePrompt: [REPLY],
+      beforePrompt: [`${REPLY}\n\n![Phone view](<${viewPath}>)`],
       requestPermission: true,
       completeAfterPermission: true,
       recordPromptText: true,
@@ -443,6 +445,18 @@ test("a paired phone captures once, follows Agent Runs, answers approvals and lo
           expect.objectContaining({ kind: "user", text: prompt, queued: false }),
         ]),
       );
+      // A phone cannot run a reply's HTML view, so the computer draws it from end to end.
+      const shown = connected
+        .chat(sessionId)
+        .items.find((item) => item.kind === "assistant" && item.text.startsWith(REPLY));
+      if (shown?.kind !== "assistant") throw new Error("The phone received no reply");
+      const ref = /nodex:\/\/chat-attachments\/[\w-]+/u.exec(shown.text)?.[0];
+      if (!ref) throw new Error(`The reply carries no picture: ${shown.text}`);
+      const picture = await connected.request("files.read", { ref, offset: 0, length: 1024 });
+      expect(picture.mimeType).toBe("image/png");
+      const header = Buffer.from(picture.base64, "base64");
+      const [width, height] = [header.readUInt32BE(16), header.readUInt32BE(20)];
+      expect(height).toBeGreaterThan(width * 2);
       const followUp = "Confirm the follow-up arrived.";
       await connected.request("chat.send", {
         sessionId,

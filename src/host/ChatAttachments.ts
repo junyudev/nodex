@@ -38,7 +38,10 @@ import type {
   HostedChatAttachmentChunk,
   HostedChatAttachmentReadSchema,
 } from "../shared/schemas/agent-runtime-api";
+import { replyHtmlFile, replyHtmlTitle } from "../shared/reply-html";
+import { readReplyHtmlViews } from "../shared/response-visualizations";
 import { HostInvocation } from "./HostInvocation";
+import { ReplyHtmlPictures } from "./ReplyHtmlPictures";
 
 export type ChatAttachmentRead = z.infer<typeof HostedChatAttachmentReadSchema> & {
   /**
@@ -140,6 +143,7 @@ export const make = Effect.gen(function* () {
   const gateway = yield* Effect.serviceOption(CodexGateway);
   const lookup = yield* Effect.serviceOption(CodexNativeThreadLookup);
   const hosts = yield* Effect.serviceOption(ExecutionHostRuntime);
+  const views = yield* Effect.serviceOption(ReplyHtmlPictures);
   const native =
     Option.isSome(gateway) && Option.isSome(lookup) && Option.isSome(hosts)
       ? {
@@ -307,10 +311,35 @@ export const make = Effect.gen(function* () {
         full: true,
       })
       .pipe(Effect.mapError(unavailable));
-    if (
-      item?.type !== "assistant_message" ||
-      !localMarkdownImagePaths(item.text, hostPaths).includes(address)
-    )
+    if (item?.type !== "assistant_message") return yield* unavailable();
+    const keep = (bytes: Uint8Array, name: string) =>
+      Effect.gen(function* () {
+        const mimeType = renderableImageType(bytes.subarray(0, RENDERABLE_IMAGE_SIGNATURE_BYTES));
+        if (!mimeType) return yield* unavailable();
+        const content = createHash("sha256").update(bytes).digest("hex");
+        const version = versionOf("reply", picture, content);
+        if (input.version !== undefined && input.version !== version) return yield* changed();
+        const entry = { bytes: Buffer.from(bytes), mimeType, picture, name };
+        remember(version, entry);
+        return { ...chunk(entry, offset, length), name, version };
+      });
+    // An interactive view leaves as the picture this host draws of it, never as its page.
+    if (replyHtmlFile(address) !== null) {
+      const view = readReplyHtmlViews(item.text).views.find(
+        ({ file, threadId: owner }) =>
+          file === address && (owner === null || owner === item.threadId),
+      );
+      if (!view || Option.isNone(views)) return yield* unavailable();
+      const title = replyHtmlTitle(view);
+      const drawn = yield* views.value.read({
+        threadId: item.threadId,
+        runId: item.runId,
+        file: address,
+        title,
+      });
+      return yield* drawn ? keep(drawn, `${title}.png`) : unavailable();
+    }
+    if (!localMarkdownImagePaths(item.text, hostPaths).includes(address))
       return yield* unavailable();
     // A relative address is read from where the reply's chat works on this host.
     const relative =
@@ -337,13 +366,7 @@ export const make = Effect.gen(function* () {
       },
       catch: unavailable,
     }).pipe(Effect.filterOrFail(Predicate.isNotNull, unavailable));
-    const mimeType = renderableImageType(bytes.subarray(0, RENDERABLE_IMAGE_SIGNATURE_BYTES));
-    if (!mimeType) return yield* unavailable();
-    const version = versionOf("reply", picture, createHash("sha256").update(bytes).digest("hex"));
-    if (input.version !== undefined && input.version !== version) return yield* changed();
-    const entry = { bytes, mimeType, picture, name: basename(path) };
-    remember(version, entry);
-    return { ...chunk(entry, offset, length), name: entry.name, version };
+    return yield* keep(bytes, basename(path));
   });
 
   const read = Effect.fn("ChatAttachments.read")(function* (

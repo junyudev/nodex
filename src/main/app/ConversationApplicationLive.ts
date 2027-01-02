@@ -247,10 +247,12 @@ import { live as historyTimelineAdapterLive } from "../codex-application/CodexHi
 import { live as codexVisualizationsLive } from "../codex-application/CodexVisualizations";
 import { live as nodeVisualizationFilesLive } from "../platform/node/NodeVisualizationFiles";
 import { live as replyHtmlCopiesLive } from "../codex-application/ReplyHtmlCopies";
+import { live as electronHtmlPicturesLive } from "../platform/electron/ElectronHtmlPictures";
 import { CODEX_INTEGRATION_CAPABILITIES } from "../../shared/codex-integration-capabilities";
 
 const conversationContext = Layer.effect(CodexConversationContext, makeCodexConversationContext);
 const visualizations = replyHtmlCopiesLive.pipe(
+  Layer.provide(electronHtmlPicturesLive),
   Layer.provideMerge(codexVisualizationsLive),
   Layer.provideMerge(Layer.merge(conversationContext, nodeVisualizationFilesLive)),
 );
