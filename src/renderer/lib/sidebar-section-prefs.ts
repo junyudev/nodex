@@ -19,7 +19,15 @@ const SIDEBAR_SECTIONS_COLLAPSED_BY_DEFAULT: ReadonlySet<string> = new Set(["set
 
 export type SidebarCollapsibleSectionId = (typeof SIDEBAR_COLLAPSIBLE_SECTION_IDS)[number];
 
-export type SidebarDisclosureSectionId = SidebarCollapsibleSectionId | `custom:${string}`;
+/** A section a Mod adds to Home: its plugin and the view it names in its manifest. */
+export type SidebarModSectionId = `mod:${string}`;
+export const sidebarModSectionId = (pluginId: string, modViewId: string): SidebarModSectionId =>
+  `mod:${pluginId}:${modViewId}`;
+
+export type SidebarDisclosureSectionId =
+  | SidebarCollapsibleSectionId
+  | SidebarModSectionId
+  | `custom:${string}`;
 
 export type SidebarCollapsibleSectionsState = Record<string, boolean> &
   Record<SidebarCollapsibleSectionId, boolean>;
@@ -43,6 +51,7 @@ export function normalizeSidebarChatOrder(value: unknown): SidebarChatOrder {
 /** Show more steps each sidebar list keeps revealed. Absent means its first page. */
 export type SidebarListExtraPagesState = Readonly<Partial<Record<SidebarListId, number>>>;
 
+const SIDEBAR_ID_MAX_LENGTH = 320;
 /** Rejects implausible stored values; Show more never approaches it. */
 const SIDEBAR_LIST_MAX_EXTRA_PAGES = 1000;
 /** Lists for removed Projects or Sections age out behind the most recently changed ones. */
@@ -83,15 +92,25 @@ export function normalizeSidebarCollapsibleSectionsState(
     {} as SidebarCollapsibleSectionsState,
   );
   for (const [key, collapsed] of Object.entries(value as Record<string, unknown>)) {
-    if (!key.startsWith("custom:") || key.length > 320) continue;
+    if (!/^(?:custom|mod):/u.test(key) || key.length > SIDEBAR_ID_MAX_LENGTH) continue;
     if (typeof collapsed === "boolean") normalized[key] = collapsed;
   }
   return normalized;
 }
 
+/** The Mod sections the person hid, the most recent last. */
+export function normalizeHiddenSidebarModSections(value: unknown): readonly SidebarModSectionId[] {
+  if (!Array.isArray(value)) return [];
+  const ids = value.filter(
+    (id: unknown): id is SidebarModSectionId =>
+      typeof id === "string" && id.startsWith("mod:") && id.length <= SIDEBAR_ID_MAX_LENGTH,
+  );
+  return [...new Set(ids)].slice(-SIDEBAR_LIST_MAX_REMEMBERED);
+}
+
 export function isSidebarListId(value: string): value is SidebarListId {
   if (isSidebarCollapsibleSectionId(value)) return true;
-  if (value.length > 320) return false;
+  if (value.length > SIDEBAR_ID_MAX_LENGTH) return false;
   return (
     (value.startsWith("project:") && value.length > "project:".length) ||
     (value.startsWith("custom:") && value.length > "custom:".length)

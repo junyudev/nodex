@@ -47,6 +47,8 @@ describe("Workbench profile preferences", () => {
         collapsibleSections: {
           pinned: true,
           chats: true,
+          "mod:focus@nodex-mods:today": true,
+          "unknown:section": true,
         },
         listExtraPages: {
           pages: 2,
@@ -58,6 +60,12 @@ describe("Workbench profile preferences", () => {
         },
         chatOrder: "manual",
         hiddenShelves: ["settled", "active", "working"],
+        hiddenModSections: [
+          "mod:focus@nodex-mods:today",
+          "pinned",
+          4,
+          "mod:focus@nodex-mods:today",
+        ],
         previewLines: 0,
         soloMute: "yes",
       },
@@ -100,6 +108,7 @@ describe("Workbench profile preferences", () => {
         working: false,
         snoozed: false,
         settled: true,
+        "mod:focus@nodex-mods:today": true,
       },
       listExtraPages: { pages: 2, "project:alpha": 1 },
       chatOrder: "manual",
@@ -108,6 +117,7 @@ describe("Workbench profile preferences", () => {
       recentHomeSolos: [],
       // Active always shows, so only the lists that can hide stay hidden.
       hiddenShelves: ["working", "settled"],
+      hiddenModSections: ["mod:focus@nodex-mods:today"],
       // Turning previews off is a choice of its own, not a missing value.
       previewLines: 0,
       // The solo and mute switches stay off until the person turns them on.
