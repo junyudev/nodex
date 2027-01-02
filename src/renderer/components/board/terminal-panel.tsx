@@ -1,4 +1,10 @@
+import {
+  FLOATING_PILL_ACTION_CLASS,
+  FLOATING_PILL_CLASS,
+  FLOATING_PILL_PRIMARY_ACTION_CLASS,
+} from "@/components/ui/floating-pill";
 import { useIntl } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { rememberFocusBeforeTerminal } from "@/lib/terminal-focus";
 import { readPreviousWorkbenchFocus } from "@/lib/workbench-focus-landing";
 import { useTerminal } from "@/lib/use-terminal";
@@ -123,11 +129,16 @@ function ConnectedTerminalPanel({
                 </div>
               </div>
             ) : error ? (
-              <div className="absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-lg bg-token-foreground/10 px-3 py-2 text-sm text-token-text-primary backdrop-blur">
+              <div
+                className={cn(
+                  FLOATING_PILL_CLASS,
+                  "absolute inset-x-3 bottom-3 flex min-h-8 items-center gap-2 py-1 pr-1 pl-3 text-sm text-token-text-primary",
+                )}
+              >
                 <span className="min-w-0 flex-1 truncate">{error}</span>
                 <button
                   type="button"
-                  className="shrink-0 rounded-md bg-token-foreground/10 px-2 py-1 text-xs text-token-text-primary hover:bg-token-foreground/15"
+                  className={cn(FLOATING_PILL_ACTION_CLASS, FLOATING_PILL_PRIMARY_ACTION_CLASS)}
                   onClick={reconnect}
                 >
                   {intl.formatMessage({

@@ -49,6 +49,15 @@
   }
 }
 
+@utility elevation-floating {
+  box-shadow: var(--elevation-floating);
+
+  @media (forced-colors: active) {
+    box-shadow: none;
+    outline: 1px solid canvastext;
+  }
+}
+
 @utility duration-swift {
   transition-duration: var(--transition-duration-swift, 0.12s);
 }

@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from "react";
+import { FLOATING_PILL_CLASS } from "@/components/ui/floating-pill";
 import { NodexRetainedModalFocusBoundary } from "@/components/ui/retained-modal-focus-boundary";
 import { Maximize2 } from "@/components/shared/icons/generic-icons";
 import {
@@ -321,7 +322,10 @@ function VisualizationFrame({
                   })}
                   className={
                     still
-                      ? "absolute right-2 top-2 z-20 rounded-md bg-token-main-surface-primary/95 px-2 py-1 text-xs text-token-text-secondary"
+                      ? cn(
+                          FLOATING_PILL_CLASS,
+                          "absolute right-2 top-2 z-20 px-2 py-0.5 text-xs text-token-text-secondary",
+                        )
                       : "absolute inset-0 animate-pulse bg-token-foreground/5"
                   }
                 >

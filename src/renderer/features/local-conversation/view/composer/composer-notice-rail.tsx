@@ -2,6 +2,11 @@ import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useState, type ReactNode } from "react";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { AlertCircle, AlertTriangle } from "@/components/shared/icons/generic-icons";
+import {
+  FLOATING_PILL_ACTION_CLASS,
+  FLOATING_PILL_PRIMARY_ACTION_CLASS,
+  FLOATING_PILL_QUIET_ACTION_CLASS,
+} from "@/components/ui/floating-pill";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { toastFailure } from "@/lib/failure-toast";
 import { cn } from "@/lib/utils";
@@ -116,10 +121,8 @@ function ComposerNoticeActions({
           disabled={pendingLabel !== null}
           aria-busy={pendingLabel === action.label || undefined}
           className={cn(
-            "h-6 shrink-0 cursor-interaction rounded-full px-2 whitespace-nowrap text-token-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-token-focus-border disabled:cursor-default disabled:opacity-60",
-            index === 0
-              ? "bg-token-foreground/[0.07] enabled:hover:bg-token-foreground/[0.12]"
-              : "text-token-text-secondary enabled:hover:bg-token-foreground/[0.07] enabled:hover:text-token-foreground",
+            FLOATING_PILL_ACTION_CLASS,
+            index === 0 ? FLOATING_PILL_PRIMARY_ACTION_CLASS : FLOATING_PILL_QUIET_ACTION_CLASS,
           )}
           onClick={() => void run(action)}
         >

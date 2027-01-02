@@ -1,4 +1,6 @@
+import { FLOATING_PILL_CLASS } from "@/components/ui/floating-pill";
 import { useIntl } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ReceiptOptimisticActivity } from "@/lib/receipt-fenced-optimistic-journal";
 
@@ -49,7 +51,10 @@ export function ContentSaveStatus({ source }: { readonly source: ContentSaveStat
     <span
       role="status"
       aria-live="polite"
-      className="pointer-events-none absolute right-3 bottom-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*2)] z-10 rounded-sm bg-token-main-surface-primary/90 px-1 text-xs text-token-text-secondary empty:hidden"
+      className={cn(
+        FLOATING_PILL_CLASS,
+        "pointer-events-none absolute right-3 bottom-[calc(var(--right-panel-composer-overlay-reserve,0px)+var(--spacing)*2)] z-10 px-2 py-0.5 text-xs text-token-text-secondary empty:hidden",
+      )}
     >
       {label}
     </span>

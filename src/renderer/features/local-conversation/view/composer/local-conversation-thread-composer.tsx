@@ -27,6 +27,7 @@ import {
   type ComposerChatKey,
   type ComposerFocusTransfer,
 } from "@/lib/composer-draft-intents";
+import { FLOATING_PILL_CLASS } from "@/components/ui/floating-pill";
 import { hasOpenNodexFloatingEscapeLayer } from "@/components/ui/floating-surface";
 import { useComposerIntentFocus } from "./use-composer-intent-focus";
 import type { PageReference } from "../../../../../shared/page-reference";
@@ -1055,7 +1056,10 @@ function PlanKeywordSuggestion({
     >
       <div className="pointer-events-auto flex w-full max-w-full justify-center">
         <div
-          className="relative inline-flex max-w-full min-w-0 items-center justify-between gap-4 overflow-hidden rounded-3xl border border-token-border/80 bg-token-dropdown-background/90 py-1.5 pr-2 pl-3 text-token-foreground shadow-md backdrop-blur-sm"
+          className={cn(
+            FLOATING_PILL_CLASS,
+            "relative inline-flex max-w-full min-w-0 items-center justify-between gap-4 py-1 pr-1 pl-3 text-token-foreground",
+          )}
           data-codex-above-composer-suggestion="keyword-plan-mode"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">

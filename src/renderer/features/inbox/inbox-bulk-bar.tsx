@@ -11,6 +11,7 @@ import {
 } from "@/components/shared/icons";
 import { SnoozeMenu } from "@/components/shared/snooze-menu";
 import { NodexButton } from "@/components/ui/button";
+import { FLOATING_PILL_CLASS } from "@/components/ui/floating-pill";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -116,7 +117,7 @@ export function InboxBulkBar({
       )}
     >
       {draft ? (
-        <div className="rounded-2xl border border-token-border bg-token-main-surface-primary p-2 shadow-lg">
+        <div className={cn(FLOATING_PILL_CLASS, "p-2")}>
           <InboxDispatchEditor
             embedded
             draft={draft}

@@ -159,14 +159,15 @@ Main content areas use a **solid background**, never a gradient or patterned her
 
 ### Surface patterns from exemplars
 
-| Component         | Background                        | Border                               | Radius              |
-| ----------------- | --------------------------------- | ------------------------------------ | ------------------- |
-| Settings card     | `bg-token-bg-fog`                 | `border-[0.5px] border-token-border` | `rounded-lg` (8px)  |
-| Dropdown / popper | `bg-token-dropdown-background/90` | `ring-[0.5px] ring-token-border`     | `rounded-xl` (12px) |
-| Sidebar           | `bg-token-surface-secondary`      | none                                 | —                   |
-| Main surface      | `main-surface` (solid)            | none                                 | —                   |
-| Switch (on)       | `bg-token-charts-blue`            | none                                 | `rounded-full`      |
-| Switch (off)      | `bg-token-foreground/10`          | none                                 | `rounded-full`      |
+| Component         | Background                        | Border                               | Radius                |
+| ----------------- | --------------------------------- | ------------------------------------ | --------------------- |
+| Settings card     | `bg-token-bg-fog`                 | `border-[0.5px] border-token-border` | `rounded-lg` (8px)    |
+| Dropdown / popper | `bg-token-dropdown-background/90` | `ring-[0.5px] ring-token-border`     | `rounded-xl` (12px)   |
+| Sidebar           | `bg-token-surface-secondary`      | none                                 | —                     |
+| Floating pill     | `bg-background-composer-surface`  | `elevation-floating` (hairline)      | `--radius-2xl`, round |
+| Main surface      | `main-surface` (solid)            | none                                 | —                     |
+| Switch (on)       | `bg-token-charts-blue`            | none                                 | `rounded-full`        |
+| Switch (off)      | `bg-token-foreground/10`          | none                                 | `rounded-full`        |
 
 ## Spacing
 
@@ -270,11 +271,17 @@ Active/selected items must be **unmistakable** without being garish:
 - Draw selection inside the element, for example
   `outline-2 -outline-offset-1`, rather than with an outer ring. An ancestor that
   uses `overflow-hidden` for collapse animations will clip an outer ring.
+- Whatever floats over content shows where it ends. A fill in the page's own color with no
+  edge looks like a hole in the words beneath it, so a short floating line, such as a tip, a
+  status or a bar of actions, takes its surface from `FLOATING_PILL_CLASS`
+  (`@/components/ui/floating-pill`): the composer's fill, a hairline and a close shadow. Its
+  actions are round buttons that nest in its corner, with the same inset on every side, and not
+  underlined words.
 - A floating bar or pill stays opaque in every state. Hover tokens such as
   `bg-token-list-hover-background` are translucent tints: replacing the surface
   with one lets the content beneath show through the bar's words. Layer the tint
-  over the surface instead, for example
-  `hover:bg-[linear-gradient(var(--color-token-list-hover-background),var(--color-token-list-hover-background))]`.
+  over the surface instead: `FLOATING_PILL_HOVER_CLASS`, or `surface-tint` with
+  its `--surface-tint`.
 - A persistent mark on an item, such as a star or flag, keeps its own place and
   stays visible through hover and selection. Controls that hover reveals, such as
   a selection checkbox, appear beside it, never on top of it.

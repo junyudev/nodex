@@ -1,5 +1,6 @@
 import { useRightPanelOverlayTarget } from "@/features/floating-composer/right-panel-overlay-host";
 import { COMPOSER_SURFACE_CLASS_NAME } from "@/components/composer/composer-surface";
+import { FLOATING_PILL_CLASS, FLOATING_PILL_HOVER_CLASS } from "@/components/ui/floating-pill";
 import { RenderBoundary, RenderFailureNotice } from "@/components/ui/render-boundary";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -434,8 +435,11 @@ function DockedLocalConversationFooter({
                 defaultMessage: "Scroll to latest message",
               })}
               onClick={catchUpToLatestTurn}
-              // Keep this floating surface opaque in every interaction state.
-              className="pointer-events-auto inline-flex size-8 cursor-interaction items-center justify-center rounded-full border border-token-border bg-token-editor-background bg-clip-padding text-token-foreground"
+              className={cn(
+                FLOATING_PILL_CLASS,
+                FLOATING_PILL_HOVER_CLASS,
+                "pointer-events-auto inline-flex size-8 cursor-interaction items-center justify-center text-token-foreground",
+              )}
             >
               <DownArrowIcon className="size-5" />
             </button>

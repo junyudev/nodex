@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { FLOATING_PILL_CLASS } from "@/components/ui/floating-pill";
+import { cn } from "@/lib/utils";
 import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
 import type { ReviewOpenIntent } from "@/features/review/model/review-view-state";
 import type {
@@ -166,13 +168,16 @@ function AboveComposerMeasuredPill({ children }: { children: ReactNode }) {
       <motion.div
         animate={animateWidth}
         transition={reducedMotion ? { duration: 0 } : ABOVE_COMPOSER_PILL_WIDTH_TRANSITION}
-        className="relative z-10 max-w-full min-w-0 overflow-hidden rounded-3xl"
+        className={cn(
+          FLOATING_PILL_CLASS,
+          "relative z-10 max-w-full min-w-0 overflow-hidden text-token-foreground",
+        )}
         data-above-composer-fixed-pill="true"
         style={instantWidthStyle}
       >
         <div
           ref={contentRef}
-          className="flex w-max max-w-full min-w-0 items-center gap-2 rounded-3xl border border-token-border/80 bg-token-input-background/70 px-3 py-1.5 text-token-foreground backdrop-blur-sm"
+          className="flex w-max max-w-full min-w-0 items-center gap-2 px-3 py-1.5"
           data-above-composer-fixed-pill-inner="true"
         >
           {children}

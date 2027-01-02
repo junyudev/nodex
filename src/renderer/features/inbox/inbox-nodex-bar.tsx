@@ -7,6 +7,7 @@ import {
 } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
 import { NodexDropdownItem, NodexDropdownMenu } from "@/components/ui/dropdown";
+import { FLOATING_PILL_CLASS } from "@/components/ui/floating-pill";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
@@ -25,8 +26,10 @@ export function NodexMarkGlyph({ className }: { readonly className?: string }) {
 }
 
 /** The floating line's surface, shared with the selection bar it gives way to. */
-export const INBOX_FLOATING_BAR_CLASS =
-  "flex min-w-0 items-center gap-0.5 rounded-full border border-token-border bg-token-main-surface-primary py-1 pr-1 pl-3 shadow-lg";
+export const INBOX_FLOATING_BAR_CLASS = cn(
+  FLOATING_PILL_CLASS,
+  "flex min-w-0 items-center gap-0.5 py-1 pr-1 pl-3",
+);
 
 /**
  * Nodex's line above the composer: what it can handle in this Inbox right now, and the rows it has

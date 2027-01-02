@@ -1,5 +1,7 @@
 import { FormattedMessage, getIntl, useIntl } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { useRef, useSyncExternalStore } from "react";
+import { FLOATING_PILL_CLASS, FLOATING_PILL_HOVER_CLASS } from "@/components/ui/floating-pill";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import { NodexOptionPicker } from "@/components/ui/dropdown";
 import {
@@ -151,7 +153,11 @@ export function InlineVisualizationAnnotationControls({
         <NodexPopoverTrigger>
           <button
             type="button"
-            className="rounded-full bg-token-main-surface-primary/90 px-3 py-1 text-xs text-token-text-secondary shadow-sm"
+            className={cn(
+              FLOATING_PILL_CLASS,
+              FLOATING_PILL_HOVER_CLASS,
+              "cursor-interaction px-3 py-1 text-xs text-token-text-secondary hover:text-token-foreground",
+            )}
           >
             <FormattedMessage
               id="conversation.inlineVisualizationAnnotationControls.adjust"

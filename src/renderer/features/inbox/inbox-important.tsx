@@ -2,6 +2,7 @@ import { useIntl } from "@/lib/i18n";
 import { AnimatePresence, motion } from "motion/react";
 import { ImportantFilledIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
+import { FLOATING_PILL_CLASS, FLOATING_PILL_HOVER_CLASS } from "@/components/ui/floating-pill";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { formatCompactRelativeTime } from "@/lib/compact-relative-time";
 import { cn } from "@/lib/utils";
@@ -127,7 +128,11 @@ export function InboxImportantBar({
               { title: buried.message.title },
             )}
             onClick={() => onJump(buried.message.pageId)}
-            className="cursor-interaction pointer-events-auto flex h-8 max-w-[min(32rem,100%)] min-w-0 items-center gap-2 rounded-full border border-token-border bg-token-main-surface-primary pr-3 pl-2.5 text-sm shadow-lg hover:bg-[linear-gradient(var(--color-token-list-hover-background),var(--color-token-list-hover-background))]"
+            className={cn(
+              FLOATING_PILL_CLASS,
+              FLOATING_PILL_HOVER_CLASS,
+              "cursor-interaction pointer-events-auto flex h-8 max-w-[min(32rem,100%)] min-w-0 items-center gap-2 pr-3 pl-2.5 text-sm",
+            )}
           >
             <ImportantFilledIcon className={cn("icon-xs shrink-0", IMPORTANT_TONE)} />
             <motion.span
