@@ -8,7 +8,7 @@ import { dialogAround, findSurfaceInFocus, type FocusableSurface } from "@/lib/s
 import { registerContentSearchNavigation } from "./content-search-keyboard";
 import { useIntl } from "@/lib/i18n";
 import type { WorkbenchChatSearchRequest } from "@/lib/workbench-surface-reveal";
-import type { PageSearchReveal } from "@/lib/page-search-reveal";
+import type { PageTextReveal } from "@/lib/page-search-reveal";
 import type { ChatSearchReveal } from "@/lib/chat-search-reveal";
 import {
   createContext,
@@ -66,7 +66,7 @@ export interface ContentSearchLocalSource extends FocusableSurface {
   search: (
     query: string,
     limit: number,
-    options?: { signal: AbortSignal; reveal?: ChatSearchReveal; pageReveal?: PageSearchReveal },
+    options?: { signal: AbortSignal; reveal?: ChatSearchReveal; pageReveal?: PageTextReveal },
   ) => Promise<ContentSearchLocalResult> | ContentSearchLocalResult;
   ensureVisible?: (
     match: ContentSearchLocalMatch,
@@ -132,7 +132,7 @@ interface ContentSearchState {
   loadingDomain: ContentSearchLocalDomain | null;
   /** Which of a domain's surfaces is searched, such as one of two chats beside each other. */
   contextIdByDomain: Partial<Record<ContentSearchDomain, string>>;
-  pageReveal: PageSearchReveal | null;
+  pageReveal: PageTextReveal | null;
   chatTarget: { readonly sessionId: string; readonly target: ChatSearchReveal } | null;
   /** Counts Find intents; only these move the view to the active match. */
   revealIntent: number;

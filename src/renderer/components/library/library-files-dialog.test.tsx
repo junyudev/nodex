@@ -59,6 +59,7 @@ vi.mock("@/lib/use-library-files", () => ({
   }),
   useLibraryFileCatalog: () => ({
     files: [{ ...mocks.file, file_id: "other", default_name: "other.txt" }],
+    pictureMatches: new Map(),
     loading: false,
     hasMore: false,
     refresh: mocks.refresh,

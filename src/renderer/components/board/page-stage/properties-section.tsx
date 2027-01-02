@@ -1,7 +1,7 @@
 import { propertyLabel } from "@/lib/database-labels";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { getIntl, useIntl } from "@/lib/i18n";
-import { createElement, useMemo, useState, type ReactNode } from "react";
+import { createElement, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
 
 import { ThreadsIcon } from "@/components/workbench/threads-icon";
 import { NodexDropdown } from "@/components/ui/dropdown";
@@ -633,6 +633,16 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
   const pageId = controller.page?.id ?? "";
   const baseFiles = usePageFiles(controller.contentRoutingContext, pageId);
   const openFilesDialog = usePageFilesDialog(controller, baseFiles);
+  const revealFile = useEffectEvent(() => {
+    const reveal = controller.searchReveal;
+    if (reveal?.target.place !== "file") return;
+    reveal.consume();
+    openFilesDialog(reveal.target.fileId);
+  });
+  const revealedFile = pageId && controller.searchReveal?.operationId;
+  useEffect(() => {
+    if (revealedFile) revealFile();
+  }, [revealedFile]);
   const filesSignal = resolvePageFilesPropertySignal({
     hasManifest: baseFiles.inventory !== null,
     unplacedTotal: baseFiles.inventory?.unplaced_total ?? 0,

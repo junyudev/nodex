@@ -1,6 +1,6 @@
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import { chatSearchReveal } from "./chat-search-reveal";
-import type { Project } from "./types";
+import type { PictureSearchCoverage, Project } from "./types";
 import {
   filterCommandPaletteItems,
   type CommandMenuMode,
@@ -178,6 +178,8 @@ interface CommandPaletteSectionsModel {
   pageSearchTruncated: boolean;
   pageSearchIndexing: boolean;
   showPageSearchStatus: boolean;
+  /** Pictures this search could not look at. */
+  unsearchedPictures: PictureSearchCoverage | null;
   chatStatus: CommandPaletteChatStatus | null;
   chatSearchTruncated: boolean;
   /** No chat search has answered since the palette opened. */
@@ -218,6 +220,7 @@ export function buildCommandPaletteSectionsModel(
       pageSearchTruncated: false,
       pageSearchIndexing: false,
       showPageSearchStatus: false,
+      unsearchedPictures: null,
       chatStatus: null,
       chatSearchTruncated: false,
       chatsPending: false,
@@ -312,6 +315,8 @@ export function buildCommandPaletteSectionsModel(
     pageSearchBatch.scopeKey === pageSearchScopeKey;
   const pageSearchTruncated = freshPageSearch && pageSearchBatch?.truncated === true;
   const pageSearchIndexing = freshPageSearch && pageSearchBatch?.coverage === "indexing";
+  const unsearchedPictures =
+    (pageSearchPlan && freshPageSearch && pageSearchBatch?.pictures) || null;
   let showPageSearchStatus = false;
   const retryItem = fileSearchRetry && fileSearchRetryItem(fileSearchRetry, intl);
   /** Matches stay ahead of the retry row, which is never hidden behind "Show more". */
@@ -464,6 +469,7 @@ export function buildCommandPaletteSectionsModel(
     pageSearchTruncated,
     pageSearchIndexing,
     showPageSearchStatus,
+    unsearchedPictures,
     chatStatus,
     chatSearchTruncated,
     chatsPending,

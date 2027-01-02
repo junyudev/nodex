@@ -7,6 +7,7 @@ import {
   FetchV3DataSchema,
   PageSearchMatchV3Schema,
   PageSearchResultV3Schema,
+  PictureSearchCoverageSchema,
   SearchCoverageSchema,
   QueryDatabaseRowV3Schema,
   QueryDatabaseV3DataSchema,
@@ -59,6 +60,7 @@ const SearchV6DataSchema = z.strictObject({
   results: z.array(SearchResultV6Schema).max(100),
   truncated: z.boolean().optional(),
   coverage: SearchCoverageSchema.optional(),
+  pictureCoverage: PictureSearchCoverageSchema.optional(),
 });
 
 export const SearchV6OutputSchema =

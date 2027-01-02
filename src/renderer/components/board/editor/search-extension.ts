@@ -331,19 +331,53 @@ export function expandNfmSearchAncestors(
   }
 }
 
-/** An edited or non-text hit can still land on its original Block. */
+/**
+ * An edited or non-text hit can still land on its original Block. `mark` outlines the Block for a
+ * moment when nothing in it can be highlighted, without moving the caret: a selected picture would
+ * be replaced by the next key.
+ */
 export function revealNfmSearchBlock(
   editor: EditorWithSearchNavigation,
   blockId: string,
-  onScroll?: () => void,
+  { onScroll, mark = false }: { readonly onScroll?: () => void; readonly mark?: boolean } = {},
 ): void {
   expandNfmSearchAncestors(editor, blockId);
   requestAnimationFrame(() => {
     const block = findBlockElement(editor.domElement, blockId);
     if (!block?.isConnected) return;
-    block.scrollIntoView({ block: "center", behavior: "instant" });
-    onScroll?.();
+    const center = () => {
+      block.scrollIntoView({ block: "center", behavior: "instant" });
+      onScroll?.();
+    };
+    center();
+    if (!mark) return;
+    const outline = outlineForAMoment(block.querySelector(".bn-block-content") ?? block);
+    if (!outline) return;
+    // A picture of unknown size grows when it loads, which would leave part of it out of sight.
+    const growth = new ResizeObserver(center);
+    growth.observe(block);
+    const stop = () => growth.disconnect();
+    outline.finished.then(stop, stop);
   });
+}
+
+/** Around the Block and not its picture, which may not have loaded and sits in a clipping frame. */
+function outlineForAMoment(element: Element): Animation | undefined {
+  const outline = {
+    outlineStyle: "solid",
+    outlineWidth: "2px",
+    outlineOffset: "3px",
+    borderRadius: "4px",
+  };
+  const color = "var(--color-token-focus-border)";
+  return element.animate?.(
+    [
+      { ...outline, outlineColor: color },
+      { ...outline, outlineColor: color, offset: 0.7 },
+      { ...outline, outlineColor: "transparent" },
+    ],
+    { duration: 2_000, easing: "ease-out" },
+  );
 }
 
 /**

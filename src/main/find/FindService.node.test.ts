@@ -72,3 +72,46 @@ it.effect("federates phases, keeps surviving instant order, and pages a stable w
     expect(continued.nextCursor).toBeNull();
   }),
 );
+
+it.effect("leads a picture match to its Block and admits pictures it could not search", () =>
+  Effect.gen(function* () {
+    const parts = [{ text: "launch", highlighted: true, picture: true }];
+    const match = { source: "picture", quality: "exact", fileId: "file", parts } as const;
+    const find = makeFindService({
+      searchPages: () =>
+        Effect.succeed({
+          results: [
+            {
+              ...page("shown", 21),
+              matches: [
+                { ...match, blockId: "image", parts: [...parts] },
+                { ...match, blockId: null, parts: [...parts] },
+              ],
+            },
+          ],
+          libraryId: "library",
+          storeEpoch: "epoch",
+          commitSeq: 1,
+          pictureCoverage: { state: "unavailable" as const, waiting: 3 },
+        }),
+      searchBlocks: () => Effect.die("not requested"),
+      search: () => Effect.die("not requested"),
+      searchMessages: () => Effect.die("not requested"),
+    });
+    const answer = yield* find({ ...request, kinds: ["page"] }, "complete");
+    expect(answer.hits[0]?.evidence).toEqual([
+      {
+        field: "picture",
+        parts,
+        fileId: "file",
+        anchor: { kind: "block", pageId: "shown", blockId: "image" },
+      },
+      { field: "picture", parts, fileId: "file" },
+    ]);
+    expect(answer.coverage).toContainEqual({
+      source: "pictures",
+      state: "unavailable",
+      waiting: 3,
+    });
+  }),
+);

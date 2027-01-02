@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { FileDetailsToolbar } from "@/components/shared/file-details-toolbar";
 import { ColorfulFileResourceIcon } from "@/components/shared/file-resource-icon";
+import { MatchText, PictureCoverageMessage } from "@/components/shared/search-match-text";
 import {
   ActivitySpinnerIcon,
   CopyIcon,
@@ -526,29 +527,38 @@ function LibraryFilesDialogContent({
                           })}
                   </div>
                 ) : null}
-                {catalog.files.map((file) => (
-                  <button
-                    key={file.file_id}
-                    type="button"
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left outline-none hover:bg-token-foreground/4 focus-visible:ring-2 focus-visible:ring-token-focus-border",
-                      file.file_id === selectedFileId && "bg-token-foreground/7",
-                    )}
-                    onClick={() => setSelectedFileId(file.file_id)}
-                  >
-                    <ColorfulFileResourceIcon
-                      path={file.default_name}
-                      mimeType={file.mime_type}
-                      className="size-5 shrink-0"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm text-token-text-primary">
-                        {file.default_name}
+                {catalog.files.map((file) => {
+                  const pictureMatch = catalog.pictureMatches.get(file.file_id);
+                  return (
+                    <button
+                      key={file.file_id}
+                      type="button"
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left outline-none hover:bg-token-foreground/4 focus-visible:ring-2 focus-visible:ring-token-focus-border",
+                        file.file_id === selectedFileId && "bg-token-foreground/7",
+                      )}
+                      onClick={() => setSelectedFileId(file.file_id)}
+                    >
+                      <ColorfulFileResourceIcon
+                        path={file.default_name}
+                        mimeType={file.mime_type}
+                        className="size-5 shrink-0"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-token-text-primary">
+                          {file.default_name}
+                        </span>
+                        {pictureMatch ? (
+                          <span className="block truncate text-xs text-token-description-foreground">
+                            <MatchText parts={pictureMatch} />
+                          </span>
+                        ) : (
+                          <FileListMetadata file={file} />
+                        )}
                       </span>
-                      <FileListMetadata file={file} />
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
                 {catalog.hasMore ? (
                   <button
                     type="button"
@@ -569,6 +579,11 @@ function LibraryFilesDialogContent({
                           { total: intl.formatNumber(catalog.total) },
                         )}
                   </button>
+                ) : null}
+                {catalog.pictureCoverage && catalog.pictureCoverage.state !== "complete" ? (
+                  <p role="status" className="px-2 py-2 text-xs text-token-description-foreground">
+                    <PictureCoverageMessage coverage={catalog.pictureCoverage} />
+                  </p>
                 ) : null}
               </div>
             </section>

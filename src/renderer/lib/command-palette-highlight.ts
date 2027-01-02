@@ -1,6 +1,8 @@
 export interface CommandPaletteHighlightSegment {
   text: string;
   highlight: boolean;
+  /** Recognized in a picture instead of written by someone. */
+  picture?: boolean;
 }
 
 export type CommandPaletteCharacterHighlightMode = "substring" | "fuzzy";

@@ -15,6 +15,7 @@ import type {
   PageSearchOptionIdentity,
   PageSearchResult,
   PageSearchTextPart,
+  PictureSearchCoverage,
   Project,
 } from "./types";
 import { normalizeSearchText } from "./search-text";
@@ -29,6 +30,8 @@ export interface CommandPalettePageSearchBatch {
   results: readonly PageSearchResult[];
   truncated?: boolean;
   coverage?: PageSearchCoverage;
+  /** What the search could not look at in pictures. Absent once every picture was searched. */
+  pictures?: PictureSearchCoverage;
   status: CommandPalettePageSearchStatus;
   error: string | null;
 }
@@ -70,6 +73,7 @@ const toSegments = (
   parts.map((part) => ({
     text: part.text,
     highlight: part.highlighted,
+    ...(part.picture ? { picture: true } : {}),
   }));
 
 const highlightedSegments = (
@@ -106,10 +110,14 @@ const searchDecorations = (
 
 const searchPreview = (result: PageSearchResult): CommandPalettePageSearchPreview | null => {
   if (!result.excerpt || result.excerptParts.length === 0) return null;
-  const hasBodyOrProperty = result.matches.some(
-    (match) => match.source === "body" || match.source === "property" || match.source === "context",
+  const explainsMatch = result.matches.some(
+    (match) =>
+      match.source === "body" ||
+      match.source === "picture" ||
+      match.source === "property" ||
+      match.source === "context",
   );
-  if (!hasBodyOrProperty) return null;
+  if (!explainsMatch) return null;
   return { excerpt: result.excerpt, segments: toSegments(result.excerptParts) };
 };
 

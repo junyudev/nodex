@@ -1,4 +1,4 @@
-import type { PageSearchReveal } from "@/lib/page-search-reveal";
+import type { PageTextReveal } from "@/lib/page-search-reveal";
 import type { BlockNoteEditor } from "@blocknote/core";
 import type { ContentSearchLocalSource } from "@/features/content-search/content-search-context";
 import {
@@ -19,7 +19,7 @@ export function createPageContentSearchSource(
   contextId: string,
   onScroll?: () => void,
 ): ContentSearchLocalSource {
-  let consumedReveal: PageSearchReveal | undefined;
+  let consumedReveal: PageTextReveal | undefined;
   return {
     domain: "page",
     contextId,
@@ -40,7 +40,7 @@ export function createPageContentSearchSource(
       const preferred =
         reveal || previousQuery === query ? getNfmSearchState(editor).activeIndex : undefined;
       if (reveal && (preferred === undefined || preferred < 0))
-        revealNfmSearchBlock(editor, reveal.blockId, onScroll);
+        revealNfmSearchBlock(editor, reveal.blockId, { onScroll });
       return {
         query,
         matches,

@@ -1,4 +1,4 @@
-import type { PageSearchReveal } from "@/lib/page-search-reveal";
+import type { PageTextReveal } from "@/lib/page-search-reveal";
 import { getIntl } from "@/lib/i18n";
 import type { BrowserSidebarFindState } from "../../../shared/browser-sidebar";
 
@@ -13,7 +13,7 @@ export interface ContentSearchOpenOptions {
   preferredDomain?: ContentSearchDomain;
   contextId?: string;
   query?: string;
-  pageReveal?: PageSearchReveal;
+  pageReveal?: PageTextReveal;
 }
 
 export interface ContentSearchLocalMatch {

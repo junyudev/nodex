@@ -310,6 +310,7 @@ test("shows one archived Library Page as Top result and opens its matching Block
     await act(async () => userEvent.keyboard("{Enter}"));
     expect(onOpenPage).toHaveBeenCalledWith(null, "library-page", "Nebula notes", {
       kind: "page-search",
+      place: "text",
       blockId: "nebula-block",
       text: "Nebula",
     });

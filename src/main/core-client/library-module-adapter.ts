@@ -1354,12 +1354,17 @@ type CoreProjectPageSearchMetadataValue = Extract<
 >;
 type CorePageSearchMetadataItem = CoreProjectPageSearchMetadataValue["items"][number];
 
-const mapPageSearchParts = (
-  parts: readonly { readonly text: string; readonly highlighted: boolean }[],
+export const mapPageSearchParts = (
+  parts: readonly {
+    readonly text: string;
+    readonly highlighted: boolean;
+    readonly picture?: boolean;
+  }[],
 ): PageSearchTextPart[] =>
   parts.map((part) => ({
     text: part.text,
     highlighted: part.highlighted,
+    ...(part.picture ? { picture: true } : {}),
   }));
 
 const mapPageSearchMatch = (match: CorePageSearchMatch): PageSearchMatch => {
@@ -1388,6 +1393,15 @@ const mapPageSearchMatch = (match: CorePageSearchMatch): PageSearchMatch => {
       quality: match.quality,
       blockId: match.block_id,
       blockType: match.block_type,
+      parts,
+    };
+  }
+  if (match.source === "picture") {
+    return {
+      source: match.source,
+      quality: match.quality,
+      fileId: match.file_id,
+      blockId: match.block_id ?? null,
       parts,
     };
   }
@@ -2368,6 +2382,7 @@ export const createCoreLibraryModuleAdapter = (
         results,
         truncated: snapshot.value.truncated ?? false,
         coverage: snapshot.value.coverage ?? "complete",
+        pictureCoverage: snapshot.value.picture_coverage,
       };
     },
     pageSearchMetadata: async (projectFilterIds, pageIds) => {

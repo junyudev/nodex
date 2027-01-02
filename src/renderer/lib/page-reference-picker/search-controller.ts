@@ -68,6 +68,7 @@ export function pageSearchResultsToReferenceCandidates(
         if (strongest.source === "page_key") return "page_key" as const;
         if (
           strongest.source === "body" ||
+          strongest.source === "picture" ||
           strongest.source === "property" ||
           strongest.source === "context"
         ) {

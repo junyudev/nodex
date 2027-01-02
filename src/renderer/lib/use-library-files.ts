@@ -5,6 +5,7 @@ import type { ContentRoutingContext } from "../../shared/content-routing-context
 import type {
   LibraryFile,
   LibraryFilePage,
+  LibraryFilePictureMatch,
   LibraryFileUsage,
   LibraryFileUsageFilter,
   LibraryFileUsagePage,
@@ -16,6 +17,7 @@ import type {
 } from "../../shared/library-files";
 import type { ProjectionScope } from "../../shared/projection-stream";
 import { readLibraryModule } from "./api";
+import { pictureRefreshDelay } from "./find";
 import { invalidateExactQuery } from "./query-invalidation";
 import { queryKeys } from "./query-keys";
 import { useProjectionRegistration } from "./projection-invalidation-context";
@@ -180,6 +182,9 @@ export function usePageFiles(
 
 export interface LibraryFileCatalogReadModel {
   readonly files: readonly LibraryFile[];
+  /** The words around a match inside a picture, by File. */
+  readonly pictureMatches: ReadonlyMap<string, LibraryFilePictureMatch["parts"]>;
+  readonly pictureCoverage: LibraryFilePage["picture_coverage"];
   readonly total: number;
   readonly loading: boolean;
   readonly loadingMore: boolean;
@@ -227,6 +232,10 @@ export function useLibraryFileCatalog(
     enabled: options.enabled ?? true,
     staleTime: 5_000,
     refetchOnWindowFocus: true,
+    refetchInterval: ({ state }) =>
+      normalizedQuery && state.data?.pages.at(-1)?.value.picture_coverage?.state === "indexing"
+        ? pictureRefreshDelay(state.dataUpdateCount - 1)
+        : false,
   });
   const latest = query.data?.pages.at(-1);
   const scope = projectionScope(
@@ -251,6 +260,12 @@ export function useLibraryFileCatalog(
 
   return {
     files: query.data?.pages.flatMap((page) => page.value.items) ?? [],
+    pictureMatches: new Map(
+      query.data?.pages.flatMap((page) =>
+        (page.value.picture_matches ?? []).map((match) => [match.file_id, match.parts] as const),
+      ),
+    ),
+    pictureCoverage: latest?.value.picture_coverage,
     total: query.data?.pages[0]?.value.total ?? 0,
     loading: query.status === "pending",
     loadingMore: query.isFetchingNextPage,

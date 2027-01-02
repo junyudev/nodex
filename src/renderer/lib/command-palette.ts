@@ -4,7 +4,10 @@ import type { PageSearchReveal } from "./page-search-reveal";
 import type { CodexAccentPreset } from "./codex-theme-variant";
 import type { FileSearchMatch } from "../../shared/file-search";
 import { matchesSearchTokens, tokenizeSearchQuery } from "./search-text";
-import { buildCommandPaletteCharacterHighlightSegments } from "./command-palette-highlight";
+import {
+  buildCommandPaletteCharacterHighlightSegments,
+  type CommandPaletteHighlightSegment,
+} from "./command-palette-highlight";
 import { normalizeSearchText } from "./search-text";
 import type { ChatSearchMatch } from "../../shared/chat-search";
 import type { WorkflowStatus } from "../../shared/workflow-status";
@@ -154,10 +157,7 @@ export interface CommandPalettePageKeyMatch {
   isCurrent: boolean;
 }
 
-export interface CommandPalettePageSearchPreviewSegment {
-  text: string;
-  highlight: boolean;
-}
+export type CommandPalettePageSearchPreviewSegment = CommandPaletteHighlightSegment;
 
 export interface CommandPalettePageSearchBadge {
   id: string;

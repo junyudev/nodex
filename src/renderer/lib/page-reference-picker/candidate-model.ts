@@ -1,4 +1,5 @@
 import type { MentionSuggestionMatch } from "../editor-model/mention-suggestion-model";
+import type { PageSearchTextPart } from "../../../shared/types";
 import type { CommandPaletteHighlightSegment } from "../command-palette-highlight";
 import type { PageReferenceCandidate, PageReferenceIntent, PageReferenceSelection } from "./types";
 
@@ -15,10 +16,14 @@ function normalizeCandidateText(value: string): string {
 }
 
 const toSegments = (
-  parts: readonly { readonly text: string; readonly highlighted: boolean }[],
+  parts: readonly PageSearchTextPart[],
 ): readonly CommandPaletteHighlightSegment[] | null => {
   if (!parts.some((part) => part.highlighted)) return null;
-  return parts.map((part) => ({ text: part.text, highlight: part.highlighted }));
+  return parts.map((part) => ({
+    text: part.text,
+    highlight: part.highlighted,
+    ...(part.picture ? { picture: true } : {}),
+  }));
 };
 
 function classifyPageCandidateMatch(candidate: PageReferenceCandidate): MentionSuggestionMatch {
@@ -27,6 +32,7 @@ function classifyPageCandidateMatch(candidate: PageReferenceCandidate): MentionS
   if (strongest.source === "page_key") return "page_key";
   if (
     strongest.source === "body" ||
+    strongest.source === "picture" ||
     strongest.source === "property" ||
     strongest.source === "context"
   )

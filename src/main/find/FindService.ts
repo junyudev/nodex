@@ -53,9 +53,10 @@ function pageHit(page: PageSearchResult): FindHit {
     evidence: page.matches.map((match) => ({
       field: match.source,
       parts: match.parts,
-      ...(match.source === "body"
+      ...((match.source === "body" || match.source === "picture") && match.blockId
         ? { anchor: { kind: "block" as const, pageId: page.pageId, blockId: match.blockId } }
         : {}),
+      ...(match.source === "picture" ? { fileId: match.fileId } : {}),
     })),
     rank: { text, strong: text !== null && text < 24, ordered: page.ordered ?? false },
     archived: page.archived ?? false,
@@ -267,6 +268,13 @@ export function makeFindService<R>(sources: FindSources<R>) {
         source: "blocks",
         state: instant ? "pending" : (blockResult?.coverage ?? "unavailable"),
         truncated: blockResult?.truncated,
+      });
+    const pictures = pageResult?.pictureCoverage ?? blockResult?.picture_coverage;
+    if (!instant && request.query && pictures)
+      coverage.push({
+        source: "pictures",
+        state: pictures.state,
+        ...(pictures.waiting > 0 ? { waiting: pictures.waiting } : {}),
       });
     if (chats) {
       coverage.push({

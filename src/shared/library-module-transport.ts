@@ -84,10 +84,13 @@ const parsePageSearchParts = (value: unknown, label: string): PageSearchTextPart
   }
   return value.map((entry, index) => {
     const part = record(entry, `${label}[${index}]`);
-    exactKeys(part, `${label}[${index}]`, ["text", "highlighted"]);
+    exactKeys(part, `${label}[${index}]`, ["text", "highlighted"], ["picture"]);
     return {
       text: displayText(part.text, `${label}[${index}].text`),
       highlighted: boolean(part.highlighted, `${label}[${index}].highlighted`),
+      ...(part.picture === undefined
+        ? {}
+        : { picture: boolean(part.picture, `${label}[${index}].picture`) }),
     };
   });
 };
@@ -141,6 +144,16 @@ const parsePageSearchMatch = (value: unknown, label: string): PageSearchMatch =>
       quality,
       blockId: string(match.blockId, `${label}.blockId`),
       blockType: string(match.blockType, `${label}.blockType`),
+      parts: parsePageSearchParts(match.parts, `${label}.parts`),
+    };
+  }
+  if (source === "picture") {
+    exactKeys(match, label, ["source", "quality", "fileId", "blockId", "parts"]);
+    return {
+      source,
+      quality,
+      fileId: string(match.fileId, `${label}.fileId`),
+      blockId: match.blockId === null ? null : string(match.blockId, `${label}.blockId`),
       parts: parsePageSearchParts(match.parts, `${label}.parts`),
     };
   }
