@@ -279,6 +279,38 @@ it.live("starts other Agents without plugins when the Host cannot prepare them",
   }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
 );
 
+it.live("returns a Session's plugins when its end interrupts the work holding them", () =>
+  Effect.gen(function* () {
+    const { bridge, next, answer, requests } = yield* pluginBridge();
+    const session = yield* Scope.make();
+    const plugins = yield* Scope.fork(session);
+    const opening = yield* bridge.openPlugins!({
+      backend: "claude",
+      threadId: turn.threadId,
+      projectId: turn.projectId,
+    }).pipe(Scope.provide(plugins), Effect.forkChild);
+    const opened = yield* next("plugins.open");
+    yield* answer(opened, { plugins: null });
+    yield* Fiber.join(opening);
+    // An Agent's output reader releases the plugins as it ends, here because it is interrupted.
+    yield* Effect.never.pipe(
+      Effect.ensuring(Scope.close(plugins, Exit.void)),
+      Effect.forkIn(session, { startImmediately: true }),
+    );
+    const closing = yield* Scope.close(session, Exit.void).pipe(Effect.forkChild);
+    const closed = yield* Effect.raceFirst(
+      next("plugins.close"),
+      Fiber.join(closing).pipe(Effect.as(null)),
+    );
+    if (closed?.operation !== "plugins.close" || opened.operation !== "plugins.open")
+      throw new Error("The Session ended without returning its plugins");
+    expect(closed.attachmentId).toBe(opened.attachmentId);
+    yield* answer(closed, {});
+    yield* Fiber.join(closing);
+    expect(requests).toEqual([]);
+  }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
+);
+
 it.live("tells the Host nothing and waits for no answer once the Runtime is ending", () =>
   Effect.gen(function* () {
     const { bridge, next, answer, requests } = yield* pluginBridge();

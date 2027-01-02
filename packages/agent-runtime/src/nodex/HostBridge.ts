@@ -363,10 +363,12 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
   ) {
     const attachmentId = yield* crypto.randomUUIDv4().pipe(Effect.orDie);
     const identity = { runtimeId, runtimeGeneration };
+    // The Host keeps a server process per Session until it is told. A Session usually ends by
+    // interrupting the work that holds its plugins, and `Effect.interruptible` would end that
+    // work here before it tells the Host; the timeout already bounds the wait.
     yield* Effect.addFinalizer(() =>
       report({ type: "host.request", operation: "plugins.close", identity, attachmentId }).pipe(
         Effect.timeout("5 seconds"),
-        Effect.interruptible,
         Effect.ignore,
       ),
     );
