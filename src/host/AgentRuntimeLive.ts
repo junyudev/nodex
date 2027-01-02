@@ -12,6 +12,7 @@ import {
 import { preparedProvider } from "../main/agent-runtime/provider-preparation";
 import { replyViewsFolder } from "../main/agent-runtime/agent-runtime-folders";
 import { SessionFolders } from "../main/agent-backend/SessionFolders";
+import { makeLibraryUploads } from "../main/library-application/LibraryUploads";
 import { makeSessionReader } from "./RuntimeNotificationSessions";
 import { ReadbackRuntime } from "./ReadbackRuntime";
 import { heldThreadIds } from "./work-application/execution-holds";
@@ -340,6 +341,7 @@ const supervisor = Layer.effectContext(
     const assets = yield* TemporaryAssets;
     const workspace = yield* NativeSessionWorkspace;
     const folders = yield* SessionFolders;
+    const uploads = yield* makeLibraryUploads;
     const pageWorkspaces = yield* makePageWorkspaces;
     const presentation = Option.getOrUndefined(yield* Effect.serviceOption(CodexTurnPresentation));
     const visualizationState = Option.getOrUndefined(
@@ -586,6 +588,12 @@ const supervisor = Layer.effectContext(
           }
         : undefined,
       prepareWorkspace: workspace.prepare,
+      keepChatFile: ({ name, mimeType, path }) =>
+        fs
+          .readFile(path)
+          .pipe(
+            Effect.flatMap((bytes) => uploads.save("deleted-chat-file", { name, mimeType, bytes })),
+          ),
       cleanDeletedChatFolders: folders.cleanDeleted,
       pageWorkspaces,
       refreshPageWorkspace: pageWorkspaces.refresh,

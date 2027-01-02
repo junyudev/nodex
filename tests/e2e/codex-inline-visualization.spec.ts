@@ -918,7 +918,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
       .getByRole("button", { name: "View" })
       .click();
     await second.getByRole("button", { name: /^Delete archived chat / }).click();
-    const confirmation = second.getByRole("dialog", { name: "Delete archived chat?" });
+    const confirmation = second.getByRole("dialog", { name: /^Delete “/u });
     await expect(confirmation).toBeVisible();
     expect(await liveGuestIds(harness.application, archivedIds)).toEqual(archivedIds);
     await confirmation.getByRole("button", { name: "Delete", exact: true }).click();

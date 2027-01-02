@@ -1,10 +1,4 @@
-import {
-  defineMessages,
-  FormattedMessage,
-  useIntl,
-  type IntlShape,
-  type MessageDescriptor,
-} from "@/lib/i18n";
+import { FormattedMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import {
   NodexDialog,
@@ -56,25 +50,8 @@ export interface AppShellTabContextMenuActionItem {
   commandId?: CommandId;
   disabled?: boolean;
   tone?: "default" | "destructive";
-  /** Asked before `onSelect` runs, for an action that cannot be undone. */
-  confirmation?: AppShellTabActionConfirmation;
   onSelect: () => void;
 }
-
-export interface AppShellTabActionConfirmation {
-  readonly title: string;
-  readonly description: string;
-  readonly confirmLabel: string;
-}
-
-type TabConfirmationCopy = {
-  readonly [Field in keyof AppShellTabActionConfirmation]: string | MessageDescriptor;
-};
-
-type PendingTabConfirmation = TabConfirmationCopy & {
-  readonly onConfirm: () => void;
-  readonly danger: boolean;
-};
 
 export interface AppShellTabContextMenuSeparatorItem {
   id: string;
@@ -91,16 +68,6 @@ const APP_SHELL_SPLIT_ACTIONS: {
   { side: "down", iconKey: "splitDown" },
 ];
 
-/** Closing every tab at once is confirmed, as one stray click would otherwise clear the group. */
-const CLOSE_ALL_TABS_CONFIRMATION = defineMessages({
-  title: { id: "workbench.appShellTabs.closeAllTitle", defaultMessage: "Close all tabs?" },
-  description: {
-    id: "workbench.appShellTabs.closeAllDescription",
-    defaultMessage: "All tabs in this group will close.",
-  },
-  confirmLabel: { id: "workbench.appShellTabs.close", defaultMessage: "Close" },
-});
-
 export interface AppShellTabMenuInput {
   readonly tab: AppShellTabItem;
   /** The tab's group, in strip order. */
@@ -115,7 +82,7 @@ export interface AppShellTabMenuInput {
 export interface AppShellTabMenu {
   /** `null` for a tab that cannot close. */
   readonly items: readonly AppShellTabContextMenuItem[] | null;
-  /** Asks before a confirmed item runs; render it beside the menu. */
+  /** Asks before every tab closes; render it beside the menu. */
   readonly confirmation: ReactNode;
 }
 
@@ -138,19 +105,8 @@ export function useAppShellTabMenu({
 }: AppShellTabMenuInput): AppShellTabMenu {
   const intl = useIntl();
   const contentPane = useContext(AppShellContentPaneContext);
-  const [confirming, setConfirming] = useState<PendingTabConfirmation | null>(null);
-  const confirmation = confirming ? (
-    <AppShellTabConfirmationDialog
-      confirmation={confirming}
-      danger={confirming.danger}
-      onCancel={() => setConfirming(null)}
-      onConfirm={() => {
-        setConfirming(null);
-        confirming.onConfirm();
-      }}
-    />
-  ) : null;
-  if (!onClose) return { items: null, confirmation };
+  const [closingAll, setClosingAll] = useState(false);
+  if (!onClose) return { items: null, confirmation: null };
 
   const closeEach = (candidates: readonly AppShellTabItem[]) => {
     for (let index = candidates.length - 1; index >= 0; index -= 1) {
@@ -164,19 +120,7 @@ export function useAppShellTabMenu({
   const hasOtherClosableTabs = others.some((candidate) => candidate.closable === true);
   const items = buildAppShellTabContextMenuItems({
     intl,
-    customItems: tab.contextMenuItems?.map((item) => {
-      if (item.type === "separator" || !item.confirmation) return item;
-      const itemConfirmation = item.confirmation;
-      return {
-        ...item,
-        onSelect: () =>
-          setConfirming({
-            ...itemConfirmation,
-            danger: item.tone === "destructive",
-            onConfirm: item.onSelect,
-          }),
-      };
-    }),
+    customItems: tab.contextMenuItems,
     showCloseShortcut: isActive,
     canCloseOtherTabs: hasOtherClosableTabs,
     canCloseTabsToRight: toRight.some((candidate) => candidate.closable === true),
@@ -186,12 +130,7 @@ export function useAppShellTabMenu({
     onClose: () => onClose(tab.id),
     onCloseOtherTabs: () => closeEach(others),
     onCloseTabsToRight: () => closeEach(toRight),
-    onCloseAllTabs: () =>
-      setConfirming({
-        ...CLOSE_ALL_TABS_CONFIRMATION,
-        danger: false,
-        onConfirm: () => closeEach(tabs),
-      }),
+    onCloseAllTabs: () => setClosingAll(true),
     onPin: () => onPin?.(tab.id),
     paneMoves: contentPane
       ? resolveContentTabPaneMoves({
@@ -201,7 +140,18 @@ export function useAppShellTabMenu({
       : [],
     onSplit: (side) => onSplit?.(tab.id, side),
   });
-  return { items, confirmation };
+  return {
+    items,
+    confirmation: closingAll ? (
+      <CloseAllTabsDialog
+        onCancel={() => setClosingAll(false)}
+        onConfirm={() => {
+          setClosingAll(false);
+          closeEach(tabs);
+        }}
+      />
+    ) : null,
+  };
 }
 
 const AppShellTabMenuContext = createContext<readonly AppShellTabContextMenuItem[] | null>(null);
@@ -241,20 +191,14 @@ export function AppShellTabMenuDropdownItems({
   );
 }
 
-function AppShellTabConfirmationDialog({
-  confirmation,
-  danger,
+/** Closing every tab at once is confirmed, as one stray click would otherwise clear the group. */
+function CloseAllTabsDialog({
   onCancel,
   onConfirm,
 }: {
-  readonly confirmation: TabConfirmationCopy;
-  readonly danger: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
-  const intl = useIntl();
-  const format = (copy: string | MessageDescriptor) =>
-    typeof copy === "string" ? copy : intl.formatMessage(copy);
   return (
     <NodexDialog
       open
@@ -265,17 +209,27 @@ function AppShellTabConfirmationDialog({
       <NodexDialogContent size="narrow" showCloseButton={false}>
         <NodexDialogFrame>
           <NodexDialogHeader>
-            <NodexDialogTitle>{format(confirmation.title)}</NodexDialogTitle>
+            <NodexDialogTitle>
+              <FormattedMessage
+                id="workbench.appShellTabs.closeAllTitle"
+                defaultMessage="Close all tabs?"
+              />
+            </NodexDialogTitle>
           </NodexDialogHeader>
           <NodexDialogBody>
-            <NodexDialogDescription>{format(confirmation.description)}</NodexDialogDescription>
+            <NodexDialogDescription>
+              <FormattedMessage
+                id="workbench.appShellTabs.closeAllDescription"
+                defaultMessage="All tabs in this group will close."
+              />
+            </NodexDialogDescription>
           </NodexDialogBody>
           <NodexDialogFooter>
             <NodexDialogAction onClick={onCancel}>
               <FormattedMessage id="workbench.appShellTabs.cancel" defaultMessage={"Cancel"} />
             </NodexDialogAction>
-            <NodexDialogAction tone={danger ? "danger" : "primary"} onClick={onConfirm} autoFocus>
-              {format(confirmation.confirmLabel)}
+            <NodexDialogAction tone="primary" onClick={onConfirm} autoFocus>
+              <FormattedMessage id="workbench.appShellTabs.close" defaultMessage="Close" />
             </NodexDialogAction>
           </NodexDialogFooter>
         </NodexDialogFrame>

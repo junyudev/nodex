@@ -1,4 +1,3 @@
-import { forgetStoredSession } from "../../features/local-conversation/conversation-snapshot-store";
 import { WORKBENCH_CUSTOMIZE_TAB_ICONS } from "@/lib/workbench-scene-tab-presentation";
 import { isWorkbenchCustomizeItemKind } from "../../../shared/workbench-scene";
 import { browserTabChrome } from "./workbench-browser-tab";
@@ -7,7 +6,7 @@ import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { isProjectDefaultView, PROJECT_TASKS_ACTION } from "@/lib/workbench-panel-actions";
 import { presentWorkbenchPanelTabTitle } from "@/lib/workbench-panel-tab-title";
 import type { IntlShape } from "@/lib/i18n";
-import { defineMessages, getIntl, useIntl } from "@/lib/i18n";
+import { getIntl, useIntl } from "@/lib/i18n";
 import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
 import {
   useEffect,
@@ -88,11 +87,14 @@ import { SideChatLoadingPanel } from "./workbench-side-chat-panels";
 import { toast } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { appScope, useScopeHandle } from "@/lib/maitai";
+import { deleteSideChatContent, type ChatDeletionPlan } from "@/lib/chat-deletion";
 import { openModal } from "@/lib/modal-registry";
 import { queryKeys } from "@/lib/query-keys";
 import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
 import { RenameChatDialog } from "./rename-chat-dialog";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
+import { ChatDeleteDialog } from "./chat-delete-dialog";
+import { keptFilesNotice } from "./kept-files-notice";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import { AgentsTabIcon } from "@/features/agents/agents-surface";
 import { WorkbenchAgentsSurface } from "./workbench-agents-surface";
@@ -232,21 +234,6 @@ interface WorkbenchPanelProjectionInput {
   readonly onUpdateSessionViewTab: SurfaceProps["onUpdateTab"];
   readonly onOpenAgentsChat: (sessionId: string) => void;
 }
-
-const sideChatDeleteMessages = defineMessages({
-  title: {
-    id: "workbench.useWorkbenchPanelProjection.deleteSideChatTitle",
-    defaultMessage: "Delete side chat?",
-  },
-  description: {
-    id: "workbench.useWorkbenchPanelProjection.deleteSideChatDescription",
-    defaultMessage: "Its messages are deleted permanently.",
-  },
-  confirmLabel: {
-    id: "workbench.useWorkbenchPanelProjection.deleteConfirm",
-    defaultMessage: "Delete",
-  },
-});
 
 function getTabIcon(
   kind: WorkbenchTabProjection["kind"],
@@ -410,24 +397,44 @@ export function useWorkbenchPanelProjection({
     }
   };
 
-  const deleteSideChat = async (tabId: string, sideChatSessionId: string) => {
+  const deleteSideChat = async (
+    tabId: string,
+    sideChatSessionId: string,
+    plan: ChatDeletionPlan | null = null,
+    keepFiles = false,
+  ) => {
     try {
-      const result = await agentRuntimeRuntime.deleteSideChat({
-        sessionId: sideChatSessionId,
-        requestId: createUuidV7(),
-      });
-      if (result.deleted) forgetStoredSession(sideChatSessionId);
-    } catch {
+      await deleteSideChatContent(sideChatSessionId, plan, keepFiles);
+    } catch (cause) {
       toast.danger(
         getIntl().formatMessage({
           id: "workbench.useWorkbenchPanelProjection.deleteSideChatFailed",
           defaultMessage: "Failed to delete side chat",
         }),
-        { id: `side-chat-delete:${sideChatSessionId}` },
+        {
+          id: `side-chat-delete:${sideChatSessionId}`,
+          description: cause instanceof Error ? cause.message : undefined,
+        },
       );
       return;
     }
+    if (plan && keepFiles) {
+      const { description, action } = keptFilesNotice(appHandle, plan.fileCount);
+      toast.info(description, { action });
+    }
     await closeTab(tabId);
+  };
+
+  const confirmSideChatDeletion = (tabId: string, sideChatSessionId: string, title: string) => {
+    // Until its Session exists there is nothing in it to ask about.
+    if (!isSideChatSessionCreated(sideChatSessionId))
+      return void deleteSideChat(tabId, sideChatSessionId);
+    openModal(appHandle, ChatDeleteDialog, {
+      chats: [{ id: sideChatSessionId, title }],
+      sideChat: true,
+      onOpenFork: (fork) => void openProjectSessionById(fork.sessionId),
+      onDelete: (plan, keepFiles) => deleteSideChat(tabId, sideChatSessionId, plan, keepFiles),
+    });
   };
 
   const presentedPageIds = useMemo<ReadonlySet<string>>(() => {
@@ -656,12 +663,7 @@ export function useWorkbenchPanelProjection({
                       }),
                       iconKey: "trash",
                       tone: "destructive",
-                      confirmation: {
-                        title: intl.formatMessage(sideChatDeleteMessages.title),
-                        description: intl.formatMessage(sideChatDeleteMessages.description),
-                        confirmLabel: intl.formatMessage(sideChatDeleteMessages.confirmLabel),
-                      },
-                      onSelect: () => void deleteSideChat(tab.id, tab.config.sessionId),
+                      onSelect: () => confirmSideChatDeletion(tab.id, tab.config.sessionId, title),
                     },
                   ]
                 : undefined),

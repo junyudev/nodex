@@ -1,4 +1,3 @@
-import { forgetStoredSession } from "../../features/local-conversation/conversation-snapshot-store";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { settingsMessages } from "./workbench-settings-search-catalog";
 import { defineMessages, getIntl, useIntl } from "@/lib/i18n";
@@ -8,28 +7,18 @@ import { startTransition, useEffect, useEffectEvent, useState } from "react";
 import { Archive16Icon, DeleteIcon } from "@/components/shared/icons";
 import { NodexOptionPicker, NodexSettingsDropdownTrigger } from "@/components/ui/dropdown";
 import { NodexButton } from "@/components/ui/button";
-import {
-  NodexDialog,
-  NodexDialogAction,
-  NodexDialogContent,
-  NodexDialogDescription,
-  NodexDialogFooter,
-  NodexDialogFrame,
-  NodexDialogHeader,
-  NodexDialogTitle,
-} from "@/components/ui/dialog";
 import { NodexSettingsPageSurface, NodexSettingsSection } from "@/components/ui/settings";
 import { toast } from "@/components/ui/toast";
 import { subscribeCodexEvents, subscribeProjectSessionChanges } from "@/lib/api";
 import { isHostedChat } from "@/lib/hosted-chat";
+import { deleteChats, type ChatDeletionPlan } from "@/lib/chat-deletion";
+import { appScope, useScopeHandle } from "@/lib/maitai";
 import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
-import {
-  deleteArchivedChat,
-  readArchivedChats,
-  unarchiveChat,
-} from "@/lib/workbench-settings-runtime";
+import { readArchivedChats, unarchiveChat } from "@/lib/workbench-settings-runtime";
 import { isCodexAgentBackendBinding } from "../../../shared/agent-backend";
 import type { CodexSidebarSnapshot, CodexSidebarThreadItem } from "../../../shared/types";
+import { ChatDeleteDialog } from "./chat-delete-dialog";
+import { keptFilesNotice } from "./kept-files-notice";
 import type { SettingsSectionPageProps } from "./workbench-settings-page-registry";
 
 const GROUPING_LABELS = defineMessages({
@@ -44,14 +33,11 @@ const SORT_LABELS = defineMessages({
 type ArchivedChatGrouping = keyof typeof GROUPING_LABELS;
 type ArchivedChatSort = keyof typeof SORT_LABELS;
 
-type DeleteConfirmation =
-  | { readonly kind: "all"; readonly chats: readonly CodexSidebarThreadItem[] }
-  | {
-      readonly kind: "project";
-      readonly label: string;
-      readonly chats: readonly CodexSidebarThreadItem[];
-    }
-  | { readonly kind: "single"; readonly chats: readonly [CodexSidebarThreadItem] };
+interface DeleteConfirmation {
+  /** Names a group of chats; a single chat names itself. */
+  readonly title?: string;
+  readonly chats: readonly CodexSidebarThreadItem[];
+}
 
 interface ArchivedChatGroup {
   readonly id: string;
@@ -78,6 +64,9 @@ function chatTitle(chat: CodexSidebarThreadItem, intl = getIntl()): string {
 function isNativeThreadChat(chat: CodexSidebarThreadItem): boolean {
   return isCodexAgentBackendBinding(chat.backendBinding) && !chat.runtimeBound;
 }
+
+const deletionId = (chat: CodexSidebarThreadItem): string =>
+  isNativeThreadChat(chat) ? chat.threadId : requireSessionId(chat);
 
 function requireSessionId(chat: CodexSidebarThreadItem): string {
   if (chat.sessionId) return chat.sessionId;
@@ -136,93 +125,13 @@ export function projectArchivedChatGroups(
     .toSorted((left, right) => left.label.localeCompare(right.label));
 }
 
-function ArchivedChatDeleteDialog({
-  confirmation,
-  busy,
-  onClose,
-  onConfirm,
-}: {
-  readonly confirmation: DeleteConfirmation | null;
-  readonly busy: boolean;
-  readonly onClose: () => void;
-  readonly onConfirm: () => void;
-}) {
-  const intl = useIntl();
-  if (!confirmation) return null;
-  const title =
-    confirmation.kind === "all"
-      ? intl.formatMessage({
-          id: "settings.archivedChats.deleteAllArchivedLocalChats",
-          defaultMessage: "Delete all archived local chats?",
-        })
-      : confirmation.kind === "project"
-        ? intl.formatMessage({
-            id: "settings.archivedChats.deleteAllInProject",
-            defaultMessage: "Delete all in project?",
-          })
-        : intl.formatMessage({
-            id: "settings.archivedChats.deleteArchivedChat",
-            defaultMessage: "Delete archived chat?",
-          });
-  const description =
-    confirmation.kind === "all"
-      ? intl.formatMessage({
-          id: "settings.archivedChats.thisPermanentlyDeletesAllLocalArchived",
-          defaultMessage: "This permanently deletes all local archived chats.",
-        })
-      : confirmation.kind === "project"
-        ? intl.formatMessage(
-            {
-              id: "settings.archivedChats.confirmDeleteGroup",
-              defaultMessage:
-                "This permanently deletes {count, plural, one {# archived chat} other {# archived chats}} in {label}.",
-            },
-            { count: confirmation.chats.length, label: confirmation.label },
-          )
-        : intl.formatMessage({
-            id: "settings.archivedChats.thisPermanentlyDeletesTheArchivedChat",
-            defaultMessage: "This permanently deletes the archived chat.",
-          });
-
-  return (
-    <NodexDialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <NodexDialogContent size="compact" showCloseButton={false}>
-        <NodexDialogFrame>
-          <NodexDialogHeader>
-            <NodexDialogTitle>{title}</NodexDialogTitle>
-            <NodexDialogDescription>{description}</NodexDialogDescription>
-          </NodexDialogHeader>
-          <NodexDialogFooter>
-            <NodexDialogAction disabled={busy} onClick={onClose}>
-              {intl.formatMessage({
-                id: "settings.archivedChats.cancel",
-                defaultMessage: "Cancel",
-              })}
-            </NodexDialogAction>
-            <NodexDialogAction tone="danger" disabled={busy} onClick={onConfirm}>
-              {busy
-                ? intl.formatMessage({
-                    id: "settings.archivedChats.deleting",
-                    defaultMessage: "Deleting…",
-                  })
-                : intl.formatMessage({
-                    id: "settings.archivedChats.delete",
-                    defaultMessage: "Delete",
-                  })}
-            </NodexDialogAction>
-          </NodexDialogFooter>
-        </NodexDialogFrame>
-      </NodexDialogContent>
-    </NodexDialog>
-  );
-}
-
 export function ArchivedChatsSettingsPage({
   onOpenThread,
   open,
   projects,
 }: SettingsSectionPageProps) {
   const intl = useIntl();
+  const appHandle = useScopeHandle(appScope);
   const [chats, setChats] = useState<readonly CodexSidebarThreadItem[]>([]);
   const [loading, setLoading] = useState(open);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -230,7 +139,6 @@ export function ArchivedChatsSettingsPage({
   const [sort, setSort] = useState<ArchivedChatSort>("updated");
   const [busyThreadId, setBusyThreadId] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<DeleteConfirmation | null>(null);
-  const [deleting, setDeleting] = useState(false);
   // A team Space's archived chats stay on its host; a Member restores the ones Core lets them.
   const deletable = !isHostedChat();
 
@@ -343,75 +251,46 @@ export function ArchivedChatsSettingsPage({
     );
   };
 
-  const deleteConfirmed = async () => {
-    if (!confirmation) return;
-    const target = confirmation;
-    setDeleting(true);
-    setChats((current) =>
-      current.filter(
-        (candidate) => !target.chats.some((chat) => chat.threadId === candidate.threadId),
-      ),
-    );
+  const deletePlanned = async (plan: ChatDeletionPlan, keepFiles: boolean) => {
+    const going = new Set(plan.chats.map((chat) => chat.id));
+    setChats((current) => current.filter((chat) => !going.has(deletionId(chat))));
     return runWithCleanup(
       async () => {
-        for (const chat of target.chats) {
-          if (!isNativeThreadChat(chat)) {
-            const sessionId = requireSessionId(chat);
-            await workspaceSessionCommands.delete(sessionId);
-            forgetStoredSession(sessionId);
-            continue;
-          }
-          if (!(await deleteArchivedChat(chat.threadId))) {
-            throw new Error(
-              intl.formatMessage(
-                {
-                  id: "settings.archivedChats.couldNotDelete",
-                  defaultMessage: "Could not delete {value}",
-                },
-                { value: chatTitle(chat, intl) },
-              ),
-            );
-          }
-        }
-        setConfirmation(null);
+        await deleteChats(plan.chats, { keepFiles });
         toast.success(
-          target.chats.length === 1
+          plan.chats.length === 1
             ? intl.formatMessage({
                 id: "settings.archivedChats.deletedArchivedChat",
                 defaultMessage: "Deleted archived chat",
               })
             : intl.formatMessage(
                 {
-                  id: "settings.archivedChats.deletedArchivedChats",
-                  defaultMessage: "Deleted {length} archived chats",
+                  id: "settings.archivedChats.deletedChats",
+                  defaultMessage: "Deleted {count} chats",
                 },
-                { length: target.chats.length },
+                { count: plan.chats.length },
               ),
+          keepFiles ? keptFilesNotice(appHandle, plan.fileCount) : undefined,
         );
       },
       {
         onError: async (cause) => {
+          // Some of the chats can be gone already, so a retry starts from what is left.
           await load(true).catch(() => undefined);
-          // The original confirmation snapshot may now contain successfully deleted
-          // Threads. Close it so a retry is always formed from the refreshed authority.
-          setConfirmation(null);
           toast.danger(
-            target.chats.length === 1
+            plan.chats.length === 1
               ? intl.formatMessage({
                   id: "settings.archivedChats.failedToDeleteArchivedChat",
                   defaultMessage: "Failed to delete archived chat",
                 })
               : intl.formatMessage({
-                  id: "settings.archivedChats.failedToDeleteArchivedChats",
-                  defaultMessage: "Failed to delete archived chats",
+                  id: "settings.archivedChats.failedToDeleteChats",
+                  defaultMessage: "Couldn’t delete all of the chats",
                 }),
             {
               description: cause instanceof Error ? cause.message : undefined,
             },
           );
-        },
-        cleanup: () => {
-          setDeleting(false);
         },
       },
     );
@@ -433,8 +312,15 @@ export function ArchivedChatsSettingsPage({
           <NodexButton
             variant="destructive"
             size="toolbar"
-            disabled={deleting}
-            onClick={() => setConfirmation({ kind: "all", chats })}
+            onClick={() =>
+              setConfirmation({
+                title: intl.formatMessage({
+                  id: "settings.archivedChats.deleteAllArchivedLocalChats",
+                  defaultMessage: "Delete all archived local chats?",
+                }),
+                chats,
+              })
+            }
           >
             {intl.formatMessage({
               id: "settings.archivedChats.deleteAll",
@@ -551,11 +437,15 @@ export function ArchivedChatsSettingsPage({
                             )}
                             size="toolbar"
                             variant="ghost"
-                            disabled={deleting}
                             onClick={() =>
                               setConfirmation({
-                                kind: "project",
-                                label: group.label,
+                                title: intl.formatMessage(
+                                  {
+                                    id: "settings.archivedChats.deleteAllIn",
+                                    defaultMessage: "Delete all archived chats in {label}?",
+                                  },
+                                  { label: group.label },
+                                ),
                                 chats: group.chats,
                               })
                             }
@@ -603,8 +493,8 @@ export function ArchivedChatsSettingsPage({
                               )}
                               size="icon-xs"
                               variant="ghost"
-                              disabled={deleting || busyThreadId !== null}
-                              onClick={() => setConfirmation({ kind: "single", chats: [chat] })}
+                              disabled={busyThreadId !== null}
+                              onClick={() => setConfirmation({ chats: [chat] })}
                               className="text-token-error-foreground hover:bg-token-error-background/10"
                             >
                               <DeleteIcon />
@@ -613,7 +503,7 @@ export function ArchivedChatsSettingsPage({
                           <NodexButton
                             size="toolbar"
                             variant="secondary"
-                            disabled={deleting || busyThreadId !== null}
+                            disabled={busyThreadId !== null}
                             onClick={() => void unarchive(chat)}
                           >
                             {busyThreadId === chat.threadId
@@ -633,12 +523,19 @@ export function ArchivedChatsSettingsPage({
           </div>
         )}
       </NodexSettingsSection>
-      <ArchivedChatDeleteDialog
-        confirmation={confirmation}
-        busy={deleting}
-        onClose={() => setConfirmation(null)}
-        onConfirm={() => void deleteConfirmed()}
-      />
+      {confirmation ? (
+        <ChatDeleteDialog
+          chats={confirmation.chats.map((chat) => ({
+            id: deletionId(chat),
+            native: isNativeThreadChat(chat),
+            title: chatTitle(chat, intl),
+          }))}
+          title={confirmation.title}
+          onOpenFork={onOpenThread ? (fork) => void onOpenThread(fork.threadId) : undefined}
+          onDelete={deletePlanned}
+          onClose={() => setConfirmation(null)}
+        />
+      ) : null}
     </NodexSettingsPageSurface>
   );
 }

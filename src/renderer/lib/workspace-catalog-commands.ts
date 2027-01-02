@@ -377,11 +377,11 @@ export const workspaceSessionCommands = {
         payload: { sessionId, input },
       }),
     ),
-  delete: async (sessionId: string) =>
+  delete: async (sessionId: string, input: { readonly keepFiles: boolean }) =>
     (
       await invokeLocalCommitCommand(sessionDeleteCommand, {
         operationId: operation("session.delete"),
-        payload: { sessionId },
+        payload: { sessionId, keepFiles: input.keepFiles },
       })
     ).value,
   place: async (sessionId: string, placement: ProjectSessionPlacement) =>

@@ -65,6 +65,8 @@ import type {
   ProjectWindowInput,
 } from "../../shared/types";
 import type {
+  OperationIdentifiedCommand,
+  ProjectSessionIdentityPayload,
   ProjectCreateCommandInput,
   ProjectLifecycleCommandInput,
   ProjectPinnedCommandInput,
@@ -73,7 +75,6 @@ import type {
   ProjectSessionArchiveCommandInput,
   ProjectSessionClaimDraftCommandInput,
   ProjectSessionCreateCommandInput,
-  ProjectSessionDeleteCommandInput,
   ProjectSessionEnsureDefaultDraftCommandInput,
   ProjectSessionPinnedCommandInput,
   ProjectSessionRenameCommandInput,
@@ -377,7 +378,7 @@ export interface ProjectWorkspaceService {
     command: ProjectSessionCreateCommandInput,
   ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<ProjectSession>>;
   readonly deleteProjectSession: (
-    command: ProjectSessionDeleteCommandInput,
+    command: OperationIdentifiedCommand<ProjectSessionIdentityPayload>,
   ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<boolean>>;
   readonly placeProjectSession: (
     command: ProjectSessionPlaceCommandInput,
@@ -1719,7 +1720,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
     });
 
     const deleteProjectSession = Effect.fn("ProjectWorkspace.deleteProjectSession")(function* (
-      command: ProjectSessionDeleteCommandInput,
+      command: OperationIdentifiedCommand<ProjectSessionIdentityPayload>,
     ) {
       const applied = yield* applyWithId("session.delete", command.operationId, {
         kind: "delete_session",

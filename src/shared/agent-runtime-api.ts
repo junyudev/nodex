@@ -415,6 +415,25 @@ export interface AgentRuntimeSideChatCreateInput {
 export interface AgentRuntimeSideChatDeleteInput {
   readonly sessionId: string;
   readonly requestId: string;
+  /** Saves the files the person sent in it to the Library before they go with it. */
+  readonly keepFiles?: boolean | undefined;
+}
+/** What permanently deleting one chat takes along, read before the person confirms. */
+export interface AgentRuntimeDeletionImpact {
+  readonly sessionId: string;
+  /**
+   * Chats forked from it that still show its history, each before the ones forked from that one.
+   * While any is left, the chat cannot be deleted.
+   */
+  readonly forks: readonly {
+    readonly sessionId: string;
+    readonly threadId: string;
+    readonly title: string;
+  }[];
+  /** Files the person sent in it. */
+  readonly files: readonly { readonly name: string; readonly sizeBytes: number }[];
+  /** Names of Agents that keep, or may keep, a history of their own that Nodex cannot delete. */
+  readonly historyKeptBy: readonly string[];
 }
 export interface AgentRuntimeSideChatPromoteInput {
   readonly sessionId: string;
@@ -671,6 +690,11 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:session:delete-side-chat": {
     args: [input: AgentRuntimeSideChatDeleteInput];
     result: { readonly deleted: boolean };
+  };
+  /** One entry for each chat asked about, in the same order. */
+  "agent-runtime:sessions:deletion-impact": {
+    args: [input: { readonly sessionIds: readonly string[] }];
+    result: readonly AgentRuntimeDeletionImpact[];
   };
   "agent-runtime:session:promote-side-chat": {
     args: [input: AgentRuntimeSideChatPromoteInput];

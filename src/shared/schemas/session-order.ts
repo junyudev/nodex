@@ -40,6 +40,12 @@ export const ProjectSessionPlaceCommandSchema = z
     payload: z.object({ sessionId, placement: ProjectSessionPlacementSchema }).strict(),
   })
   .strict();
+export const ProjectSessionDeleteCommandSchema = z
+  .object({
+    operationId: z.string().refine(isBoundedOperationId),
+    payload: z.object({ sessionId, keepFiles: z.boolean() }).strict(),
+  })
+  .strict();
 export const ProjectSessionSummaryWindowInputSchema = z
   .object({
     order: z.enum(["activity", "manual", "attention", "settlement"]).optional(),

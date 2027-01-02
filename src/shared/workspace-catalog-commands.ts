@@ -105,8 +105,12 @@ export type ProjectSessionUpdateCommandInput =
   OperationIdentifiedCommand<ProjectSessionUpdateCommandPayload>;
 export type ProjectSessionRenameCommandInput =
   OperationIdentifiedCommand<ProjectSessionRenameCommandPayload>;
-export type ProjectSessionDeleteCommandInput =
-  OperationIdentifiedCommand<ProjectSessionIdentityPayload>;
+export type ProjectSessionDeleteCommandInput = OperationIdentifiedCommand<
+  ProjectSessionIdentityPayload & {
+    /** Saves the files the person sent in the chat to the Library before they go with it. */
+    readonly keepFiles: boolean;
+  }
+>;
 export type ProjectSessionPlaceCommandInput =
   OperationIdentifiedCommand<ProjectSessionPlaceCommandPayload>;
 export type ProjectSessionPinnedCommandInput =

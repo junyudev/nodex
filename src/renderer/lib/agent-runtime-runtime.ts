@@ -31,6 +31,7 @@ import type {
   AgentRuntimeForkInput,
   AgentRuntimeForkResult,
   AgentRuntimeSideChatCreateInput,
+  AgentRuntimeDeletionImpact,
   AgentRuntimeSideChatDeleteInput,
   AgentRuntimeSideChatPromoteInput,
   AgentRuntimeHistoryInput,
@@ -336,6 +337,9 @@ export interface AgentRuntimeRendererTransport {
     input: AgentRuntimeOverviewInput,
   ) => Promise<AgentRuntimeOperations["tasks.overview"]["output"]>;
   readonly usage: (input: AgentRuntimeUsageInput) => Promise<AgentUsage>;
+  readonly deletionImpact: (input: {
+    readonly sessionIds: readonly string[];
+  }) => Promise<readonly AgentRuntimeDeletionImpact[]>;
   readonly message: (
     input: AgentRuntimeMessageInput,
   ) => Promise<AgentRuntimeIpcApi["agent-runtime:session:message"]["result"]>;
@@ -516,6 +520,7 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   identify: (threadId) => invokeRendererQuery("agent-runtime:thread:identity", { threadId }),
   overview: (input) => invokeRendererQuery("agent-runtime:session:overview", input),
   usage: (input) => invokeRendererQuery("agent-runtime:session:usage", input),
+  deletionImpact: (input) => invokeRendererQuery("agent-runtime:sessions:deletion-impact", input),
   message: (input) => changingMessages(input.sessionId, invokePlainCommand(message, input)),
   queueMessage: (input) =>
     changingMessages(input.sessionId, invokePlainCommand(queueMessage, input)),

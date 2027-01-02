@@ -385,7 +385,12 @@ export const AgentRuntimeSideChatCreateSchema = z
     acceptedAt: z.number().int().nonnegative(),
   })
   .strict();
-export const AgentRuntimeSideChatDeleteSchema = z.object({ sessionId: id, requestId: id }).strict();
+export const AgentRuntimeSideChatDeleteSchema = z
+  .object({ sessionId: id, requestId: id, keepFiles: z.boolean().optional() })
+  .strict();
+export const AgentRuntimeDeletionImpactSchema = z
+  .object({ sessionIds: z.array(id).min(1) })
+  .strict();
 export const AgentRuntimeSideChatPromoteSchema = z
   .object({ sessionId: id, requestId: id })
   .strict();

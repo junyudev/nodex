@@ -121,6 +121,7 @@ type QueryEndpointPolicy =
   | "agent-runtime:thread:now"
   | "agent-runtime:session:overview"
   | "agent-runtime:session:usage"
+  | "agent-runtime:sessions:deletion-impact"
   | "agent-runtime:session:delegation"
   | "agent-runtime:session:background-output"
   | "agent-runtime:session:native-child-work"
