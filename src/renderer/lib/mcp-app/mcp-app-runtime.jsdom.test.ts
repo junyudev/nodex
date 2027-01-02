@@ -250,7 +250,7 @@ test("a plugin file app receives its launch input and file capability through th
       contents: [],
     });
     expect(request).toHaveBeenCalledWith("resources/read", params);
-    runtime.notifyPluginResourceUpdated(params.uri);
+    runtime.notify("notifications/resources/updated", params);
     expect(api.notifyMcpAppsMcpNotification).toHaveBeenCalledWith({
       method: "notifications/resources/updated",
       params,

@@ -2,9 +2,10 @@ import { expect, test } from "vite-plus/test";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { modManifestFixture } from "../mods/manifest.testkit";
 import {
-  deriveModAppEntrypoints,
   derivePluginAppEntrypoints,
+  packagedModEntrypoints,
   selectPluginAppEntries,
+  serverModEntrypoints,
 } from "./app-entrypoints";
 
 function tool(name: string, entrypoints: unknown[]): Tool {
@@ -55,8 +56,10 @@ test("chooses the same entry within a plugin regardless of discovery order", () 
   for (const target of [{ kind: "global" }, { kind: "file", name: "FIELD.NOTE" }] as const) {
     const chosen = selectPluginAppEntries(catalog, target);
     expect(chosen).toEqual(selectPluginAppEntries([...catalog].reverse(), target));
-    expect(chosen.map(({ entry }) => entry.toolName)).toEqual(
-      target.kind === "global" ? ["alpha", "zulu", "alpha", "zulu"] : ["alpha", "alpha"],
+    expect(chosen.map(({ entry }) => entry.source)).toMatchObject(
+      (target.kind === "global" ? ["alpha", "zulu", "alpha", "zulu"] : ["alpha", "alpha"]).map(
+        (toolName) => ({ toolName }),
+      ),
     );
   }
   expect(selectPluginAppEntries(catalog, { kind: "file", name: "field.note.old" })).toEqual([]);
@@ -77,7 +80,7 @@ test("uses the Mod declaration to place its MCP App and diagnoses a tool without
     ],
   });
   const diagnostics: string[] = [];
-  const entries = deriveModAppEntrypoints(
+  const entries = serverModEntrypoints(
     "notes",
     [
       {
@@ -114,8 +117,8 @@ test("orders a Mod's static and server views by its manifest after discovery", (
     ],
   });
   const entries = [
-    ...deriveModAppEntrypoints("notes", [tool("open", [])], views, () => {}),
-    ...deriveModAppEntrypoints(null, [], views, () => {}),
+    ...serverModEntrypoints("notes", [tool("open", [])], views, () => {}),
+    ...packagedModEntrypoints(views),
   ].map((entry) => ({ pluginId: "notes", pluginName: "Notes", entryTitle: entry.title, entry }));
   const selected = selectPluginAppEntries(entries.reverse(), { kind: "global" });
   expect(selected.map(({ entry }) => entry.id)).toEqual([

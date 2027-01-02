@@ -69,6 +69,10 @@
       "reason": "The delegation diagram draws the lead's outgoing paths and nested branches from live task relationships and status."
     },
     "src/renderer/features/local-conversation/view/summary-panel/thread-floating-summary-panel.tsx": 2,
+    "src/renderer/features/mods/ui/mod-ui-view.browser.test.tsx": {
+      "count": 1,
+      "reason": "Browser test fixture is a Mod's own SVG image, used to verify that Nodex never loads what such an image links to."
+    },
     "src/renderer/features/spaces/device-link-code.tsx": {
       "count": 1,
       "reason": "The Device-link QR code is a data mark drawn from its one-time offer, not reusable icon artwork."

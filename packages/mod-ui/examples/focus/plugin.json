@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "focus",
+  "version": "1.0.0",
+  "description": "Time one task at a time and see what you finished today."
+}

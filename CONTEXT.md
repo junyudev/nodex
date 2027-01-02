@@ -463,9 +463,16 @@ could not read for its author, without another review.
 ### Nodex contribution
 
 A Nodex contribution is something a Mod adds to Nodex itself, declared in its
-`app.jyu.nodex/mod.json`: a view, a command or a theme. A view is a package
-file or an MCP App on the Mod's own MCP server, which also runs its commands. A
-contribution never adds a persisted Block type.
+`app.jyu.nodex/mod.json`: a view, a command or a theme. A view is a Native view,
+an HTML file in the package, or an MCP App on the Mod's own MCP server, which
+also runs its commands. A contribution never adds a persisted Block type.
+
+### Native view
+
+A Native view is a Mod view that Nodex draws with its own components. The Mod's
+code runs out of sight in the sandbox and sends a description made of Nodex's
+elements; it never draws by itself and has no network. Only a Native view can be
+a section of Home. See [ADR 0100](docs/adr/0100-mods-describe-views-nodex-draws-them.md).
 
 ### Mod Nodex tool
 

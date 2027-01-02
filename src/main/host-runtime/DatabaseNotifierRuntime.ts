@@ -31,6 +31,12 @@ export interface ProjectsChangeEvent {
   readonly changeType: ProjectChangeType;
 }
 
+/** What a Page shows changed: its text, by the document that holds it, or its title. */
+export type PageContentInvalidation =
+  | { readonly kind: "document"; readonly documentId: string }
+  | { readonly kind: "pages"; readonly pageIds: readonly string[] }
+  | { readonly kind: "all" };
+
 type ExecutionHoldInvalidation = components["schemas"]["ExecutionHoldInvalidation"];
 
 export interface DatabaseNotificationPublisher {
@@ -57,6 +63,9 @@ export class DatabaseNotifierRuntime extends Context.Service<
     ) => Effect.Effect<void>;
     /** A pause or resume changed the hold list itself, which only windows present. */
     readonly notifyExecutionHoldPolicyChanged: () => Effect.Effect<void>;
+    /** Library changes name their Pages already; this is for a document or a lost event. */
+    readonly notifyPageContentChanged: (event: PageContentInvalidation) => Effect.Effect<void>;
+    readonly pageContentInvalidations: Stream.Stream<PageContentInvalidation>;
     readonly executionHoldInvalidations: Stream.Stream<ExecutionHoldInvalidation>;
     readonly projectSessionInvalidations: Stream.Stream<ProjectSessionsChangeEvent>;
     readonly inboxInvalidations: Stream.Stream<InboxChangedEvent>;
@@ -80,6 +89,9 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
       const projectSessionInvalidations = yield* PubSub.sliding<ProjectSessionsChangeEvent>(
         MAIN_OBSERVATION_EVENT_CAPACITY,
       );
+      const pageContentInvalidations = yield* PubSub.sliding<PageContentInvalidation>(
+        MAIN_OBSERVATION_EVENT_CAPACITY,
+      );
       const inboxInvalidations = yield* PubSub.sliding<InboxChangedEvent>(
         MAIN_OBSERVATION_EVENT_CAPACITY,
       );
@@ -94,6 +106,7 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
         }).pipe(
           Effect.andThen(PubSub.shutdown(executionHoldInvalidations)),
           Effect.andThen(PubSub.shutdown(projectSessionInvalidations)),
+          Effect.andThen(PubSub.shutdown(pageContentInvalidations)),
           Effect.andThen(PubSub.shutdown(inboxInvalidations)),
           Effect.andThen(PubSub.shutdown(workInvalidations)),
           Effect.andThen(PubSub.shutdown(projectInvalidations)),
@@ -107,11 +120,17 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
         if (!accepting) return;
         yield* Effect.sync(() => sink.publish(channel, payload));
       });
+      const notifyPageContentChanged = (event: PageContentInvalidation) =>
+        Effect.suspend(() =>
+          accepting ? PubSub.publish(pageContentInvalidations, event) : Effect.void,
+        ).pipe(Effect.asVoid);
       const notifyLibraryNavigationChanged = Effect.fn(
         "DatabaseNotifierRuntime.notifyLibraryNavigationChanged",
       )(function* (event: LibraryNavigationChangedEvent) {
         yield* broadcast("library-navigation-changed", event);
         yield* PubSub.publish(workInvalidations, undefined);
+        if (event.affectedPageIds.length > 0)
+          yield* notifyPageContentChanged({ kind: "pages", pageIds: event.affectedPageIds });
       });
       const notifyProjectsChanged = Effect.fn("DatabaseNotifierRuntime.notifyProjectsChanged")(
         function* (changeType: ProjectChangeType, projectId?: string) {
@@ -226,6 +245,8 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
           broadcast("execution-holds-changed", { kind: "all" } satisfies ExecutionHoldInvalidation),
         executionHoldInvalidations: Stream.fromPubSub(executionHoldInvalidations),
         notifyInboxChanged,
+        notifyPageContentChanged,
+        pageContentInvalidations: Stream.fromPubSub(pageContentInvalidations),
         projectSessionInvalidations: Stream.fromPubSub(projectSessionInvalidations),
         inboxInvalidations: Stream.fromPubSub(inboxInvalidations),
         projectInvalidations: Stream.fromPubSub(projectInvalidations),

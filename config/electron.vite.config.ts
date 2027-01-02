@@ -15,6 +15,7 @@ import {
 } from "./renderer-vite-shared";
 import { buildTopLevelRendererCsp } from "../src/shared/app-renderer-policy";
 import { createSentryPlugins, shouldEmitSentrySourceMaps } from "./sentry-build";
+import { modUiRuntimePlugin } from "./mod-ui-runtime";
 
 const repositoryRoot = resolve(__dirname, "..");
 
@@ -127,7 +128,7 @@ export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
           resolveNodexAccountBuildConfiguration(process.env),
         ),
       },
-      plugins: createSentryPlugins(),
+      plugins: [modUiRuntimePlugin(), ...createSentryPlugins()],
       build: {
         // Bundle the card catalog so Main loads it like the App's other locale chunks.
         externalizeDeps: { exclude: ["@nodex/insights-cards"] },

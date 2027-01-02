@@ -1,38 +1,35 @@
-import { localizePluginApp } from "@/lib/mod-localization";
-import { getIntl, useIntl } from "@/lib/i18n";
+import { useMemo, useState } from "react";
+import {
+  pluginAppBindingKey,
+  type PluginAppBinding,
+} from "../../../../shared/agent-plugins/app-binding";
+import type { ModUiSurface } from "../../../../shared/mods/ui/protocol";
+import { resourceLocationProjectId } from "../../../../shared/resource-locations";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { ChevronRightMdIcon } from "@/components/shared/icons/customize-action-icons";
-import { PageEmptyState } from "@/components/ui/section-header";
-import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";
-import { PluginAppLogo } from "./plugin-logo";
-import { buildPluginDetailPath, PLUGINS_ROOT_PATH } from "../plugins-routes";
-import { useReadPluginAppFollowUp } from "@/features/local-conversation/view/plugin-app-conversation";
-import { useReadRouteComposerAppModelContext } from "@/features/local-conversation/view/composer/composer-app-model-context";
-import type { McpAppFollowUpMessage } from "@/lib/mcp-app/mcp-app-follow-up";
-import { McpAppRpcError } from "@/lib/mcp-app/mcp-app-host-dispatcher";
-import { useMemo } from "react";
-import { pluginAppBindingKey } from "../../../../shared/agent-plugins/app-binding";
-import { useEffect, useRef, useState } from "react";
 import { NodexButton } from "@/components/ui/button";
-import { McpAppRuntime } from "@/lib/mcp-app/mcp-app-runtime";
-import { useGuestNodexReferenceOpener } from "@/lib/nodex-reference-router";
-import { pluginAppAdapter } from "@/lib/plugin-app-adapter";
-import { resourceLocationProjectId } from "../../../../shared/resource-locations";
+import { RenderBoundary, RenderFailureNotice } from "@/components/ui/render-boundary";
+import { PageEmptyState } from "@/components/ui/section-header";
+import { useReadRouteComposerAppModelContext } from "@/features/local-conversation/view/composer/composer-app-model-context";
+import { useReadPluginAppFollowUp } from "@/features/local-conversation/view/plugin-app-conversation";
+import { ModUiView } from "@/features/mods/ui/mod-ui-view";
+import { useIntl } from "@/lib/i18n";
+import { McpAppRpcError } from "@/lib/mcp-app/mcp-app-host-dispatcher";
+import { localizePluginApp } from "@/lib/mod-localization";
 import { useResourceLocation } from "@/lib/resource-location-queries";
-import { rendererSpaceId } from "@/lib/renderer-space";
-import { modNameFromId } from "../../../../shared/mods/registry";
-import { MOD_VIEW_METHODS } from "../../../../shared/mods/nodex-tools";
-import { useAgentHistoryAccessQuestion } from "@/features/usage-history/agent-history-access";
-import type { PluginAppBinding } from "../../../../shared/agent-plugins/app-binding";
+import { cn } from "@/lib/utils";
+import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";
+import { buildPluginDetailPath, PLUGINS_ROOT_PATH } from "../plugins-routes";
+import { PluginAppLogo } from "./plugin-logo";
+import { usePluginAppSession, type PluginAppConversation } from "./use-plugin-app-session";
 
 type AppProps = {
   readonly binding: PluginAppBinding;
   readonly onOpenPlugins?: (path: string) => void;
   readonly unavailable?: boolean;
-  readonly conversation?: {
-    readonly send: (message: McpAppFollowUpMessage, id: string) => Promise<void>;
-    readonly update?: (id: string, value: unknown) => { readonly updateId?: string };
-  };
+  readonly conversation?: PluginAppConversation;
+  /** Where a sidebar section shows the view's actions. */
+  readonly actionsContainer?: HTMLElement | null;
 };
 
 export function PluginAppBreadcrumb({ binding }: Pick<AppProps, "binding">) {
@@ -76,7 +73,7 @@ export function ThreadPluginAppView({
   const readContext = useReadRouteComposerAppModelContext();
   const sessionId = binding.sessionId;
   const sourceName = binding.presentation?.pluginName ?? "Mod";
-  const conversation = useMemo<AppProps["conversation"]>(
+  const conversation = useMemo<PluginAppConversation>(
     () => ({
       send: async (message, id) => {
         const recipient = readFollowUp(sessionId);
@@ -102,7 +99,7 @@ export function ThreadPluginAppView({
 export function PluginAppView(props: AppProps) {
   if (props.binding.kind === "page")
     return <PagePluginAppView {...props} pageId={props.binding.pageId} />;
-  return <RetryablePluginAppView {...props} />;
+  return <PluginAppSessionView {...props} />;
 }
 
 function PagePluginAppView({ pageId, ...props }: AppProps & { readonly pageId: string }) {
@@ -112,7 +109,7 @@ function PagePluginAppView({ pageId, ...props }: AppProps & { readonly pageId: s
     (data?.status !== "available" ||
       resourceLocationProjectId(data.segments) !== props.binding.projectId);
   return (
-    <RetryablePluginAppView
+    <PluginAppSessionView
       {...props}
       unavailable={props.unavailable || unavailable}
       key={String(unavailable)}
@@ -120,197 +117,151 @@ function PagePluginAppView({ pageId, ...props }: AppProps & { readonly pageId: s
   );
 }
 
-function RetryablePluginAppView(props: AppProps) {
+const SURFACES = {
+  global: "rail",
+  thread: "chat",
+  page: "page",
+  file: "file",
+  sidebar: "sidebar",
+} as const satisfies Record<PluginAppBinding["kind"], ModUiSurface>;
+
+/** Keeps a native view's sandbox running without showing it or letting focus into it. */
+const HIDDEN_SANDBOX_CLASS = "pointer-events-none absolute size-px overflow-hidden opacity-0";
+
+function PluginAppSessionView(props: AppProps) {
   const [attempt, setAttempt] = useState(0);
   return (
-    <PluginAppAttempt
-      key={JSON.stringify([pluginAppBindingKey(props.binding), attempt])}
+    <PluginAppSession
+      key={`${attempt}:${pluginAppBindingKey(props.binding)}`}
       {...props}
-      onRetry={() => setAttempt((value) => value + 1)}
+      onRetry={() => setAttempt(attempt + 1)}
     />
   );
 }
 
-function PluginAppAttempt({
+function PluginAppSession({
   binding,
   onOpenPlugins,
   conversation,
   unavailable,
+  actionsContainer,
   onRetry,
 }: AppProps & { readonly onRetry: () => void }) {
   const intl = useIntl();
-  const host = useRef<HTMLDivElement>(null);
-  const openNodexReference = useGuestNodexReferenceOpener(
-    binding.kind === "thread" ? binding.sessionId : undefined,
+  const { presentation } = binding;
+  const { sandbox, state, native, openLink, dialog } = usePluginAppSession({
+    binding,
+    conversation,
+    unavailable,
+    logo: <PluginAppLogo presentation={presentation} className="size-4" />,
+  });
+  const { status } = state;
+  const problem = state.status === "failed" ? state.problem : undefined;
+  const inSidebar = binding.kind === "sidebar";
+  const description =
+    status === "unavailable"
+      ? intl.formatMessage({
+          id: "plugins.pluginAppView.unavailable",
+          defaultMessage: "This app is no longer available here.",
+        })
+      : intl.formatMessage({
+          id: "plugins.pluginAppView.startFailed",
+          defaultMessage: "The Mod app could not start.",
+        });
+  const problemText = problem && (
+    <code className="font-mono text-xs wrap-anywhere text-(--color-text-tertiary)">
+      {problem.path ? `${problem.path} ` : ""}
+      {problem.message}
+    </code>
   );
-  const [status, setStatus] = useState<"loading" | "ready" | "unavailable" | "failed">("loading");
-  const accessQuestion = useAgentHistoryAccessQuestion();
-  const askAccess = accessQuestion.ask;
-
-  useEffect(() => {
-    const container = host.current;
-    if (!container || unavailable) return;
-    let retired = false;
-    let release = () => {};
-    const close = (viewId: string) => void pluginAppAdapter.close(viewId).catch(() => undefined);
-    void pluginAppAdapter
-      .open(binding)
-      .then((result) => {
-        if (!result.ok) {
-          if (!retired)
-            setStatus(result.error.code === "app_unavailable" ? "unavailable" : "failed");
-          return;
-        }
-        const launch = result.value;
-        if (retired) {
-          close(launch.viewId);
-          return;
-        }
-        const runtime = new McpAppRuntime({
-          capabilityId: launch.viewId,
-          resource: launch.resource,
-          toolInput: launch.toolInput,
-          toolResult: launch.toolResult,
-          openNodexReference,
-          sendFollowUpMessage: conversation
-            ? async (message) => {
-                await pluginAppAdapter.request(launch.viewId, "ui/message", undefined);
-                if (retired) throw new McpAppRpcError("The app is unavailable.", -32000);
-                return conversation.send(message, launch.viewId);
-              }
-            : undefined,
-          modelContext: conversation?.update
-            ? {
-                identity: launch.viewId,
-                isCurrent: () => !retired,
-                update: async (value) => {
-                  await pluginAppAdapter.request(
-                    launch.viewId,
-                    "ui/update-model-context",
-                    undefined,
-                  );
-                  if (retired) throw new McpAppRpcError("The app is unavailable.", -32000);
-                  return conversation.update!(launch.viewId, value);
-                },
-              }
-            : undefined,
-          pluginApp: {
-            modId: modNameFromId(binding.pluginId) ? binding.pluginId : undefined,
-            fullscreen: binding.kind === "global",
-            originKey: JSON.stringify([
-              "plugin",
-              rendererSpaceId(),
-              binding.projectId,
-              binding.pluginId,
-              pluginAppBindingKey(binding),
-            ]),
-            fileResource: binding.kind === "file",
-            request: async (method, params) => {
-              const result = await pluginAppAdapter.request(launch.viewId, method, params);
-              if (method !== MOD_VIEW_METHODS.setAccess) return result;
-              // Main said this Mod may ask; Nodex asks the person and makes the change itself.
-              const granted = (params as { readonly granted: boolean }).granted;
-              const name = localizePluginApp(binding.presentation, getIntl().locale).pluginName;
-              const access = await askAccess(granted, name ?? null);
-              if (retired) throw new McpAppRpcError("The app is unavailable.", -32000);
-              return { access };
-            },
-          },
-        });
-        container.append(runtime.element);
-        const unsubscribeRuntime = runtime.subscribe(() => {
-          const status = runtime.getSnapshot();
-          if (status.status === "ready") setStatus("ready");
-          if (status.status === "error") {
-            release();
-            setStatus("failed");
-          }
-        });
-        const unsubscribeView = pluginAppAdapter.subscribe((event) => {
-          if (event.kind === "catalog-changed" || event.viewId !== launch.viewId) return;
-          if (event.kind === "resource-updated") runtime.notifyPluginResourceUpdated(event.uri);
-          else {
-            release();
-            setStatus("unavailable");
-          }
-        });
-        release = () => {
-          retired = true;
-          unsubscribeRuntime();
-          unsubscribeView();
-          close(launch.viewId);
-          release = () => {};
-          void runtime.dispose();
-        };
-      })
-      .catch(() => {
-        if (!retired) setStatus("failed");
-      });
-    return () => {
-      retired = true;
-      release();
-    };
-  }, [binding, conversation, unavailable, openNodexReference, askAccess]);
-
+  const actions = (
+    <>
+      <NodexButton size={inSidebar ? "xs" : "sm"} variant="ghostSecondary" onClick={onRetry}>
+        {intl.formatMessage({ id: "plugins.pluginAppView.retry", defaultMessage: "Retry" })}
+      </NodexButton>
+      {onOpenPlugins && (
+        <NodexButton
+          size={inSidebar ? "xs" : "sm"}
+          variant="ghostSecondary"
+          onClick={() => {
+            const target = presentation?.target;
+            onOpenPlugins(target ? buildPluginDetailPath(target) : PLUGINS_ROOT_PATH);
+          }}
+        >
+          {intl.formatMessage({
+            id: "plugins.pluginAppView.openInPlugins",
+            defaultMessage: "Open in Mods",
+          })}
+        </NodexButton>
+      )}
+    </>
+  );
+  const spinner = (
+    <ActivitySpinnerIcon
+      className="icon-sm"
+      aria-label={intl.formatMessage({
+        id: "plugins.pluginAppView.opening",
+        defaultMessage: "Opening Mod app",
+      })}
+    />
+  );
+  const drawn = status === "ready" && native;
   return (
-    <div className="relative h-full min-h-0 min-w-0 flex-1">
-      <div ref={host} className="h-full min-h-0" />
-      {accessQuestion.dialog}
-      {status !== "ready" || unavailable ? (
+    <div className={cn("relative min-w-0", !inSidebar && "h-full min-h-0 flex-1")}>
+      <div
+        ref={sandbox}
+        className={native || inSidebar ? HIDDEN_SANDBOX_CLASS : "h-full min-h-0"}
+        aria-hidden={native || inSidebar ? true : undefined}
+        inert={native !== null || inSidebar}
+      />
+      {dialog}
+      {drawn ? (
+        <RenderBoundary
+          resetKey={native}
+          renderFailure={({ retry }) => (
+            <RenderFailureNotice className="p-3" onRetry={retry}>
+              {description}
+            </RenderFailureNotice>
+          )}
+        >
+          <ModUiView
+            store={native}
+            surface={SURFACES[binding.kind]}
+            openLink={openLink}
+            actionsContainer={actionsContainer}
+          />
+        </RenderBoundary>
+      ) : null}
+      {status === "ready" ? null : inSidebar ? (
+        <div className="flex min-h-(--height-token-nav-row) min-w-0 flex-col items-start justify-center gap-1 px-2 text-sm text-(--color-text-tertiary)">
+          {status === "loading" ? (
+            spinner
+          ) : (
+            <>
+              {description}
+              {problemText}
+              <div className="-mx-2 flex">{actions}</div>
+            </>
+          )}
+        </div>
+      ) : (
         <div className="absolute inset-0 grid place-items-center bg-surface">
-          {status === "loading" && !unavailable ? (
-            <ActivitySpinnerIcon
-              className="icon-sm"
-              aria-label={intl.formatMessage({
-                id: "plugins.pluginAppView.opening",
-                defaultMessage: "Opening Mod app",
-              })}
-            />
+          {status === "loading" ? (
+            spinner
           ) : (
             <PageEmptyState
-              illustration={
-                <PluginAppLogo presentation={binding.presentation} className="size-8" />
-              }
+              illustration={<PluginAppLogo presentation={presentation} className="size-8" />}
               description={
-                unavailable || status === "unavailable"
-                  ? intl.formatMessage({
-                      id: "plugins.pluginAppView.unavailable",
-                      defaultMessage: "This app is no longer available here.",
-                    })
-                  : intl.formatMessage({
-                      id: "plugins.pluginAppView.startFailed",
-                      defaultMessage: "The Mod app could not start.",
-                    })
-              }
-              actions={
                 <>
-                  <NodexButton size="sm" variant="ghostSecondary" onClick={onRetry}>
-                    {intl.formatMessage({
-                      id: "plugins.pluginAppView.retry",
-                      defaultMessage: "Retry",
-                    })}
-                  </NodexButton>
-                  {onOpenPlugins && (
-                    <NodexButton
-                      size="sm"
-                      variant="ghostSecondary"
-                      onClick={() => {
-                        const target = binding.presentation?.target;
-                        onOpenPlugins(target ? buildPluginDetailPath(target) : PLUGINS_ROOT_PATH);
-                      }}
-                    >
-                      {intl.formatMessage({
-                        id: "plugins.pluginAppView.openInPlugins",
-                        defaultMessage: "Open in Mods",
-                      })}
-                    </NodexButton>
-                  )}
+                  {description}
+                  {problemText && <span className="mt-1 block">{problemText}</span>}
                 </>
               }
+              actions={actions}
             />
           )}
         </div>
-      ) : null}
+      )}
     </div>
   );
 }

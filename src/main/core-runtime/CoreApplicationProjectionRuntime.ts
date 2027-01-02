@@ -20,6 +20,7 @@ export class CoreApplicationProjectionRuntime extends Context.Service<
       atom: CoreAuthorizedDeliveryAtom,
       libraryId: string,
     ) => Effect.Effect<void>;
+    readonly publishDocument: (documentId: string) => Effect.Effect<void>;
     readonly publishResync: (input: {
       readonly commitSeq: number;
       readonly libraryId: string;
@@ -179,6 +180,7 @@ export const live: Layer.Layer<
           affectedDatabaseIds: [],
           affectedViewIds: [],
         });
+        yield* notifications.notifyPageContentChanged({ kind: "all" });
         yield* notifications.notifyProjectsChanged("update");
         yield* notifications.notifyProjectSessionInvalidation(
           allProjectSessionInvalidation(input.commitSeq),
@@ -189,6 +191,11 @@ export const live: Layer.Layer<
       },
     );
 
-    return CoreApplicationProjectionRuntime.of({ publish, publishResync });
+    return CoreApplicationProjectionRuntime.of({
+      publish,
+      publishDocument: (documentId) =>
+        notifications.notifyPageContentChanged({ kind: "document", documentId }),
+      publishResync,
+    });
   }),
 );

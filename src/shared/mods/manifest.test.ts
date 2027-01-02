@@ -124,7 +124,10 @@ test("a view names exactly one source", () => {
   const base = { id: "usage", title: "Usage", in: ["rail"] };
   const resource = "./views/usage.html";
   const cases = [
-    [base, "resource", "Declare a resource"],
+    [base, "ui", "Declare a ui"],
+    [{ ...base, ui: "./usage.tsx", resource }, "resource", "no other source"],
+    [{ ...base, ui: "./usage.tsx", server: "usage", tool: "open" }, "tool", "no other source"],
+    [{ ...base, ui: "./usage.html" }, "ui", ".tsx"],
     [{ ...base, resource, server: "usage", tool: "open" }, "resource", "either"],
     [{ ...base, server: "usage" }, "tool", "launch tool"],
     [{ ...base, tool: "open" }, "server", "MCP server"],
@@ -135,6 +138,16 @@ test("a view names exactly one source", () => {
       manifest: { views: [] },
       issues: [{ field: `views.0.${field}`, message: expect.stringContaining(message) }],
     });
+});
+
+test("only a native view opens in the sidebar", () => {
+  const ui = { id: "today", title: "Today", ui: "./today.tsx", server: "notes" };
+  const { manifest, issues } = read({
+    version: 1,
+    views: [{ ...ui, in: ["sidebar", "rail"] }, view("outline", ["sidebar", "page"])],
+  });
+  expect(manifest.views).toEqual([{ ...ui, in: ["sidebar", "rail"] }, view("outline", ["page"])]);
+  expect(issues).toMatchObject([{ kind: "skipped", field: "views.1.in.0" }]);
 });
 
 test("a newer manifest version adds nothing and asks for a newer Nodex", () => {

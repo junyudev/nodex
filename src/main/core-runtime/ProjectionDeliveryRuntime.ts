@@ -71,7 +71,9 @@ export const live: Layer.Layer<
       expectedLibraryId: coreIdentity.libraryId,
       expectedStoreEpoch: coreIdentity.storeEpoch,
       onDocument: (packet, documentId) =>
-        documentSessions.publishDocumentEffects(packet, documentId),
+        documentSessions
+          .publishDocumentEffects(packet, documentId)
+          .pipe(Effect.andThen(applicationProjection.publishDocument(documentId))),
       onProjection: () => Effect.void,
       onNotification: (packet, atom) =>
         applicationProjection.publish(

@@ -1,10 +1,7 @@
 import type { McpRenderableResource } from "../mcp-app/mcp-app-resource-contract";
-import type {
-  ModPageContext,
-  PluginAppCatalogEntry,
-  PluginAppLaunchInput,
-} from "./app-entrypoints";
-import type { PluginAppBinding } from "./app-binding";
+import type { PluginAppCatalogEntry } from "./app-entrypoints";
+import type { ModPageContext, PluginAppLaunchInput } from "./launch-input";
+import type { PluginAppBinding, PluginAppDestination } from "./app-binding";
 import type { ModLocalizations, ModTheme } from "../mods/manifest";
 
 export interface ModCommandEntry {
@@ -35,7 +32,7 @@ export interface ModCommandContextInput {
 
 export interface ModCommandResult {
   readonly text: string;
-  readonly view?: PluginAppBinding;
+  readonly view?: PluginAppDestination;
 }
 
 export interface ModThemeEntry extends ModTheme {
@@ -47,6 +44,8 @@ export interface ModThemeEntry extends ModTheme {
 export type AgentPluginFailure = {
   readonly code: string;
   readonly message: string;
+  /** Package-relative file the failure is in, with a line when it is known. */
+  readonly path?: string;
 };
 
 export type AgentPluginResult<T> =
@@ -55,6 +54,8 @@ export type AgentPluginResult<T> =
 
 export interface PluginAppLaunch {
   readonly viewId: string;
+  /** The resource sends elements for Nodex to draw and shows nothing itself. */
+  readonly native?: true;
   readonly resource: McpRenderableResource;
   readonly toolInput: PluginAppLaunchInput;
   readonly toolResult: unknown;
@@ -63,7 +64,12 @@ export interface PluginAppLaunch {
 export type PluginAppViewEvent =
   | { readonly kind: "catalog-changed" }
   | { readonly viewId: string; readonly kind: "revoked" }
-  | { readonly viewId: string; readonly kind: "resource-updated"; readonly uri: string };
+  | { readonly viewId: string; readonly kind: "resource-updated"; readonly uri: string }
+  | {
+      readonly viewId: string;
+      readonly kind: "input-updated";
+      readonly toolInput: PluginAppLaunchInput;
+    };
 
 export interface PluginAppIpcApi {
   "agent-plugins:mod-commands": {

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "displayName": "Focus",
+  "icon": "./icon.svg",
+  "glyph": "./glyph.svg",
+  "localizations": {
+    "zh-CN": {
+      "displayName": "专注",
+      "description": "一次只做一件事，并看到今天完成了什么。",
+      "views": { "today": "今天" }
+    }
+  },
+  "views": [{ "id": "today", "title": "Today", "ui": "./ui/today.tsx", "in": ["sidebar", "rail"] }]
+}

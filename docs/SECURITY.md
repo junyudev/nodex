@@ -1581,6 +1581,17 @@ install review states this and lists every server command, hook and Nodex contri
   - a view cannot send a command of its own.
 - **Package-file views** are read from the installed generation. A file that is not inside the
   package, or no longer matches the reviewed digest, does not open. They run no server process.
+- **Native views** run in the same guest, which is never shown and cannot take focus:
+  - Main compiles their source from the installed generation and runs none of it. Imports resolve
+    only to Nodex's runtime and to files inside the package;
+  - what they send is data. The renderer checks each element and prop against one table, limits the
+    size of the whole, and uses none of it as a style or code. Markdown passes the sanitizer that
+    chat Markdown does;
+  - nothing they describe can cause a request. Images are `data:` only, and Markdown shows a remote
+    image as its name;
+  - an address opens only when the person chooses it. A view's own request to open one, or to send a
+    message to its chat, is refused unless the person did something in that view in the last five
+    seconds.
 - **Nodex tools.** A view calls a Nodex tool only if the installed manifest declares it, and the
   review showed it. Such a tool runs on the person's authority with read-only access to what it
   names.
@@ -1588,6 +1599,7 @@ install review states this and lists every server command, hook and Nodex contri
   - Clipboard writes are bounded and validated as PNG or text.
   - Saving goes through the system dialog parented to the view's window, so the person chooses
     the destination.
+  - A toast is one short line of text with the Mod's icon.
   - Asking for Agent history access only lets a Mod ask. Nodex asks the person, and the change
     goes through Nodex's own renderer command.
 - **Bundled Mods** ship inside the signed app and are read in place without a review. Adding one

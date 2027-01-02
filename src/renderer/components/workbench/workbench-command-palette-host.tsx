@@ -1,5 +1,5 @@
 import type { WorkbenchModRailNavigation } from "@/lib/workbench-mod-rail";
-import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
+import type { PluginAppDestination } from "../../../shared/agent-plugins/app-binding";
 import type { ModCommandInvocation } from "../../../shared/agent-plugins/ipc";
 import { resourceLocationProjectId } from "../../../shared/resource-locations";
 import { useResourceLocation } from "@/lib/resource-location-queries";
@@ -121,7 +121,7 @@ interface WorkbenchCommandPaletteHostProps {
   readonly activeSession: ProjectSession | null;
   readonly modContext: Omit<ModCommandInvocation, "pluginId" | "commandId">;
   readonly modRail: WorkbenchModRailNavigation;
-  readonly openModView: (binding: PluginAppBinding) => Promise<void> | void;
+  readonly openModView: (binding: PluginAppDestination) => Promise<void> | void;
   readonly recentPageSessions: readonly RecentPageSession[];
   readonly canNavigateBack: boolean;
   readonly canNavigateForward: boolean;

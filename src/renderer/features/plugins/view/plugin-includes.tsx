@@ -934,7 +934,12 @@ export function PluginIncludes({
 }) {
   const sections = [
     modExtendsNodex(view.mod) || view.modDiagnostics?.messages.length ? (
-      <ModContributionsSection key="nodex" mod={view.mod} diagnostics={view.modDiagnostics} />
+      <ModContributionsSection
+        key="nodex"
+        mod={view.mod}
+        diagnostics={view.modDiagnostics}
+        runningId={view.summary.installed && view.summary.enabled ? view.summary.id : undefined}
+      />
     ) : null,
     view.apps.length > 0 ? (
       <AppsSection

@@ -120,6 +120,8 @@ instruction or instruction file opened from a chat opens beside that chat instea
   stays chosen, and All projects removes the limit. A Codex chat picks up a change when it next
   starts or resumes; other Agents pick it up before their next turn. Nodex contributions follow
   the same scope.
+- **Mods for Nodex only.** A Mod without skills, servers, hooks or apps gives Agents nothing. Its
+  page and review leave out Agents, and it offers no Try now.
 - **Agents.** Codex installs every enabled Mod from the `nodex-mods` marketplace when Codex is
   available, and uses every part of it. Claude Code receives a Mod in the Claude layout whole,
   so its commands, agents and hooks work as they do in Claude Code; other Mods reach it as
@@ -157,18 +159,22 @@ manifest version, adds nothing; for a newer version, Nodex says it needs to be u
 skills and servers work in every case, and the tool of a command Nodex left out stays hidden from
 Agents.
 
-- **Views** are MCP Apps. A view is either drawn by a tool on one of the Mod's servers, or is
-  an HTML page in the package (`resource`), which runs no program of its own. A view can open:
+- **Views** have one of three sources. A [native view](#native-views) (`ui`) is a component Nodex
+  draws with its own components. An HTML page in the package (`resource`) draws itself. Neither runs
+  a program on this computer unless a native view names one of the Mod's servers. An MCP App is
+  drawn by a tool on one of those servers. A view can open:
   - in the rail, after the built-in destinations for the current Project. It opens in the same
     frame as a built-in destination, beside the Home sidebar. The titlebar shows the Mod name, and
     the view title when they differ. The command palette offers **Go to <view>**;
   - beside a chat, from the right panel's surface menu under **Apps**; follow-up messages and
     model context belong to that chat;
   - beside a Page, from the Page menu under **Apps**; the view receives the Page's id, title
-    and saved Markdown when it opens. Which Mods a Page offers follows the Project of the Page's
+    and saved Markdown. A native view follows the Page as it is edited, by anyone; other views keep
+    what they received when they opened. Which Mods a Page offers follows the Project of the Page's
     location in the Space, also when another Project or chat shows that Page;
   - as **Open with <Mod>** in Workspace Files for the file extensions it names, in a separate
-    tab that can read that file.
+    tab that can read that file;
+  - as a [section of Home](#sections-in-home), for native views only.
 
   Chats and Pages without a Project show only views of Mods that apply to all Projects.
   A server view whose tool declares no MCP App resource is not offered. Codex-native plugins keep
@@ -179,7 +185,10 @@ Agents.
     work offline and load no third-party code. A view reaches the network only through the
     domains its resource declares; a page in the package declares none.
   - **Storage.** Each Mod keeps its own storage, which lasts across restarts and is cleared
-    when the Mod is removed.
+    when the Mod is removed. A Mod's native views in one Space share theirs, and follow each
+    other's changes at once.
+  - **Updates.** An open view starts again by itself when its Mod updates or, while it is being
+    developed, changes. One that keeps failing stops and offers **Retry**.
   - **Appearance and language.** Views follow Nodex's appearance, fonts and display language,
     and update when they change.
   - **Icon.** A Mod's `glyph`, a one-color SVG, draws its rail entry and palette commands the way
@@ -190,6 +199,7 @@ Agents.
   refuses any tool the installed version did not declare. A view can also ask Nodex to:
   - copy an image or text;
   - save a file through the system save dialog;
+  - show a short notification, which carries the Mod's icon;
   - allow Agent history access, which Nodex confirms with the person in its own dialog
     ([usage history](usage-history-behavior.md#agent-history-access)).
 - **Commands** appear in the command palette under **Mods** as "<Command> · <Mod>", with the Mod's icon. Running one calls its
@@ -210,6 +220,33 @@ Agents.
 - Disabling or removing a Mod, or changing which Projects it applies to, removes its
   contributions wherever it no longer applies. An open view shows an unavailable state with
   **Retry** and **Open in Mods**.
+
+### Native views
+
+A native view looks and behaves like the rest of Nodex because Nodex draws it: the same controls,
+menus, lists, type and colors, in light and dark, with the same keyboard and screen reader support.
+The Mod describes what is in the view and reacts to what the person does. Its code never appears on
+screen and has no network.
+
+- Typing, switches and checkboxes respond at once, even while the Mod is busy.
+- A view's own actions stand at the end of the line its title or tabs are on, or at the top right
+  without one. In a Home section they join the section's heading.
+- A link shows its address on hover and opens only when the person chooses it.
+- When a view cannot start, it says so with the file, line and message, and offers **Retry** and
+- A view sends a message to its chat, or asks to open an address, only right after the person did
+  something in it. Opening a view or a timer in it never does either.
+  **Open in Mods**. Something Nodex cannot use, such as an unknown icon, is left out and the rest
+  of the view works. For a Developing Mod both appear on the Mod's page and reach the Agent.
+
+### Sections in Home
+
+A native view in `sidebar` is a section at the top of Home, named after the Mod, or the Mod and the
+view when the Mod has several. It follows the Project scope of its Mod.
+
+- A section runs only while it is open. Folding it stops it, and opening it continues with what
+  the Mod stored.
+- The heading's menu offers **Open in Mods** and **Hide section**, whose notification has **Undo**.
+  The view's row on the Mod's page has the same switch, **Show in Home**.
 
 ## Mods that ship with Nodex
 

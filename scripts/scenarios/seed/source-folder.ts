@@ -30,6 +30,10 @@ const sourcePaths = async (home: string, scenarioId: string) => {
   return { workspace, source: path.join(workspace, sourceSlug(scenarioId)) };
 };
 
+/** Where a seeded home keeps the scenario's own workspace. */
+export const seededSourceFolder = async (home: string, scenarioId: string) =>
+  (await sourcePaths(home, scenarioId)).source;
+
 const assertDirectory = async (directory: string): Promise<void> => {
   if (!(await lstat(directory)).isDirectory()) {
     throw new Error(`Seed source must be an owned directory, not a symlink: ${directory}`);

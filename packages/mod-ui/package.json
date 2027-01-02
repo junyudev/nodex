@@ -1,0 +1,22 @@
+{
+  "name": "@nodex/mod-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What a Mod's native view imports, and the runtime that turns its JSX into a tree Nodex draws",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc-rs --project tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-reconciler": "0.34.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-reconciler": "0.34.1"
+  }
+}

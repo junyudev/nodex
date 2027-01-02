@@ -1,5 +1,10 @@
+import { describeModUiElements } from "../../shared/mods/ui/elements";
+import { MOD_UI_ICONS } from "../../shared/mods/ui/icons";
+
 /** How to write a Nodex Mod, returned to Agents by the `mods` tool. Loaded only on request. */
 export const AUTHORING_GUIDE = `# Writing a Nodex Mod
+
+This guide is the whole contract. Nodex's source code says nothing more about it.
 
 Make a folder for the Mod. A portable package has \`plugin.json\` at the root with
 \`"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"\` and a
@@ -37,6 +42,12 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
     }
   },
   "views": [
+    {
+      "id": "today",
+      "title": "Today",
+      "ui": "./ui/today.tsx",
+      "in": ["sidebar", "rail"]
+    },
     {
       "id": "outline",
       "title": "Page outline",
@@ -87,8 +98,9 @@ digits or hyphens, starting with a letter or digit. Ids must be unique within
 their kind. Titles are at most 80 characters. The manifest accepts up to 16
 \`views\`, 32 \`commands\` and 8 \`themes\`, and each array may be omitted. A
 view's \`in\` names at least one placement. Use \`rail\` for the Workbench rail,
-\`chat\` or \`page\` for an app beside that surface, and
-\`{ "files": [".outline"] }\` for **Open with** on one to 32 file extensions.
+\`chat\` or \`page\` for an app beside that surface,
+\`{ "files": [".outline"] }\` for **Open with** on one to 32 file extensions, and
+\`sidebar\` for a section in Home, which only a \`ui\` view can have.
 A view may have an \`icon\` path relative to the package, such as \`./icon.svg\`.
 Themes use six-digit hex accent colors. They show while the Mod applies to all Projects.
 \`accent.light\` is required and \`accent.dark\` is optional.
@@ -103,11 +115,111 @@ anything.
 
 ### Views
 
-Each view declares one source: a \`resource\` or a \`server\` and \`tool\` pair.
+Each view declares one source:
+
+- \`ui\`: a component you write in TypeScript or JavaScript. Nodex draws it with
+  its own components, so it looks and behaves like the rest of the app. Choose
+  this unless the view needs its own drawing. See [Native views](#native-views).
+- \`resource\`: an HTML file in the package, for a canvas, a chart or a page you
+  already have. See [HTML views](#html-views).
+- \`server\` and \`tool\`: an MCP App that one of the Mod's servers returns. Use
+  it for a package that also runs in other MCP hosts.
+
+### Native views
+
+\`ui\` names a \`.tsx\`, \`.jsx\`, \`.ts\` or \`.js\` file whose default export is a
+React component. Nodex compiles it: there is no build step and nothing to
+install. A view can import \`react\`, \`@nodex/mod-ui\`, and files of its own
+package by relative path, including JSON and images. It cannot import other
+packages.
+
+\`\`\`tsx
+import { useState } from "react";
+import { Actions, Button, Empty, Input, Item, List, Stack, useStored } from "@nodex/mod-ui";
+
+export default function Today({ surface }: { surface: string }) {
+  const [tasks, setTasks] = useStored<string[]>("tasks", []);
+  const [title, setTitle] = useState("");
+  const add = () => {
+    if (title.trim()) setTasks((all) => [...all, title.trim()]);
+    setTitle("");
+  };
+  return (
+    <Stack>
+      {tasks.length > 0 && (
+        <Actions>
+          <Button icon="trash" label="Clear" onClick={() => setTasks([])} />
+        </Actions>
+      )}
+      {tasks.length === 0 && surface !== "sidebar" && <Empty title="Nothing to do" />}
+      <List>
+        {tasks.map((task) => (
+          <Item
+            key={task}
+            title={task}
+            checked={false}
+            onCheck={() => setTasks((all) => all.filter((other) => other !== task))}
+          />
+        ))}
+      </List>
+      <Input label="Add a task" hideLabel placeholder="Add a task" value={title} onChange={setTitle} onSubmit={add} />
+    </Stack>
+  );
+}
+\`\`\`
+
+Write only the elements below. There are no HTML elements, \`className\` or
+\`style\`: an element says what something is, and Nodex decides how it looks.
+The view has no network. Get data from its server's tools, a Nodex tool or the
+Page or file it is open for.
+
+The component receives \`surface\` (\`"rail"\`, \`"chat"\`, \`"page"\`, \`"file"\` or
+\`"sidebar"\`), \`page: { id, title, markdown }\` beside a Page, and
+\`file: { name, resourceUri }\` for a file. \`page\` follows the Page: the view
+renders again with the new text while the person edits. It cannot change the Page.
+\`markdown\` is the Page's Nodex Markdown, the text that \`fetch\` returns for it.
+A section in Home is narrow and always
+in sight: keep it to one short list or status and leave the rest to a rail view.
+It runs while the section is open.
+
+\`@nodex/mod-ui\` also has:
+
+- \`useStored(key, initial)\`: \`useState\` that is kept on this computer. All
+  native views of the Mod read the same value and follow it live.
+- \`useLoad(load, deps?)\`: \`{ data, error, loading, reload }\`.
+- \`useFile()\`: the text of the file the view is open for, as \`useLoad\` returns
+  it, read again when the file changes.
+- \`useNodex()\`: \`{ surface, language, theme, timeZone }\`.
+- \`callTool(name, args?)\`: a tool on the view's own \`server\`. Add
+  \`"server": "page-tools"\` beside \`ui\`. Returns structured content or text.
+- \`callNodex(name, args?)\`: a tool the Mod declares under \`nodex\`.
+- \`sendMessage(text)\`: sends a message as the person to the chat the view is
+  beside. It goes out at once, or waits its turn while the Agent works, and
+  rejects when the chat cannot take it.
+- \`toast(message, { tone? })\`, \`copyText(text)\`,
+  \`saveFile({ name, text? | dataUrl?, mimeType? })\`,
+  \`requestAccess("agent-history")\`, and \`openLink(href)\`.
+
+\`sendMessage\` and \`openLink\` work only right after the person did something
+in the view.
+
+Mistakes appear in the Mod's diagnostics with the file and line. An open view
+starts again by itself when its package changes; only \`useStored\` values stay.
+
+Elements, with \`?\` after an optional prop:
+
+${describeModUiElements()}
+
+\`Icon\` is an imported image or one of these names: ${Object.keys(MOD_UI_ICONS)
+  .map((name) => `\`${name}\``)
+  .join(", ")}.
+
+### HTML views
+
 A static resource is an HTML file relative to the package root. Bundle its
 scripts and styles into that HTML. It opens in the MCP App sandbox with no
-network or server process and a 10 MB HTML limit. Both sources receive the
-same launch context. A static view also receives
+network or server process and a 10 MB HTML limit. Both HTML sources receive
+the same launch context. A static view also receives
 \`{ content: [], structuredContent: <launch context> }\` as its tool result.
 
 The \`server\` matches a key in the package's MCP configuration and \`tool\`
@@ -115,7 +227,8 @@ is the name returned by that server's \`tools/list\`. A view's tool declares
 \`_meta.ui.resourceUri\`, such as \`ui://page-tools/outline.html\`. Serve the
 matching resource from \`resources/read\` with MIME type
 \`text/html;profile=mcp-app\`. Nodex calls the tool when it opens the view.
-A view beside a Page receives \`page: { id, title, markdown }\` in its arguments.
+A view beside a Page receives \`page: { id, title, markdown }\` in its arguments,
+as the Page was when the view opened.
 
 The view talks to Nodex over MCP Apps JSON-RPC on \`postMessage\`. Send
 \`ui/initialize\` and then \`ui/notifications/initialized\`. Handle
@@ -147,6 +260,8 @@ Mod review. Omit tools the views do not use.
   dialog and returns \`{ status: "saved" | "cancelled" }\`.
 - \`app.jyu.nodex/access/set\` takes \`{ access: "agent-history", granted }\`
   and returns \`{ access }\` after Nodex asks the person.
+- \`app.jyu.nodex/toast/show\` takes \`{ message, tone? }\` and shows one
+  short line that goes away. \`tone\` is \`info\`, \`success\`, \`warning\` or \`danger\`.
 - A server-backed view can use \`tools/call\` for tools on its own server.
   Command tools are reserved for commands in Nodex.
 

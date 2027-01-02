@@ -5,6 +5,7 @@ import { z } from "zod";
 import { PluginMcpBroker } from "../../../host/agent-plugins/broker";
 import { PLUGIN_CATALOG_LOAD_DEADLINE } from "../../../host/agent-plugins/PluginCatalogCache";
 import { PluginCatalogSource } from "../../../host/agent-plugins/PluginCatalogSource";
+import { ModRegistry } from "../../../host/mods/ModRegistry";
 import { PluginManager } from "../../codex-application/PluginManager";
 import { LibraryModule } from "../../library-application/LibraryModule";
 import { resourceLocationProjectId } from "../../../shared/resource-locations";
@@ -24,6 +25,7 @@ import { rendererSpaceParameter } from "../../../shared/space-ipc-policy";
 import { MainConfig } from "../../app/MainConfig";
 import { WorkspaceFileQueries } from "../../host-runtime/WorkspaceFileQueries";
 import { safeBroadcastToWindows, safeSendToWebContents } from "../../ipc-safe-send";
+import { DatabaseNotifierRuntime } from "../../host-runtime/DatabaseNotifierRuntime";
 import { makePluginAppViews } from "../../mcp-app/PluginAppViews";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
@@ -68,6 +70,7 @@ export const live = Layer.effectDiscard(
     const plugins = yield* PluginManager;
     const catalog = yield* PluginCatalogSource;
     const broker = yield* PluginMcpBroker;
+    const mods = yield* ModRegistry;
     const config = yield* MainConfig;
     const windows = yield* WindowRuntime;
     const files = yield* WorkspaceFileQueries;
@@ -75,6 +78,7 @@ export const live = Layer.effectDiscard(
     const { identity } = yield* CoreAuthority;
     const core = yield* CoreSessionAccess;
     const library = yield* LibraryModule;
+    const notifier = yield* DatabaseNotifierRuntime;
     const personalSpaceId = identity.libraryId;
     const projectIsActive = (projectId: string | null) =>
       projectId === null
@@ -97,6 +101,16 @@ export const live = Layer.effectDiscard(
         ),
       ),
     );
+    const readPageContent = (pageId: string) =>
+      core.use("mods.readPage", async (client, signal) => {
+        const { value } = await client.libraryRead(
+          { kind: "page_content", page_id: pageId },
+          { signal },
+        );
+        if (value.kind !== "page_content" || value.value.page_id !== pageId)
+          throw new Error("Core returned content for a different Page");
+        return value.value;
+      });
     const views = yield* makePluginAppViews({
       broker,
       files,
@@ -133,16 +147,22 @@ export const live = Layer.effectDiscard(
             ),
           ),
       readPage: (pageId) =>
-        core.use("mods.readPage", async (client, signal) => {
-          const { value } = await client.libraryRead(
-            { kind: "page_content", page_id: pageId },
-            { signal },
-          );
-          if (value.kind !== "page_content" || value.value.page_id !== pageId)
-            throw new Error("Core returned content for a different Page");
-          const { title, body_markdown: markdown } = value.value;
-          return { id: pageId, title, markdown };
-        }),
+        readPageContent(pageId).pipe(
+          Effect.map(({ title, body_markdown: markdown }) => ({ id: pageId, title, markdown })),
+        ),
+      pageChanges: (pageId) =>
+        readPageContent(pageId).pipe(
+          Effect.map(({ document_id: documentId }) =>
+            notifier.pageContentInvalidations.pipe(
+              Stream.filter((change) => {
+                if (change.kind === "document") return change.documentId === documentId;
+                return change.kind === "all" || change.pageIds.includes(pageId);
+              }),
+            ),
+          ),
+          Stream.unwrap,
+        ),
+      reportProblem: mods.reportViewProblem,
       ownerIsCurrent: (owner) =>
         windows.resolveRendererGeneration(owner.windowId) === owner.generation,
     });

@@ -43,6 +43,8 @@ it.effect(
           }),
         notifyExecutionHoldInvalidation: () => Effect.void,
         notifyExecutionHoldPolicyChanged: () => Effect.void,
+        notifyPageContentChanged: () => Effect.void,
+        pageContentInvalidations: Stream.empty,
         executionHoldInvalidations: Stream.empty,
         projectSessionInvalidations: Stream.empty,
         inboxInvalidations: Stream.empty,
