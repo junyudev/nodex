@@ -1,13 +1,11 @@
 import { createContext, useContext } from "react";
 import type { AgentsMapScope } from "../../shared/agents-map";
 import type { WorkbenchSceneSnapshot } from "../../shared/workbench-scene";
-import type { PanelId } from "./types";
 import type { WorkbenchSceneNavigator } from "./workbench-scene-navigator";
 
 export interface OpenAgentsTabOptions {
   readonly scope?: AgentsMapScope;
   /** A Session's new-tab menu can request a particular panel group. */
-  readonly panelId?: PanelId;
   readonly leafId?: string;
   readonly isCurrent?: () => boolean;
 }
@@ -25,7 +23,7 @@ export async function openOrFocusAgentsTab(
   navigator: Pick<WorkbenchSceneNavigator, "presentPanelSurface">,
   scene: WorkbenchSceneSnapshot,
   sessionProjectId: string | null,
-  { scope, panelId = "right", leafId, isCurrent }: OpenAgentsTabOptions = {},
+  { scope, leafId, isCurrent }: OpenAgentsTabOptions = {},
 ): Promise<boolean> {
   const { owner, primary } = scene;
   if (owner.kind === "library" || owner.kind === "customize") return false;
@@ -36,8 +34,8 @@ export async function openOrFocusAgentsTab(
     request: { kind: "agents", config: scope ?? { projectId } },
     target:
       primary?.kind === "inbox"
-        ? { panelId: "right", placement: { kind: "adjacent-right", sourceSurfaceId: primary.id } }
-        : { panelId, leafId },
+        ? { placement: { kind: "adjacent-right", sourceSurfaceId: primary.id } }
+        : { leafId },
     mode: "durable",
     navigation: "background",
     isCurrent,

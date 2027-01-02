@@ -5,7 +5,6 @@ import type { PluginAppCatalogEntry } from "../../shared/agent-plugins/app-entry
 import type { LibraryRouteTarget } from "../../shared/library-module";
 import type { WorkbenchSceneOwner } from "../../shared/workbench-scene";
 import { readWorkbenchAgentContext } from "./workbench-agent-context";
-import { requestTerminalFocus } from "./terminal-focus";
 import { planNewTabReplacement } from "./workbench-new-tab-model";
 import type {
   PanelNewTabAction,
@@ -14,7 +13,6 @@ import type {
 } from "./workbench-panel-actions";
 import type { ExecuteWorkbenchUiCommand } from "./use-workbench-scene-commands";
 import type { WorkbenchWindowOwner } from "./workbench-window-owner";
-import type { PanelId } from "./types";
 
 /** What a New tab can become. */
 export type WorkbenchNewTabIntent =
@@ -30,7 +28,6 @@ export type WorkbenchNewTabIntent =
 /** Where an intent opens: the New tab's own group. */
 export interface WorkbenchNewTabPlacement {
   readonly owner: WorkbenchSceneOwner;
-  readonly panelId: PanelId;
   readonly leafId: string;
   /** False once the New tab is gone or hidden; a slow intent then must not present itself. */
   readonly isCurrent: () => boolean;
@@ -44,25 +41,18 @@ export interface WorkbenchNewTabOwnerContext {
   /** New tab search ranks Pages from this Project first. */
   readonly currentProjectId: string | null;
   readonly taskProject?: ProjectViewOwner | null;
-  /** True when Terminal can also open in the closed bottom panel. */
-  readonly canOpenBottomTerminal: boolean;
 }
 
 export interface WorkbenchNewTabPort {
   readonly isMac: boolean;
   readonly commandKeymapState: CommandKeymapState | null;
-  readonly resolveOwnerContext: (
-    owner: WorkbenchSceneOwner,
-    panelId: PanelId,
-  ) => WorkbenchNewTabOwnerContext | null;
+  readonly resolveOwnerContext: (owner: WorkbenchSceneOwner) => WorkbenchNewTabOwnerContext | null;
   /** Runs an intent in the New tab's group; its result then takes the New tab's place. */
   readonly open: (input: {
     readonly owner: WorkbenchSceneOwner;
     readonly surfaceId: string;
     readonly intent: WorkbenchNewTabIntent;
   }) => Promise<void>;
-  /** Reveals the owner's bottom Terminal, creating one when the bottom panel has none. */
-  readonly openBottomTerminal: (owner: WorkbenchSceneOwner) => Promise<void>;
 }
 
 /** The owner Scene commands a New tab port delegates to. */
@@ -149,7 +139,6 @@ export function useWorkbenchNewTabPortValue({
     }
     const placement = {
       owner,
-      panelId: group.panelId,
       leafId: group.groupId,
       isCurrent: () =>
         observe(owner)?.groups.some(
@@ -169,7 +158,6 @@ export function useWorkbenchNewTabPortValue({
     if (plan.reorderedTabIds) {
       await executeSceneCommand(owner, {
         kind: "reorder_tabs",
-        panelId: group.panelId,
         groupId: plan.groupId,
         tabIds: [...plan.reorderedTabIds],
       });
@@ -187,25 +175,6 @@ export function useWorkbenchNewTabPortValue({
         cleanup: () => {
           pendingSurfaceIds.delete(surfaceId);
         },
-      });
-    },
-    openBottomTerminal: async (owner) => {
-      const observation = observe(owner);
-      const terminal = observation?.tabs.find(
-        (tab) => tab.panelId === "bottom" && tab.surface?.kind === "terminal",
-      );
-      if (terminal) {
-        await executeSceneCommand(owner, { kind: "activate_tab", tabId: terminal.tabId });
-        requestTerminalFocus(terminal.surface);
-        return;
-      }
-      const bottom = observation?.panels.find((panel) => panel.panelId === "bottom");
-      if (!bottom) return;
-      await runAction("terminal", {
-        owner,
-        panelId: "bottom",
-        leafId: bottom.activeGroupId,
-        isCurrent: () => true,
       });
     },
   };

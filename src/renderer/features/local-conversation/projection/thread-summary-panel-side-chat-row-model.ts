@@ -1,4 +1,4 @@
-import type { PanelId, CodexConversationSnapshot } from "../../../lib/types";
+import type { CodexConversationSnapshot } from "../../../lib/types";
 import type { ThreadSummaryPanelAuxiliaryRow } from "../thread-stage-types";
 import { runtimeSideChatTabId } from "../../../../shared/side-chat-tab";
 import type { AgentRuntimeSessionActivity } from "../../../../shared/agent-runtime-api";
@@ -8,8 +8,6 @@ export interface ThreadSummaryPanelSideChatRowInput {
   id: string;
   title: string;
   threadId: string | null;
-  panelId?: PanelId;
-  leafId?: string | null;
 }
 
 /** A remote side chat, which exists only while its tab is open. */
@@ -24,8 +22,6 @@ export function buildThreadSummaryPanelSideChatRow(
     id: input.id,
     title: input.title,
     status: isThreadSummarySideChatResponseInProgress(conversation) ? "running" : null,
-    panelId: input.panelId,
-    leafId: input.leafId ?? null,
   };
 }
 
@@ -35,14 +31,12 @@ export interface ThreadSummaryPanelSessionSideChat {
   readonly title: string;
   /** Known once the side chat is listed; an open tab the list has not reached yet is read. */
   readonly unread?: boolean;
-  readonly panelId?: PanelId;
-  readonly leafId?: string | null;
 }
 
 /**
  * Every side chat of the chat, newest first. An open tab the read has not listed is newer than
  * everything listed once the read is complete, and otherwise belongs to a page not read yet. An
- * open tab supplies the title and placement, since it follows the latest request.
+ * open tab supplies the title, since it follows the latest request.
  */
 export function buildThreadSummaryPanelSessionSideChatRows(input: {
   readonly open: readonly ThreadSummaryPanelSessionSideChat[];
@@ -53,7 +47,7 @@ export function buildThreadSummaryPanelSessionSideChatRows(input: {
   const openById = new Map(input.open.map((sideChat) => [sideChat.sessionId, sideChat]));
   const listedIds = new Set(input.listed.map((sideChat) => sideChat.sessionId));
   const unlisted = input.open.filter((sideChat) => !listedIds.has(sideChat.sessionId));
-  // An open tab supplies placement and its latest title; the list supplies the read state.
+  // An open tab supplies its latest title; the list supplies the read state.
   const listed = input.listed.map((sideChat) => {
     const open = openById.get(sideChat.sessionId);
     return open ? { ...open, unread: sideChat.unread } : sideChat;
@@ -63,8 +57,6 @@ export function buildThreadSummaryPanelSessionSideChatRows(input: {
       id: runtimeSideChatTabId(sideChat.sessionId),
       title: sideChat.title,
       status: resolveSideChatStatus(input.statusOf(sideChat.sessionId), sideChat.unread === true),
-      panelId: sideChat.panelId,
-      leafId: sideChat.leafId ?? null,
     }),
   );
 }

@@ -1,9 +1,5 @@
 import type { WorkbenchCustomizeItemKind } from "../../shared/workbench-scene";
-import {
-  PROJECT_SESSION_SINGLETON_TAB_KINDS,
-  type PanelId,
-  type WorkbenchTabKind,
-} from "@/lib/types";
+import { PROJECT_SESSION_SINGLETON_TAB_KINDS, type WorkbenchTabKind } from "@/lib/types";
 
 /**
  * Panel actions are either surface kinds or intents that produce a surface: `side_chat`
@@ -25,7 +21,6 @@ export type WorkbenchPanelActionUnavailableReason =
   | "session_required"
   | "backend_not_supported"
   | "owner_not_supported"
-  | "panel_not_supported"
   | "singleton_exists";
 
 export interface WorkbenchPanelActionCapability {
@@ -39,7 +34,6 @@ export interface WorkbenchPanelCapabilities {
 }
 
 export interface ResolveWorkbenchPanelCapabilitiesInput {
-  panelId: PanelId;
   owner:
     | {
         readonly kind: "project";
@@ -97,14 +91,6 @@ const PROJECTLESS_ACTION_ORDER: readonly WorkbenchPanelActionKind[] = [
 
 const ALL_ACTION_KINDS: readonly WorkbenchPanelActionKind[] = [...PROJECT_SESSION_ACTION_ORDER];
 
-const RIGHT_PANEL_ACTIONS = new Set<WorkbenchPanelActionKind>(ALL_ACTION_KINDS);
-const BOTTOM_PANEL_ACTIONS = new Set<WorkbenchPanelActionKind>([
-  "terminal",
-  "browser",
-  "files",
-  "side_chat",
-  "agents",
-]);
 const PROJECT_REQUIRED_ACTIONS = new Set<WorkbenchPanelActionKind>([
   "db_view",
   "page_stage",
@@ -129,14 +115,9 @@ function resolveActionCapability(
   if (owner.kind === "customize") return unavailable("owner_not_supported");
   if (kind === "agents") {
     if (owner.kind === "library") return unavailable("owner_not_supported");
-    return input.panelId === "right" || owner.kind === "session"
-      ? { available: true, reason: null }
-      : unavailable("panel_not_supported");
+    return { available: true, reason: null };
   }
   if (owner.kind === "library" || owner.kind === "inbox") return unavailable("owner_not_supported");
-
-  const supportedActions = input.panelId === "right" ? RIGHT_PANEL_ACTIONS : BOTTOM_PANEL_ACTIONS;
-  if (!supportedActions.has(kind)) return unavailable("panel_not_supported");
 
   const projectId = owner.projectId;
   if (projectId === null && PROJECT_REQUIRED_ACTIONS.has(kind)) {

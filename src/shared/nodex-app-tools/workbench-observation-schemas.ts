@@ -14,7 +14,6 @@ const pageFields = {
     .max(4096)
     .optional(),
   limit: z.number().int().min(1).max(100).default(50),
-  panelId: z.enum(["right", "bottom"]).optional(),
 };
 
 export const workbenchObservationSchemas = {
@@ -63,9 +62,9 @@ const descriptions: Record<keyof typeof workbenchObservationSchemas, string> = {
   get_session_context:
     "Read your execution identity and Workbench presentation as captured when your Turn was submitted. mode refresh inspects the submitting window's current Scene. Returns metadata, not Page bodies.",
   list_session_tabs:
-    "List tabs from a get_session_context observation with their preview, persisted, selected and visible states; filter by panelId or groupId and page with nextCursor.",
+    "List tabs from a get_session_context observation with their preview, persisted, selected and visible states; filter by groupId and page with nextCursor.",
   list_tab_groups:
-    "List Workbench tab groups from a get_session_context observation; panelId narrows it. Handles expire with the observation.",
+    "List Workbench tab groups from a get_session_context observation. Handles expire with the observation.",
   read_tab_content:
     "Read a tab returned by a Workbench observation. Pages sync their live editor first and return content with write validators; Canvas returns metadata. Markdown over 64 KiB fails, so use blocks. For a known Page ID, use fetch.",
   query_displayed_view:

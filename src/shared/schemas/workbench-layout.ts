@@ -481,8 +481,7 @@ function migrateWorkbenchSessionViewToScene(
         migrateWorkbenchSessionViewTabToSurface(tab),
       ]),
     ),
-    panels: view.panels,
-    lastFocusedPanelId: view.lastFocusedPanelId,
+    panel: view.panel,
     composerOverlay: { visible: true },
     agentDock: null,
     touchedAt: view.touchedAt,
@@ -921,7 +920,7 @@ function materializeMigratedLibraryScene(
       identityFactory,
       touchedAt: MIGRATED_PAGES_TOUCHED_AT,
     }),
-    { panelId: "right", surface: rootSurface(root) },
+    { surface: rootSurface(root) },
   );
   return { ...scene, touchedAt: MIGRATED_PAGES_TOUCHED_AT };
 }

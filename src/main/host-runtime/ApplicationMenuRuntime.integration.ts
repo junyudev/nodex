@@ -141,7 +141,7 @@ test("carries out the shortcuts that a page has no use for, wherever the page is
       ...before,
       {
         channel: "execute-workbench-command",
-        payload: expect.objectContaining({ commandId: "toggleBottomPanel", source: "menu" }),
+        payload: expect.objectContaining({ commandId: "toggleTerminal", source: "menu" }),
       },
     ]);
 

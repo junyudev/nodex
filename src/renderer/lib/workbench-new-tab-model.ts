@@ -43,10 +43,10 @@ export const NEW_TAB_DEFAULT_PIN_COUNT = 4;
 
 /** Project work comes first. Elsewhere Terminal follows the two creation actions. */
 function defaultToolOrder(hasProjectView: boolean): readonly PanelNewTabActionKind[] {
-  const common = ["files", "review", "agents", "canvas_stage"] as const;
+  const common = ["review", "agents", "canvas_stage"] as const;
   return hasProjectView
-    ? ["db_view", "new_page", "side_chat", ...common, "terminal"]
-    : ["new_page", "side_chat", "terminal", ...common];
+    ? ["db_view", "new_page", "side_chat", "files", "terminal", ...common]
+    : ["new_page", "side_chat", "terminal", "files", ...common];
 }
 
 /** A New tab already is a Browser, and its search field opens Pages directly. */
@@ -212,7 +212,7 @@ export function planNewTabReplacement({
 
   // Revealing an already-selected tab elsewhere changes no selection, only the active group.
   const activeGroupOf = (observation: WorkbenchRendererObservation) =>
-    observation.panels.find((panel) => panel.panelId === afterGroup.panelId)?.activeGroupId;
+    observation.panel.activeGroupId;
   const focusedGroupOf = (observation: WorkbenchRendererObservation) =>
     observation.groups.find((group) => group.focused)?.groupId;
   const revealedElsewhere =

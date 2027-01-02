@@ -18,7 +18,7 @@ import {
 } from "../../shared/window-navigation";
 import {
   CAPTURE_TO_INBOX_COMMAND_ID,
-  TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+  TOGGLE_TERMINAL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
 } from "../../shared/workbench-commands";
 import type { CommandPaletteCommand, CommandPaletteCommandGroup } from "./command-palette";
@@ -75,14 +75,13 @@ export type CommandPaletteShellCommandId =
   | "openThreadInNewWindow"
   | typeof TOGGLE_SIDEBAR_COMMAND_ID
   | "toggleSidePanel"
-  | typeof TOGGLE_BOTTOM_PANEL_COMMAND_ID
+  | typeof TOGGLE_TERMINAL_COMMAND_ID
   | typeof TOGGLE_FULL_VIEW_COMMAND_ID
   | "toggleFileTreePanel"
   | "toggleGitBlame"
   | "openBrowserTab"
   | "openReviewTab"
   | "openAgentsTab"
-  | "toggleTerminal"
   | typeof OPEN_DB_VIEW_TAB_COMMAND_ID
   | "openSideChat"
   | "findInThread"
@@ -162,14 +161,13 @@ export function isCommandPaletteShellCommandId(id: string): id is CommandPalette
     id === "openThreadInNewWindow" ||
     id === TOGGLE_SIDEBAR_COMMAND_ID ||
     id === "toggleSidePanel" ||
-    id === TOGGLE_BOTTOM_PANEL_COMMAND_ID ||
+    id === TOGGLE_TERMINAL_COMMAND_ID ||
     id === TOGGLE_FULL_VIEW_COMMAND_ID ||
     id === "toggleFileTreePanel" ||
     id === "toggleGitBlame" ||
     id === "openBrowserTab" ||
     id === "openReviewTab" ||
     id === "openAgentsTab" ||
-    id === "toggleTerminal" ||
     id === OPEN_DB_VIEW_TAB_COMMAND_ID ||
     id === "openSideChat" ||
     id === "findInThread" ||
@@ -758,24 +756,6 @@ export function buildCommandPaletteCommands(
       },
     ),
     command(
-      TOGGLE_BOTTOM_PANEL_COMMAND_ID,
-      "Panels",
-      {
-        id: "lib.commandPaletteCommands.bottomPanel.title",
-        defaultMessage: "Toggle bottom panel",
-      },
-      {
-        id: "lib.commandPaletteCommands.bottomPanel.description",
-        defaultMessage: "Show or hide the bottom panel",
-      },
-      ["bottom", "panel", "shell"],
-      920,
-      {
-        shortcut: shortcutLabel(TOGGLE_BOTTOM_PANEL_COMMAND_ID, "CmdOrCtrl+J"),
-        disabled: panelCommandDisabled,
-      },
-    ),
-    command(
       TOGGLE_FULL_VIEW_COMMAND_ID,
       "Panels",
       {
@@ -890,20 +870,20 @@ export function buildCommandPaletteCommands(
       },
     ),
     command(
-      "toggleTerminal",
+      TOGGLE_TERMINAL_COMMAND_ID,
       "Panels",
       {
         id: "lib.commandPaletteCommands.terminal.title",
-        defaultMessage: "Open terminal",
+        defaultMessage: "Toggle terminal",
       },
       {
         id: "lib.commandPaletteCommands.terminal.description",
-        defaultMessage: "Focus or create a terminal tab",
+        defaultMessage: "Go to the terminal, or back to what was there before",
       },
       ["terminal", "shell", "panel", "tab"],
       870,
       {
-        shortcut: shortcutLabel("toggleTerminal", "Ctrl+`"),
+        shortcut: shortcutLabel(TOGGLE_TERMINAL_COMMAND_ID, "CmdOrCtrl+J"),
         disabled: !context.panelActionAvailability.terminal,
       },
     ),

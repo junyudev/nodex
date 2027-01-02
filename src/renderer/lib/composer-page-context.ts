@@ -14,12 +14,7 @@ export function selectComposerBesidePages(
   if (!observation || observation.sceneOwner.kind !== "session") return [];
   const pages = new Map<string, ComposerBesidePage>();
   for (const tab of observation.tabs) {
-    if (
-      tab.panelId !== "right" ||
-      !tab.visible ||
-      !tab.selected ||
-      tab.surface?.kind !== "page_stage"
-    )
+    if (!tab.groupId || !tab.visible || !tab.selected || tab.surface?.kind !== "page_stage")
       continue;
     const pageId = tab.surface.config.pageId;
     const previous = pages.get(pageId);

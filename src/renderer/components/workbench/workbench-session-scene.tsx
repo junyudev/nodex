@@ -20,7 +20,7 @@ import type { useWorkbenchPanelLifecycle } from "@/lib/use-workbench-panel-lifec
 import { sessionPanelOwner } from "@/lib/workbench-workspace-context";
 import type { SessionPanelRenderModel } from "@/lib/workbench-panel-projection";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
-import type { PanelId, Project } from "@/lib/types";
+import type { Project } from "@/lib/types";
 import { makeWorkbenchSceneKey } from "../../../shared/workbench-scene";
 import {
   createThreadScopeIdentityRegistry,
@@ -35,7 +35,7 @@ import {
 } from "@/lib/workbench-session-workspace";
 import { AppShellContentPaneContext, type AppShellContentPane } from "./app-shell-tab-menu";
 import type { AppShellLeadingTab } from "./app-shell-tabs";
-import type { PanelGroupTabsByPanel } from "./use-workbench-panel-projection";
+import type { PanelGroupTabs } from "./use-workbench-panel-projection";
 import { ReviewRouteOpenAdapter } from "./workbench-review-route-adapter";
 import { SessionThreadPage } from "./workbench-session-thread-route";
 import { WorkbenchPanelHost } from "./workbench-panel-host";
@@ -49,7 +49,7 @@ type ThreadPageProps = Omit<
 type PanelLifecycle = Pick<
   ReturnType<typeof useWorkbenchPanelLifecycle>,
   | "activatePanelGroup"
-  | "closePanelTab"
+  | "closeTab"
   | "moveTabToPanel"
   | "pinPreviewTab"
   | "reorderTabs"
@@ -72,7 +72,7 @@ interface WorkbenchSessionSceneProps {
   readonly threadScopeIdentityRegistry: ReturnType<typeof createThreadScopeIdentityRegistry>;
   readonly threadPageProps: ThreadPageProps;
   readonly activateReviewTab: ComponentProps<typeof ReviewRouteOpenAdapter>["activateReviewTab"];
-  readonly panelGroupTabs: PanelGroupTabsByPanel;
+  readonly panelGroupTabs: PanelGroupTabs;
   readonly panelLifecycle: PanelLifecycle;
   readonly panelCommands: PanelCommands;
   readonly onOpenPluginApp?: (
@@ -89,27 +89,18 @@ interface WorkbenchSessionSceneProps {
   readonly layout: {
     readonly appShellMainContentLayout: AppShellMainContentLayout;
     readonly rightPanelTargetWidth: MotionValue<number>;
-    readonly bottomPanelHeight: MotionValue<number>;
     readonly rightPanel: {
       readonly mounted: boolean;
       readonly opacity: MotionValue<number>;
       readonly animatedSize: MotionValue<number>;
     };
-    readonly bottomPanel: {
-      readonly mounted: boolean;
-      readonly opacity: MotionValue<number>;
-      readonly animatedSize: MotionValue<number>;
-    };
     readonly rightPanelHeaderStartInsetWidth: number;
-    readonly bottomPanelGlobalHeaderInsetWidth: number;
   };
   readonly chrome: {
     readonly isMac: boolean;
     readonly commandKeymapState: ComponentProps<typeof WorkbenchPanelHost>["commandKeymapState"];
     readonly rightPanelHeaderAfterList: ReactNode;
-    readonly bottomPanelGlobalHeaderControls: ReactNode;
     readonly resizeRightPanel: (event: ReactPointerEvent<HTMLDivElement>) => void;
-    readonly resizeBottomPanel: (event: ReactPointerEvent<HTMLDivElement>) => void;
   };
 }
 
@@ -140,16 +131,9 @@ export function WorkbenchSessionScene({
   const defaultViewOpen = session.tabs.some(
     (tab) => tab.kind === "db_view" && isProjectDefaultView(tab.config, project),
   );
-  const availableRightPanelActions = filterAvailablePanelActions(
+  const availableActions = filterAvailablePanelActions(
     taskProject && !defaultViewOpen ? PROJECT_TASK_PANEL_ACTIONS : PANEL_NEW_TAB_ACTIONS,
     session.tabs,
-    "right",
-    sessionPanelOwner(session, project),
-  );
-  const availableBottomPanelActions = filterAvailablePanelActions(
-    PANEL_NEW_TAB_ACTIONS,
-    session.tabs,
-    "bottom",
     sessionPanelOwner(session, project),
   );
   const threadScopeDescriptor = resolveProjectSessionThreadScopeDescriptor(
@@ -158,7 +142,7 @@ export function WorkbenchSessionScene({
   );
   const {
     activatePanelGroup,
-    closePanelTab,
+    closeTab,
     moveTabToPanel,
     pinPreviewTab,
     reorderTabs,
@@ -169,91 +153,79 @@ export function WorkbenchSessionScene({
   const { dispatchPanelAction, openPanelDestinationFromPicker, rememberFocusedPanelGroup } =
     panelCommands;
 
-  const renderPanelHost = (panelId: PanelId) => {
-    const panel = model[panelId === "right" ? "rightPanel" : "bottomPanel"];
-    const availableActions =
-      panelId === "right" ? availableRightPanelActions : availableBottomPanelActions;
-    return (
-      <WorkbenchPanelHost
-        sessionId={sceneKey}
-        sessionProjectId={session.projectId}
-        panelId={panelId}
-        layout={panel.layout}
-        tabItemsByLeafId={panelGroupTabs[panelId].itemsByLeafId}
-        activeTabIdsByLeafId={panelGroupTabs[panelId].activeTabIdsByLeafId}
-        availableActions={availableActions}
-        renderAdditionalActions={
-          panelId === "right" && onOpenPluginApp
-            ? (leafId) => (
-                <WorkbenchThreadAppMenu
-                  projectId={session.projectId}
-                  sessionId={session.id}
-                  onOpen={(binding) => void onOpenPluginApp(binding, leafId)}
-                />
-              )
-            : undefined
-        }
-        projects={projects}
-        isMac={chrome.isMac}
-        commandKeymapState={chrome.commandKeymapState}
-        currentProjectDbViewExists={panelId === "right" && defaultViewOpen}
-        renderAfterList={panelId === "right" ? () => chrome.rightPanelHeaderAfterList : undefined}
-        headerStartInsetPx={
-          panelId === "right" ? layout.rightPanelHeaderStartInsetWidth : undefined
-        }
-        headerEndInsetPx={
-          panelId === "bottom" ? layout.bottomPanelGlobalHeaderInsetWidth : undefined
-        }
-        leadingTab={panelId === "right" ? (workspace.chatTab ?? undefined) : undefined}
-        contentConcealed={panelId === "right" && conversationFillsFullView}
-        commands={{
-          selectTab: (leafId, tabId) => {
-            void selectPanelTab(panelId, tabId, leafId).then(() =>
-              requestTerminalFocus(session.tabs.find((tab) => tab.id === tabId)),
-            );
-          },
-          closeTab: (leafId, tabId) => {
-            void closePanelTab(panelId, tabId, leafId);
-          },
-          pinTab: (leafId, tabId) => {
-            void pinPreviewTab(panelId, tabId, leafId);
-          },
-          reorderTab: (leafId, tabId, targetIndex) => {
-            void reorderTabs(panelId, tabId, targetIndex, leafId);
-          },
-          moveTab: (tabId, targetPanelId, targetLeafId, targetIndex, splitTarget) => {
-            void moveTabToPanel(tabId, targetPanelId, targetLeafId, targetIndex, splitTarget);
-          },
-          splitGroup: (leafId, side, tabId) => {
-            void splitPanelGroup(panelId, leafId, side, tabId);
-          },
-          focusGroup: (leafId) => {
-            rememberFocusedPanelGroup(panelId, leafId);
-          },
-          activateGroup: (leafId, tabId) => {
-            void activatePanelGroup(panelId, leafId, tabId);
-          },
-          resizeGroup: (branchId, ratio) => resizePanelGroup(panelId, branchId, ratio),
-          openAction: (kind, leafId) => {
-            void dispatchPanelAction(kind, {
-              panelId,
-              leafId,
-            });
-          },
-          openDestination: async (destination, leafId) => {
-            await openPanelDestinationFromPicker(destination, panelId, leafId);
-          },
-        }}
-      />
-    );
-  };
+  const panelHost = (
+    <WorkbenchPanelHost
+      sessionId={sceneKey}
+      sessionProjectId={session.projectId}
+      layout={model.rightPanel.layout}
+      tabItemsByLeafId={panelGroupTabs.itemsByLeafId}
+      activeTabIdsByLeafId={panelGroupTabs.activeTabIdsByLeafId}
+      availableActions={availableActions}
+      renderAdditionalActions={
+        onOpenPluginApp
+          ? (leafId) => (
+              <WorkbenchThreadAppMenu
+                projectId={session.projectId}
+                sessionId={session.id}
+                onOpen={(binding) => void onOpenPluginApp(binding, leafId)}
+              />
+            )
+          : undefined
+      }
+      projects={projects}
+      isMac={chrome.isMac}
+      commandKeymapState={chrome.commandKeymapState}
+      currentProjectDbViewExists={defaultViewOpen}
+      renderAfterList={() => chrome.rightPanelHeaderAfterList}
+      headerStartInsetPx={layout.rightPanelHeaderStartInsetWidth}
+      leadingTab={workspace.chatTab ?? undefined}
+      contentConcealed={conversationFillsFullView}
+      commands={{
+        selectTab: (leafId, tabId) => {
+          void selectPanelTab(tabId).then(() =>
+            requestTerminalFocus(session.tabs.find((tab) => tab.id === tabId)),
+          );
+        },
+        closeTab: (_leafId, tabId) => {
+          void closeTab(tabId);
+        },
+        pinTab: (leafId, tabId) => {
+          void pinPreviewTab(tabId, leafId);
+        },
+        reorderTab: (leafId, tabId, targetIndex) => {
+          void reorderTabs(tabId, targetIndex, leafId);
+        },
+        moveTab: (tabId, targetLeafId, targetIndex, splitTarget) => {
+          void moveTabToPanel(tabId, targetLeafId, targetIndex, splitTarget);
+        },
+        splitGroup: (leafId, side, tabId) => {
+          void splitPanelGroup(leafId, side, tabId);
+        },
+        focusGroup: (leafId) => {
+          rememberFocusedPanelGroup(leafId);
+        },
+        activateGroup: (leafId, tabId) => {
+          void activatePanelGroup(leafId, tabId);
+        },
+        resizeGroup: (branchId, ratio) => resizePanelGroup(branchId, ratio),
+        openAction: (kind, leafId) => {
+          void dispatchPanelAction(kind, {
+            leafId,
+          });
+        },
+        openDestination: async (destination, leafId) => {
+          await openPanelDestinationFromPicker(destination, leafId);
+        },
+      }}
+    />
+  );
 
   const { presentation: workspacePresentation, moveConversationToSide } = workspace;
   const contentPane = useMemo<AppShellContentPane>(
     () => ({
       presentation: workspacePresentation,
       presentTab: (tabId, side) => {
-        void selectPanelTab("right", tabId).then(() =>
+        void selectPanelTab(tabId).then(() =>
           moveConversationToSide(oppositeWorkbenchPanelSide(side)),
         );
       },
@@ -273,7 +245,6 @@ export function WorkbenchSessionScene({
           primaryTestId="session-thread-page"
           primaryHidden={model.rightPanelFullWidth}
           rightPanelTestId="session-right-panel"
-          bottomPanelTestId="session-bottom-panel"
           primary={
             <>
               {sessionError ? (
@@ -304,19 +275,13 @@ export function WorkbenchSessionScene({
           layout={{
             appShellMainContentLayout: layout.appShellMainContentLayout,
             rightPanelTargetWidth: layout.rightPanelTargetWidth,
-            bottomPanelHeight: layout.bottomPanelHeight,
             rightPanel: {
               ...layout.rightPanel,
               open: model.sidePanelOpen || fullView,
               fullWidth: fullView,
               side: workspace.presentation.contentSide,
               concealed: conversationFillsFullView,
-              content: renderPanelHost("right"),
-            },
-            bottomPanel: {
-              ...layout.bottomPanel,
-              open: model.bottomPanelOpen,
-              content: renderPanelHost("bottom"),
+              content: panelHost,
             },
           }}
           chrome={chrome}

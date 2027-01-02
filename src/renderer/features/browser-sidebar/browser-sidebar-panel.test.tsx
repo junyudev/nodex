@@ -385,9 +385,8 @@ describe("BrowserSidebarPanel chrome", () => {
 
     const page = document.querySelector("webview") as HTMLElement;
     expect(view.container.contains(page)).toBe(false);
-    expect(resolveFocusedPanelTabCycleScope(page)).toEqual({ panelId: "right", leafId: "second" });
-    expect(workbenchPanelContainsFocus("right", page)).toBe(true);
-    expect(workbenchPanelContainsFocus("bottom", page)).toBe(false);
+    expect(resolveFocusedPanelTabCycleScope(page)).toEqual({ leafId: "second" });
+    expect(workbenchPanelContainsFocus(page)).toBe(true);
     view.unmount();
   });
 
@@ -813,7 +812,6 @@ const browserTab: WorkbenchTabProjection & { preview: true } = {
   sessionId: "session-1",
   browserTabId: "tab-browser",
   projectId: "alpha",
-  panelId: "right",
   kind: "browser",
   title: "Browser",
   order: 0,
@@ -845,33 +843,21 @@ const activeSession: WorkbenchSessionRenderProjection = {
   canManage: true,
   canStop: true,
   unread: false,
-  panels: {
-    right: {
-      collapsed: false,
-      layout: {
-        version: 2,
-        root: {
-          type: "leaf",
-          id: "right-root",
-          tabIds: ["tab-browser"],
-          activeTabId: "tab-browser",
-          mruTabIds: ["tab-browser"],
-        },
-        activeLeafId: "right-root",
-        mruLeafIds: ["right-root"],
+  panel: {
+    collapsed: false,
+    layout: {
+      version: 2,
+      root: {
+        type: "leaf",
+        id: "right-root",
+        tabIds: ["tab-browser"],
+        activeTabId: "tab-browser",
+        mruTabIds: ["tab-browser"],
       },
-      size: {},
+      activeLeafId: "right-root",
+      mruLeafIds: ["right-root"],
     },
-    bottom: {
-      collapsed: true,
-      layout: {
-        version: 2,
-        root: { type: "leaf", id: "bottom-root", tabIds: [], activeTabId: null, mruTabIds: [] },
-        activeLeafId: "bottom-root",
-        mruLeafIds: ["bottom-root"],
-      },
-      size: {},
-    },
+    size: {},
   },
   thread: null,
   tabs: [browserTab],
@@ -884,7 +870,6 @@ const loadedBrowserTab = {
   sessionId: browserTab.sessionId,
   browserTabId: browserTab.browserTabId,
   projectId: browserTab.projectId,
-  panelId: browserTab.panelId,
   kind: browserTab.kind,
   title: browserTab.title,
   order: browserTab.order,

@@ -41,19 +41,18 @@ describe("renderer product analytics", () => {
 
   test("reports the surface a person is looking at, not tabs open behind it", () => {
     const surface = (id: string, kind: string) => ({ id, kind }) as WorkbenchSurfaceDescriptor;
-    const panel = (activeTabId: string, collapsed = false) => ({
-      collapsed,
-      layout: makeWorkbenchPanelLayout([activeTabId], activeTabId),
-    });
-    recordPresentedSurfaces({
-      primary: surface("home", "inbox"),
-      panelSurfacesById: {
-        welcome: surface("welcome", "page_stage"),
-        shell: surface("shell", "terminal"),
-        files: surface("files", "files"),
-      },
-      panels: { bottom: panel("shell", true), left: panel("files"), right: panel("welcome") },
-    } as unknown as WorkbenchSceneSnapshot);
+    const present = (collapsed: boolean) =>
+      recordPresentedSurfaces({
+        primary: surface("home", "inbox"),
+        panelSurfacesById: {
+          welcome: surface("welcome", "page_stage"),
+          shell: surface("shell", "terminal"),
+        },
+        panel: { collapsed, layout: makeWorkbenchPanelLayout(["shell", "welcome"], "welcome") },
+      } as unknown as WorkbenchSceneSnapshot);
+    present(true);
+    expect(reported()).toEqual([]);
+    present(false);
     expect(reported().map((event) => event.properties)).toEqual([{ feature: "page" }]);
     expect(() => recordPresentedSurfaces(null)).not.toThrow();
   });

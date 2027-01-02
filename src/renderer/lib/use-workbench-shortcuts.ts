@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { resolveCodexRendererCommandPlatform } from "./codex-window-runtime";
 import {
   CAPTURE_TO_INBOX_COMMAND_ID,
-  TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+  TOGGLE_TERMINAL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
   TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandId,
@@ -257,7 +257,7 @@ export function handleWorkbenchShortcut(
   }
 
   for (const commandId of [
-    TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+    TOGGLE_TERMINAL_COMMAND_ID,
     TOGGLE_SIDE_PANEL_COMMAND_ID,
     TOGGLE_FULL_VIEW_COMMAND_ID,
   ] as const) {

@@ -1,18 +1,13 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { ElectronApplication } from "playwright";
 import {
   withElectronScenario,
   type ElectronScenarioContext,
 } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { terminalInput, terminalSurface, toggleTerminal } from "./support/terminal";
 
-const TOGGLE_TERMINAL = "Control+Backquote";
-
-const terminalInput = (page: Page): Locator =>
-  page.getByRole("textbox", { name: "Terminal input" });
-const terminalSurface = (page: Page): Locator => page.locator("[data-codex-terminal=true]");
 const composer = (page: Page): Locator => page.locator("[data-codex-composer='true']:visible");
-const bottomPanelTabs = (page: Page): Locator =>
-  page.locator('[data-app-shell-focus-area="bottom-panel"] [role="tab"]');
+const panelTabs = (page: Page): Locator =>
+  page.locator("[data-panel-tab-row]:visible").getByRole("tab");
 
 function withChat(label: string, run: (context: ElectronScenarioContext) => Promise<void>) {
   return withElectronScenario(
@@ -25,42 +20,15 @@ function withChat(label: string, run: (context: ElectronScenarioContext) => Prom
   );
 }
 
-/** The desktop accelerator lives on this application-menu item, not in the renderer. */
-async function toggleBottomPanel({
-  application,
-  page,
-}: {
-  readonly application: ElectronApplication;
-  readonly page: Page;
-}): Promise<void> {
-  await application.evaluate(({ BrowserWindow, Menu }, url) => {
-    const target = BrowserWindow.getAllWindows().find(
-      (window) => window.webContents.getURL() === url,
-    );
-    if (!target) throw new Error("The test window is unavailable");
-    const item = Menu.getApplicationMenu()?.getMenuItemById("view.toggleBottomPanel");
-    if (!item) throw new Error("The Toggle Bottom Panel menu item is unavailable");
-    item.click({ triggeredByAccelerator: true }, target, target.webContents);
-  }, page.url());
-}
-
-async function openProjectScene(page: Page): Promise<void> {
-  await page
-    .getByRole("navigation", { name: "Home", exact: true })
-    .getByRole("button", { name: "Open My Project", exact: true })
-    .click();
-  await expect(page.locator('[data-inbox-scope="project"]:visible')).toBeVisible();
-}
-
 async function typeIntoTerminal(page: Page, command: string): Promise<void> {
   await page.keyboard.insertText(command);
   await page.keyboard.press("Enter");
 }
 
 test.describe("Terminal keyboard focus", () => {
-  test("the bottom panel toggle moves the cursor into the Terminal and back", async () => {
+  test("goes from the chat to a working shell and back", async () => {
     await withChat("terminal-focus-toggle", async ({ application, page }) => {
-      await toggleBottomPanel({ application, page });
+      await toggleTerminal({ application, page });
       await expect(terminalInput(page)).toBeFocused();
 
       // The first keystrokes after the shortcut reach the shell without a click.
@@ -80,115 +48,101 @@ test.describe("Terminal keyboard focus", () => {
       await page.keyboard.press("ControlOrMeta+j");
       await expect(page.locator("html")).toHaveAttribute("data-toggle-key-consumed", "false");
 
-      // The toggle works from inside the Terminal that just took focus.
-      await toggleBottomPanel({ application, page });
+      // The panel opened for the Terminal, so it closes with it.
+      await toggleTerminal({ application, page });
       await expect(terminalSurface(page)).toHaveCount(0);
+      await expect(panelTabs(page)).toHaveCount(0);
       await expect(composer(page)).toBeFocused();
       await page.keyboard.insertText("back in the composer");
       await expect(composer(page)).toContainText("back in the composer");
 
-      // Reopening mounts a fresh renderer for the same session and focuses it too.
-      await toggleBottomPanel({ application, page });
+      // The command palette reaches the same shell again.
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("combobox").fill("Toggle terminal");
+      await page.keyboard.press("Enter");
       await expect(terminalInput(page)).toBeFocused();
+      await expect(terminalSurface(page).locator(".xterm-rows")).toContainText(
+        "typed-without-a-click",
+      );
+      await expect(panelTabs(page)).toHaveCount(1);
     });
   });
 
-  test("the Terminal shortcut toggles from the composer and from inside the Terminal", async () => {
-    await withChat("terminal-focus-shortcut", async ({ page }) => {
-      await page.keyboard.press(TOGGLE_TERMINAL);
-      await expect(terminalInput(page)).toBeFocused();
+  test("covers the tab beside the chat and brings it back", async () => {
+    await withChat("terminal-focus-cover", async ({ application, page }) => {
+      await page.getByRole("button", { name: "New tab", exact: true }).click();
+      await page
+        .getByRole("tabpanel", { name: "New tab", exact: true })
+        .getByRole("button", { name: /^Files/u })
+        .click();
+      const files = page.getByRole("tab", { name: "Files", exact: true });
+      await expect(files).toHaveAttribute("aria-selected", "true");
+      await composer(page).click();
 
-      await page.keyboard.press(TOGGLE_TERMINAL);
-      await expect(terminalSurface(page)).toHaveCount(0);
+      await toggleTerminal({ application, page });
+      await expect(terminalInput(page)).toBeFocused();
+      await expect(files).toHaveAttribute("aria-selected", "false");
+
+      await toggleTerminal({ application, page });
+      await expect(files).toHaveAttribute("aria-selected", "true");
       await expect(composer(page)).toBeFocused();
-
-      await page.keyboard.press(TOGGLE_TERMINAL);
-      await expect(terminalInput(page)).toBeFocused();
+      await expect(panelTabs(page)).toHaveCount(2);
     });
   });
 
-  test("choosing a Terminal tab focuses that Terminal", async () => {
+  test("follows Terminal tabs as they open, are chosen and exit", async () => {
     await withChat("terminal-focus-tabs", async ({ application, page }) => {
-      await toggleBottomPanel({ application, page });
+      await toggleTerminal({ application, page });
       await expect(terminalInput(page)).toBeFocused();
-      const firstPanelId = await terminalSurface(page).getAttribute("id");
+      const firstId = (await terminalSurface(page).getAttribute("id")) ?? "";
 
       await page.keyboard.press("Meta+t");
-      await expect(bottomPanelTabs(page)).toHaveCount(2);
-      await expect(terminalSurface(page)).not.toHaveAttribute("id", firstPanelId ?? "");
+      await expect(panelTabs(page)).toHaveCount(2);
+      await expect(terminalSurface(page)).not.toHaveAttribute("id", firstId);
+      await expect(terminalInput(page)).toBeFocused();
+      const secondId = (await terminalSurface(page).getAttribute("id")) ?? "";
+
+      await panelTabs(page).first().click();
+      await expect(terminalSurface(page)).toHaveAttribute("id", firstId);
       await expect(terminalInput(page)).toBeFocused();
 
-      await bottomPanelTabs(page).first().click();
-      await expect(terminalSurface(page)).toHaveAttribute("id", firstPanelId ?? "");
+      await typeIntoTerminal(page, "exit");
+      await expect(panelTabs(page)).toHaveCount(1);
+      await expect(terminalSurface(page)).toHaveAttribute("id", secondId);
       await expect(terminalInput(page)).toBeFocused();
 
-      const bottomPanel = page.locator('[data-app-shell-focus-area="bottom-panel"]');
-      await bottomPanel.getByRole("button", { name: "New tab", exact: true }).click();
-      await bottomPanel.getByRole("button", { name: /^Terminal(?! options)/ }).click();
-      await expect(bottomPanelTabs(page)).toHaveCount(3);
-      await expect(page.getByRole("tab", { name: "New tab", exact: true })).toHaveCount(0);
-      await expect(terminalInput(page)).toBeFocused();
+      await typeIntoTerminal(page, "exit");
+      await expect(terminalSurface(page)).toHaveCount(0);
+      await expect(composer(page)).toBeFocused();
     });
   });
 
-  test("a Terminal that merely mounts leaves the cursor alone", async () => {
+  test("covers a Project's Inbox, and a Terminal that merely mounts leaves the cursor alone", async () => {
     await withElectronScenario(
-      { label: "terminal-focus-scene-switch", scenarioId: null, windows: "background" },
+      { label: "terminal-focus-project", scenarioId: null, windows: "background" },
       async ({ application, page }) => {
-        await openProjectScene(page);
-        await toggleBottomPanel({ application, page });
+        const openProject = page
+          .getByRole("navigation", { name: "Home", exact: true })
+          .getByRole("button", { name: "Open My Project", exact: true });
+        const inbox = page.locator('[data-inbox-scope="project"]:visible');
+        await openProject.click();
+        await expect(inbox).toBeVisible();
+
+        await toggleTerminal({ application, page });
+        await expect(terminalInput(page)).toBeFocused();
+        await expect(inbox).toHaveCount(0);
+        await toggleTerminal({ application, page });
+        await expect(terminalSurface(page)).toHaveCount(0);
+        await expect(inbox).toBeVisible();
+        await toggleTerminal({ application, page });
         await expect(terminalInput(page)).toBeFocused();
 
         // Coming back to the Scene mounts its Terminal again without anyone asking for it.
         await page.getByRole("button", { name: "New chat", exact: true }).first().click();
         await expect(terminalSurface(page)).toHaveCount(0);
-        await openProjectScene(page);
+        await openProject.click();
         await expect(terminalSurface(page).locator(".xterm-screen")).toBeVisible();
         await expect(terminalInput(page)).not.toBeFocused();
-      },
-    );
-  });
-
-  test("a Terminal that exits hands the cursor on", async () => {
-    await withChat("terminal-focus-exit", async ({ application, page }) => {
-      await toggleBottomPanel({ application, page });
-      await expect(terminalInput(page)).toBeFocused();
-      await page.keyboard.press("Meta+t");
-      await expect(bottomPanelTabs(page)).toHaveCount(2);
-      await expect(terminalInput(page)).toBeFocused();
-      const secondPanelId = await terminalSurface(page).getAttribute("id");
-
-      await typeIntoTerminal(page, "exit");
-      await expect(bottomPanelTabs(page)).toHaveCount(1);
-      await expect(terminalSurface(page)).not.toHaveAttribute("id", secondPanelId ?? "");
-      await expect(terminalInput(page)).toBeFocused();
-
-      await typeIntoTerminal(page, "exit");
-      await expect(terminalSurface(page)).toHaveCount(0);
-      await expect(composer(page)).toBeFocused();
-    });
-  });
-
-  test("the command palette hands focus to the Terminal it opens", async () => {
-    await withChat("terminal-focus-palette", async ({ page }) => {
-      await page.keyboard.press("ControlOrMeta+k");
-      await page.getByRole("combobox").fill("Toggle bottom panel");
-      await page.keyboard.press("Enter");
-      await expect(terminalInput(page)).toBeFocused();
-    });
-  });
-
-  test("a Project Scene's first Terminal takes focus", async () => {
-    await withElectronScenario(
-      { label: "terminal-focus-project", scenarioId: null, windows: "background" },
-      async ({ application, page }) => {
-        await openProjectScene(page);
-
-        await toggleBottomPanel({ application, page });
-        await expect(terminalInput(page)).toBeFocused();
-
-        await toggleBottomPanel({ application, page });
-        await expect(terminalSurface(page)).toHaveCount(0);
       },
     );
   });

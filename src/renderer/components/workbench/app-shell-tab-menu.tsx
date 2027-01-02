@@ -105,12 +105,10 @@ export interface AppShellTabMenuInput {
   readonly tab: AppShellTabItem;
   /** The tab's group, in strip order. */
   readonly tabs: readonly AppShellTabItem[];
-  readonly controllerId: string;
   readonly isActive: boolean;
   /** Omitted for a tab that cannot close, which has no menu. */
   readonly onClose?: (tabId: string) => void;
   readonly onPin?: (tabId: string) => void;
-  readonly onMove?: (tabId: string, targetPanelId: string) => void;
   readonly onSplit?: (tabId: string, side: AppShellTabSplitSide) => void;
 }
 
@@ -121,6 +119,11 @@ export interface AppShellTabMenu {
   readonly confirmation: ReactNode;
 }
 
+/** A label or a tab bound to its place cannot be dragged or split into another group. */
+export function isAppShellTabMovable(tab: AppShellTabItem): boolean {
+  return tab.movable === true && tab.isLabel !== true;
+}
+
 /**
  * A tab's actions: its own items, placement, closing within its group and splitting. The tab's
  * context menu and its panel's More menu present the same list.
@@ -128,11 +131,9 @@ export interface AppShellTabMenu {
 export function useAppShellTabMenu({
   tab,
   tabs,
-  controllerId,
   isActive,
   onClose,
   onPin,
-  onMove,
   onSplit,
 }: AppShellTabMenuInput): AppShellTabMenu {
   const intl = useIntl();
@@ -161,9 +162,6 @@ export function useAppShellTabMenu({
   const others = tabs.filter((candidate) => candidate.id !== tab.id);
   const toRight = tabIndex === -1 ? [] : tabs.slice(tabIndex + 1);
   const hasOtherClosableTabs = others.some((candidate) => candidate.closable === true);
-  const targetPanelId = controllerId.includes("bottom") ? "right" : "bottom";
-  const contentPanelSide = contentPane?.presentation.contentSide ?? "right";
-  const placement = tab.isLabel === true ? undefined : tab.placement;
   const items = buildAppShellTabContextMenuItems({
     intl,
     customItems: tab.contextMenuItems?.map((item) => {
@@ -184,27 +182,7 @@ export function useAppShellTabMenu({
     canCloseTabsToRight: toRight.some((candidate) => candidate.closable === true),
     canCloseAllTabs: hasOtherClosableTabs,
     canPinTab: tab.preview === true && Boolean(onPin),
-    canMoveTab: Boolean(onMove && placement?.includes(targetPanelId)),
-    canSplitTab: Boolean(onSplit) && Boolean(placement && placement.length > 0),
-    moveTarget:
-      targetPanelId === "bottom"
-        ? {
-            label: intl.formatMessage({
-              id: "workbench.appShellTabs.bottomPanel",
-              defaultMessage: "bottom panel",
-            }),
-            iconKey: "moveDown",
-          }
-        : {
-            label: intl.formatMessage(
-              {
-                id: "workbench.appShellTabs.sidePanel",
-                defaultMessage: "{side, select, left {left panel} other {right panel}}",
-              },
-              { side: contentPanelSide },
-            ),
-            iconKey: contentPanelSide === "left" ? "moveLeft" : "moveRight",
-          },
+    canSplitTab: Boolean(onSplit) && isAppShellTabMovable(tab),
     onClose: () => onClose(tab.id),
     onCloseOtherTabs: () => closeEach(others),
     onCloseTabsToRight: () => closeEach(toRight),
@@ -215,14 +193,12 @@ export function useAppShellTabMenu({
         onConfirm: () => closeEach(tabs),
       }),
     onPin: () => onPin?.(tab.id),
-    paneMoves:
-      contentPane && targetPanelId === "bottom"
-        ? resolveContentTabPaneMoves({
-            presentation: contentPane.presentation,
-            tabSelected: isActive,
-          }).map((side) => ({ side, onSelect: () => contentPane.presentTab(tab.id, side) }))
-        : [],
-    onMove: () => onMove?.(tab.id, targetPanelId),
+    paneMoves: contentPane
+      ? resolveContentTabPaneMoves({
+          presentation: contentPane.presentation,
+          tabSelected: isActive,
+        }).map((side) => ({ side, onSelect: () => contentPane.presentTab(tab.id, side) }))
+      : [],
     onSplit: (side) => onSplit?.(tab.id, side),
   });
   return { items, confirmation };
@@ -316,16 +292,13 @@ function buildAppShellTabContextMenuItems({
   canCloseTabsToRight,
   canCloseAllTabs,
   canPinTab,
-  canMoveTab,
   canSplitTab,
-  moveTarget,
   onClose,
   onCloseOtherTabs,
   onCloseTabsToRight,
   onCloseAllTabs,
   onPin,
   paneMoves,
-  onMove,
   onSplit,
 }: {
   intl: IntlShape;
@@ -335,16 +308,13 @@ function buildAppShellTabContextMenuItems({
   canCloseTabsToRight: boolean;
   canCloseAllTabs: boolean;
   canPinTab: boolean;
-  canMoveTab: boolean;
   canSplitTab: boolean;
-  moveTarget: { label: string; iconKey: NativeContextMenuIconKey };
   onClose: () => void;
   onCloseOtherTabs: () => void;
   onCloseTabsToRight: () => void;
   onCloseAllTabs: () => void;
   onPin: () => void;
   paneMoves: readonly { side: WorkbenchPanelSide; onSelect: () => void }[];
-  onMove: () => void;
   onSplit: (side: AppShellTabSplitSide) => void;
 }): AppShellTabContextMenuItem[] {
   const destructiveItems = (customItems ?? []).filter(
@@ -374,17 +344,6 @@ function buildAppShellTabContextMenuItems({
       ),
       iconKey: move.side === "left" ? "moveLeft" : "moveRight",
       onSelect: move.onSelect,
-    });
-  }
-  if (canMoveTab) {
-    placementItems.push({
-      id: "move-tab",
-      label: intl.formatMessage(
-        { id: "workbench.appShellTabs.moveToPanel", defaultMessage: "Move to {panel}" },
-        { panel: moveTarget.label },
-      ),
-      iconKey: moveTarget.iconKey,
-      onSelect: onMove,
     });
   }
   if (placementItems.length > 0) {

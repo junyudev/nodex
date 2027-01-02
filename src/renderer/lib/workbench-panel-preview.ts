@@ -7,7 +7,6 @@ import { requireWorkbenchBrowserTabProjectionId } from "../../shared/browser-sid
 import { BROWSER_NEW_TAB_TITLE } from "../../shared/browser-url";
 import { createSecureRuntimeId } from "../../shared/secure-runtime-id";
 import type {
-  PanelId,
   WorkbenchProjectionTabConfiguration,
   WorkbenchTabCreateInput,
   WorkbenchTabProjection,
@@ -113,7 +112,6 @@ export function makeWorkbenchTabProjectionDraft(
 
 export function makePreviewWorkbenchTabProjection(
   session: WorkbenchSessionRenderProjection,
-  panelId: PanelId,
   draft: WorkbenchTabProjectionDraft,
 ): ProjectSessionPreviewTab {
   const projectId = resolveProjectBoundSessionId(session);
@@ -132,9 +130,8 @@ export function makePreviewWorkbenchTabProjection(
     id: makeClientWorkbenchTabProjectionId(),
     sessionId: session.id,
     projectId,
-    panelId,
     title: draft.title,
-    order: session.tabs.filter((tab) => tab.panelId === panelId).length,
+    order: session.tabs.length,
     stateKey: 0,
     state: {},
     preview: true,
@@ -187,13 +184,11 @@ export function makePreviewWorkbenchTabProjection(
 
 export function makePinnedPreviewTabCreateInput(
   session: WorkbenchSessionRenderProjection,
-  panelId: PanelId,
   targetLeafId: string,
   previewTab: ProjectSessionPreviewTab,
 ): WorkbenchTabCreateInput {
   const base = {
     sessionId: session.id,
-    panelId,
     targetLeafId,
     targetIndex: previewTab.previewTargetIndex,
     clientTabId: previewTab.id,
@@ -273,7 +268,6 @@ export function makePinnedPreviewTabCreateInput(
 
 export function makePreviewWorkspaceFileTab(
   session: WorkbenchSessionRenderProjection,
-  panelId: PanelId,
   input: {
     cwd: string | null;
     hostId?: string;
@@ -296,10 +290,9 @@ export function makePreviewWorkspaceFileTab(
     sessionId: session.id,
     projectId,
     browserTabId: null,
-    panelId,
     kind: "files",
     title: input.title,
-    order: session.tabs.filter((tab) => tab.panelId === panelId).length,
+    order: session.tabs.length,
     config: {
       projectId,
       hostId: input.hostId ?? "local",
@@ -318,7 +311,6 @@ export function makePreviewWorkspaceFileTab(
 
 export function makePreviewPageStageTab(
   session: WorkbenchSessionRenderProjection,
-  panelId: PanelId,
   input: {
     pageId: string;
     titleSnapshot?: string;
@@ -331,10 +323,9 @@ export function makePreviewPageStageTab(
     sessionId: session.id,
     projectId: session.projectId,
     browserTabId: null,
-    panelId,
     kind: "page_stage",
     title,
-    order: session.tabs.filter((tab) => tab.panelId === panelId).length,
+    order: session.tabs.length,
     config: {
       pageId: input.pageId,
       ...(input.titleSnapshot ? { titleSnapshot: input.titleSnapshot } : {}),

@@ -29,9 +29,7 @@ import {
   useCodexAnimatedPanelState,
 } from "@/lib/codex-panel-motion";
 import {
-  BOTTOM_PANEL_DEFAULT_HEIGHT,
   RIGHT_PANEL_DEFAULT_WIDTH,
-  clampBottomPanelHeight,
   clampRegularRightPanelWidth,
 } from "@/lib/use-workbench-chrome-commands";
 import {
@@ -53,8 +51,6 @@ interface WorkbenchChromeLayoutInput {
   readonly panelOwnerKey: string | null;
   readonly hasActiveSession: boolean;
   readonly destinationRouteOpen: boolean;
-  readonly bottomPanelOpen: boolean;
-  readonly bottomPanelRequestedHeight: number | null;
   readonly headerLeftWidth: number;
   readonly applicationMenuBarEnabled?: boolean;
   readonly isMacPlatform: boolean;
@@ -139,8 +135,6 @@ export function useWorkbenchChromeLayout({
   panelOwnerKey,
   hasActiveSession,
   destinationRouteOpen,
-  bottomPanelOpen,
-  bottomPanelRequestedHeight: persistedBottomPanelHeight,
   headerLeftWidth,
   isMacPlatform,
   applicationMenuBarEnabled = false,
@@ -163,16 +157,11 @@ export function useWorkbenchChromeLayout({
   const [initialShellBodySize] = useState(() =>
     readShellBodyFallbackSize(applicationMenuBarEnabled, null),
   );
-  const measuredBodySize = useElementSizeMotionValues({
+  const shellBodySize = useElementSizeMotionValues({
     initialHeight: initialShellBodySize.height,
     initialWidth: initialShellBodySize.width,
     readFallbackSize,
   });
-  // Windows measures the full-height sidebar row; panel sizing uses the content below its header.
-  const contentBodyHeight = useTransform(measuredBodySize.height, (height) =>
-    Math.max(0, height - (applicationMenuBarEnabled ? WORKBENCH_TITLEBAR_HEIGHT_PX : 0)),
-  );
-  const shellBodySize = { ...measuredBodySize, height: contentBodyHeight };
   const rootFontSize = useMotionValue(readRootFontSize());
   useLayoutEffect(() => {
     if (!applicationMenuBarEnabled) return;
@@ -198,15 +187,7 @@ export function useWorkbenchChromeLayout({
     }),
     [panelOwnerKey, persistedRightPanelWidth],
   );
-  const bottomPanelSize = useMemo(
-    () => ({
-      owner: panelOwnerKey,
-      requested: motionValue(persistedBottomPanelHeight ?? BOTTOM_PANEL_DEFAULT_HEIGHT),
-    }),
-    [panelOwnerKey, persistedBottomPanelHeight],
-  );
   const rightPanelRequestedWidth = rightPanelSize.requested;
-  const bottomPanelRequestedHeight = bottomPanelSize.requested;
 
   useEffect(() => {
     if (!applicationMenuBarEnabled) return;
@@ -294,11 +275,6 @@ export function useWorkbenchChromeLayout({
     ([latestRequestedWidth, latestSizingWidth]) =>
       clampRegularRightPanelWidth(Number(latestRequestedWidth), Number(latestSizingWidth)),
   );
-  const bottomPanelHeight = useTransform(
-    [bottomPanelRequestedHeight, shellBodySize.height],
-    ([latestRequestedHeight, latestShellHeight]) =>
-      clampBottomPanelHeight(Number(latestRequestedHeight), Number(latestShellHeight)),
-  );
   const rightPanelTargetWidth = useTransform(
     [shellMainContentWidth, regularRightPanelWidth],
     ([latestSizingWidth, latestRegularWidth]) =>
@@ -312,22 +288,12 @@ export function useWorkbenchChromeLayout({
     reducedMotion,
     resetKey: rightPanelSize.owner,
   });
-  const bottomPanelMotion = useCodexAnimatedPanelState({
-    open: bottomPanelOpen,
-    targetSize: bottomPanelHeight,
-    reducedMotion,
-    resetKey: bottomPanelSize.owner,
-  });
   const showPanelHeader = !rightPanelFullView && !destinationRouteOpen;
   const rightHeaderShellSlotWidth = useTransform(rightPanelMotion.animatedSize, (width) =>
     showPanelHeader && rightPanelSide === "right" ? width : 0,
   );
   const leftHeaderContentWidth = useTransform(rightPanelMotion.animatedSize, (width) =>
     showPanelHeader && rightPanelSide === "left" ? width : 0,
-  );
-  const bottomPanelAnimatedHeightCss = useTransform(
-    bottomPanelMotion.animatedSize,
-    (latestHeight) => `${latestHeight}px`,
   );
   const mainContentTargetWidth = useTransform(
     [shellBodySize.width, sidebarMotion.targetWidth, regularRightPanelWidth],
@@ -430,10 +396,6 @@ export function useWorkbenchChromeLayout({
   return {
     appShellHeaderEdgeScroll,
     appShellMainContentLayout,
-    bottomPanelAnimatedHeightCss,
-    bottomPanelHeight,
-    bottomPanelMotion,
-    bottomPanelRequestedHeight,
     effectiveHeaderLeftWidth,
     headerLeftShellSlotMinWidth,
     headerLeftShellSlotWidth,

@@ -71,7 +71,6 @@ describe("session execution", () => {
 
     test("open side chats on their Space host", () => {
       const panels = resolveWorkbenchPanelCapabilities({
-        panelId: "right",
         owner: {
           kind: "session",
           backendKind: "codex",
@@ -633,25 +632,24 @@ describe("side chat selection", () => {
     overrides: Partial<SideChatSelectionCandidate> = {},
   ): SideChatSelectionCandidate => ({
     tabId,
-    panelId: "right",
     active: false,
     accepting: true,
     ...overrides,
   });
 
-  test("reuses the active accepting side chat, then other right-panel chats before bottom-panel chats", () => {
+  test("reuses an active accepting side chat before the others, in tab order", () => {
     const first = candidate("first");
     const active = candidate("active", { active: true });
-    const bottom = candidate("bottom", { panelId: "bottom", active: true });
-    expect(selectReusableSideChat([first, active, bottom])).toBe(active);
-    expect(selectReusableSideChat([first, { ...active, accepting: false }, bottom])).toBe(first);
+    const last = candidate("last");
+    expect(selectReusableSideChat([first, active, last])).toBe(active);
+    expect(selectReusableSideChat([first, { ...active, accepting: false }, last])).toBe(first);
     expect(
       selectReusableSideChat([
         { ...first, accepting: false },
         { ...active, accepting: false },
-        bottom,
+        last,
       ]),
-    ).toBe(bottom);
+    ).toBe(last);
   });
 
   test("finds no side chat when every candidate is busy", () => {

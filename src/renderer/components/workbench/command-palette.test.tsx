@@ -39,7 +39,7 @@ import {
   TOGGLE_SIDEBAR_COMMAND_ID,
 } from "../../../shared/window-navigation";
 import {
-  TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+  TOGGLE_TERMINAL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
 } from "../../../shared/workbench-commands";
 import { DEFAULT_PROJECT_APPEARANCE } from "../../../shared/project-appearance";
@@ -300,17 +300,15 @@ describe("buildCommandPaletteCommands", () => {
       makeCommandContext({
         commandKeymapState: createCommandKeymapState(
           {
-            [TOGGLE_BOTTOM_PANEL_COMMAND_ID]: [],
+            [TOGGLE_TERMINAL_COMMAND_ID]: [],
           },
           "macOS",
         ),
       }),
     );
-    const bottomPanelCommand = commands.find(
-      (command) => command.id === TOGGLE_BOTTOM_PANEL_COMMAND_ID,
-    );
+    const terminalCommand = commands.find((command) => command.id === TOGGLE_TERMINAL_COMMAND_ID);
 
-    expect(bottomPanelCommand?.shortcut).toBeUndefined();
+    expect(terminalCommand?.shortcut).toBeUndefined();
   });
 
   test("disables unavailable session and side-chat commands", () => {

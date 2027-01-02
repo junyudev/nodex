@@ -1,3 +1,4 @@
+import { mayTakeWorkbenchFocus } from "@/lib/workbench-focus-landing";
 import { useLinkOpening } from "@/lib/web-link-navigation";
 import { openLink } from "@/lib/link-opening";
 import { resolveNfmLinkAction } from "@/lib/nfm-link-actions";
@@ -2595,7 +2596,10 @@ function NfmEditorInstance({
                       <BlockNoteView
                         editor={editor}
                         onEditorViewMount={(editorRoot) => {
-                          editorSession?.restoreSelection(editor);
+                          // A Page shown again never takes the cursor from where someone types.
+                          editorSession?.restoreSelection(editor, () =>
+                            mayTakeWorkbenchFocus(editorRoot),
+                          );
                           onEditorViewMount?.(editorRoot);
                         }}
                         onEditorViewUnmount={() => {

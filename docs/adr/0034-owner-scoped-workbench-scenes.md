@@ -14,6 +14,9 @@ ADR 0038 further supersedes the universal-primary invariant: the window-local
 Pages Scene has no protected primary and owns only ordinary Library content
 surfaces. Project and Session primary rules remain unchanged.
 
+[ADR 0102](0102-one-content-panel-per-scene.md) replaces the right and bottom
+panel trees with one content panel per Scene.
+
 ## Context
 
 The Workbench currently treats one Project Session as both a conversation

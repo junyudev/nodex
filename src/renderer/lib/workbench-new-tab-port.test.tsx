@@ -2,9 +2,11 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createDefaultWorkbenchLayoutSnapshot } from "../../shared/workbench-layout";
 import {
+  activateWorkbenchSceneSurface,
   createWorkbenchSceneSurface,
   makeWorkbenchSceneKey,
   materializeInitialWorkbenchScene,
+  splitWorkbenchSceneLeaf,
   type WorkbenchSceneOwner,
 } from "../../shared/workbench-scene";
 import {
@@ -24,7 +26,6 @@ describe("New tab port", () => {
     const owner: WorkbenchSceneOwner = { kind: "project", projectId: "project" };
     const store = createMaitaiStore();
     const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-      panelId: "right",
       surface: {
         id: "new",
         kind: "browser",
@@ -88,19 +89,12 @@ describe("New tab port", () => {
     { kind: "session", sessionId: "session" },
     { kind: "project", projectId: "project" },
   ])(
-    "selects a tab in the other panel before retiring the New tab in a $kind Scene",
+    "selects a tab in another group before retiring the New tab in a $kind Scene",
     async (owner) => {
       const store = createMaitaiStore();
-      const scene = (
-        [
-          { panelId: "bottom", id: "target" },
-          { panelId: "bottom", id: "other" },
-          { panelId: "right", id: "new" },
-        ] as const
-      ).reduce(
-        (current, { panelId, id }) =>
+      const scene = ["target", "other", "new"].reduce(
+        (current, id) =>
           createWorkbenchSceneSurface(current, {
-            panelId,
             surface: {
               id,
               kind: "browser",
@@ -111,6 +105,16 @@ describe("New tab port", () => {
             },
           }),
         materializeInitialWorkbenchScene(owner),
+      );
+      const targetLeafId = scene.panel.layout.activeLeafId;
+      const beside = splitWorkbenchSceneLeaf(scene, {
+        leafId: targetLeafId,
+        side: "right",
+        surfaceId: "new",
+      });
+      const split = activateWorkbenchSceneSurface(
+        activateWorkbenchSceneSurface(beside, targetLeafId, "other"),
+        beside.panel.layout.activeLeafId,
       );
       const windowOwner = getWorkbenchWindowOwner(createScopeHandle(getMaitaiRootView(store)), {
         ...createDefaultWorkbenchLayoutSnapshot(),
@@ -123,9 +127,13 @@ describe("New tab port", () => {
               },
             }
           : {}),
-        scenesByOwnerKey: { [makeWorkbenchSceneKey(owner)]: scene },
+        scenesByOwnerKey: { [makeWorkbenchSceneKey(owner)]: split },
       });
       windowOwner.initialize();
+      const targetGroup = () =>
+        readWorkbenchAgentContext(windowOwner.read(), owner)?.groups.find((group) =>
+          group.tabIds.includes("target"),
+        );
       const openedSessions: string[] = [];
       const unregisterOpened = windowOwner.registerSessionOpened((id) => openedSessions.push(id));
       windowOwner.registerPersistenceCommit(async (snapshot) => ({
@@ -137,11 +145,7 @@ describe("New tab port", () => {
       const executor = createWorkbenchSceneCommands(windowOwner, {
         close: async () => undefined,
         prepareClose: async () => {
-          selectedWhenClosing.push(
-            readWorkbenchAgentContext(windowOwner.read(), owner)?.groups.find(
-              (group) => group.panelId === "bottom",
-            )?.selectedTabId,
-          );
+          selectedWhenClosing.push(targetGroup()?.selectedTabId);
           return true;
         },
       });
@@ -169,11 +173,7 @@ describe("New tab port", () => {
         }),
       );
       try {
-        expect(
-          readWorkbenchAgentContext(windowOwner.read(), owner)?.groups.find(
-            (group) => group.panelId === "bottom",
-          )?.selectedTabId,
-        ).toBe("other");
+        expect(targetGroup()?.selectedTabId).toBe("other");
         await act(async () => {
           await view.result.current.open({
             owner,
@@ -196,9 +196,7 @@ describe("New tab port", () => {
         });
         const observation = readWorkbenchAgentContext(windowOwner.read(), owner);
         expect(observation?.tabs.some((tab) => tab.tabId === "new")).toBe(false);
-        expect(observation?.groups.find((group) => group.panelId === "bottom")?.selectedTabId).toBe(
-          "target",
-        );
+        expect(targetGroup()?.selectedTabId).toBe("target");
         expect(selectedWhenClosing).toEqual(["target"]);
         expect(openedSessions).toEqual([]);
         if (owner.kind === "session") {

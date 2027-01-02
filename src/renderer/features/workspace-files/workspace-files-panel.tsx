@@ -1242,12 +1242,11 @@ export function WorkspaceFilesPanel({
         hostId,
         path: resolveWorkspaceTreeFilePath(workspaceRoot, path),
         title: getWorkspaceFileName(path),
-        panelId: tab.panelId,
         mode,
         ...(showChanges ? { showChanges } : {}),
       });
     },
-    [hostId, onOpenFileTab, tab.panelId, workspaceRoot],
+    [hostId, onOpenFileTab, workspaceRoot],
   );
 
   const updateTreeExpansion = useCallback(

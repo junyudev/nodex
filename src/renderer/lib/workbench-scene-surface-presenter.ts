@@ -55,10 +55,7 @@ export function createWorkbenchSceneSurfacePresenter(
         : surface.kind === "page_stage" && placement?.kind === "adjacent-right"
           ? matches.find((tab) => tab.tabId === placement.sourceSurfaceId)
           : undefined;
-    const adjacent =
-      source?.panelId && source.groupId
-        ? openBeside(initialScene, source.panelId, source.groupId)
-        : null;
+    const adjacent = source?.groupId ? openBeside(initialScene, source.groupId) : null;
     if (source && !adjacent)
       return {
         status: "unavailable",
@@ -68,21 +65,19 @@ export function createWorkbenchSceneSurfacePresenter(
         }),
       };
 
-    const matching = adjacent
-      ? matches.find((tab) => tab.panelId === adjacent.panelId && tab.groupId === adjacent.leafId)
-      : matches[0];
+    const matching = adjacent ? matches.find((tab) => tab.groupId === adjacent.leafId) : matches[0];
     const inboxLeaf =
       !matching &&
       surface.kind === "agents" &&
       placement?.kind === "adjacent-right" &&
       initialScene.primary?.kind === "inbox" &&
-      findWorkbenchPanelLeafForTab(initialScene.panels.right.layout, initialScene.primary.id);
-    const besideInbox = inboxLeaf ? openBeside(initialScene, "right", inboxLeaf.id) : null;
+      findWorkbenchPanelLeafForTab(initialScene.panel.layout, initialScene.primary.id);
+    const besideInbox = inboxLeaf ? openBeside(initialScene, inboxLeaf.id) : null;
     const target =
       adjacent ??
       besideInbox ??
-      (matching?.panelId && matching.groupId
-        ? { scene: initialScene, panelId: matching.panelId, leafId: matching.groupId }
+      (matching?.groupId
+        ? { scene: initialScene, leafId: matching.groupId }
         : resolvePanelSurfaceTarget(
             initialScene,
             input.target,
@@ -92,35 +87,17 @@ export function createWorkbenchSceneSurfacePresenter(
             ),
           ));
     const { id: _id, state: _state, stateKey: _stateKey, ...opening } = surface;
-    const wantedGroup = observed?.groups.find(
-      ({ groupId, panelId }) =>
-        panelId === input.target.panelId &&
-        groupId === initialScene.panels[panelId].layout.activeLeafId,
-    );
     const generationIsCurrent = captureIsCurrent?.();
     const receipt = await executor.execute(
       {
         operationId: createSecureRuntimeId("ui-open"),
         sceneOwner: input.owner,
         expectedPresentationRevision: state.presentationRevision,
-        command:
-          input.target.bringOpenTab &&
-          matching?.persisted &&
-          wantedGroup &&
-          matching.panelId !== wantedGroup.panelId
-            ? {
-                kind: "move_tab",
-                tabId: matching.tabId,
-                panelId: wantedGroup.panelId,
-                groupId: wantedGroup.groupId,
-                index: wantedGroup.tabIds.length,
-              }
-            : {
-                kind: "open_tab",
-                panelId: target.panelId,
-                groupId: target.leafId ?? target.scene.panels[target.panelId].layout.activeLeafId,
-                surface: opening,
-              },
+        command: {
+          kind: "open_tab",
+          groupId: target.leafId ?? target.scene.panel.layout.activeLeafId,
+          surface: opening,
+        },
       },
       () => (generationIsCurrent?.() ?? true) && (input.isCurrent?.() ?? true),
       {
@@ -161,22 +138,15 @@ export function createWorkbenchSceneSurfacePresenter(
   };
 }
 
-function openBeside(
-  scene: Parameters<typeof insertWorkbenchSceneLeaf>[0],
-  panelId: PresentWorkbenchPanelSurfaceInput["target"]["panelId"],
-  groupId: string,
-) {
-  const layout = scene.panels[panelId].layout;
+function openBeside(scene: Parameters<typeof insertWorkbenchSceneLeaf>[0], groupId: string) {
+  const layout = scene.panel.layout;
   const neighbor = findNearestWorkbenchPanelLeafToRight(layout, groupId);
   if (neighbor) {
     return {
-      scene: layout.maximizedLeafId
-        ? maximizeWorkbenchSceneLeaf(scene, { panelId, leafId: null })
-        : scene,
-      panelId,
+      scene: layout.maximizedLeafId ? maximizeWorkbenchSceneLeaf(scene, { leafId: null }) : scene,
       leafId: neighbor,
     };
   }
-  const inserted = insertWorkbenchSceneLeaf(scene, { panelId, leafId: groupId, side: "right" });
-  return inserted.leafId ? { scene: inserted.scene, panelId, leafId: inserted.leafId } : null;
+  const inserted = insertWorkbenchSceneLeaf(scene, { leafId: groupId, side: "right" });
+  return inserted.leafId ? { scene: inserted.scene, leafId: inserted.leafId } : null;
 }

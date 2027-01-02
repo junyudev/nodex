@@ -45,7 +45,6 @@ function fixture(sceneOwner: WorkbenchSceneOwner = { kind: "library" }) {
   disposers.push(() => disposeMaitaiStore(store));
   const routingContext = { kind: "library" } as const;
   const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(sceneOwner), {
-    panelId: "right",
     surface: {
       id: "page-tab",
       kind: "page_stage",

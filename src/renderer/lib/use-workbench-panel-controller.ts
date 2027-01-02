@@ -6,7 +6,7 @@ import {
   type WorkbenchEphemeralPanelStateUpdate,
 } from "./workbench-ephemeral-panel-state";
 import { useWorkbenchEphemeralPanels } from "./use-workbench-window-state";
-import type { PanelId, ProjectSession } from "../../shared/types";
+import type { ProjectSession } from "../../shared/types";
 import {
   activateWorkbenchSceneSurface,
   createWorkbenchSceneSurface,
@@ -75,7 +75,6 @@ export type WorkbenchSideChatSettlementInput = Omit<
 
 export interface WorkbenchRenderableTabSelectionInput {
   readonly sessionId: string;
-  readonly panelId: PanelId;
   readonly leafId: string;
   readonly tabId: string;
   readonly durableTabIds: ReadonlySet<string>;
@@ -92,7 +91,6 @@ export type WorkbenchEphemeralTab =
 
 export interface WorkbenchEphemeralTabRemovalInput {
   readonly sessionId: string;
-  readonly panelId: PanelId;
   readonly leafId: string;
   readonly tabId: string;
 }
@@ -114,12 +112,10 @@ export interface WorkbenchSceneDurablePanelCommands {
   ) => WorkbenchSceneSnapshot;
   readonly patchPanel: (
     owner: WorkbenchSceneOwner,
-    panelId: Parameters<typeof patchWorkbenchScenePanel>[1],
-    patch: Parameters<typeof patchWorkbenchScenePanel>[2],
+    patch: Parameters<typeof patchWorkbenchScenePanel>[1],
   ) => WorkbenchSceneSnapshot;
   readonly activateSurface: (
     owner: WorkbenchSceneOwner,
-    panelId: Parameters<typeof activateWorkbenchSceneSurface>[1],
     leafId: string,
     surfaceId?: string | null,
   ) => WorkbenchSceneSnapshot;
@@ -160,7 +156,6 @@ export interface WorkbenchDurablePanelCommands {
   readonly createTab: (
     session: ProjectSession,
     input: {
-      readonly panelId: PanelId;
       readonly presentation?: Parameters<typeof createWorkbenchSceneSurface>[1]["presentation"];
       readonly targetLeafId?: string;
       readonly targetIndex?: number;
@@ -175,19 +170,16 @@ export interface WorkbenchDurablePanelCommands {
   ) => WorkbenchSceneSnapshot;
   readonly patchPanel: (
     session: ProjectSession,
-    panelId: PanelId,
-    patch: Parameters<typeof patchWorkbenchScenePanel>[2],
+    patch: Parameters<typeof patchWorkbenchScenePanel>[1],
   ) => WorkbenchSceneSnapshot;
   readonly activateTab: (
     session: ProjectSession,
-    panelId: PanelId,
     leafId: string,
     tabId?: string | null,
   ) => WorkbenchSceneSnapshot;
   readonly reorderTabs: (
     session: ProjectSession,
     input: {
-      readonly panelId: PanelId;
       readonly leafId: string;
       readonly orderedTabIds: string[];
       readonly movedTabId?: string;
@@ -210,7 +202,6 @@ export interface WorkbenchDurablePanelCommands {
     session: ProjectSession,
     input: {
       readonly tabId: string;
-      readonly targetPanelId: PanelId;
       readonly targetLeafId?: string;
       readonly targetIndex?: number;
       readonly preserveEmptyLeafIds?: string[];
@@ -220,7 +211,6 @@ export interface WorkbenchDurablePanelCommands {
   readonly splitLeaf: (
     session: ProjectSession,
     input: {
-      readonly panelId: PanelId;
       readonly leafId: string;
       readonly side: Parameters<typeof splitWorkbenchSceneLeaf>[1]["side"];
       readonly tabId?: string;
@@ -240,50 +230,36 @@ function sessionSceneOwner(session: ProjectSession): WorkbenchSceneOwner {
   return { kind: "session", sessionId: session.id };
 }
 
-function makeScenePanelTabOpenerScopeKey(
-  owner: WorkbenchSceneOwner,
-  panelId: PanelId,
-  leafId: string,
-): string {
-  return makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(owner), panelId, leafId);
+function makeScenePanelTabOpenerScopeKey(owner: WorkbenchSceneOwner, leafId: string): string {
+  return makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(owner), leafId);
 }
 
 function findScenePanelTabSlot(
   scene: WorkbenchSceneSnapshot,
   tabId: string,
 ): {
-  readonly panelId: PanelId;
   readonly leafId: string;
   readonly index: number;
   readonly activeTabId: string | null;
 } | null {
-  for (const panelId of ["right", "bottom"] as const) {
-    const leaf = findWorkbenchPanelLeafForTab(scene.panels[panelId].layout, tabId);
-    if (leaf) {
-      return {
-        panelId,
-        leafId: leaf.id,
-        index: leaf.tabIds.indexOf(tabId),
-        activeTabId: leaf.activeTabId,
-      };
-    }
-  }
-  return null;
+  const leaf = findWorkbenchPanelLeafForTab(scene.panel.layout, tabId);
+  return leaf
+    ? { leafId: leaf.id, index: leaf.tabIds.indexOf(tabId), activeTabId: leaf.activeTabId }
+    : null;
 }
 
 function recordScenePanelTabActivated(
   store: WorkbenchPanelTabOpenerStore,
   owner: WorkbenchSceneOwner,
   scene: WorkbenchSceneSnapshot,
-  panelId: PanelId,
   leafId: string,
   tabId?: string | null,
 ): void {
-  const leaf = findWorkbenchPanelLeaf(scene.panels[panelId].layout, leafId);
+  const leaf = findWorkbenchPanelLeaf(scene.panel.layout, leafId);
   if (!leaf) return;
   const selectedTabId = tabId && leaf.tabIds.includes(tabId) ? tabId : leaf.activeTabId;
   store.recordActivated(
-    makeScenePanelTabOpenerScopeKey(owner, panelId, leaf.id),
+    makeScenePanelTabOpenerScopeKey(owner, leaf.id),
     selectedTabId,
     leaf.tabIds,
   );
@@ -377,7 +353,6 @@ export function useWorkbenchPanelController({
             ? (findScenePanelTabSlot(scene, input.openerTabId)?.leafId ?? null)
             : null;
           return createWorkbenchSceneSurface(scene, {
-            panelId: input.panelId,
             presentation: input.presentation,
             targetLeafId: input.targetLeafId,
             targetIndex: input.targetIndex,
@@ -385,12 +360,9 @@ export function useWorkbenchPanelController({
           });
         });
         if (capture.tabAlreadyExists) return next;
-        const createdLeaf = findWorkbenchPanelLeafForTab(
-          next.panels[input.panelId].layout,
-          input.tab.id,
-        );
+        const createdLeaf = findWorkbenchPanelLeafForTab(next.panel.layout, input.tab.id);
         if (!createdLeaf) return next;
-        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, input.panelId, createdLeaf.id);
+        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, createdLeaf.id);
         if (
           input.openerTabId &&
           capture.openerLeafId === createdLeaf.id &&
@@ -411,16 +383,14 @@ export function useWorkbenchPanelController({
         mutateScene(sessionSceneOwner(session), (scene) =>
           updateWorkbenchSceneSurface(scene, tabId, surface),
         ),
-      patchPanel: (session, panelId, patch) =>
-        mutateScene(sessionSceneOwner(session), (scene) =>
-          patchWorkbenchScenePanel(scene, panelId, patch),
-        ),
-      activateTab: (session, panelId, leafId, tabId) => {
+      patchPanel: (session, patch) =>
+        mutateScene(sessionSceneOwner(session), (scene) => patchWorkbenchScenePanel(scene, patch)),
+      activateTab: (session, leafId, tabId) => {
         const owner = sessionSceneOwner(session);
         const next = mutateScene(owner, (scene) =>
-          activateWorkbenchSceneSurface(scene, panelId, leafId, tabId),
+          activateWorkbenchSceneSurface(scene, leafId, tabId),
         );
-        recordScenePanelTabActivated(tabOpenerStore, owner, next, panelId, leafId, tabId);
+        recordScenePanelTabActivated(tabOpenerStore, owner, next, leafId, tabId);
         return next;
       },
       reorderTabs: (session, input) => {
@@ -428,21 +398,19 @@ export function useWorkbenchPanelController({
         const capture = { previousOrder: [] as readonly string[] };
         const next = mutateScene(owner, (scene) => {
           capture.previousOrder =
-            findWorkbenchPanelLeaf(scene.panels[input.panelId].layout, input.leafId)?.tabIds ?? [];
+            findWorkbenchPanelLeaf(scene.panel.layout, input.leafId)?.tabIds ?? [];
           return reorderWorkbenchSceneSurfaces(scene, {
-            panelId: input.panelId,
             leafId: input.leafId,
             orderedSurfaceIds: input.orderedTabIds,
           });
         });
-        const nextOrder =
-          findWorkbenchPanelLeaf(next.panels[input.panelId].layout, input.leafId)?.tabIds ?? [];
+        const nextOrder = findWorkbenchPanelLeaf(next.panel.layout, input.leafId)?.tabIds ?? [];
         if (
           input.movedTabId &&
           JSON.stringify(capture.previousOrder) !== JSON.stringify(nextOrder)
         ) {
           tabOpenerStore.recordMoved(
-            makeScenePanelTabOpenerScopeKey(owner, input.panelId, input.leafId),
+            makeScenePanelTabOpenerScopeKey(owner, input.leafId),
             input.movedTabId,
           );
         }
@@ -451,13 +419,12 @@ export function useWorkbenchPanelController({
       mergeLeaf: (session, input) => {
         const owner = sessionSceneOwner(session);
         const capture = { tabIds: [] as readonly string[] };
-        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, input.panelId, input.leafId);
+        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, input.leafId);
         const next = mutateScene(owner, (scene) => {
-          capture.tabIds =
-            findWorkbenchPanelLeaf(scene.panels[input.panelId].layout, input.leafId)?.tabIds ?? [];
+          capture.tabIds = findWorkbenchPanelLeaf(scene.panel.layout, input.leafId)?.tabIds ?? [];
           return mergeWorkbenchSceneLeaf(scene, input);
         });
-        if (findWorkbenchPanelLeaf(next.panels[input.panelId].layout, input.leafId)) return next;
+        if (findWorkbenchPanelLeaf(next.panel.layout, input.leafId)) return next;
         for (const tabId of capture.tabIds) tabOpenerStore.recordMoved(scopeKey, tabId);
         tabOpenerStore.pruneScope(scopeKey);
         return next;
@@ -475,15 +442,8 @@ export function useWorkbenchPanelController({
         });
         const sourceSlot = capture.sourceSlot;
         if (!sourceSlot) return next;
-        const scopeKey = makeScenePanelTabOpenerScopeKey(
-          owner,
-          sourceSlot.panelId,
-          sourceSlot.leafId,
-        );
-        const nextLeaf = findWorkbenchPanelLeaf(
-          next.panels[sourceSlot.panelId].layout,
-          sourceSlot.leafId,
-        );
+        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, sourceSlot.leafId);
+        const nextLeaf = findWorkbenchPanelLeaf(next.panel.layout, sourceSlot.leafId);
         if (sourceSlot.activeTabId === tabId && nextLeaf) {
           tabOpenerStore.recordActivated(scopeKey, nextLeaf.activeTabId, nextLeaf.tabIds);
         }
@@ -498,7 +458,6 @@ export function useWorkbenchPanelController({
           capture.sourceSlot = findScenePanelTabSlot(scene, input.tabId);
           return moveWorkbenchSceneSurface(scene, {
             surfaceId: input.tabId,
-            targetPanelId: input.targetPanelId,
             targetLeafId: input.targetLeafId,
             targetIndex: input.targetIndex,
             preserveEmptyLeafIds: input.preserveEmptyLeafIds,
@@ -510,12 +469,10 @@ export function useWorkbenchPanelController({
         if (
           sourceSlot &&
           targetSlot &&
-          (sourceSlot.panelId !== targetSlot.panelId ||
-            sourceSlot.leafId !== targetSlot.leafId ||
-            sourceSlot.index !== targetSlot.index)
+          (sourceSlot.leafId !== targetSlot.leafId || sourceSlot.index !== targetSlot.index)
         ) {
           tabOpenerStore.recordMoved(
-            makeScenePanelTabOpenerScopeKey(owner, sourceSlot.panelId, sourceSlot.leafId),
+            makeScenePanelTabOpenerScopeKey(owner, sourceSlot.leafId),
             input.tabId,
           );
         }
@@ -527,7 +484,6 @@ export function useWorkbenchPanelController({
         const next = mutateScene(owner, (scene) => {
           capture.sourceSlot = input.tabId ? findScenePanelTabSlot(scene, input.tabId) : null;
           return splitWorkbenchSceneLeaf(scene, {
-            panelId: input.panelId,
             leafId: input.leafId,
             side: input.side,
             surfaceId: input.tabId,
@@ -541,7 +497,7 @@ export function useWorkbenchPanelController({
           capture.sourceSlot.leafId !== targetSlot.leafId
         ) {
           tabOpenerStore.recordMoved(
-            makeScenePanelTabOpenerScopeKey(owner, input.panelId, input.leafId),
+            makeScenePanelTabOpenerScopeKey(owner, input.leafId),
             input.tabId,
           );
         }
@@ -579,16 +535,9 @@ export function useWorkbenchPanelController({
         if (existed) return next;
         const createdSlot = findScenePanelTabSlot(next, input.surface.id);
         if (!createdSlot) return next;
-        const leaf = findWorkbenchPanelLeaf(
-          next.panels[createdSlot.panelId].layout,
-          createdSlot.leafId,
-        );
+        const leaf = findWorkbenchPanelLeaf(next.panel.layout, createdSlot.leafId);
         if (!leaf) return next;
-        const scopeKey = makeScenePanelTabOpenerScopeKey(
-          owner,
-          createdSlot.panelId,
-          createdSlot.leafId,
-        );
+        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, createdSlot.leafId);
         if (
           input.openerSurfaceId &&
           openerLeafId === createdSlot.leafId &&
@@ -605,13 +554,13 @@ export function useWorkbenchPanelController({
         }
         return next;
       },
-      patchPanel: (owner, panelId, patch) =>
-        mutateScene(owner, (scene) => patchWorkbenchScenePanel(scene, panelId, patch)),
-      activateSurface: (owner, panelId, leafId, surfaceId) => {
+      patchPanel: (owner, patch) =>
+        mutateScene(owner, (scene) => patchWorkbenchScenePanel(scene, patch)),
+      activateSurface: (owner, leafId, surfaceId) => {
         const next = mutateScene(owner, (scene) =>
-          activateWorkbenchSceneSurface(scene, panelId, leafId, surfaceId),
+          activateWorkbenchSceneSurface(scene, leafId, surfaceId),
         );
-        recordScenePanelTabActivated(tabOpenerStore, owner, next, panelId, leafId, surfaceId);
+        recordScenePanelTabActivated(tabOpenerStore, owner, next, leafId, surfaceId);
         return next;
       },
       removeSurface: (owner, surfaceId, options) => {
@@ -622,15 +571,8 @@ export function useWorkbenchPanelController({
         });
         const sourceSlot = capture.sourceSlot;
         if (!sourceSlot) return next;
-        const scopeKey = makeScenePanelTabOpenerScopeKey(
-          owner,
-          sourceSlot.panelId,
-          sourceSlot.leafId,
-        );
-        const nextLeaf = findWorkbenchPanelLeaf(
-          next.panels[sourceSlot.panelId].layout,
-          sourceSlot.leafId,
-        );
+        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, sourceSlot.leafId);
+        const nextLeaf = findWorkbenchPanelLeaf(next.panel.layout, sourceSlot.leafId);
         if (sourceSlot.activeTabId === surfaceId && nextLeaf) {
           tabOpenerStore.recordActivated(scopeKey, nextLeaf.activeTabId, nextLeaf.tabIds);
         }
@@ -649,12 +591,10 @@ export function useWorkbenchPanelController({
         if (
           sourceSlot &&
           targetSlot &&
-          (sourceSlot.panelId !== targetSlot.panelId ||
-            sourceSlot.leafId !== targetSlot.leafId ||
-            sourceSlot.index !== targetSlot.index)
+          (sourceSlot.leafId !== targetSlot.leafId || sourceSlot.index !== targetSlot.index)
         ) {
           tabOpenerStore.recordMoved(
-            makeScenePanelTabOpenerScopeKey(owner, sourceSlot.panelId, sourceSlot.leafId),
+            makeScenePanelTabOpenerScopeKey(owner, sourceSlot.leafId),
             input.surfaceId,
           );
         }
@@ -664,17 +604,16 @@ export function useWorkbenchPanelController({
         const capture = { previousOrder: [] as readonly string[] };
         const next = mutateScene(owner, (scene) => {
           capture.previousOrder =
-            findWorkbenchPanelLeaf(scene.panels[input.panelId].layout, input.leafId)?.tabIds ?? [];
+            findWorkbenchPanelLeaf(scene.panel.layout, input.leafId)?.tabIds ?? [];
           return reorderWorkbenchSceneSurfaces(scene, input);
         });
-        const nextOrder =
-          findWorkbenchPanelLeaf(next.panels[input.panelId].layout, input.leafId)?.tabIds ?? [];
+        const nextOrder = findWorkbenchPanelLeaf(next.panel.layout, input.leafId)?.tabIds ?? [];
         if (
           input.movedSurfaceId &&
           JSON.stringify(capture.previousOrder) !== JSON.stringify(nextOrder)
         ) {
           tabOpenerStore.recordMoved(
-            makeScenePanelTabOpenerScopeKey(owner, input.panelId, input.leafId),
+            makeScenePanelTabOpenerScopeKey(owner, input.leafId),
             input.movedSurfaceId,
           );
         }
@@ -696,7 +635,7 @@ export function useWorkbenchPanelController({
           capture.sourceSlot.leafId !== targetSlot.leafId
         ) {
           tabOpenerStore.recordMoved(
-            makeScenePanelTabOpenerScopeKey(owner, input.panelId, input.leafId),
+            makeScenePanelTabOpenerScopeKey(owner, input.leafId),
             input.surfaceId,
           );
         }
@@ -704,13 +643,12 @@ export function useWorkbenchPanelController({
       },
       mergeLeaf: (owner, input) => {
         const capture = { tabIds: [] as readonly string[] };
-        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, input.panelId, input.leafId);
+        const scopeKey = makeScenePanelTabOpenerScopeKey(owner, input.leafId);
         const next = mutateScene(owner, (scene) => {
-          capture.tabIds =
-            findWorkbenchPanelLeaf(scene.panels[input.panelId].layout, input.leafId)?.tabIds ?? [];
+          capture.tabIds = findWorkbenchPanelLeaf(scene.panel.layout, input.leafId)?.tabIds ?? [];
           return mergeWorkbenchSceneLeaf(scene, input);
         });
-        if (findWorkbenchPanelLeaf(next.panels[input.panelId].layout, input.leafId)) return next;
+        if (findWorkbenchPanelLeaf(next.panel.layout, input.leafId)) return next;
         for (const tabId of capture.tabIds) tabOpenerStore.recordMoved(scopeKey, tabId);
         tabOpenerStore.pruneScope(scopeKey);
         return next;
@@ -732,15 +670,14 @@ export function useWorkbenchPanelController({
   const selectRenderableTab = useCallback(
     ({
       sessionId,
-      panelId,
       leafId,
       tabId,
       durableTabIds,
     }: WorkbenchRenderableTabSelectionInput): boolean => {
       const state = owner.read().ephemeralPanels;
       const slotKeys = [
-        makeWorkbenchSessionPanelSlotKey(sessionId, panelId, leafId),
-        makeWorkbenchSessionPanelSlotKey(sessionId, panelId),
+        makeWorkbenchSessionPanelSlotKey(sessionId, leafId),
+        makeWorkbenchSessionPanelSlotKey(sessionId),
       ];
       const candidates = [
         {
@@ -772,15 +709,12 @@ export function useWorkbenchPanelController({
           tabs: state.imageEditorTabsBySession[sessionId] ?? [],
         },
       ];
-      const openerScopeKey = makeWorkbenchSessionPanelSlotKey(sessionId, panelId, leafId);
+      const openerScopeKey = makeWorkbenchSessionPanelSlotKey(sessionId, leafId);
       const visibleTabIds = [
         ...durableTabIds,
         ...candidates.flatMap((candidate) =>
           candidate.tabs
-            .filter(
-              (tab) =>
-                tab.panelId === panelId && (tab.leafId === undefined || tab.leafId === leafId),
-            )
+            .filter((tab) => tab.leafId === undefined || tab.leafId === leafId)
             .map((tab) => tab.id),
         ),
       ];
@@ -814,7 +748,6 @@ export function useWorkbenchPanelController({
   const removeEphemeralTab = useCallback(
     ({
       sessionId,
-      panelId,
       leafId,
       tabId,
     }: WorkbenchEphemeralTabRemovalInput): WorkbenchEphemeralTab | null => {
@@ -861,8 +794,8 @@ export function useWorkbenchPanelController({
         if (!tab) continue;
         const targetLeafId = tab.leafId ?? leafId;
         const slotKeys = [
-          makeWorkbenchSessionPanelSlotKey(sessionId, panelId, targetLeafId),
-          makeWorkbenchSessionPanelSlotKey(sessionId, panelId),
+          makeWorkbenchSessionPanelSlotKey(sessionId, targetLeafId),
+          makeWorkbenchSessionPanelSlotKey(sessionId),
         ];
         dispatch({
           type: "remove-ephemeral-tab",
@@ -874,7 +807,7 @@ export function useWorkbenchPanelController({
           ...("planKey" in tab ? { planKey: tab.planKey } : {}),
         });
         tabOpenerStore.recordClosed(
-          makeWorkbenchSessionPanelSlotKey(sessionId, panelId, targetLeafId),
+          makeWorkbenchSessionPanelSlotKey(sessionId, targetLeafId),
           tabId,
         );
         return tab;
@@ -980,8 +913,8 @@ export function useWorkbenchPanelController({
       dispatch({
         type: "select-slot",
         slotKeys: [
-          makeWorkbenchSessionPanelSlotKey(tab.sessionId, tab.panelId, tab.leafId),
-          makeWorkbenchSessionPanelSlotKey(tab.sessionId, tab.panelId),
+          makeWorkbenchSessionPanelSlotKey(tab.sessionId, tab.leafId),
+          makeWorkbenchSessionPanelSlotKey(tab.sessionId),
         ],
         activeField,
         tabId: tab.id,
@@ -990,7 +923,7 @@ export function useWorkbenchPanelController({
       });
       if (tab.leafId) {
         tabOpenerStore.recordActivated(
-          makeWorkbenchSessionPanelSlotKey(tab.sessionId, tab.panelId, tab.leafId),
+          makeWorkbenchSessionPanelSlotKey(tab.sessionId, tab.leafId),
           tab.id,
           [tab.id],
         );

@@ -8,12 +8,11 @@ import type { ReactNode, Ref } from "react";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { SPACE_ACTION_REASON_MESSAGES } from "../../../shared/space-connection";
 import { requestTerminalFocus } from "@/lib/terminal-focus";
-import { isPanelActionTargetAllowed, type PanelNewTabAction } from "@/lib/workbench-panel-actions";
+import type { PanelNewTabAction } from "@/lib/workbench-panel-actions";
 import { resolveWorkbenchSceneTabPresentation } from "@/lib/workbench-scene-tab-presentation";
 import type { WorkbenchSceneDurablePanelCommands } from "@/lib/use-workbench-panel-controller";
 import type { ExecuteWorkbenchUiCommand } from "@/lib/use-workbench-scene-commands";
-import type { PanelId, Project } from "@/lib/types";
-import { EVERY_PANEL } from "@/lib/workbench-panel-tab-model";
+import type { Project } from "@/lib/types";
 import {
   makePageTitleResourceKey,
   type PageTitleProjectionStore,
@@ -40,7 +39,7 @@ import { libraryContentRoute, projectContentRoute } from "../../../shared/conten
 import type { PanelDestination } from "./panel-destination-picker-model";
 import { WorkbenchPanelHost } from "./workbench-panel-host";
 
-export interface WorkbenchScenePanelsProps {
+export interface WorkbenchScenePanelProps {
   readonly intl?: IntlShape;
   readonly scene: WorkbenchSceneSnapshot;
   /** The page a Customize Scene's Home shows, which names and marks its tab. */
@@ -64,39 +63,28 @@ export interface WorkbenchScenePanelsProps {
   readonly rightPanelHeaderAfterList: ReactNode;
   readonly rightPanelActiveLeafRef?: Ref<HTMLDivElement>;
   readonly rightPanelHeaderStartInsetWidth: number;
-  readonly bottomPanelGlobalHeaderInsetWidth: number;
-  readonly renderNewTab?: (panelId: PanelId, leafId: string) => ReactNode;
-  readonly renderEmptyLeaf?: (panelId: PanelId, leafId: string) => ReactNode;
+  readonly renderNewTab?: (leafId: string) => ReactNode;
+  readonly renderEmptyLeaf?: (leafId: string) => ReactNode;
   readonly openWebLink?: import("@/lib/link-opening").LinkRouter["openLink"];
   readonly renderSurface: (
     surface: WorkbenchSurfaceDescriptor,
-    context: { readonly active: boolean; readonly panelId: PanelId },
+    context: { readonly active: boolean },
   ) => ReactNode;
-  readonly onOpenAction: (
-    panelId: PanelId,
-    leafId: string,
-    action: PanelNewTabAction["kind"],
-  ) => void;
-  readonly onOpenDestination: (
-    panelId: PanelId,
-    leafId: string,
-    destination: PanelDestination,
-  ) => Promise<void>;
-  readonly onFocusGroup?: (panelId: PanelId, leafId: string) => void;
-  readonly onPinPreview: (panelId: PanelId, leafId: string, surfaceId: string) => void;
+  readonly onOpenAction: (leafId: string, action: PanelNewTabAction["kind"]) => void;
+  readonly onOpenDestination: (leafId: string, destination: PanelDestination) => Promise<void>;
+  readonly onFocusGroup?: (leafId: string) => void;
+  readonly onPinPreview: (leafId: string, surfaceId: string) => void;
 }
 
-/** Every surface a Scene's panels show as a tab, for reading their locations together. */
+/** Every surface a Scene's panel shows as a tab, for reading their locations together. */
 export function listWorkbenchSceneTabSurfaces(
   scene: WorkbenchSceneSnapshot,
 ): readonly LocatedTabSurface[] {
-  return (["right", "bottom"] as const).flatMap((panelId) =>
-    listWorkbenchPanelLeaves(scene.panels[panelId].layout).flatMap((leaf) =>
-      leaf.tabIds.flatMap((surfaceId): LocatedTabSurface[] => {
-        const surface = resolveWorkbenchSceneSurface(scene, surfaceId);
-        return surface ? [surface] : [];
-      }),
-    ),
+  return listWorkbenchPanelLeaves(scene.panel.layout).flatMap((leaf) =>
+    leaf.tabIds.flatMap((surfaceId): LocatedTabSurface[] => {
+      const surface = resolveWorkbenchSceneSurface(scene, surfaceId);
+      return surface ? [surface] : [];
+    }),
   );
 }
 
@@ -109,12 +97,11 @@ function makePanelItems(
   browserTabSnapshotByKey: ReadonlyMap<string, BrowserSidebarTabSnapshot>,
   pageTitleStore: PageTitleProjectionStore,
   previewSurfaceIds: ReadonlySet<string>,
-  panelId: PanelId,
-  renderSurface: WorkbenchScenePanelsProps["renderSurface"],
+  renderSurface: WorkbenchScenePanelProps["renderSurface"],
   locationOf: ContentTabLocationLookup,
   intl: IntlShape,
-  openWebLink: WorkbenchScenePanelsProps["openWebLink"],
-  customizeHomePage: WorkbenchScenePanelsProps["customizeHomePage"],
+  openWebLink: WorkbenchScenePanelProps["openWebLink"],
+  customizeHomePage: WorkbenchScenePanelProps["customizeHomePage"],
   taskProject: Project | null,
 ): {
   readonly itemsByLeafId: Record<string, AppShellTabItem[]>;
@@ -128,7 +115,7 @@ function makePanelItems(
       : scene.owner.kind === "session"
         ? null
         : libraryContentRoute;
-  for (const leaf of listWorkbenchPanelLeaves(scene.panels[panelId].layout)) {
+  for (const leaf of listWorkbenchPanelLeaves(scene.panel.layout)) {
     const surfaces = leaf.tabIds.flatMap((surfaceId) => {
       const surface = resolveWorkbenchSceneSurface(scene, surfaceId);
       return surface ? [surface] : [];
@@ -196,12 +183,7 @@ function makePanelItems(
           ) : undefined),
         closable: surface.id !== scene.primary?.id,
         preview,
-        placement:
-          surface.id === scene.primary?.id
-            ? undefined
-            : surface.kind === "agents"
-              ? ["right"]
-              : EVERY_PANEL,
+        movable: surface.id !== scene.primary?.id,
         renderPanel: (_close, context) =>
           isRemoteSpace() && ["files", "terminal", "review"].includes(surface.kind) ? (
             <p className="p-3 text-sm text-token-text-secondary">
@@ -210,7 +192,6 @@ function makePanelItems(
           ) : (
             renderSurface(surface, {
               active: context.active,
-              panelId,
             })
           ),
       };
@@ -224,7 +205,7 @@ function makePanelItems(
 }
 
 /** Panel chrome for durable and renderer-only preview surfaces in an owner Scene. */
-export function buildWorkbenchScenePanels({
+export function buildWorkbenchScenePanel({
   intl = getIntl(),
   scene,
   customizeHomePage,
@@ -246,7 +227,6 @@ export function buildWorkbenchScenePanels({
   rightPanelHeaderAfterList,
   rightPanelActiveLeafRef,
   rightPanelHeaderStartInsetWidth,
-  bottomPanelGlobalHeaderInsetWidth,
   renderNewTab,
   renderEmptyLeaf,
   renderSurface,
@@ -255,146 +235,127 @@ export function buildWorkbenchScenePanels({
   onOpenDestination,
   onFocusGroup,
   onPinPreview,
-}: WorkbenchScenePanelsProps) {
+}: WorkbenchScenePanelProps) {
   const ownerKey = makeWorkbenchSceneKey(scene.owner);
 
-  const renderPanel = (panelId: PanelId) => {
-    const projection = makePanelItems(
-      scene,
-      projects,
-      currentLibraryId,
-      ownerKey,
-      browserViewScopeId,
-      browserTabSnapshotByKey,
-      pageTitleStore,
-      previewSurfaceIds,
-      panelId,
-      renderSurface,
-      locationOf,
-      intl,
-      openWebLink,
-      customizeHomePage,
-      taskProject,
-    );
-    return (
-      <WorkbenchPanelHost
-        sessionId={ownerKey}
-        sessionProjectId={project?.id ?? null}
-        panelId={panelId}
-        layout={scene.panels[panelId].layout}
-        tabItemsByLeafId={projection.itemsByLeafId}
-        activeTabIdsByLeafId={projection.activeTabIdsByLeafId}
-        availableActions={availableActions.filter(
-          (action) =>
-            isPanelActionTargetAllowed(action, panelId) &&
-            (!isRemoteSpace() ||
-              !["files", "side_chat", "terminal", "review"].includes(action.kind)),
-        )}
-        projects={projects}
-        isMac={isMac}
-        commandKeymapState={commandKeymapState}
-        currentProjectDbViewExists={currentProjectDbViewExists}
-        activeLeafRef={panelId === "right" ? rightPanelActiveLeafRef : undefined}
-        renderAfterList={panelId === "right" ? () => rightPanelHeaderAfterList : undefined}
-        headerStartInsetPx={panelId === "right" ? rightPanelHeaderStartInsetWidth : undefined}
-        headerEndInsetPx={panelId === "bottom" ? bottomPanelGlobalHeaderInsetWidth : undefined}
-        renderNewTab={renderNewTab ? (leafId) => renderNewTab(panelId, leafId) : undefined}
-        renderEmptyLeaf={renderEmptyLeaf ? (leafId) => renderEmptyLeaf(panelId, leafId) : undefined}
-        commands={{
-          selectTab: (_leafId, surfaceId) => {
-            void executeCommand(scene.owner, { kind: "activate_tab", tabId: surfaceId }).then(() =>
-              requestTerminalFocus(scene.panelSurfacesById[surfaceId]),
-            );
-          },
-          closeTab: (_leafId, surfaceId) => {
-            void executeCommand(scene.owner, { kind: "close_tab", tabId: surfaceId });
-          },
-          pinTab: (leafId, surfaceId) => {
-            if (!previewSurfaceIds.has(surfaceId)) return;
-            onPinPreview(panelId, leafId, surfaceId);
-          },
-          reorderTab: (leafId, surfaceId, targetIndex) => {
-            const leaf = listWorkbenchPanelLeaves(scene.panels[panelId].layout).find(
-              (candidate) => candidate.id === leafId,
-            );
-            if (!leaf) return;
-            const orderedSurfaceIds = [...leaf.tabIds];
-            const sourceIndex = orderedSurfaceIds.indexOf(surfaceId);
-            if (sourceIndex < 0) return;
-            if (sourceIndex === targetIndex) return;
-            orderedSurfaceIds.splice(sourceIndex, 1);
-            orderedSurfaceIds.splice(targetIndex, 0, surfaceId);
-            void executeCommand(scene.owner, {
-              kind: "reorder_tabs",
-              panelId,
-              groupId: leafId,
-              tabIds: orderedSurfaceIds,
-            });
-          },
-          moveTab: (surfaceId, targetPanelId, targetLeafId, targetIndex, splitTarget) => {
-            const groupId =
-              splitTarget?.leafId ??
-              targetLeafId ??
-              scene.panels[targetPanelId].layout.activeLeafId;
-            const leaf = listWorkbenchPanelLeaves(scene.panels[targetPanelId].layout).find(
-              (candidate) => candidate.id === groupId,
-            );
-            if (!leaf) return;
-            const index = splitTarget
-              ? 0
-              : Math.min(
-                  targetIndex ?? leaf.tabIds.length,
-                  leaf.tabIds.filter((id) => id !== surfaceId).length,
-                );
-            void executeCommand(scene.owner, {
-              kind: "move_tab",
-              tabId: surfaceId,
-              panelId: targetPanelId,
-              groupId,
-              index,
-              ...(splitTarget ? { splitSide: splitTarget.side } : {}),
-            });
-          },
-          splitGroup: (leafId, side, surfaceId) => {
-            void executeCommand(scene.owner, {
-              kind: "split_group",
-              panelId,
-              groupId: leafId,
-              side,
-              ...(surfaceId ? { tabId: surfaceId } : {}),
-            });
-          },
-          focusGroup: (leafId) => {
-            onFocusGroup?.(panelId, leafId);
-            commands.activateSurface(scene.owner, panelId, leafId);
-          },
-          activateGroup: (leafId, surfaceId) => {
-            if (surfaceId) {
-              void executeCommand(scene.owner, { kind: "activate_tab", tabId: surfaceId });
-              return;
-            }
-            commands.activateSurface(scene.owner, panelId, leafId);
-          },
-          resizeGroup: (branchId, ratio) => {
-            commands.resizeBranch(scene.owner, {
-              panelId,
-              branchId,
-              ratio,
-            });
-          },
-          openAction: (action, leafId) => {
-            onOpenAction(panelId, leafId, action);
-          },
-          openDestination: async (destination, leafId) => {
-            await onOpenDestination(panelId, leafId, destination);
-          },
-        }}
-      />
-    );
-  };
-
-  return {
-    right: renderPanel("right"),
-    bottom: renderPanel("bottom"),
-  };
+  const projection = makePanelItems(
+    scene,
+    projects,
+    currentLibraryId,
+    ownerKey,
+    browserViewScopeId,
+    browserTabSnapshotByKey,
+    pageTitleStore,
+    previewSurfaceIds,
+    renderSurface,
+    locationOf,
+    intl,
+    openWebLink,
+    customizeHomePage,
+    taskProject,
+  );
+  return (
+    <WorkbenchPanelHost
+      sessionId={ownerKey}
+      sessionProjectId={project?.id ?? null}
+      layout={scene.panel.layout}
+      tabItemsByLeafId={projection.itemsByLeafId}
+      activeTabIdsByLeafId={projection.activeTabIdsByLeafId}
+      availableActions={availableActions.filter(
+        (action) =>
+          !isRemoteSpace() || !["files", "side_chat", "terminal", "review"].includes(action.kind),
+      )}
+      projects={projects}
+      isMac={isMac}
+      commandKeymapState={commandKeymapState}
+      currentProjectDbViewExists={currentProjectDbViewExists}
+      activeLeafRef={rightPanelActiveLeafRef}
+      renderAfterList={() => rightPanelHeaderAfterList}
+      headerStartInsetPx={rightPanelHeaderStartInsetWidth}
+      renderNewTab={renderNewTab}
+      renderEmptyLeaf={renderEmptyLeaf}
+      commands={{
+        selectTab: (_leafId, surfaceId) => {
+          void executeCommand(scene.owner, { kind: "activate_tab", tabId: surfaceId }).then(() =>
+            requestTerminalFocus(scene.panelSurfacesById[surfaceId]),
+          );
+        },
+        closeTab: (_leafId, surfaceId) => {
+          void executeCommand(scene.owner, { kind: "close_tab", tabId: surfaceId });
+        },
+        pinTab: (leafId, surfaceId) => {
+          if (!previewSurfaceIds.has(surfaceId)) return;
+          onPinPreview(leafId, surfaceId);
+        },
+        reorderTab: (leafId, surfaceId, targetIndex) => {
+          const leaf = listWorkbenchPanelLeaves(scene.panel.layout).find(
+            (candidate) => candidate.id === leafId,
+          );
+          if (!leaf) return;
+          const orderedSurfaceIds = [...leaf.tabIds];
+          const sourceIndex = orderedSurfaceIds.indexOf(surfaceId);
+          if (sourceIndex < 0) return;
+          if (sourceIndex === targetIndex) return;
+          orderedSurfaceIds.splice(sourceIndex, 1);
+          orderedSurfaceIds.splice(targetIndex, 0, surfaceId);
+          void executeCommand(scene.owner, {
+            kind: "reorder_tabs",
+            groupId: leafId,
+            tabIds: orderedSurfaceIds,
+          });
+        },
+        moveTab: (surfaceId, targetLeafId, targetIndex, splitTarget) => {
+          const groupId = splitTarget?.leafId ?? targetLeafId;
+          const leaf = listWorkbenchPanelLeaves(scene.panel.layout).find(
+            (candidate) => candidate.id === groupId,
+          );
+          if (!leaf) return;
+          const index = splitTarget
+            ? 0
+            : Math.min(
+                targetIndex ?? leaf.tabIds.length,
+                leaf.tabIds.filter((id) => id !== surfaceId).length,
+              );
+          void executeCommand(scene.owner, {
+            kind: "move_tab",
+            tabId: surfaceId,
+            groupId,
+            index,
+            ...(splitTarget ? { splitSide: splitTarget.side } : {}),
+          });
+        },
+        splitGroup: (leafId, side, surfaceId) => {
+          void executeCommand(scene.owner, {
+            kind: "split_group",
+            groupId: leafId,
+            side,
+            ...(surfaceId ? { tabId: surfaceId } : {}),
+          });
+        },
+        focusGroup: (leafId) => {
+          onFocusGroup?.(leafId);
+          commands.activateSurface(scene.owner, leafId);
+        },
+        activateGroup: (leafId, surfaceId) => {
+          if (surfaceId) {
+            void executeCommand(scene.owner, { kind: "activate_tab", tabId: surfaceId });
+            return;
+          }
+          commands.activateSurface(scene.owner, leafId);
+        },
+        resizeGroup: (branchId, ratio) => {
+          commands.resizeBranch(scene.owner, {
+            branchId,
+            ratio,
+          });
+        },
+        openAction: (action, leafId) => {
+          onOpenAction(leafId, action);
+        },
+        openDestination: async (destination, leafId) => {
+          await onOpenDestination(leafId, destination);
+        },
+      }}
+    />
+  );
 }

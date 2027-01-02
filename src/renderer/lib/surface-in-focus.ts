@@ -21,7 +21,7 @@ function paneAround(place: Element): Element | string | null {
   if (dialog) return dialog;
   // The tab strip and the body of a group are apart from each other in the document.
   const group = resolveFocusedPanelTabCycleScope(place);
-  return group ? `${group.panelId}:${group.leafId}` : place.closest(PRIMARY);
+  return group?.leafId ?? place.closest(PRIMARY);
 }
 
 /**

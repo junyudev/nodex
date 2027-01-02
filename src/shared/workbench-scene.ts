@@ -38,7 +38,6 @@ import {
   insertWorkbenchSessionViewLeaf,
   updateWorkbenchSessionViewTab,
   WORKBENCH_SESSION_VIEW_VERSION,
-  type WorkbenchPanelId,
   type WorkbenchPanelSide,
   type WorkbenchPanelSize,
   type WorkbenchPanelState,
@@ -57,10 +56,11 @@ import {
   moveWorkbenchPanelTab,
   removeWorkbenchPanelTab,
   reorderWorkbenchPanelLeafTabs,
+  type WorkbenchPanelLayout,
   type WorkbenchPanelSplitSide,
 } from "./workbench-panel-layout";
 
-export const WORKBENCH_SCENE_VERSION = 11 as const;
+export const WORKBENCH_SCENE_VERSION = 12 as const;
 export const WORKBENCH_SCENE_MAX_PANEL_SURFACES = 2_048;
 /** A saved tab's name is at most this long. */
 export const WORKBENCH_SURFACE_TITLE_MAX_LENGTH = 2_000;
@@ -342,8 +342,7 @@ export interface WorkbenchSceneSnapshot {
   readonly owner: WorkbenchSceneOwner;
   readonly primary: WorkbenchSurfaceDescriptor | null;
   readonly panelSurfacesById: Readonly<Record<string, WorkbenchSurfaceDescriptor>>;
-  readonly panels: Readonly<Record<WorkbenchPanelId, WorkbenchPanelState>>;
-  readonly lastFocusedPanelId: WorkbenchPanelId | null;
+  readonly panel: WorkbenchPanelState;
   readonly composerOverlay: WorkbenchComposerOverlayState;
   readonly agentDock: WorkbenchAgentDockState | null;
   readonly touchedAt: string;
@@ -354,8 +353,7 @@ export interface WorkbenchSceneSnapshotV4 {
   readonly owner: WorkbenchSceneOwnerV4;
   readonly primary: WorkbenchSurfaceDescriptor;
   readonly panelSurfacesById: Readonly<Record<string, WorkbenchSurfaceDescriptor>>;
-  readonly panels: Readonly<Record<WorkbenchPanelId, WorkbenchPanelState>>;
-  readonly lastFocusedPanelId: WorkbenchPanelId | null;
+  readonly panel: WorkbenchPanelState;
   readonly composerOverlay: WorkbenchComposerOverlayState;
   readonly agentDock: WorkbenchAgentDockState | null;
   readonly touchedAt: string;
@@ -411,8 +409,7 @@ export interface WorkbenchSceneSnapshotV3 {
   readonly owner: WorkbenchContentSceneOwner;
   readonly primary: WorkbenchSurfaceDescriptorV3;
   readonly panelSurfacesById: Readonly<Record<string, WorkbenchSurfaceDescriptorV3>>;
-  readonly panels: Readonly<Record<WorkbenchPanelId, WorkbenchPanelState>>;
-  readonly lastFocusedPanelId: WorkbenchPanelId | null;
+  readonly panel: WorkbenchPanelState;
   readonly composerOverlay: WorkbenchComposerOverlayState;
   readonly agentDock: WorkbenchAgentDockState | null;
   readonly touchedAt: string;
@@ -439,7 +436,6 @@ export interface WorkbenchSceneIdentityFactory {
 }
 
 export interface WorkbenchSceneSurfaceCreateInput {
-  readonly panelId: WorkbenchPanelId;
   readonly presentation?: WorkbenchSurfacePresentation;
   readonly targetLeafId?: string;
   readonly targetIndex?: number;
@@ -454,7 +450,6 @@ export interface WorkbenchSceneSurfaceRemoveOptions {
 
 export interface WorkbenchSceneSurfaceMoveInput {
   readonly surfaceId: string;
-  readonly targetPanelId: WorkbenchPanelId;
   readonly targetLeafId?: string;
   readonly targetIndex?: number;
   readonly preserveEmptyLeafIds?: string[];
@@ -466,7 +461,6 @@ export interface WorkbenchSceneSurfaceMoveInput {
 }
 
 export interface WorkbenchSceneLeafInput {
-  readonly panelId: WorkbenchPanelId;
   readonly leafId: string;
 }
 
@@ -508,14 +502,19 @@ function toLegacyIdentityFactory(
   };
 }
 
-const PANEL_IDS = ["right", "bottom"] as const satisfies readonly WorkbenchPanelId[];
+function isSurfacePlaced(scene: Pick<WorkbenchSceneSnapshot, "panel">, surfaceId: string): boolean {
+  return flattenWorkbenchPanelTabIds(scene.panel.layout).includes(surfaceId);
+}
 
-function isSurfacePlaced(
-  scene: Pick<WorkbenchSceneSnapshot, "panels">,
-  surfaceId: string,
-): boolean {
-  return PANEL_IDS.some((panelId) =>
-    flattenWorkbenchPanelTabIds(scene.panels[panelId].layout).includes(surfaceId),
+/** The layout without tabs whose surface the Scene no longer has. */
+function withoutUnknownSurfaces(
+  layout: WorkbenchPanelLayout,
+  knownIds: ReadonlySet<string>,
+): WorkbenchPanelLayout {
+  return flattenWorkbenchPanelTabIds(layout).reduce(
+    (current, surfaceId) =>
+      knownIds.has(surfaceId) ? current : removeWorkbenchPanelTab(current, surfaceId),
+    layout,
   );
 }
 
@@ -531,16 +530,12 @@ function toLegacyPanelView(scene: WorkbenchSceneSnapshot): WorkbenchSessionViewS
     version: WORKBENCH_SESSION_VIEW_VERSION,
     sessionId: makeWorkbenchSceneKey(scene.owner),
     tabsById: tabsById as Record<string, WorkbenchSessionViewTab>,
-    panels: scene.panels as Record<WorkbenchPanelId, WorkbenchPanelState>,
-    lastFocusedPanelId: scene.lastFocusedPanelId,
+    panel: scene.panel,
     touchedAt: scene.touchedAt,
   };
 }
 
-/**
- * A Scene whose Home is an Inbox keeps that Home as the first tab of its full-width right stack;
- * it never moves to the bottom panel.
- */
+/** A Scene whose Home is an Inbox keeps that Home as the first tab of its full-width panel. */
 function enforcePlacedHomeInvariants(
   scene: WorkbenchSceneSnapshot,
   isPanelSurfaceAllowed: (surface: WorkbenchSurfaceDescriptor) => boolean,
@@ -550,34 +545,19 @@ function enforcePlacedHomeInvariants(
     Object.entries(scene.panelSurfacesById).filter(([, surface]) => isPanelSurfaceAllowed(surface)),
   );
   const knownIds = new Set([scene.primary.id, ...Object.keys(panelSurfacesById)]);
-  let rightLayout = scene.panels.right.layout;
-  let bottomLayout = removeWorkbenchPanelTab(scene.panels.bottom.layout, scene.primary.id);
-
-  for (const panelId of PANEL_IDS) {
-    const layout = panelId === "right" ? rightLayout : bottomLayout;
-    for (const surfaceId of flattenWorkbenchPanelTabIds(layout)) {
-      if (knownIds.has(surfaceId)) continue;
-      if (panelId === "right") {
-        rightLayout = removeWorkbenchPanelTab(rightLayout, surfaceId);
-      } else {
-        bottomLayout = removeWorkbenchPanelTab(bottomLayout, surfaceId);
-      }
-    }
-  }
-
-  let rootLeaf = findWorkbenchPanelLeafForTab(rightLayout, scene.primary.id);
+  const primaryId = scene.primary.id;
+  let layout = withoutUnknownSurfaces(scene.panel.layout, knownIds);
+  let rootLeaf = findWorkbenchPanelLeafForTab(layout, primaryId);
   if (!rootLeaf) {
-    const targetLeaf = getWorkbenchPanelActiveLeaf(rightLayout);
-    rightLayout = moveWorkbenchPanelTab(rightLayout, {
-      tabId: scene.primary.id,
-      targetLeafId: targetLeaf.id,
+    layout = moveWorkbenchPanelTab(layout, {
+      tabId: primaryId,
+      targetLeafId: getWorkbenchPanelActiveLeaf(layout).id,
       targetIndex: 0,
     });
-    rootLeaf = findWorkbenchPanelLeafForTab(rightLayout, scene.primary.id);
+    rootLeaf = findWorkbenchPanelLeafForTab(layout, primaryId);
   }
   if (rootLeaf) {
-    const primaryId = scene.primary.id;
-    rightLayout = reorderWorkbenchPanelLeafTabs(rightLayout, rootLeaf.id, [
+    layout = reorderWorkbenchPanelLeafTabs(layout, rootLeaf.id, [
       primaryId,
       ...rootLeaf.tabIds.filter((surfaceId) => surfaceId !== primaryId),
     ]);
@@ -586,25 +566,12 @@ function enforcePlacedHomeInvariants(
   return {
     ...scene,
     panelSurfacesById,
-    panels: {
-      right: {
-        ...scene.panels.right,
-        collapsed: false,
-        layout: rightLayout,
-        size: {
-          ...scene.panels.right.size,
-          fullWidth: true,
-        },
-      },
-      bottom: {
-        ...scene.panels.bottom,
-        layout: bottomLayout,
-      },
+    panel: {
+      ...scene.panel,
+      collapsed: false,
+      layout,
+      size: { ...scene.panel.size, fullWidth: true },
     },
-    lastFocusedPanelId:
-      scene.lastFocusedPanelId === "right" || scene.lastFocusedPanelId === "bottom"
-        ? scene.lastFocusedPanelId
-        : null,
   };
 }
 
@@ -637,23 +604,14 @@ function enforceSessionSceneInvariants(scene: WorkbenchSceneSnapshot): Workbench
       ([, surface]) => surface.kind !== "conversation",
     ),
   );
-  const knownIds = new Set(Object.keys(panelSurfacesById));
-  const panels = { ...scene.panels };
-  for (const panelId of PANEL_IDS) {
-    let layout = panels[panelId].layout;
-    for (const surfaceId of flattenWorkbenchPanelTabIds(layout)) {
-      if (knownIds.has(surfaceId)) continue;
-      layout = removeWorkbenchPanelTab(layout, surfaceId);
-    }
-    panels[panelId] = {
-      ...panels[panelId],
-      layout: removeWorkbenchPanelTab(layout, scene.primary.id),
-    };
-  }
+  const layout = withoutUnknownSurfaces(
+    scene.panel.layout,
+    new Set(Object.keys(panelSurfacesById)),
+  );
   return {
     ...scene,
     panelSurfacesById,
-    panels,
+    panel: { ...scene.panel, layout: removeWorkbenchPanelTab(layout, scene.primary.id) },
     agentDock: null,
   };
 }
@@ -675,18 +633,6 @@ export function enforceWorkbenchSessionReviewEligibility(
     scene,
   );
   return { ...eligibleScene, touchedAt: scene.touchedAt };
-}
-
-/** Inbox Scenes keep Agents in the content stack. Sessions also offer the bottom panel. */
-export function isWorkbenchAgentsPanelAllowed(
-  owner: WorkbenchSceneOwner,
-  panelId: WorkbenchPanelId,
-) {
-  return (
-    owner.kind !== "library" &&
-    owner.kind !== "customize" &&
-    (panelId === "right" || owner.kind === "session")
-  );
 }
 
 /** Library Scenes present Library content and explicitly addressed host files without a Project. */
@@ -773,30 +719,15 @@ function enforceLibrarySceneInvariants(scene: WorkbenchSceneSnapshot): Workbench
       isLibrarySceneSurfaceAllowed(surface),
     ),
   );
-  const knownIds = new Set(Object.keys(panelSurfacesById));
-  const panels = { ...scene.panels };
-  for (const panelId of PANEL_IDS) {
-    let layout = panels[panelId].layout;
-    for (const surfaceId of flattenWorkbenchPanelTabIds(layout)) {
-      if (knownIds.has(surfaceId)) continue;
-      layout = removeWorkbenchPanelTab(layout, surfaceId);
-    }
-    panels[panelId] = { ...panels[panelId], layout };
-  }
   return {
     ...scene,
     primary: null,
     panelSurfacesById,
-    panels: {
-      ...panels,
-      right: {
-        ...panels.right,
-        collapsed: false,
-        size: {
-          ...panels.right.size,
-          fullWidth: true,
-        },
-      },
+    panel: {
+      ...scene.panel,
+      collapsed: false,
+      layout: withoutUnknownSurfaces(scene.panel.layout, new Set(Object.keys(panelSurfacesById))),
+      size: { ...scene.panel.size, fullWidth: true },
     },
     composerOverlay: { visible: false },
     agentDock: null,
@@ -804,11 +735,9 @@ function enforceLibrarySceneInvariants(scene: WorkbenchSceneSnapshot): Workbench
 }
 
 function enforceWorkbenchSceneInvariants(scene: WorkbenchSceneSnapshot): WorkbenchSceneSnapshot {
-  const { side, ...right } = scene.panels.right;
+  const { side, ...panel } = scene.panel;
   const placedScene =
-    scene.owner.kind === "session" || side === undefined
-      ? scene
-      : { ...scene, panels: { ...scene.panels, right } };
+    scene.owner.kind === "session" || side === undefined ? scene : { ...scene, panel };
   if (scene.owner.kind === "project") {
     return enforceProjectSceneInvariants(placedScene);
   }
@@ -835,8 +764,7 @@ function fromLegacyPanelView(
     ...scene,
     primary,
     panelSurfacesById,
-    panels: view.panels,
-    lastFocusedPanelId: view.lastFocusedPanelId,
+    panel: view.panel,
     touchedAt: view.touchedAt,
   });
 }
@@ -874,20 +802,17 @@ export function collectWorkbenchScenePresentedPageIds(
   scene: WorkbenchSceneSnapshot,
 ): ReadonlySet<string> {
   const pageIds = new Set<string>();
+  const { collapsed, layout } = scene.panel;
+  if (collapsed) return pageIds;
 
-  for (const panelId of PANEL_IDS) {
-    const panel = scene.panels[panelId];
-    if (panel.collapsed) continue;
-
-    const leaves = panel.layout.maximizedLeafId
-      ? [findWorkbenchPanelLeaf(panel.layout, panel.layout.maximizedLeafId)]
-      : listWorkbenchPanelLeaves(panel.layout);
-    for (const leaf of leaves) {
-      if (!leaf?.activeTabId) continue;
-      const surface = resolveWorkbenchSceneSurface(scene, leaf.activeTabId);
-      if (surface?.kind !== "page_stage") continue;
-      pageIds.add(surface.config.pageId);
-    }
+  const leaves = layout.maximizedLeafId
+    ? [findWorkbenchPanelLeaf(layout, layout.maximizedLeafId)]
+    : listWorkbenchPanelLeaves(layout);
+  for (const leaf of leaves) {
+    if (!leaf?.activeTabId) continue;
+    const surface = resolveWorkbenchSceneSurface(scene, leaf.activeTabId);
+    if (surface?.kind !== "page_stage") continue;
+    pageIds.add(surface.config.pageId);
   }
 
   return pageIds;
@@ -929,8 +854,7 @@ export function applyLegacySessionViewToWorkbenchScene(
   return normalizeWorkbenchScene({
     ...scene,
     panelSurfacesById,
-    panels: view.panels,
-    lastFocusedPanelId: view.lastFocusedPanelId,
+    panel: view.panel,
     touchedAt: view.touchedAt,
   });
 }
@@ -1011,8 +935,7 @@ export function createEmptyWorkbenchScene(
     owner,
     primary: ownerRootPrimary(owner, identityFactory),
     panelSurfacesById: {},
-    panels: view.panels,
-    lastFocusedPanelId: null,
+    panel: view.panel,
     composerOverlay: { visible: owner.kind === "project" || owner.kind === "session" },
     agentDock:
       owner.kind === "project"
@@ -1148,8 +1071,8 @@ export function migrateWorkbenchSceneV1ToV4(
     });
   }
 
-  const rightWasCollapsed = legacy.panels.right.collapsed;
-  const activeLeaf = getWorkbenchPanelActiveLeaf(legacy.panels.right.layout);
+  const panelWasCollapsed = legacy.panel.collapsed;
+  const activeLeaf = getWorkbenchPanelActiveLeaf(legacy.panel.layout);
   const activeSurface = activeLeaf.activeTabId
     ? legacy.panelSurfacesById[activeLeaf.activeTabId]
     : undefined;
@@ -1164,24 +1087,16 @@ export function migrateWorkbenchSceneV1ToV4(
     },
   });
 
-  if (!rightWasCollapsed && !boundSessionId) return migrated;
+  if (!panelWasCollapsed && !boundSessionId) return migrated;
   if (!migrated.primary) return migrated;
-  const rootLeaf = findWorkbenchPanelLeafForTab(migrated.panels.right.layout, migrated.primary.id);
+  const rootLeaf = findWorkbenchPanelLeafForTab(migrated.panel.layout, migrated.primary.id);
   if (!rootLeaf) return migrated;
   return {
     ...migrated,
-    panels: {
-      ...migrated.panels,
-      right: {
-        ...migrated.panels.right,
-        layout: activateWorkbenchPanelLeaf(
-          migrated.panels.right.layout,
-          rootLeaf.id,
-          migrated.primary.id,
-        ),
-      },
+    panel: {
+      ...migrated.panel,
+      layout: activateWorkbenchPanelLeaf(migrated.panel.layout, rootLeaf.id, migrated.primary.id),
     },
-    lastFocusedPanelId: "right",
   };
 }
 
@@ -1220,16 +1135,15 @@ export function createWorkbenchSceneSurface(
   input: WorkbenchSceneSurfaceCreateInput,
 ): WorkbenchSceneSnapshot {
   if (!isWorkbenchScenePanelSurfaceAllowed(scene.owner, input.surface)) return scene;
-  if (input.surface.kind === "agents") {
-    if (!isWorkbenchAgentsPanelAllowed(scene.owner, input.panelId)) return scene;
-    if (Object.values(scene.panelSurfacesById).some((surface) => surface.kind === "agents"))
-      return scene;
-  }
+  if (
+    input.surface.kind === "agents" &&
+    Object.values(scene.panelSurfacesById).some((surface) => surface.kind === "agents")
+  )
+    return scene;
   if (input.surface.id === scene.primary?.id || scene.panelSurfacesById[input.surface.id]) {
     return scene;
   }
   const view = createWorkbenchSessionViewTab(toLegacyPanelView(scene), {
-    panelId: input.panelId,
     presentation: input.presentation,
     targetLeafId: input.targetLeafId,
     targetIndex: input.targetIndex,
@@ -1279,13 +1193,12 @@ export function removeWorkbenchSceneSurface(
 
 export function activateWorkbenchSceneSurface(
   scene: WorkbenchSceneSnapshot,
-  panelId: WorkbenchPanelId,
   leafId: string,
   surfaceId?: string | null,
 ): WorkbenchSceneSnapshot {
   return fromLegacyPanelView(
     scene,
-    activateWorkbenchSessionViewTab(toLegacyPanelView(scene), panelId, leafId, surfaceId),
+    activateWorkbenchSessionViewTab(toLegacyPanelView(scene), leafId, surfaceId),
   );
 }
 
@@ -1298,7 +1211,6 @@ export function splitWorkbenchSceneLeaf(
   return fromLegacyPanelView(
     scene,
     splitWorkbenchSessionViewLeaf(toLegacyPanelView(scene), {
-      panelId: input.panelId,
       leafId: input.leafId,
       side: input.side,
       surfaceId: undefined,
@@ -1316,7 +1228,6 @@ export function ensureWorkbenchSceneLeafToRight(
 ): { readonly scene: WorkbenchSceneSnapshot; readonly leafId: string; readonly created: boolean } {
   const identityFactory = input.identityFactory ?? defaultIdentityFactory();
   const result = ensureWorkbenchSessionViewLeafToRight(toLegacyPanelView(scene), {
-    panelId: input.panelId,
     leafId: input.leafId,
     identityFactory: toLegacyIdentityFactory(identityFactory),
   });
@@ -1337,7 +1248,6 @@ export function insertWorkbenchSceneLeaf(
 ): { readonly scene: WorkbenchSceneSnapshot; readonly leafId: string | null } {
   const identityFactory = input.identityFactory ?? defaultIdentityFactory();
   const result = insertWorkbenchSessionViewLeaf(toLegacyPanelView(scene), {
-    panelId: input.panelId,
     leafId: input.leafId,
     side: input.side,
     identityFactory: toLegacyIdentityFactory(identityFactory),
@@ -1352,7 +1262,7 @@ export function mergeWorkbenchSceneLeaf(
   scene: WorkbenchSceneSnapshot,
   input: WorkbenchSceneLeafInput,
 ): WorkbenchSceneSnapshot {
-  const leaf = findWorkbenchPanelLeaf(scene.panels[input.panelId].layout, input.leafId);
+  const leaf = findWorkbenchPanelLeaf(scene.panel.layout, input.leafId);
   if (scene.primary && leaf?.tabIds.includes(scene.primary.id)) return scene;
   return fromLegacyPanelView(scene, mergeWorkbenchSessionViewLeaf(toLegacyPanelView(scene), input));
 }
@@ -1362,17 +1272,11 @@ export function moveWorkbenchSceneSurface(
   input: WorkbenchSceneSurfaceMoveInput,
 ): WorkbenchSceneSnapshot {
   if (input.surfaceId === scene.primary?.id) return scene;
-  if (
-    scene.panelSurfacesById[input.surfaceId]?.kind === "agents" &&
-    !isWorkbenchAgentsPanelAllowed(scene.owner, input.targetPanelId)
-  )
-    return scene;
   const identityFactory = input.identityFactory ?? defaultIdentityFactory();
   return fromLegacyPanelView(
     scene,
     moveWorkbenchSessionViewTab(toLegacyPanelView(scene), {
       tabId: input.surfaceId,
-      targetPanelId: input.targetPanelId,
       targetLeafId: input.targetLeafId,
       targetIndex: input.targetIndex,
       preserveEmptyLeafIds: input.preserveEmptyLeafIds,
@@ -1385,12 +1289,11 @@ export function moveWorkbenchSceneSurface(
 export function reorderWorkbenchSceneSurfaces(
   scene: WorkbenchSceneSnapshot,
   input: {
-    readonly panelId: WorkbenchPanelId;
     readonly leafId: string;
     readonly orderedSurfaceIds: string[];
   },
 ): WorkbenchSceneSnapshot {
-  const leaf = findWorkbenchPanelLeaf(scene.panels[input.panelId].layout, input.leafId);
+  const leaf = findWorkbenchPanelLeaf(scene.panel.layout, input.leafId);
   const primaryId = scene.primary?.id ?? null;
   const orderedSurfaceIds =
     primaryId && leaf?.tabIds.includes(primaryId)
@@ -1399,7 +1302,6 @@ export function reorderWorkbenchSceneSurfaces(
   return fromLegacyPanelView(
     scene,
     reorderWorkbenchSessionViewTabs(toLegacyPanelView(scene), {
-      panelId: input.panelId,
       leafId: input.leafId,
       orderedTabIds: orderedSurfaceIds,
     }),
@@ -1409,7 +1311,6 @@ export function reorderWorkbenchSceneSurfaces(
 export function resizeWorkbenchSceneBranch(
   scene: WorkbenchSceneSnapshot,
   input: {
-    readonly panelId: WorkbenchPanelId;
     readonly branchId: string;
     readonly ratio: number;
   },
@@ -1423,7 +1324,6 @@ export function resizeWorkbenchSceneBranch(
 export function maximizeWorkbenchSceneLeaf(
   scene: WorkbenchSceneSnapshot,
   input: {
-    readonly panelId: WorkbenchPanelId;
     readonly leafId: string | null;
   },
 ): WorkbenchSceneSnapshot {
@@ -1435,12 +1335,11 @@ export function maximizeWorkbenchSceneLeaf(
 
 export function patchWorkbenchScenePanel(
   scene: WorkbenchSceneSnapshot,
-  panelId: WorkbenchPanelId,
   patch: WorkbenchScenePanelPatch,
 ): WorkbenchSceneSnapshot {
   return fromLegacyPanelView(
     scene,
-    patchWorkbenchSessionViewPanel(toLegacyPanelView(scene), panelId, patch),
+    patchWorkbenchSessionViewPanel(toLegacyPanelView(scene), patch),
   );
 }
 

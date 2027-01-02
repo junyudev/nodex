@@ -6,7 +6,7 @@ import {
   listWorkbenchPanelLeaves,
   type WorkbenchPanelLayout,
 } from "../../shared/workbench-panel-layout";
-import type { PanelId, WorkbenchTabProjection } from "@/lib/types";
+import type { WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 
 export type RightNeighborPanelPlacement =
@@ -39,12 +39,11 @@ export function inboxPagePeek(inboxSurfaceId: string) {
 }
 
 export type WorkbenchSessionPanelSurfaceTarget =
-  | { readonly kind: "fallback"; readonly panelId: PanelId }
-  | { readonly kind: "existing"; readonly panelId: PanelId; readonly leafId: string }
+  | { readonly kind: "fallback" }
+  | { readonly kind: "existing"; readonly leafId: string }
   | { readonly kind: "ensure-right"; readonly sourceLeafId: string };
 
 export interface WorkbenchPanelSurfaceSlot {
-  readonly panelId: PanelId;
   readonly leafId: string;
 }
 
@@ -73,72 +72,60 @@ export function resolveRightNeighborPanelPlacement(
 
 export function resolveSessionPanelActiveTabId(
   session: WorkbenchSessionRenderProjection,
-  panelId: PanelId,
 ): string | null {
-  const panel = session.panels[panelId];
-  return (
-    getWorkbenchPanelActiveLeaf(panel.layout).activeTabId ??
-    session.tabs.find((tab) => tab.panelId === panelId)?.id ??
-    null
-  );
+  const panel = session.panel;
+  return getWorkbenchPanelActiveLeaf(panel.layout).activeTabId ?? session.tabs[0]?.id ?? null;
 }
 
 export function resolveSessionPanelActiveLeafId(
-  session: Pick<WorkbenchSessionRenderProjection, "panels">,
-  panelId: PanelId,
+  session: Pick<WorkbenchSessionRenderProjection, "panel">,
 ): string {
-  return getWorkbenchPanelActiveLeaf(session.panels[panelId].layout).id;
+  return getWorkbenchPanelActiveLeaf(session.panel.layout).id;
 }
 
 export function resolveLeafIdForPanelTab(
   session: WorkbenchSessionRenderProjection,
-  panelId: PanelId,
   tabId: string,
 ): string {
   return (
-    findWorkbenchPanelLeafForTab(session.panels[panelId].layout, tabId)?.id ??
-    resolveSessionPanelActiveLeafId(session, panelId)
+    findWorkbenchPanelLeafForTab(session.panel.layout, tabId)?.id ??
+    resolveSessionPanelActiveLeafId(session)
   );
 }
 
 export function resolveSessionPanelSurfaceTarget(
   session: WorkbenchSessionRenderProjection,
-  requestedPanelId: PanelId,
   placement: WorkbenchSurfaceRelativePlacement | undefined,
   options: {
-    readonly rightPanelFullWidth: boolean;
+    readonly panelFullWidth: boolean;
     readonly sourceSlot?: WorkbenchPanelSurfaceSlot | null;
   },
 ): WorkbenchSessionPanelSurfaceTarget {
-  if (!placement) return { kind: "fallback", panelId: requestedPanelId };
+  if (!placement) return { kind: "fallback" };
 
   const sourceTab = session.tabs.find((tab) => tab.id === placement.sourceSurfaceId);
   const durableSourceLeaf = sourceTab
-    ? findWorkbenchPanelLeafForTab(session.panels[sourceTab.panelId].layout, sourceTab.id)
+    ? findWorkbenchPanelLeafForTab(session.panel.layout, sourceTab.id)
     : null;
   const durableSourceSlot =
-    sourceTab && durableSourceLeaf
-      ? { panelId: sourceTab.panelId, leafId: durableSourceLeaf.id }
-      : null;
+    sourceTab && durableSourceLeaf ? { leafId: durableSourceLeaf.id } : null;
   const sourceSlot = durableSourceSlot ?? options.sourceSlot;
-  if (!sourceSlot) return { kind: "fallback", panelId: requestedPanelId };
+  if (!sourceSlot) return { kind: "fallback" };
 
-  if (placement.kind === "same-group" || sourceSlot.panelId === "bottom") {
+  if (placement.kind === "same-group") {
     return { kind: "existing", ...sourceSlot };
   }
 
-  const adjacent = resolveRightNeighborPanelPlacement(
-    session.panels.right.layout,
-    sourceSlot.leafId,
-    { fullWidth: options.rightPanelFullWidth },
-  );
+  const adjacent = resolveRightNeighborPanelPlacement(session.panel.layout, sourceSlot.leafId, {
+    fullWidth: options.panelFullWidth,
+  });
   if (adjacent.kind === "existing") {
-    return { kind: "existing", panelId: "right", leafId: adjacent.leafId };
+    return { kind: "existing", leafId: adjacent.leafId };
   }
   if (adjacent.kind === "ensure") {
     return { kind: "ensure-right", sourceLeafId: adjacent.sourceLeafId };
   }
-  return { kind: "existing", panelId: "right", leafId: sourceSlot.leafId };
+  return { kind: "existing", leafId: sourceSlot.leafId };
 }
 
 export function readPageStagePanelTabPageRef(

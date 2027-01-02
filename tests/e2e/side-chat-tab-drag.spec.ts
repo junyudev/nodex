@@ -147,10 +147,10 @@ test("side chat tabs move between groups and survive closing, reopening, and res
       .getByRole("tabpanel", { name: "New tab", exact: true })
       .getByRole("button", { name: /^Files/u })
       .click();
-    const right = scene.locator('[data-panel-group-tree="right"]');
+    const panel = scene.locator("[data-panel-group-tree]");
     await expect(page.getByRole("tab", { name: "Files", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await right
+    await panel
       .getByRole("tabpanel", { name: "New tab", exact: true })
       .getByRole("button", { name: /^Side chat/u })
       .click();
@@ -159,7 +159,7 @@ test("side chat tabs move between groups and survive closing, reopening, and res
     });
     // Wait for the conversation body before retaining the durable surface identity.
     await expect(
-      right
+      panel
         .getByRole("tabpanel", { name: "Side chat", exact: true })
         .locator('[data-codex-composer="true"]'),
     ).toBeVisible({ timeout: 30_000 });
@@ -178,12 +178,12 @@ test("side chat tabs move between groups and survive closing, reopening, and res
     await expect(sideBody.getByText(sideReply, { exact: true })).toBeVisible();
     const draft = "Continue this conversation after moving its tab.";
     await composer.fill(draft);
-    const originalLeaf = right.locator("[data-panel-group-leaf-id]");
+    const originalLeaf = panel.locator("[data-panel-group-leaf-id]");
     await expect(originalLeaf).toHaveCount(1);
     const originalLeafId = await originalLeaf.getAttribute("data-panel-group-leaf-id");
-    if (!originalLeafId) throw new Error("The right panel has no group identity");
-    // Right-panel headers are portaled to the window titlebar; their row retains the group ID.
-    const row = page.locator(`[data-panel-tab-row="right:${originalLeafId}"]`);
+    if (!originalLeafId) throw new Error("The panel has no group identity");
+    // Panel headers are portaled to the window titlebar; their row retains the group ID.
+    const row = page.locator(`[data-panel-tab-row="${originalLeafId}"]`);
     const initialOrder = await tabIds(row);
     expect(initialOrder.length).toBeGreaterThanOrEqual(2);
     expect(initialOrder.indexOf(tabId)).toBeGreaterThan(0);
@@ -192,7 +192,7 @@ test("side chat tabs move between groups and survive closing, reopening, and res
       appPage.screenshot({ path: path.join(artifacts, name), animations: "disabled" });
     await screenshot("01-initial.png");
 
-    await test.step("Reorder the side chat before the first right-panel tab", async () => {
+    await test.step("Reorder the side chat before the first tab", async () => {
       await dragTabWithMouse({
         page: appPage,
         tab: sideTab,
@@ -212,42 +212,17 @@ test("side chat tabs move between groups and survive closing, reopening, and res
       await screenshot("03-reordered.png");
     });
 
-    const bottom = scene.locator('[data-panel-group-tree="bottom"]');
-    await test.step("Move the side chat onto the bottom-panel tab row", async () => {
-      await appPage.getByRole("button", { name: "Toggle bottom panel", exact: true }).click();
-      const bottomRow = bottom.locator("[data-panel-tab-row]");
-      await expect(bottomRow).toBeVisible();
-      await dragTabWithMouse({
-        page: appPage,
-        tab: sideTab,
-        target: bottomRow,
-        onFeedback: async () => {
-          await expect(bottomRow.locator("[data-panel-tab-insertion-marker]")).toBeAttached();
-          await screenshot("04-dragging-to-bottom.png");
-        },
-      });
-      await expect(bottom.locator(`[data-panel-tab-id="${tabId}"]`)).toBeVisible();
-      await expect(right.locator(`[data-panel-tab-id="${tabId}"]`)).toHaveCount(0);
-      await expect(row.locator(`[data-panel-tab-id="${tabId}"]`)).toHaveCount(0);
-      await expect(bottom.locator('[data-codex-composer="true"]')).toBeVisible();
-      await expect(composer).toHaveText(draft);
-      await composer.fill(`${draft} Still editable.`);
-      await screenshot("05-in-bottom.png");
-    });
-
-    await test.step("Split the right-panel body by dropping at its right edge", async () => {
-      const leaves = right.locator("[data-panel-group-leaf-id]");
+    await test.step("Split the group by dropping at its right edge", async () => {
+      const leaves = panel.locator("[data-panel-group-leaf-id]");
       const beforeCount = await leaves.count();
-      const filesBody = right.getByRole("tabpanel", { name: "Files", exact: true });
-      await expect(filesBody).toBeVisible();
       await dragTabWithMouse({
         page: appPage,
         tab: sideTab,
-        target: filesBody,
+        target: sideBody,
         xRatio: 0.95,
         onFeedback: async () => {
-          await expect(right.locator('[data-panel-group-drop-zone="right"]')).toBeVisible();
-          await screenshot("06-dragging-split.png");
+          await expect(panel.locator('[data-panel-group-drop-zone="right"]')).toBeVisible();
+          await screenshot("04-dragging-split.png");
         },
       });
       await expect(leaves).toHaveCount(beforeCount + 1);
@@ -259,12 +234,32 @@ test("side chat tabs move between groups and survive closing, reopening, and res
       const newLeafId = await newLeaf.getAttribute("data-panel-group-leaf-id");
       if (!newLeafId) throw new Error("The split group has no identity");
       await expect
-        .poll(() => tabIds(appPage.locator(`[data-panel-tab-row="right:${newLeafId}"]`)))
+        .poll(() => tabIds(appPage.locator(`[data-panel-tab-row="${newLeafId}"]`)))
         .toEqual([tabId]);
-      await expect(bottom.locator(`[data-panel-tab-id="${tabId}"]`)).toHaveCount(0);
+      await expect(row.locator(`[data-panel-tab-id="${tabId}"]`)).toHaveCount(0);
       await expect(newLeaf.locator('[data-codex-composer="true"]')).toBeVisible();
+      await expect(composer).toHaveText(draft);
+      await composer.fill(`${draft} Still editable.`);
+      await screenshot("05-split.png");
+    });
+
+    await test.step("Move the side chat back, closing the group it leaves empty", async () => {
+      await dragTabWithMouse({
+        page: appPage,
+        tab: sideTab,
+        target: row.locator("[data-panel-tab-id]").last(),
+        xRatio: 0.85,
+        onFeedback: async () => {
+          await expect(row.locator("[data-panel-tab-insertion-marker]")).toBeAttached();
+          await screenshot("06-dragging-back.png");
+        },
+      });
+      await expect
+        .poll(() => tabIds(row))
+        .toEqual([...initialOrder.filter((id) => id !== tabId), tabId]);
+      await expect(panel.locator("[data-panel-group-leaf-id]")).toHaveCount(1);
       await expect(composer).toHaveText(`${draft} Still editable.`);
-      await screenshot("07-split.png");
+      await screenshot("07-moved-back.png");
     });
 
     await test.step("Close the tab and reopen the attached side chat from Summary", async () => {
@@ -284,7 +279,7 @@ test("side chat tabs move between groups and survive closing, reopening, and res
       await expect(reopenedTab).toBeVisible();
       const reopenedId = await reopenedTab.getAttribute("data-panel-tab-id");
       if (!reopenedId) throw new Error("The reopened side chat has no surface identity");
-      const reopenedBody = right.locator(`[role="tabpanel"][data-tab-id="${reopenedId}"]`);
+      const reopenedBody = panel.locator(`[role="tabpanel"][data-tab-id="${reopenedId}"]`);
       await expect(reopenedBody.getByText(sideReply, { exact: true })).toBeVisible();
       await expect(reopenedBody.locator('[data-codex-composer="true"]')).toBeVisible();
       await screenshot("09-reopened.png");
@@ -295,7 +290,7 @@ test("side chat tabs move between groups and survive closing, reopening, and res
     await page.context().tracing.stop({ path: path.join(artifacts, "before-restart-trace.zip") });
     tracing = false;
 
-    await test.step("Restore the right-panel side chat after restarting Electron", async () => {
+    await test.step("Restore the side chat after restarting Electron", async () => {
       page = await harness.restart();
       readRendererErrors = captureRendererErrors(page);
       await page.setViewportSize({ width: 1440, height: 960 });
@@ -314,7 +309,7 @@ test("side chat tabs move between groups and survive closing, reopening, and res
       await expect(restoredTab).toBeVisible();
       const restoredId = await restoredTab.getAttribute("data-panel-tab-id");
       const restoredBody = restoredScene.locator(
-        `[data-panel-group-tree="right"] [role="tabpanel"][data-tab-id="${restoredId}"]`,
+        `[data-panel-group-tree] [role="tabpanel"][data-tab-id="${restoredId}"]`,
       );
       // A relaunch reloads the side chat's transcript from its Runtime before it shows.
       await expect(restoredBody.getByText(sideReply, { exact: true })).toBeVisible({

@@ -30,9 +30,9 @@ test("a chat the Inbox starts opens with its message's Page beside it unless tur
         await page.getByTestId("sidebar-inbox-row-wrapper").getByRole("button").click();
         await expect(inbox).toBeVisible();
       };
-      // Each tab group of the selected Scene's right stack has its own tab row in the title row.
+      // Each tab group of the selected Scene's panel has its own tab row in the title row.
       const rightTabs = () =>
-        page.locator('[data-panel-tab-row^="right:"]').filter({ visible: true }).getByRole("tab");
+        page.locator("[data-panel-tab-row]").filter({ visible: true }).getByRole("tab");
       const startChat = async (pageId: string) => {
         const row = page.locator(`[data-inbox-page-id="${pageId}"]`);
         await row.getByTestId("inbox-message-unit").hover();

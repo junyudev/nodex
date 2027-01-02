@@ -32,7 +32,6 @@ export function buildBrowserUseWorkbenchTabCreateInput({
   const tab = snapshot ? browserTabFromPage(snapshot) : null;
   return {
     sessionId,
-    panelId: "right",
     ...(targetLeafId ? { targetLeafId } : {}),
     clientTabId: `tab:browser-use:${encodeURIComponent(request.browserTabId)}`,
     kind: "browser",

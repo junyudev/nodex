@@ -200,15 +200,10 @@ export function ThreadSummaryPanelPopoverShell({
         // A summary in its own pane, as a side chat's, dismisses like any popover.
         const ownPane = trigger?.closest("[data-thread-summary-pane]");
         if (!nextOpen && !ownPane && target instanceof Element) {
-          const rightTab =
+          const contentTab =
             (details.reason === "outside" || details.reason === "focus-out") &&
-            target.closest(
-              '[data-panel-tab-row^="right:"], [data-app-shell-tab-controller="right"]',
-            );
-          const rightPanelFocus =
-            details.reason === "focus-out" &&
-            target.matches('[role="tabpanel"][data-app-shell-tab-panel-controller="right"]');
-          if (rightTab || rightPanelFocus) {
+            target.closest("[data-panel-tab-row]");
+          if (contentTab) {
             details.cancel();
             return;
           }

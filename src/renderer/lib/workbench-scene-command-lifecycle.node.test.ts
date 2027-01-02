@@ -77,7 +77,7 @@ function fixture(sceneOwner: WorkbenchSceneOwner, surfaces: readonly WorkbenchSu
   const store = createMaitaiStore();
   disposers.push(() => disposeMaitaiStore(store));
   const scene = surfaces.reduce(
-    (current, surface) => createWorkbenchSceneSurface(current, { panelId: "right", surface }),
+    (current, surface) => createWorkbenchSceneSurface(current, { surface }),
     materializeInitialWorkbenchScene(sceneOwner),
   );
   const owner = getWorkbenchWindowOwner(createScopeHandle(getMaitaiRootView(store)), {

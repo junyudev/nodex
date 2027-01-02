@@ -282,14 +282,9 @@ function createPaneGeometryObservation() {
     resizeObserver?.observe(target);
     const mutationObserver =
       typeof MutationObserver === "undefined" ? null : new MutationObserver(measure);
-    for (const owner of new Set(
-      [
-        findInlineCustomPropertyOwner(target, "--app-shell-bottom-panel-height"),
-        findInlineCustomPropertyOwner(target, "--codex-window-zoom"),
-      ].filter((candidate): candidate is HTMLElement => candidate !== null),
-    )) {
-      mutationObserver?.observe(owner, { attributes: true, attributeFilter: ["style"] });
-    }
+    const zoomOwner = findInlineCustomPropertyOwner(target, "--codex-window-zoom");
+    if (zoomOwner)
+      mutationObserver?.observe(zoomOwner, { attributes: true, attributeFilter: ["style"] });
     view.addEventListener("resize", measure);
     measure();
     return () => {

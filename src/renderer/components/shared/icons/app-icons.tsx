@@ -238,11 +238,6 @@ const SIDEBAR_CREATED_PATH =
   "M3.165 10c0-3.51 3.024-6.418 6.835-6.418S16.835 6.49 16.835 10a6.138 6.138 0 0 1-1.388 3.877.667.667 0 0 0-.136.54c.095.508.23 1.003.384 1.487a12.883 12.883 0 0 1-1.823-.376l-.126-.022a.664.664 0 0 0-.369.076 7.145 7.145 0 0 1-3.377.837c-3.811 0-6.835-2.91-6.835-6.42Zm-1.33 0c0 4.314 3.692 7.749 8.165 7.749a8.487 8.487 0 0 0 3.766-.873c.92.242 1.865.393 2.86.455a.665.665 0 0 0 .661-.903l-.207-.565c-.162-.468-.3-.933-.402-1.402A7.45 7.45 0 0 0 18.165 10c0-4.315-3.692-7.748-8.165-7.748-4.473 0-8.165 3.433-8.165 7.748Z";
 const SIDEBAR_CREATED_PLUS_PATH =
   "M10 6.335A.665.665 0 0 0 9.335 7v2.335L7 9.349l-.134.013a.665.665 0 0 0 0 1.303L7 10.68l2.335-.014V13a.665.665 0 0 0 1.33 0v-2.335L13 10.68a.665.665 0 0 0 0-1.33l-2.335-.014V7A.665.665 0 0 0 10 6.335Z";
-const BOTTOM_PANEL_COLLAPSED_RULE_PATH =
-  "M13.334 12.2529C13.701 12.2533 13.999 12.5509 13.999 12.918C13.9988 13.2849 13.7008 13.5827 13.334 13.583H6.66699C6.29984 13.583 6.00215 13.2851 6.00195 12.918C6.00195 12.5507 6.29972 12.2529 6.66699 12.2529H13.334Z";
-const BOTTOM_PANEL_BOX_PATH =
-  "M15 3.08594C16.748 3.08594 18.165 4.503 18.165 6.25098V13.751C18.165 15.499 16.748 16.916 15 16.916H5C3.25202 16.916 1.83496 15.499 1.83496 13.751V6.25098C1.83496 4.503 3.25202 3.08594 5 3.08594H15ZM5 4.41602C3.98656 4.41602 3.16504 5.23753 3.16504 6.25098V13.751C3.16504 14.7644 3.98656 15.5859 5 15.5859H15C16.0134 15.5859 16.835 14.7644 16.835 13.751V6.25098C16.835 5.23753 16.0134 4.41602 15 4.41602H5Z";
-const BOTTOM_PANEL_EXPANDED_RULE_PATH = "M3.16504 12.2529H16.835V13.583H3.16504V12.2529Z";
 
 export function KeyboardShortcutsIcon({ className }: IconProps) {
   return (
@@ -402,38 +397,6 @@ function PanelHiddenGlyph({ className }: IconProps) {
 
 export function SidebarHiddenIcon({ className }: IconProps) {
   return <PanelHiddenGlyph className={className} />;
-}
-
-export function PanelBottomHiddenIcon({ className }: IconProps) {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 20 20"
-      className={cn("size-5", className)}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <path d={BOTTOM_PANEL_COLLAPSED_RULE_PATH} fill="currentColor" />
-      <path fillRule="evenodd" clipRule="evenodd" d={BOTTOM_PANEL_BOX_PATH} fill="currentColor" />
-    </svg>
-  );
-}
-
-export function PanelBottomVisibleIcon({ className }: IconProps) {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 20 20"
-      className={cn("size-5", className)}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <path fillRule="evenodd" clipRule="evenodd" d={BOTTOM_PANEL_BOX_PATH} fill="currentColor" />
-      <path d={BOTTOM_PANEL_EXPANDED_RULE_PATH} fill="currentColor" />
-    </svg>
-  );
 }
 
 export function CloseIcon({ className }: IconProps) {

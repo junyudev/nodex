@@ -90,7 +90,6 @@ describe("FileLinkAnchor", () => {
       hostId: "local",
       path: "/workspace/project/src/index.ts",
       title: "src/index.ts:19",
-      panelId: "right",
       mode: "preview",
       workspaceRoot: null,
       location: { line: 19, column: 4 },

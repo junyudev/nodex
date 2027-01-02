@@ -86,7 +86,6 @@ describe("workbench agent context", () => {
       const sceneOwner = { kind: "library" as const };
       let scene = materializeInitialWorkbenchScene(sceneOwner);
       scene = createWorkbenchSceneSurface(scene, {
-        panelId: "right",
         surface: {
           id: "page-tab",
           kind: "page_stage",
@@ -116,7 +115,7 @@ describe("workbench agent context", () => {
     test("observes Project previews while preserving the one protected primary and exact identities", () => {
       const owner = { kind: "project" as const, projectId: "project-a" };
       const scene = materializeInitialWorkbenchScene(owner);
-      const leafId = scene.panels.right.layout.activeLeafId;
+      const leafId = scene.panel.layout.activeLeafId;
       const state = stateFor([scene], { kind: "project", projectId: "project-a" });
       const preview: WorkbenchSurfaceDescriptor = {
         id: "preview-page",
@@ -131,12 +130,11 @@ describe("workbench agent context", () => {
         ephemeralPanels: {
           ...state.ephemeralPanels,
           previewSurfacesByPanel: {
-            [makeWorkbenchScenePreviewSlotKey(owner, "right", leafId)]: preview,
+            [makeWorkbenchScenePreviewSlotKey(owner, leafId)]: preview,
           },
         },
         focusedPanelGroup: {
           ownerKey: makeWorkbenchSceneKey(owner),
-          panelId: "right" as const,
           leafId,
         },
       };
@@ -146,7 +144,6 @@ describe("workbench agent context", () => {
       expect(observation.tabs.filter((tab) => tab.protected)).toHaveLength(1);
       expect(observation.tabs.find((tab) => tab.protected)).toMatchObject({
         tabId: scene.primary!.id,
-        panelId: "right",
         groupId: leafId,
         selected: false,
         visible: false,
@@ -168,7 +165,6 @@ describe("workbench agent context", () => {
       );
       expect(observation.focusedTarget).toEqual({
         tabId: preview.id,
-        panelId: "right",
         groupId: leafId,
       });
       expect(readWorkbenchAgentContext(observedState, owner)).toEqual(observation);
@@ -183,23 +179,20 @@ describe("workbench agent context", () => {
       const owner = { kind: "session" as const, sessionId: "session-a" };
       const scene = patchWorkbenchScenePanel(
         createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-          panelId: "right",
           surface: browser("durable"),
         }),
-        "right",
         { size: { fullWidth: true } },
       );
-      const leafId = scene.panels.right.layout.activeLeafId;
+      const leafId = scene.panel.layout.activeLeafId;
       const state = stateFor([scene], {
         kind: "session",
         sessionId: owner.sessionId,
         projectContextId: null,
       });
-      const slotKey = makeWorkbenchSessionPanelSlotKey(owner.sessionId, "right", leafId);
+      const slotKey = makeWorkbenchSessionPanelSlotKey(owner.sessionId, leafId);
       const common = {
         sessionId: owner.sessionId,
         projectId: "project-a",
-        panelId: "right" as const,
         leafId,
         stateKey: 0,
       };
@@ -330,7 +323,6 @@ describe("workbench agent context", () => {
         ephemeralPanels,
         focusedPanelGroup: {
           ownerKey: makeWorkbenchSceneKey(owner),
-          panelId: "right" as const,
           leafId,
         },
       };
@@ -350,14 +342,12 @@ describe("workbench agent context", () => {
         "preview",
       ]);
       expect(observation.tabs.find((tab) => tab.protected)).toMatchObject({
-        panelId: null,
         groupId: null,
         selected: true,
         visible: false,
       });
       expect(observation.focusedTarget).toEqual({
         tabId: "preview",
-        panelId: "right",
         groupId: leafId,
       });
       expect(observation.tabs.find((tab) => tab.tabId === "preview")?.surface).toMatchObject({
@@ -376,7 +366,7 @@ describe("workbench agent context", () => {
           ephemeralPanels: {
             ...withoutPreview.ephemeralPanels,
             panelCollapsedOverrides: {
-              [makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(owner), "right")]: true,
+              [makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(owner))]: true,
             },
           },
         },
@@ -384,25 +374,24 @@ describe("workbench agent context", () => {
       )!;
       expect(collapsed.focusedTarget).toBeNull();
       expect(collapsed.tabs.find((tab) => tab.protected)?.visible).toBe(true);
-      expect(
-        collapsed.tabs.filter((tab) => tab.panelId === "right").every((tab) => !tab.visible),
-      ).toBe(true);
+      expect(collapsed.tabs.filter((tab) => !tab.protected).every((tab) => !tab.visible)).toBe(
+        true,
+      );
     });
 
     test("describes split groups and maximization while keeping hidden Scene selection unchanged", () => {
       const owner = { kind: "session" as const, sessionId: "session-a" };
       let scene = materializeInitialWorkbenchScene(owner);
-      scene = createWorkbenchSceneSurface(scene, { panelId: "right", surface: browser("one") });
-      scene = createWorkbenchSceneSurface(scene, { panelId: "right", surface: browser("two") });
-      const firstLeaf = scene.panels.right.layout.activeLeafId;
+      scene = createWorkbenchSceneSurface(scene, { surface: browser("one") });
+      scene = createWorkbenchSceneSurface(scene, { surface: browser("two") });
+      const firstLeaf = scene.panel.layout.activeLeafId;
       scene = splitWorkbenchSceneLeaf(scene, {
-        panelId: "right",
         leafId: firstLeaf,
         side: "right",
         surfaceId: "two",
       });
-      const secondLeaf = findWorkbenchPanelLeafForTab(scene.panels.right.layout, "two")!.id;
-      scene = maximizeWorkbenchSceneLeaf(scene, { panelId: "right", leafId: secondLeaf });
+      const secondLeaf = findWorkbenchPanelLeafForTab(scene.panel.layout, "two")!.id;
+      scene = maximizeWorkbenchSceneLeaf(scene, { leafId: secondLeaf });
       const state = stateFor([scene], {
         kind: "session",
         sessionId: owner.sessionId,
@@ -410,13 +399,10 @@ describe("workbench agent context", () => {
       });
       const observation = readWorkbenchAgentContext(state, owner)!;
       expect(
-        observation.groups
-          .filter((group) => group.panelId === "right" && group.visible)
-          .map((group) => group.groupId),
+        observation.groups.filter((group) => group.visible).map((group) => group.groupId),
       ).toEqual([secondLeaf]);
       expect(observation.splits).toMatchObject([
         {
-          panelId: "right",
           direction: "horizontal",
           firstGroupIds: [firstLeaf],
           secondGroupIds: [secondLeaf],
@@ -496,29 +482,28 @@ describe("workbench agent context", () => {
     const owner = { kind: "session", sessionId: "session-a" } as const;
     let scene = materializeInitialWorkbenchScene(owner);
     for (const id of ["one", "two"])
-      scene = createWorkbenchSceneSurface(scene, { panelId: "right", surface: browser(id) });
+      scene = createWorkbenchSceneSurface(scene, { surface: browser(id) });
     scene = splitWorkbenchSceneLeaf(scene, {
-      panelId: "right",
-      leafId: scene.panels.right.layout.activeLeafId,
+      leafId: scene.panel.layout.activeLeafId,
       surfaceId: "two",
       side: "right",
     });
     const session = makeTestWorkbenchSession({ id: "session-a" });
     const draft = makeWorkbenchTabProjectionDraft(session, "browser")!;
-    const first = makePreviewWorkbenchTabProjection(session, "right", draft);
-    const second = makePreviewWorkbenchTabProjection(session, "right", draft);
-    const firstGroup = findWorkbenchPanelLeafForTab(scene.panels.right.layout, "one")!.id;
-    const secondGroup = findWorkbenchPanelLeafForTab(scene.panels.right.layout, "two")!.id;
+    const first = makePreviewWorkbenchTabProjection(session, draft);
+    const second = makePreviewWorkbenchTabProjection(session, draft);
+    const firstGroup = findWorkbenchPanelLeafForTab(scene.panel.layout, "one")!.id;
+    const secondGroup = findWorkbenchPanelLeafForTab(scene.panel.layout, "two")!.id;
     const state = stateFor([scene], {
       kind: "session",
       sessionId: owner.sessionId,
       projectContextId: null,
     });
     state.ephemeralPanels.previewTabsByPanel[
-      makeWorkbenchSessionPanelSlotKey(owner.sessionId, "right", firstGroup)
+      makeWorkbenchSessionPanelSlotKey(owner.sessionId, firstGroup)
     ] = first;
     state.ephemeralPanels.previewTabsByPanel[
-      makeWorkbenchSessionPanelSlotKey(owner.sessionId, "right", secondGroup)
+      makeWorkbenchSessionPanelSlotKey(owner.sessionId, secondGroup)
     ] = second;
     const observed = readWorkbenchAgentContext(state, owner)!;
     expect(WorkbenchRendererObservationSchema.safeParse(observed).success).toBe(true);
@@ -535,10 +520,8 @@ describe("workbench agent context", () => {
     const owner = { kind: "session", sessionId: "session-a" } as const;
     const scene = patchWorkbenchScenePanel(
       createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-        panelId: "right",
         surface: browser("hidden"),
       }),
-      "right",
       { collapsed: true },
     );
     const state = stateFor([scene], {
@@ -563,24 +546,21 @@ describe("workbench agent context", () => {
       browser(`tab-${index}`),
     );
     const tabIds = surfaces.map((surface) => surface.id);
-    const rightRoot = scene.panels.right.layout.root;
-    if (rightRoot.type !== "leaf") throw new Error("Expected one right panel leaf");
+    const root = scene.panel.layout.root;
+    if (root.type !== "leaf") throw new Error("Expected one panel leaf");
     scene = {
       ...scene,
       panelSurfacesById: Object.fromEntries(surfaces.map((surface) => [surface.id, surface])),
-      panels: {
-        ...scene.panels,
-        right: {
-          ...scene.panels.right,
-          collapsed: false,
-          layout: {
-            ...scene.panels.right.layout,
-            root: {
-              ...rightRoot,
-              tabIds,
-              activeTabId: tabIds.at(-1) ?? null,
-              mruTabIds: [...tabIds].reverse(),
-            },
+      panel: {
+        ...scene.panel,
+        collapsed: false,
+        layout: {
+          ...scene.panel.layout,
+          root: {
+            ...root,
+            tabIds,
+            activeTabId: tabIds.at(-1) ?? null,
+            mruTabIds: [...tabIds].reverse(),
           },
         },
       },
@@ -600,7 +580,7 @@ describe("workbench agent context", () => {
     if (bounded.omittedTabCount) expect(bounded.availability).toBe("partial");
   });
 
-  test("Composer context follows selected visible right-panel Pages, deduping split leaves and respecting collapse and maximize", () => {
+  test("Composer context follows selected visible panel Pages, deduping split leaves and respecting collapse and maximize", () => {
     const owner = { kind: "session", sessionId: "s" } as const;
     let scene = materializeInitialWorkbenchScene(owner);
     const page = (id: string, pageId: string): WorkbenchSurfaceDescriptor => ({
@@ -613,24 +593,17 @@ describe("workbench agent context", () => {
     });
     for (const id of ["first", "second", "duplicate"])
       scene = createWorkbenchSceneSurface(scene, {
-        panelId: "right",
         surface: page(id, id === "duplicate" ? "first" : id),
       });
     scene = splitWorkbenchSceneLeaf(scene, {
-      panelId: "right",
-      leafId: scene.panels.right.layout.activeLeafId,
+      leafId: scene.panel.layout.activeLeafId,
       surfaceId: "first",
       side: "right",
     });
     scene = splitWorkbenchSceneLeaf(scene, {
-      panelId: "right",
-      leafId: scene.panels.right.layout.activeLeafId,
+      leafId: scene.panel.layout.activeLeafId,
       surfaceId: "second",
       side: "right",
-    });
-    scene = createWorkbenchSceneSurface(scene, {
-      panelId: "bottom",
-      surface: page("bottom", "bottom"),
     });
     const read = (value: WorkbenchSceneSnapshot) =>
       selectComposerBesidePages(
@@ -641,13 +614,11 @@ describe("workbench agent context", () => {
         .map((item) => item.pageId)
         .sort(),
     ).toEqual(["first", "second"]);
-    expect(read(patchWorkbenchScenePanel(scene, "right", { collapsed: true }))).toEqual([]);
-    const leafId = findWorkbenchPanelLeafForTab(scene.panels.right.layout, "second")!.id;
-    expect(
-      read(maximizeWorkbenchSceneLeaf(scene, { panelId: "right", leafId })).map(
-        (item) => item.pageId,
-      ),
-    ).toEqual(["second"]);
+    expect(read(patchWorkbenchScenePanel(scene, { collapsed: true }))).toEqual([]);
+    const leafId = findWorkbenchPanelLeafForTab(scene.panel.layout, "second")!.id;
+    expect(read(maximizeWorkbenchSceneLeaf(scene, { leafId })).map((item) => item.pageId)).toEqual([
+      "second",
+    ]);
     expect(
       selectComposerBesidePages(
         readWorkbenchAgentContext(stateFor([scene], { kind: "library" }), owner),

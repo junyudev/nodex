@@ -92,7 +92,6 @@ function OpenThreadTab({ children }: { children: ReactNode }) {
           owner.setScene(
             scene,
             createWorkbenchSceneSurface(materializeInitialWorkbenchScene(scene), {
-              panelId: "right",
               surface: {
                 id: "issue",
                 kind: "github_thread",

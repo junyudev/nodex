@@ -9,60 +9,46 @@ export function workbenchSceneCommandOpenerLifecycle(
   store: WorkbenchPanelTabOpenerStore,
 ): Pick<WorkbenchSceneCommandLifecycle, "getOpenerState" | "didApply"> {
   return {
-    getOpenerState: (sceneOwner, panelId, groupId) =>
-      store.get(makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(sceneOwner), panelId, groupId)),
+    getOpenerState: (sceneOwner, groupId) =>
+      store.get(makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(sceneOwner), groupId)),
     didApply: (sceneOwner, command, before, after, result, options) => {
       const previous = readWorkbenchAgentContext(before, sceneOwner);
       const current = readWorkbenchAgentContext(after, sceneOwner);
       if (!current) return;
-      const scope = (panelId: "right" | "bottom", groupId: string) =>
-        makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(sceneOwner), panelId, groupId);
+      const scope = (groupId: string) =>
+        makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(sceneOwner), groupId);
       for (const group of previous?.groups ?? []) {
-        if (
-          !current.groups.some(
-            (candidate) =>
-              candidate.panelId === group.panelId && candidate.groupId === group.groupId,
-          )
-        )
-          store.pruneScope(scope(group.panelId, group.groupId));
+        if (!current.groups.some((candidate) => candidate.groupId === group.groupId))
+          store.pruneScope(scope(group.groupId));
       }
       if (command.kind === "reorder_tabs") {
-        const oldGroup = previous?.groups.find(
-          (group) => group.panelId === command.panelId && group.groupId === command.groupId,
-        );
-        const nextGroup = current.groups.find(
-          (group) => group.panelId === command.panelId && group.groupId === command.groupId,
-        );
+        const oldGroup = previous?.groups.find((group) => group.groupId === command.groupId);
+        const nextGroup = current.groups.find((group) => group.groupId === command.groupId);
         if (
           oldGroup &&
           nextGroup &&
           oldGroup.tabIds.some((id, index) => nextGroup.tabIds[index] !== id)
         ) {
-          for (const id of oldGroup.tabIds)
-            store.recordMoved(scope(command.panelId, command.groupId), id);
+          for (const id of oldGroup.tabIds) store.recordMoved(scope(command.groupId), id);
         }
         return;
       }
       const previousTab = previous?.tabs.find((tab) => tab.tabId === result.tabId);
       const nextTab = current.tabs.find((tab) => tab.tabId === result.tabId);
       if (
-        previousTab?.panelId &&
-        previousTab.groupId &&
+        previousTab?.groupId &&
         (command.kind === "close_tab" ||
           command.kind === "move_tab" ||
           command.kind === "split_group")
       ) {
-        const key = scope(previousTab.panelId, previousTab.groupId);
+        const key = scope(previousTab.groupId);
         if (command.kind === "close_tab") store.recordClosed(key, previousTab.tabId);
         else store.recordMoved(key, previousTab.tabId);
       }
-      if (!nextTab?.panelId || !nextTab.groupId) return;
-      const group = current.groups.find(
-        (candidate) =>
-          candidate.panelId === nextTab.panelId && candidate.groupId === nextTab.groupId,
-      );
+      if (!nextTab?.groupId) return;
+      const group = current.groups.find((candidate) => candidate.groupId === nextTab.groupId);
       if (!group) return;
-      const key = scope(nextTab.panelId, nextTab.groupId);
+      const key = scope(nextTab.groupId);
       if (
         command.kind === "open_tab" &&
         !previousTab &&

@@ -11,6 +11,8 @@ import {
   startBrowserSite,
   visibleBrowserGuest,
 } from "./support/browser-page";
+import { selectNativeContextMenuItem } from "./support/native-context-menu";
+import { terminalInput, terminalSurface, toggleTerminal } from "./support/terminal";
 
 const title = "Browser drag target";
 const route = "/drag-target";
@@ -148,8 +150,16 @@ test("releasing a terminal selection over a Browser page keeps it fixed on hover
     const { page } = context;
     await page.getByRole("button", { name: "New chat", exact: true }).first().click();
     const { measureReleasePoint } = await openDragGuest(context, url);
-    await page.getByRole("button", { name: "Toggle bottom panel", exact: true }).click();
-    const terminal = page.locator('[data-codex-terminal="true"]');
+    await toggleTerminal(context);
+    await expect(terminalInput(page)).toBeFocused();
+    // Below the Browser, so a selection can be dragged from the Terminal over its page.
+    await selectNativeContextMenuItem(context.application, "split-tab-down", () =>
+      page
+        .locator("[data-panel-tab-row]")
+        .getByRole("tab", { selected: true })
+        .click({ button: "right" }),
+    );
+    const terminal = terminalSurface(page);
     const screen = terminal.locator(".xterm-screen");
     await screen.click({ position: { x: 32, y: 9 } });
     await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();

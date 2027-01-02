@@ -20,12 +20,9 @@ afterEach(() => {
 });
 
 describe("workbench panel shortcut scope", () => {
-  test.each([
-    ["right-panel", "right"],
-    ["bottom-panel", "bottom"],
-  ] as const)("resolves %s leaf scope", (focusArea, panelId) => {
+  test("resolves the focused panel's leaf scope", () => {
     const panel = document.createElement("section");
-    panel.dataset.appShellFocusArea = focusArea;
+    panel.dataset.appShellFocusArea = "right-panel";
     const leaf = document.createElement("div");
     leaf.dataset.panelGroupLeafId = "leaf-1";
     const button = document.createElement("button");
@@ -34,7 +31,6 @@ describe("workbench panel shortcut scope", () => {
     document.body.append(panel);
 
     expect(resolveFocusedPanelTabCycleScope(button)).toEqual({
-      panelId,
       leafId: "leaf-1",
     });
     expect(resolveFocusedPanelTabCycleScope(panel)).toBeNull();
@@ -118,14 +114,14 @@ describe("workbench panel shortcut scope", () => {
     expect([second.selectionStart, second.selectionEnd]).toEqual([0, second.value.length]);
 
     second.blur();
-    expect(focusBrowserAddressBar(document, { panelId: "right", leafId: "two" })).toBe(true);
+    expect(focusBrowserAddressBar(document, { leafId: "two" })).toBe(true);
     expect(document.activeElement).toBe(second);
 
     const guest = document.querySelector<HTMLElement>(
       "[data-browser-sidebar-webview-manager-root]",
     )!;
     guest.focus();
-    expect(focusBrowserAddressBar(document, { panelId: "right", leafId: "one" })).toBe(true);
+    expect(focusBrowserAddressBar(document, { leafId: "one" })).toBe(true);
     expect(document.activeElement).toBe(second);
 
     second.blur();

@@ -43,7 +43,6 @@ import {
   type WorkbenchTerminalSurfaceConfig,
 } from "../../shared/workbench-scene";
 import type { WorkbenchSceneLocation } from "../../shared/workbench-layout";
-import type { WorkbenchPanelId } from "../../shared/workbench-session-view";
 import { createSecureRuntimeId } from "../../shared/secure-runtime-id";
 import type { PageSearchReveal } from "./page-search-reveal";
 import type { WorkbenchSurfaceReveal } from "../../shared/nodex-app-tools/workbench-reveal";
@@ -137,13 +136,10 @@ export interface PresentWorkbenchPanelSurfaceInput {
   readonly owner: WorkbenchSceneOwner;
   readonly request: WorkbenchSurfaceOpenRequest;
   readonly target: {
-    readonly panelId: WorkbenchPanelId;
     readonly leafId?: string;
     readonly placement?: WorkbenchSurfaceRelativePlacement;
     /** Insert immediately after the relative source; ordinary same-group opens still append. */
     readonly afterSource?: boolean;
-    /** A tab that is open already comes to this panel; otherwise it is shown where it is. */
-    readonly bringOpenTab?: boolean;
   };
   readonly mode: "durable" | "preview";
   readonly navigation: "select-owner" | "background";
@@ -158,59 +154,45 @@ export function resolvePanelSurfaceTarget(
   previewEntries: readonly WorkbenchScenePreviewEntry[],
 ): {
   readonly scene: WorkbenchSceneSnapshot;
-  readonly panelId: WorkbenchPanelId;
   readonly leafId: string | undefined;
   readonly targetIndex?: number;
 } {
   if (!target.placement) {
-    return { scene, panelId: target.panelId, leafId: target.leafId };
+    return { scene, leafId: target.leafId };
   }
   const sourceSurface = resolveWorkbenchSceneSurface(scene, target.placement.sourceSurfaceId);
-  const durableSourcePanelId = sourceSurface
-    ? (["right", "bottom"] as const).find((panelId) =>
-        findWorkbenchPanelLeafForTab(scene.panels[panelId].layout, sourceSurface.id),
-      )
-    : undefined;
-  const durableSourceLeaf =
-    sourceSurface && durableSourcePanelId
-      ? findWorkbenchPanelLeafForTab(scene.panels[durableSourcePanelId].layout, sourceSurface.id)
-      : null;
+  const durableSourceLeaf = sourceSurface
+    ? findWorkbenchPanelLeafForTab(scene.panel.layout, sourceSurface.id)
+    : null;
   const previewSource = previewEntries.find(
     (entry) => entry.surface.id === target.placement?.sourceSurfaceId,
   );
-  const sourcePanelId = durableSourcePanelId ?? previewSource?.panelId;
   const sourceLeafId = durableSourceLeaf?.id ?? previewSource?.leafId;
-  if (!sourcePanelId || !sourceLeafId) {
-    return { scene, panelId: target.panelId, leafId: target.leafId };
+  if (!sourceLeafId) {
+    return { scene, leafId: target.leafId };
   }
   if (target.placement.kind === "same-group") {
-    if (!target.afterSource) return { scene, panelId: sourcePanelId, leafId: sourceLeafId };
-    const ids =
-      findWorkbenchPanelLeaf(scene.panels[sourcePanelId].layout, sourceLeafId)?.tabIds ?? [];
+    if (!target.afterSource) return { scene, leafId: sourceLeafId };
+    const ids = findWorkbenchPanelLeaf(scene.panel.layout, sourceLeafId)?.tabIds ?? [];
     const sourceIndex = ids.indexOf(target.placement.sourceSurfaceId);
     const targetIndex =
       sourceIndex >= 0 ? sourceIndex + 1 : (previewSource?.targetIndex ?? ids.length) + 1;
-    return { scene, panelId: sourcePanelId, leafId: sourceLeafId, targetIndex };
+    return { scene, leafId: sourceLeafId, targetIndex };
   }
-  if (sourcePanelId === "bottom") {
-    return { scene, panelId: "bottom", leafId: sourceLeafId };
-  }
-
-  const placement = resolveRightNeighborPanelPlacement(scene.panels.right.layout, sourceLeafId, {
-    fullWidth: scene.panels.right.size.fullWidth ?? false,
+  const placement = resolveRightNeighborPanelPlacement(scene.panel.layout, sourceLeafId, {
+    fullWidth: scene.panel.size.fullWidth ?? false,
   });
   if (placement.kind === "fallback") {
-    return { scene, panelId: "right", leafId: sourceLeafId };
+    return { scene, leafId: sourceLeafId };
   }
   if (placement.kind === "existing") {
-    return { scene, panelId: "right", leafId: placement.leafId };
+    return { scene, leafId: placement.leafId };
   }
 
   const ensured = ensureWorkbenchSceneLeafToRight(scene, {
-    panelId: "right",
     leafId: placement.sourceLeafId,
   });
-  return { scene: ensured.scene, panelId: "right", leafId: ensured.leafId };
+  return { scene: ensured.scene, leafId: ensured.leafId };
 }
 
 export type PresentWorkbenchPanelSurfaceResult =
@@ -259,7 +241,6 @@ export interface WorkbenchSceneNavigatorPort {
     readonly list: (owner: WorkbenchSceneOwner) => readonly WorkbenchScenePreviewEntry[];
     readonly set: (
       owner: WorkbenchSceneOwner,
-      panelId: WorkbenchPanelId,
       leafId: string,
       surface: WorkbenchSurfaceDescriptor | null,
       targetIndex?: number,
@@ -269,7 +250,6 @@ export interface WorkbenchSceneNavigatorPort {
 
 export interface WorkbenchScenePreviewEntry {
   readonly targetIndex?: number;
-  readonly panelId: WorkbenchPanelId;
   readonly leafId: string;
   readonly surface: WorkbenchSurfaceDescriptor;
 }
@@ -286,13 +266,11 @@ export interface WorkbenchSceneNavigator {
   ) => Promise<PresentWorkbenchPanelSurfaceResult>;
   readonly clearPreview: (input: {
     readonly owner: WorkbenchSceneOwner;
-    readonly panelId: WorkbenchPanelId;
     readonly leafId: string;
     readonly surfaceId?: string;
   }) => boolean;
   readonly pinPreview: (input: {
     readonly owner: WorkbenchSceneOwner;
-    readonly panelId: WorkbenchPanelId;
     readonly leafId: string;
     readonly surfaceId: string;
   }) => boolean;
@@ -515,23 +493,15 @@ async function presentPreviewSurface(
     (surface) => getWorkbenchSurfaceReuseKey(surface) === reuseKey,
   );
   const matchingPreview = matchingPreviewEntry(port, input.owner, candidate);
-  const durableTarget =
-    matchingDurable &&
-    (["right", "bottom"] as const).flatMap((panelId) => {
-      const leaf = findWorkbenchPanelLeafForTab(
-        initialScene.panels[panelId].layout,
-        matchingDurable.id,
-      );
-      return leaf ? [{ panelId, leafId: leaf.id }] : [];
-    })[0];
-  const target =
-    durableTarget ||
-    matchingPreview ||
-    resolvePanelSurfaceTarget(initialScene, input.target, entries);
-  const targetLeaf = target.leafId ?? initialScene.panels[target.panelId].layout.activeLeafId;
+  const durableLeaf =
+    matchingDurable && findWorkbenchPanelLeafForTab(initialScene.panel.layout, matchingDurable.id);
+  const targetLeaf =
+    durableLeaf?.id ??
+    matchingPreview?.leafId ??
+    resolvePanelSurfaceTarget(initialScene, input.target, entries).leafId ??
+    initialScene.panel.layout.activeLeafId;
   const replacing = entries.find(
     (entry) =>
-      entry.panelId === target.panelId &&
       entry.leafId === targetLeaf &&
       entry.surface.id !== candidate.id &&
       entry.surface.id !== matchingPreview?.surface.id,
@@ -547,7 +517,7 @@ async function presentPreviewSurface(
       };
     const current = port.preview
       .list(input.owner)
-      .find((entry) => entry.panelId === replacing.panelId && entry.leafId === replacing.leafId);
+      .find((entry) => entry.leafId === replacing.leafId);
     if (
       current?.surface.id !== replacing.surface.id ||
       current.surface.stateKey !== replacing.surface.stateKey
@@ -592,10 +562,7 @@ async function presentPreviewSurface(
             ),
       }
     : null;
-  let durableSlot: {
-    readonly panelId: WorkbenchPanelId;
-    readonly leafId: string;
-  } | null = null;
+  let durableLeafId: string | null = null;
 
   updateSceneForNavigation(port, input.owner, input.navigation, (stored) => {
     const scene = stored ?? materializeInitialWorkbenchScene(input.owner);
@@ -606,37 +573,28 @@ async function presentPreviewSurface(
         : (Object.values(scene.panelSurfacesById).find(
             (surface) => getWorkbenchSurfaceReuseKey(surface) === reuseKey,
           ) ?? null);
-    if (durable) {
-      for (const panelId of ["right", "bottom"] as const) {
-        const leaf = findWorkbenchPanelLeafForTab(scene.panels[panelId].layout, durable.id);
-        if (!leaf) continue;
-        result = {
-          status: "presented",
-          surfaceId: durable.id,
-          reused: true,
-        };
-        durableSlot = { panelId, leafId: leaf.id };
-        previewEntry = null;
-        const revealed = applyFileReveal(durable, reveal, openState);
-        const revealedScene =
-          revealed === durable
-            ? scene
-            : updateWorkbenchSceneSurface(scene, durable.id, {
-                state: revealed.state,
-                stateKey: revealed.stateKey,
-              });
-        return patchWorkbenchScenePanel(
-          activateWorkbenchSceneSurface(revealedScene, panelId, leaf.id, durable.id),
-          panelId,
-          { collapsed: false },
-        );
-      }
+    const leaf = durable && findWorkbenchPanelLeafForTab(scene.panel.layout, durable.id);
+    if (leaf) {
+      result = { status: "presented", surfaceId: durable.id, reused: true };
+      durableLeafId = leaf.id;
+      previewEntry = null;
+      const revealed = applyFileReveal(durable, reveal, openState);
+      const revealedScene =
+        revealed === durable
+          ? scene
+          : updateWorkbenchSceneSurface(scene, durable.id, {
+              state: revealed.state,
+              stateKey: revealed.stateKey,
+            });
+      return patchWorkbenchScenePanel(
+        activateWorkbenchSceneSurface(revealedScene, leaf.id, durable.id),
+        { collapsed: false },
+      );
     }
 
     if (matchingPreview && previewEntry) {
       return patchWorkbenchScenePanel(
-        activateWorkbenchSceneSurface(scene, matchingPreview.panelId, matchingPreview.leafId),
-        matchingPreview.panelId,
+        activateWorkbenchSceneSurface(scene, matchingPreview.leafId),
         { collapsed: false },
       );
     }
@@ -647,30 +605,24 @@ async function presentPreviewSurface(
       port.preview?.list(input.owner) ?? [],
     );
     previewEntry = {
-      panelId: target.panelId,
-      leafId: target.leafId ?? target.scene.panels[target.panelId].layout.activeLeafId,
+      leafId: target.leafId ?? target.scene.panel.layout.activeLeafId,
       surface: candidate,
       targetIndex: target.targetIndex,
     };
     return patchWorkbenchScenePanel(
-      activateWorkbenchSceneSurface(target.scene, previewEntry.panelId, previewEntry.leafId),
-      previewEntry.panelId,
+      activateWorkbenchSceneSurface(target.scene, previewEntry.leafId),
       { collapsed: false },
     );
   });
 
-  const settledDurableSlot = durableSlot as {
-    readonly panelId: WorkbenchPanelId;
-    readonly leafId: string;
-  } | null;
-  if (settledDurableSlot) {
-    port.preview.set(input.owner, settledDurableSlot.panelId, settledDurableSlot.leafId, null);
+  const settledDurableLeafId = durableLeafId as string | null;
+  if (settledDurableLeafId) {
+    port.preview.set(input.owner, settledDurableLeafId, null);
     return result;
   }
   if (previewEntry) {
     port.preview.set(
       input.owner,
-      previewEntry.panelId,
       previewEntry.leafId,
       previewEntry.surface,
       previewEntry.targetIndex,
@@ -790,7 +742,6 @@ export function createWorkbenchSceneNavigator(
       if (source?.surface.kind === (input.request.kind === "page_file" ? "page_stage" : "files"))
         pinPreview({
           owner: input.owner,
-          panelId: source.panelId,
           leafId: source.leafId,
           surfaceId: source.surface.id,
         });
@@ -810,7 +761,6 @@ export function createWorkbenchSceneNavigator(
       if (source)
         pinPreview({
           owner: input.owner,
-          panelId: source.panelId,
           leafId: source.leafId,
           surfaceId: source.surface.id,
         });
@@ -831,25 +781,21 @@ export function createWorkbenchSceneNavigator(
 
   const clearPreview = (input: {
     readonly owner: WorkbenchSceneOwner;
-    readonly panelId: WorkbenchPanelId;
     readonly leafId: string;
     readonly surfaceId?: string;
   }): boolean => {
     const entry = port.preview
       ?.list(input.owner)
-      .find(
-        (candidate) => candidate.panelId === input.panelId && candidate.leafId === input.leafId,
-      );
+      .find((candidate) => candidate.leafId === input.leafId);
     if (!entry) return false;
     if (input.surfaceId && entry.surface.id !== input.surfaceId) return false;
-    port.preview?.set(input.owner, input.panelId, input.leafId, null);
+    port.preview?.set(input.owner, input.leafId, null);
     return true;
   };
 
   const pinPreview = (
     input: {
       readonly owner: WorkbenchSceneOwner;
-      readonly panelId: WorkbenchPanelId;
       readonly leafId: string;
       readonly surfaceId: string;
     },
@@ -859,9 +805,7 @@ export function createWorkbenchSceneNavigator(
       ?.list(input.owner)
       .find(
         (candidate) =>
-          candidate.panelId === input.panelId &&
-          candidate.leafId === input.leafId &&
-          candidate.surface.id === input.surfaceId,
+          candidate.leafId === input.leafId && candidate.surface.id === input.surfaceId,
       );
     if (!entry) return false;
 
@@ -869,16 +813,14 @@ export function createWorkbenchSceneNavigator(
       const scene = stored ?? materializeInitialWorkbenchScene(input.owner);
       return patchWorkbenchScenePanel(
         createWorkbenchSceneSurface(scene, {
-          panelId: input.panelId,
           targetLeafId: input.leafId,
           surface: entry.surface,
           targetIndex: entry.targetIndex,
         }),
-        input.panelId,
         { collapsed: false },
       );
     });
-    port.preview?.set(input.owner, input.panelId, input.leafId, null);
+    port.preview?.set(input.owner, input.leafId, null);
     return true;
   };
 

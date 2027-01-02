@@ -1,4 +1,4 @@
-import type { PanelId, ProjectSessionThreadLink, WorkbenchTabProjection } from "@/lib/types";
+import type { ProjectSessionThreadLink, WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 import {
   insertWorkbenchPanelLeaf,
@@ -12,27 +12,23 @@ export function makeTestWorkbenchTab(
     | {
         id: string;
         kind: "browser";
-        panelId?: PanelId;
         projectId?: string | null;
         url?: string;
       }
     | {
         id: string;
         kind: "page_stage";
-        panelId?: PanelId;
         projectId?: string;
         pageId: string;
       }
     | {
         id: string;
         kind: "review";
-        panelId?: PanelId;
         projectId?: string;
       }
     | {
         id: string;
         kind: "terminal";
-        panelId?: PanelId;
         terminalSessionId?: string;
       },
   sessionId = "session-1",
@@ -43,7 +39,6 @@ export function makeTestWorkbenchTab(
     id: input.id,
     sessionId,
     projectId,
-    panelId: input.panelId ?? "right",
     title: input.id,
     order: 0,
     stateKey: 0,
@@ -107,18 +102,12 @@ export function makeTestWorkbenchSession(
     rightSecondLeafTabIds?: string[];
     rightSecondLeafActiveTabId?: string | null;
     rightMaximizedLeafId?: string | null;
-    bottomTabIds?: string[];
-    bottomActiveTabId?: string | null;
-    bottomCollapsed?: boolean;
     thread?: ProjectSessionThreadLink | null;
   } = {},
 ): WorkbenchSessionRenderProjection {
   const id = input.id ?? "session-1";
   const tabs = input.tabs ?? [];
-  const rightTabIds =
-    input.rightTabIds ?? tabs.filter((tab) => tab.panelId === "right").map((tab) => tab.id);
-  const bottomTabIds =
-    input.bottomTabIds ?? tabs.filter((tab) => tab.panelId === "bottom").map((tab) => tab.id);
+  const rightTabIds = input.rightTabIds ?? tabs.map((tab) => tab.id);
   let rightLayout = makeWorkbenchPanelLayout(
     rightTabIds,
     input.rightActiveTabId ?? rightTabIds[0] ?? null,
@@ -172,23 +161,12 @@ export function makeTestWorkbenchSession(
     createdAt: TIMESTAMP,
     updatedAt: TIMESTAMP,
     tabs,
-    panels: {
-      right: {
-        collapsed: input.rightCollapsed ?? false,
-        layout: rightLayout,
-        size: {
-          widthPx: 600,
-          fullWidth: input.rightFullWidth ?? false,
-        },
-      },
-      bottom: {
-        collapsed: input.bottomCollapsed ?? true,
-        layout: makeWorkbenchPanelLayout(
-          bottomTabIds,
-          input.bottomActiveTabId ?? bottomTabIds[0] ?? null,
-          "bottom-leaf",
-        ),
-        size: { heightPx: 280 },
+    panel: {
+      collapsed: input.rightCollapsed ?? false,
+      layout: rightLayout,
+      size: {
+        widthPx: 600,
+        fullWidth: input.rightFullWidth ?? false,
       },
     },
   };

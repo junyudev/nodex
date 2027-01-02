@@ -116,7 +116,6 @@ describe("Workbench renderer Agent bridge", () => {
     subject.owner.setScene(
       subject.sceneOwner,
       createWorkbenchSceneSurface(subject.scene, {
-        panelId: "right",
         surface: {
           id: "page-tab",
           kind: "page_stage",
@@ -269,7 +268,6 @@ describe("Workbench renderer Agent bridge", () => {
     const subject = harness();
     subject.owner.setScene(subject.sceneOwner, (scene) =>
       createWorkbenchSceneSurface(scene!, {
-        panelId: "right",
         surface: {
           id: "large-browser",
           kind: "browser",

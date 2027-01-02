@@ -61,6 +61,13 @@ import type { WindowRuntimeLifecycleEvent } from "../window-runtime/window-runti
 import { it as itworkbenchobservationpage } from "vitest";
 import { make as makeWorkbenchTabDescription } from "./WorkbenchTabDescription";
 
+const panel: WorkbenchRendererObservation["panel"] = {
+  collapsed: false,
+  activeGroupId: "group",
+  maximizedGroupId: null,
+  size: {},
+};
+
 describe("WorkbenchAppTools", () => {
   const authority: NodexAgentTurnContext = {
     threadId: "thread",
@@ -73,7 +80,6 @@ describe("WorkbenchAppTools", () => {
   };
   const tab: WorkbenchObservedTab = {
     tabId: "page:secret",
-    panelId: "right",
     groupId: "group",
     protected: false,
     persisted: true,
@@ -114,7 +120,7 @@ describe("WorkbenchAppTools", () => {
       focusedTarget: null,
       tabs: [tab],
       groups: [],
-      panels: [],
+      panel,
       splits: [],
     },
   };
@@ -433,12 +439,11 @@ describe("WorkbenchControl", () => {
       presentationRevision: 7,
       mounted: true,
       focusedTarget: null,
-      panels: [],
+      panel,
       splits: [],
       groups: [
         {
           groupId: "raw-group",
-          panelId: "right",
           tabIds: ["raw-page-id"],
           selectedTabId: "raw-page-id",
           focused: true,
@@ -448,7 +453,6 @@ describe("WorkbenchControl", () => {
       tabs: [
         {
           tabId: "raw-page-id",
-          panelId: "right",
           groupId: "raw-group",
           protected: false,
           persisted: true,
@@ -588,7 +592,6 @@ describe("WorkbenchControl", () => {
   it("accepts semantic open targets while rejecting runtime identity and arbitrary descriptor injection", () => {
     const input = {
       observationId,
-      panelId: "right",
       groupId: "group",
       target: { kind: "browser", url: "https://example.com" },
     };
@@ -610,7 +613,7 @@ describe("WorkbenchControl", () => {
   });
 
   it("accepts a side-only panel change and rejects unknown sides and empty requests", () => {
-    const input = { observationId, panelId: "right", side: "left" };
+    const input = { observationId, side: "left" };
     assert.strictEqual(workbenchControlSchemas.set_panel_state.safeParse(input).success, true);
     assert.strictEqual(
       workbenchControlSchemas.set_panel_state.safeParse({ ...input, side: "right" }).success,
@@ -621,8 +624,7 @@ describe("WorkbenchControl", () => {
       false,
     );
     assert.strictEqual(
-      workbenchControlSchemas.set_panel_state.safeParse({ observationId, panelId: "right" })
-        .success,
+      workbenchControlSchemas.set_panel_state.safeParse({ observationId }).success,
       false,
     );
   });
@@ -639,13 +641,12 @@ describe("WorkbenchControl", () => {
         invocation: {
           ...context.invocation,
           name: "set_panel_state",
-          arguments: { observationId, panelId: "right", side: "left" },
+          arguments: { observationId, side: "left" },
         },
       });
       assert.isFalse(result.isError ?? false);
       assert.deepStrictEqual(requests[0]?.command, {
         kind: "set_panel_state",
-        panelId: "right",
         side: "left",
         collapsed: undefined,
         size: undefined,
@@ -904,11 +905,10 @@ describe("WorkbenchObservation", () => {
       selectedSceneOwner: reference.sceneOwner,
       presentationRevision: 3,
       mounted: true,
-      focusedTarget: { tabId: "page-tab", panelId: "right", groupId: "right-group" },
+      focusedTarget: { tabId: "page-tab", groupId: "right-group" },
       tabs: [
         {
           tabId: "page-tab",
-          panelId: "right",
           groupId: "right-group",
           protected: false,
           persisted: true,
@@ -927,29 +927,13 @@ describe("WorkbenchObservation", () => {
       groups: [
         {
           groupId: "right-group",
-          panelId: "right",
           tabIds: ["page-tab"],
           selectedTabId: "page-tab",
           focused: true,
           visible: true,
         },
       ],
-      panels: [
-        {
-          panelId: "right",
-          collapsed: false,
-          activeGroupId: "right-group",
-          maximizedGroupId: null,
-          size: {},
-        },
-        {
-          panelId: "bottom",
-          collapsed: true,
-          activeGroupId: "bottom-group",
-          maximizedGroupId: null,
-          size: {},
-        },
-      ],
+      panel: { collapsed: false, activeGroupId: "right-group", maximizedGroupId: null, size: {} },
       splits: [],
     };
 
@@ -1076,7 +1060,6 @@ describe("WorkbenchObservation", () => {
         const input = {
           observationId: "observation",
           kind: "tabs" as const,
-          panelId: "right" as const,
           groupId: "group",
           limit: 2,
         };
@@ -1093,7 +1076,6 @@ describe("WorkbenchObservation", () => {
         for (const changed of [
           { observationId: "other" },
           { kind: "groups" as const },
-          { panelId: "bottom" as const },
           { groupId: "other" },
         ])
           expect(readWorkbenchObservationPage([1, 2, 3], { ...continued, ...changed })).toBeNull();
@@ -1118,7 +1100,6 @@ describe("WorkbenchTabDescription", () => {
   const make = makeWorkbenchTabDescription;
   const tab: WorkbenchObservedTab = {
     tabId: "surface",
-    panelId: "right",
     groupId: "group",
     protected: false,
     persisted: true,

@@ -1,17 +1,10 @@
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
-import type { PanelId } from "@/lib/types";
-import { omitRecordKey } from "@/lib/utils";
 import {
   isNewTabToolKind,
   type NewTabShortcutPreference,
   type NewTabToolKind,
 } from "./workbench-new-tab-model";
 import { PANEL_NEW_TAB_ACTIONS } from "./workbench-panel-actions";
-
-/** Each panel's New tab arrangement. A missing panel uses the default. */
-export type NewTabShortcutPreferences = Readonly<
-  Partial<Record<PanelId, NewTabShortcutPreference>>
->;
 
 const toolKinds = new Set<string>(
   PANEL_NEW_TAB_ACTIONS.map(({ kind }) => kind).filter(isNewTabToolKind),
@@ -32,35 +25,28 @@ function decodeToolKinds(values: readonly unknown[]): NewTabToolKind[] {
   return [...kinds];
 }
 
-/** Reads each panel independently so a malformed entry falls back to that panel's defaults. */
-export function decodeNewTabShortcutPreferences(value: unknown): NewTabShortcutPreferences {
-  if (value === null || typeof value !== "object") return {};
-  const preferences: Partial<Record<PanelId, NewTabShortcutPreference>> = {};
-  for (const panelId of ["right", "bottom"] as const) {
-    try {
-      if (Array.isArray(value) || !Object.hasOwn(value, panelId)) continue;
-      const panel = (value as Record<PanelId, unknown>)[panelId];
-      if (panel === null || typeof panel !== "object" || Array.isArray(panel)) continue;
-      const { order, pinned } = panel as Record<string, unknown>;
-      if (!Array.isArray(order) || !Array.isArray(pinned)) continue;
-      preferences[panelId] = { order: decodeToolKinds(order), pinned: decodeToolKinds(pinned) };
-    } catch {
-      // Treat an unreadable panel as missing.
-    }
-  }
-  return preferences;
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Reads an arrangement; anything malformed falls back to the default. */
+export function decodeNewTabShortcutPreference(value: unknown): NewTabShortcutPreference | null {
+  if (!isRecord(value)) return null;
+  // An arrangement saved by an earlier version is filed under its panel.
+  const { order, pinned } = isRecord(value.right) ? value.right : value;
+  if (!Array.isArray(order) || !Array.isArray(pinned)) return null;
+  return { order: decodeToolKinds(order), pinned: decodeToolKinds(pinned) };
 }
 
-const newTabShortcutsAtom = persistedAtom<NewTabShortcutPreferences>({
+const newTabShortcutsAtom = persistedAtom<NewTabShortcutPreference | null>({
   debugLabel: "new-tab-shortcuts",
   storageKey: "nodex:new-tab-shortcuts:v1",
-  defaultValue: {},
+  defaultValue: null,
   hydration: "eager",
-  decode: decodeNewTabShortcutPreferences,
+  decode: decodeNewTabShortcutPreference,
 });
 
-/** The person's New tab arrangement for one panel, shared by every New tab and window. */
-export function useNewTabShortcutPreference(panelId: PanelId): {
+/** The person's New tab arrangement, shared by every New tab and window. */
+export function useNewTabShortcutPreference(): {
   /** Null until the person pins, unpins or reorders, and again after Reset to default. */
   readonly preference: NewTabShortcutPreference | null;
   /** False while the stored arrangement is still loading. */
@@ -70,14 +56,12 @@ export function useNewTabShortcutPreference(panelId: PanelId): {
   const loadable = usePersistedAtomValue(newTabShortcutsAtom);
   const write = useSetPersistedAtom(newTabShortcutsAtom);
   const update = (next: NewTabShortcutPreference | null) => {
-    void write((current) =>
-      next === null ? omitRecordKey(current, panelId) : { ...current, [panelId]: next },
-    ).catch(() => {
+    void write(next).catch(() => {
       // The preference stays applied in this window. The next change retries the write.
     });
   };
   return {
-    preference: loadable.value[panelId] ?? null,
+    preference: loadable.value,
     ready: loadable.status !== "loading",
     update,
   };

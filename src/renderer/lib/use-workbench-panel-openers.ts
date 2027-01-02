@@ -92,7 +92,6 @@ import type { OpenPageTabHandler } from "@/components/workbench/workbench-page-s
 import type { OpenPageStageOptions } from "@/components/board/open-page-stage";
 import type {
   CodexCollaborationModeKind,
-  PanelId,
   Project,
   WorkbenchTabUpdateInput,
   WorkbenchTabCreateInput,
@@ -121,7 +120,6 @@ export interface SideChatSurfaceOpenInput {
   readonly sideChatSessionId: string;
   /** The tab title when it is not open yet. */
   readonly title: string;
-  readonly panelId?: PanelId;
   readonly leafId?: string;
   /**
    * `background` adds the tab without selecting it, and reveals its panel only when that panel
@@ -145,11 +143,9 @@ function resolvePreviewSurfaceSlot(
   previewTabsByPanel: WorkbenchPanelController["previewTabsByPanel"],
 ): WorkbenchPanelSurfaceSlot | null {
   if (!sourceSurfaceId) return null;
-  for (const panelId of ["right", "bottom"] as const) {
-    for (const leaf of listWorkbenchPanelLeaves(session.panels[panelId].layout)) {
-      const preview = getRenderablePanelPreviewTab(session, panelId, leaf.id, previewTabsByPanel);
-      if (preview?.id === sourceSurfaceId) return { panelId, leafId: leaf.id };
-    }
+  for (const leaf of listWorkbenchPanelLeaves(session.panel.layout)) {
+    const preview = getRenderablePanelPreviewTab(session, leaf.id, previewTabsByPanel);
+    if (preview?.id === sourceSurfaceId) return { leafId: leaf.id };
   }
   return null;
 }
@@ -208,7 +204,6 @@ export function createImageEditorPanelTab(input: {
     sessionId: input.sessionId,
     projectId: input.options.projectId,
     threadId: input.options.threadId,
-    panelId: "right",
     leafId: input.leafId,
     title: input.options.title,
     tooltip: input.options.tooltip,
@@ -223,13 +218,10 @@ export function removeImageEditorPreviewsFromLeaf(
   tabs: readonly ImageEditorPanelTab[],
   leafId: string,
 ): ImageEditorPanelTab[] {
-  return tabs.filter(
-    (tab) => tab.preview !== true || tab.panelId !== "right" || (tab.leafId ?? leafId) !== leafId,
-  );
+  return tabs.filter((tab) => tab.preview !== true || (tab.leafId ?? leafId) !== leafId);
 }
 
 export interface OpenCanvasStageOptions {
-  readonly targetPanelId?: PanelId;
   readonly targetLeafId?: string;
   readonly placement?: WorkbenchSurfaceRelativePlacement;
 }
@@ -263,7 +255,7 @@ type PanelLifecycle = Pick<
   | "closeTab"
   | "ensureActivePanelOpenWithoutRefresh"
   | "pinPreviewTab"
-  | "setActivePanelTab"
+  | "selectPanelTab"
   | "updateActivePanel"
 >;
 
@@ -355,7 +347,7 @@ export function useWorkbenchPanelOpeners({
     closeTab,
     ensureActivePanelOpenWithoutRefresh,
     pinPreviewTab,
-    setActivePanelTab,
+    selectPanelTab,
     updateActivePanel,
   } = lifecycle;
 
@@ -383,8 +375,7 @@ export function useWorkbenchPanelOpeners({
       if (!activeSession) return false;
       if (options.policy === "disabled") return false;
 
-      const panelId = "right" as const;
-      const leafId = resolveSessionPanelActiveLeafId(activeSession, panelId);
+      const leafId = resolveSessionPanelActiveLeafId(activeSession);
       const tab = createImageEditorPanelTab({
         sessionId: activeSession.id,
         leafId,
@@ -404,23 +395,23 @@ export function useWorkbenchPanelOpeners({
       });
       panelControllerRef.current.upsertEphemeralTab(tab);
 
-      await updateActivePanel(panelId, {
+      await updateActivePanel({
         size: {
-          ...activeSession.panels[panelId].size,
+          ...activeSession.panel.size,
           fullWidth: options.initialView === "playground",
         },
       });
 
       if (consumeImagePanelAutoExpansion()) {
         panelControllerRef.current.updatePanelCollapsedOverrides((current) => {
-          const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, panelId);
+          const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id);
           return {
             ...current,
             [slotKey]: false,
           };
         });
       }
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
       return true;
     },
     [activeSession, ensureActivePanelOpenWithoutRefresh, updateActivePanel],
@@ -527,7 +518,6 @@ export function useWorkbenchPanelOpeners({
   const openSideChat = useCallback(
     async (
       request: ThreadOpenSideChatInput & {
-        targetPanelId?: PanelId;
         targetLeafId?: string;
         retryTabId?: string;
         collaborationMode?: CodexCollaborationModeKind;
@@ -549,47 +539,43 @@ export function useWorkbenchPanelOpeners({
       if (request.kind === "selection" && activeSession) {
         const controller = panelControllerRef.current;
         const model = buildSessionPanelRenderModel({ ...controller, session: activeSession });
-        const candidates = (["right", "bottom"] as const).flatMap((panelId) =>
-          Object.entries(model.renderableTabsByPanelLeaf[panelId]).flatMap(([leafId, tabs]) =>
-            tabs.flatMap((tab): SideChatReuseCandidate[] => {
-              const active = model.activeTabIdsByPanelLeaf[panelId][leafId] === tab.id;
-              if (isSideChatPanelTab(tab))
-                return [
-                  {
-                    tabId: tab.id,
-                    panelId,
-                    active,
-                    accepting:
-                      (tab.status === "loading" && tab.draftAttachmentMode === "append") ||
-                      (tab.status === "ready" &&
-                        Boolean(
-                          tab.threadId &&
-                          readLocalConversation(tab.threadId, activeSession.thread?.executionHostId)
-                            ?.statusType === "idle",
-                        )),
-                    native: tab,
-                    sideChatSessionId: null,
-                  },
-                ];
-              if (isTransientPanelTab(tab) || tab.kind !== "side_chat") return [];
-              const sideChatSessionId = tab.config.sessionId;
-              const creation = controller.sideChatCreations[sideChatSessionId];
+        const candidates = Object.entries(model.renderableTabsByLeaf).flatMap(([leafId, tabs]) =>
+          tabs.flatMap((tab): SideChatReuseCandidate[] => {
+            const active = model.activeTabIdsByLeaf[leafId] === tab.id;
+            if (isSideChatPanelTab(tab))
               return [
                 {
                   tabId: tab.id,
-                  panelId,
                   active,
                   accepting:
-                    creation?.status === "creating"
-                      ? creation.draftAttachmentMode === "append"
-                      : creation?.status !== "failed" &&
-                        agentRuntimeActivityStore.read(sideChatSessionId) === null,
-                  native: null,
-                  sideChatSessionId,
+                    (tab.status === "loading" && tab.draftAttachmentMode === "append") ||
+                    (tab.status === "ready" &&
+                      Boolean(
+                        tab.threadId &&
+                        readLocalConversation(tab.threadId, activeSession.thread?.executionHostId)
+                          ?.statusType === "idle",
+                      )),
+                  native: tab,
+                  sideChatSessionId: null,
                 },
               ];
-            }),
-          ),
+            if (isTransientPanelTab(tab) || tab.kind !== "side_chat") return [];
+            const sideChatSessionId = tab.config.sessionId;
+            const creation = controller.sideChatCreations[sideChatSessionId];
+            return [
+              {
+                tabId: tab.id,
+                active,
+                accepting:
+                  creation?.status === "creating"
+                    ? creation.draftAttachmentMode === "append"
+                    : creation?.status !== "failed" &&
+                      agentRuntimeActivityStore.read(sideChatSessionId) === null,
+                native: null,
+                sideChatSessionId,
+              },
+            ];
+          }),
         );
         const reusable = selectReusableSideChat(candidates);
         const selections = input.promptInput?.selectedTextAttachments ?? [];
@@ -624,14 +610,13 @@ export function useWorkbenchPanelOpeners({
                 focusNonce: Date.now(),
               },
             );
-          await setActivePanelTab(reusable.panelId, reusable.tabId, { openPanel: true });
-          await ensureActivePanelOpenWithoutRefresh(reusable.panelId);
+          await selectPanelTab(reusable.tabId);
+          await ensureActivePanelOpenWithoutRefresh();
           return;
         }
         if (reusable?.native) {
           const native = reusable.native;
-          const leafId =
-            native.leafId ?? resolveSessionPanelActiveLeafId(activeSession, native.panelId);
+          const leafId = native.leafId ?? resolveSessionPanelActiveLeafId(activeSession);
           controller.updateSideChatTabsBySession((current) => ({
             ...current,
             [activeSession.id]: (current[activeSession.id] ?? []).map((tab) =>
@@ -654,11 +639,7 @@ export function useWorkbenchPanelOpeners({
                 : tab,
             ),
           }));
-          const slotKey = makeWorkbenchSessionPanelSlotKey(
-            activeSession.id,
-            native.panelId,
-            leafId,
-          );
+          const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, leafId);
           controller.updateSideChatActiveTabByPanel((current) => ({
             ...current,
             [slotKey]: native.id,
@@ -677,7 +658,7 @@ export function useWorkbenchPanelOpeners({
                 focusNonce: Date.now(),
               },
             );
-          await ensureActivePanelOpenWithoutRefresh(native.panelId);
+          await ensureActivePanelOpenWithoutRefresh();
           return;
         }
       }
@@ -726,7 +707,6 @@ export function useWorkbenchPanelOpeners({
           sourceSessionId: activeSession.id,
           sideChatSessionId,
           title,
-          panelId: input.targetPanelId,
           leafId: input.targetLeafId,
         });
         if (!tabId) {
@@ -759,13 +739,9 @@ export function useWorkbenchPanelOpeners({
       const focus = beginWorkbenchFocus();
       const sourceLocation = workbenchOwner.read().windowState.location;
       const submittedPresentation = workbenchCodexControl.captureSubmissionPresentation();
-      const panelId = input.targetPanelId ?? "right";
-      const leafId = input.targetLeafId ?? resolveSessionPanelActiveLeafId(activeSession, panelId);
+      const leafId = input.targetLeafId ?? resolveSessionPanelActiveLeafId(activeSession);
       const parentThreadId = activeSession.thread.threadId;
-      const existingPanelSideChats = (sideChatTabsBySession[activeSession.id] ?? []).filter(
-        (tab) => tab.panelId === panelId,
-      );
-      const index = existingPanelSideChats.length + 1;
+      const index = (sideChatTabsBySession[activeSession.id] ?? []).length + 1;
       const title =
         (input.kind !== "draft" ? sideChatRequestTitle(input.prompt ?? "") : null) ??
         getSideChatTabTitle(index);
@@ -775,7 +751,6 @@ export function useWorkbenchPanelOpeners({
         sideChat: true,
         id: loadingTabId,
         sessionId: activeSession.id,
-        panelId,
         leafId,
         parentThreadId,
         parentNavigationPath,
@@ -788,7 +763,7 @@ export function useWorkbenchPanelOpeners({
       };
 
       panelControllerRef.current.upsertEphemeralTab(loadingTab);
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
 
       await runWithCleanup(
         async () => {
@@ -879,7 +854,7 @@ export function useWorkbenchPanelOpeners({
       activeSession,
       ensureActivePanelOpenWithoutRefresh,
       openSideChatSurface,
-      setActivePanelTab,
+      selectPanelTab,
       sideChatTabsBySession,
       startSideChatCreation,
       focusLanding,
@@ -936,49 +911,44 @@ export function useWorkbenchPanelOpeners({
         panelControllerRef.current.sideChatTabsBySession[sourceSession.id]?.find(
           (tab) => tab.id === tabId,
         );
-      const revealPanel = (panelId: PanelId) =>
+      const revealPanel = () =>
         panelControllerRef.current.updatePanelCollapsedOverrides((current) => {
-          const slotKey = makeWorkbenchSessionPanelSlotKey(sourceSession.id, panelId);
+          const slotKey = makeWorkbenchSessionPanelSlotKey(sourceSession.id);
           return { ...current, [slotKey]: false };
         });
       const existingTab = findTab();
       if (existingTab) {
-        const leafId =
-          existingTab.leafId ?? resolveSessionPanelActiveLeafId(sourceSession, existingTab.panelId);
-        const leaf = listWorkbenchPanelLeaves(
-          sourceSession.panels[existingTab.panelId].layout,
-        ).find((candidate) => candidate.id === leafId);
+        const leafId = existingTab.leafId ?? resolveSessionPanelActiveLeafId(sourceSession);
+        const leaf = listWorkbenchPanelLeaves(sourceSession.panel.layout).find(
+          (candidate) => candidate.id === leafId,
+        );
         panelControllerRef.current.selectRenderableTab({
           sessionId: sourceSession.id,
-          panelId: existingTab.panelId,
           leafId,
           tabId,
           durableTabIds: new Set(leaf?.tabIds ?? []),
         });
-        revealPanel(existingTab.panelId);
+        revealPanel();
         land(tabId, chat);
         return true;
       }
 
-      const panelId = "right" as const;
-      const panelSideChats = (
-        panelControllerRef.current.sideChatTabsBySession[sourceSession.id] ?? []
-      ).filter((tab) => tab.panelId === panelId);
+      const openSideChats =
+        panelControllerRef.current.sideChatTabsBySession[sourceSession.id] ?? [];
       // Upserting selects the rebuilt tab in its slot.
       panelControllerRef.current.upsertEphemeralTab({
         sideChat: true,
         id: tabId,
         sessionId: sourceSession.id,
-        panelId,
-        leafId: resolveSessionPanelActiveLeafId(sourceSession, panelId),
+        leafId: resolveSessionPanelActiveLeafId(sourceSession),
         parentThreadId: target.parentThreadId,
         parentNavigationPath: target.parentNavigationPath,
         threadId: target.threadId,
-        title: getSideChatTabTitle(panelSideChats.length + 1),
+        title: getSideChatTabTitle(openSideChats.length + 1),
         status: "ready",
         stateKey: Date.now(),
       });
-      revealPanel(panelId);
+      revealPanel();
       land(tabId, chat);
       return true;
     },
@@ -990,15 +960,13 @@ export function useWorkbenchPanelOpeners({
       if (!activeSession || activeSession.projectId === null) return;
       const projectId = activeSession.projectId;
 
-      const panelId: PanelId = "right";
-      const leafId = resolveSessionPanelActiveLeafId(activeSession, panelId);
+      const leafId = resolveSessionPanelActiveLeafId(activeSession);
       const tabId = `mcp-app:${input.mcpAppId}`;
       const tab: McpAppPanelTab = {
         mcpApp: true,
         id: tabId,
         sessionId: activeSession.id,
         projectId,
-        panelId,
         leafId,
         title: input.title.trim() || input.server,
         stateKey: Date.now(),
@@ -1006,7 +974,7 @@ export function useWorkbenchPanelOpeners({
       };
 
       panelControllerRef.current.upsertEphemeralTab(tab);
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
     },
     [activeSession, ensureActivePanelOpenWithoutRefresh],
   );
@@ -1015,15 +983,13 @@ export function useWorkbenchPanelOpeners({
     async (input: ThreadPlanSidePanelTarget) => {
       if (!activeSession || activeSession.projectId === null) return;
       const projectId = activeSession.projectId;
-      const panelId: PanelId = "right";
-      const leafId = resolveSessionPanelActiveLeafId(activeSession, panelId);
+      const leafId = resolveSessionPanelActiveLeafId(activeSession);
       const tabId = "plan";
       const tab: PlanPanelTab = {
         planPanel: true,
         id: tabId,
         sessionId: activeSession.id,
         projectId,
-        panelId,
         leafId,
         title: "Plan",
         stateKey: Date.now(),
@@ -1038,13 +1004,13 @@ export function useWorkbenchPanelOpeners({
 
       panelControllerRef.current.upsertEphemeralTab(tab);
       panelControllerRef.current.updatePanelCollapsedOverrides((current) => {
-        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, panelId);
+        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id);
         return {
           ...current,
           [slotKey]: false,
         };
       });
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
     },
     [activeSession, ensureActivePanelOpenWithoutRefresh],
   );
@@ -1053,8 +1019,7 @@ export function useWorkbenchPanelOpeners({
     async (input: ThreadSummaryPanelAutomationOpenInput) => {
       if (!activeSession) return;
       const projectId = activeSession.projectId;
-      const panelId: PanelId = "right";
-      const leafId = resolveSessionPanelActiveLeafId(activeSession, panelId);
+      const leafId = resolveSessionPanelActiveLeafId(activeSession);
       const mode = input.mode ?? "open";
       const automationId = input.automationId ?? input.updateInput?.id ?? null;
       const suggestionKey =
@@ -1074,7 +1039,6 @@ export function useWorkbenchPanelOpeners({
         id: tabId,
         sessionId: activeSession.id,
         projectId,
-        panelId,
         leafId,
         title: input.title.trim() || "Automation",
         stateKey: Date.now(),
@@ -1085,7 +1049,7 @@ export function useWorkbenchPanelOpeners({
       };
 
       panelControllerRef.current.upsertEphemeralTab(tab);
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
     },
     [activeSession, ensureActivePanelOpenWithoutRefresh],
   );
@@ -1143,7 +1107,6 @@ export function useWorkbenchPanelOpeners({
               tabId: loadingTabId,
               settle: (tab) => ({
                 ...existingTab,
-                panelId: tab.panelId,
                 leafId: tab.leafId,
                 threadId: null,
                 status: "failed",
@@ -1172,7 +1135,6 @@ export function useWorkbenchPanelOpeners({
       kind?: "file" | "directory";
       path: string;
       title: string;
-      panelId: PanelId;
       mode?: "preview" | "durable";
       workspaceRoot?: string | null;
       location?: WorkspaceFileRevealLocation;
@@ -1184,7 +1146,7 @@ export function useWorkbenchPanelOpeners({
       const hostId = input.hostId ?? "local";
       const sessionProjectId = activeSession.projectId;
       const previewsAtOpen = panelControllerRef.current.previewTabsByPanel;
-      const leafId = resolveSessionPanelActiveLeafId(activeSession, input.panelId);
+      const leafId = resolveSessionPanelActiveLeafId(activeSession);
       const project =
         sessionProjectId === null
           ? null
@@ -1213,7 +1175,7 @@ export function useWorkbenchPanelOpeners({
           ? normalizeOptionalPath(getWorkspaceFileParentPath(input.path))
           : undefined) ??
         null;
-      const activeTabId = resolveSessionPanelActiveTabId(activeSession, input.panelId);
+      const activeTabId = resolveSessionPanelActiveTabId(activeSession);
       const durableFilesTabs = activeSession.tabs.flatMap((tab) => {
         if (tab.kind !== "files") {
           return [];
@@ -1237,9 +1199,9 @@ export function useWorkbenchPanelOpeners({
         if (input.kind !== "directory") recordWorkspaceSearchFile(hostId, canonicalPath);
         return true;
       };
-      const matchingPreview = (["right", "bottom"] as const).flatMap((panelId) =>
-        listWorkbenchPanelLeaves(activeSession.panels[panelId].layout).flatMap((leaf) => {
-          const tab = getRenderablePanelPreviewTab(activeSession, panelId, leaf.id, previewsAtOpen);
+      const matchingPreview = listWorkbenchPanelLeaves(activeSession.panel.layout).flatMap(
+        (leaf) => {
+          const tab = getRenderablePanelPreviewTab(activeSession, leaf.id, previewsAtOpen);
           if (tab?.kind !== "files" || !tab.config.path) return [];
           if (
             workbenchFileResourceId(
@@ -1249,14 +1211,12 @@ export function useWorkbenchPanelOpeners({
             ) !== workbenchFileResourceId(hostId, canonicalPath)
           )
             return [];
-          return [{ panelId, leafId: leaf.id, tab }];
-        }),
+          return [{ leafId: leaf.id, tab }];
+        },
       )[0];
-      const previewPanelId = matchingPreview?.panelId ?? input.panelId;
       const previewLeafId = matchingPreview?.leafId ?? leafId;
       const renderablePreviewTab =
-        matchingPreview?.tab ??
-        getRenderablePanelPreviewTab(activeSession, input.panelId, leafId, previewsAtOpen);
+        matchingPreview?.tab ?? getRenderablePanelPreviewTab(activeSession, leafId, previewsAtOpen);
       const filesPreviewTab =
         renderablePreviewTab?.kind === "files"
           ? {
@@ -1321,22 +1281,19 @@ export function useWorkbenchPanelOpeners({
       if (decision.kind === "focus-durable") {
         const existing = activeSession.tabs.find((tab) => tab.id === decision.tabId);
         if (!existing) return false;
-        await setActivePanelTab(existing.panelId, decision.tabId, { openPanel: true });
+        await selectPanelTab(decision.tabId);
         if (input.isCurrent?.() === false) return false;
         applyRevealToDurableTab(decision.tabId);
         return didOpen();
       }
       if (decision.kind === "focus-preview") {
-        applyRevealToPreviewTab(
-          makeWorkbenchSessionPanelSlotKey(activeSession.id, previewPanelId, previewLeafId),
-        );
-        await setActivePanelTab(previewPanelId, decision.tabId, { openPanel: true });
+        applyRevealToPreviewTab(makeWorkbenchSessionPanelSlotKey(activeSession.id, previewLeafId));
+        await selectPanelTab(decision.tabId);
         return didOpen();
       }
       if (decision.kind === "create-from-empty") {
         const created = await createSessionViewTab({
           sessionId: activeSession.id,
-          panelId: input.panelId,
           targetLeafId: leafId,
           kind: "files",
           title: input.title || getWorkspaceFileName(input.path),
@@ -1350,14 +1307,12 @@ export function useWorkbenchPanelOpeners({
           preferredActiveTabId: created.id,
         });
         if (input.isCurrent?.() === false) return false;
-        await ensureActivePanelOpenWithoutRefresh(input.panelId);
+        await ensureActivePanelOpenWithoutRefresh();
         return didOpen();
       }
       if (decision.kind === "pin-preview") {
-        applyRevealToPreviewTab(
-          makeWorkbenchSessionPanelSlotKey(activeSession.id, previewPanelId, previewLeafId),
-        );
-        await pinPreviewTab(previewPanelId, decision.tabId, previewLeafId);
+        applyRevealToPreviewTab(makeWorkbenchSessionPanelSlotKey(activeSession.id, previewLeafId));
+        await pinPreviewTab(decision.tabId, previewLeafId);
         return didOpen();
       }
 
@@ -1378,7 +1333,6 @@ export function useWorkbenchPanelOpeners({
       if (decision.kind === "create-durable") {
         const created = await createSessionViewTab({
           sessionId: activeSession.id,
-          panelId: input.panelId,
           targetLeafId: leafId,
           kind: "files",
           title: input.title || getWorkspaceFileName(input.path),
@@ -1387,22 +1341,21 @@ export function useWorkbenchPanelOpeners({
         if (!created) return false;
         if (input.isCurrent?.() === false) return false;
         applyRevealToDurableTab(created.id);
-        await ensureActivePanelOpenWithoutRefresh(input.panelId);
+        await ensureActivePanelOpenWithoutRefresh();
         return didOpen();
       }
 
       const currentPreview = getRenderablePanelPreviewTab(
         activeSession,
-        input.panelId,
         leafId,
         panelControllerRef.current.previewTabsByPanel,
       );
       if (!sameWorkbenchPreviewInstance(currentPreview, renderablePreviewTab)) return false;
       panelControllerRef.current.updatePreviewTabsByPanel((current) => {
-        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, input.panelId, leafId);
+        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, leafId);
         return {
           ...current,
-          [slotKey]: makePreviewWorkspaceFileTab(activeSession, input.panelId, {
+          [slotKey]: makePreviewWorkspaceFileTab(activeSession, {
             leafId,
             hostId,
             path: input.path,
@@ -1413,7 +1366,7 @@ export function useWorkbenchPanelOpeners({
           }),
         };
       });
-      await ensureActivePanelOpenWithoutRefresh(input.panelId);
+      await ensureActivePanelOpenWithoutRefresh();
       await refreshProjectSessions(sessionProjectId);
       return didOpen();
     },
@@ -1426,7 +1379,7 @@ export function useWorkbenchPanelOpeners({
       pinPreviewTab,
       projects,
       refreshProjectSessions,
-      setActivePanelTab,
+      selectPanelTab,
       updateTab,
     ],
   );
@@ -1467,17 +1420,10 @@ export function useWorkbenchPanelOpeners({
           tab.kind === "page_stage" && "pageId" in tab.config && tab.config.pageId === pageId,
       );
       if (existing) {
-        const existingLeafId = resolveLeafIdForPanelTab(
-          activeSession,
-          existing.panelId,
-          existing.id,
-        );
-        clearPanelPreviewTab(activeSession.id, existing.panelId, existingLeafId);
-        await updateActivePanel(existing.panelId, { collapsed: false });
-        await setActivePanelTab(existing.panelId, existing.id, {
-          leafId: existingLeafId,
-          openPanel: true,
-        });
+        const existingLeafId = resolveLeafIdForPanelTab(activeSession, existing.id);
+        clearPanelPreviewTab(activeSession.id, existingLeafId);
+        await updateActivePanel({ collapsed: false });
+        await selectPanelTab(existing.id);
         return;
       }
 
@@ -1486,29 +1432,19 @@ export function useWorkbenchPanelOpeners({
         options?.placement?.sourceSurfaceId,
         previewTabsByPanel,
       );
-      const placement = resolveSessionPanelSurfaceTarget(
-        activeSession,
-        "right",
-        options?.placement,
-        {
-          rightPanelFullWidth,
-          sourceSlot: sourcePreviewSlot,
-        },
-      );
-      let targetPanelId = placement.kind === "existing" ? placement.panelId : "right";
+      const placement = resolveSessionPanelSurfaceTarget(activeSession, options?.placement, {
+        panelFullWidth: rightPanelFullWidth,
+        sourceSlot: sourcePreviewSlot,
+      });
       let targetLeafId = placement.kind === "existing" ? placement.leafId : undefined;
       if (placement.kind === "ensure-right") {
         targetLeafId = panelControllerRef.current.durable.ensureLeafToRight(activeSession, {
-          panelId: "right",
           leafId: placement.sourceLeafId,
         });
-        targetPanelId = "right";
       }
-      const previewLeafId =
-        targetLeafId ?? resolveSessionPanelActiveLeafId(activeSession, targetPanelId);
+      const previewLeafId = targetLeafId ?? resolveSessionPanelActiveLeafId(activeSession);
       const matchingPreviewTab = getRenderablePanelPreviewTab(
         activeSession,
-        targetPanelId,
         previewLeafId,
         previewTabsByPanel,
       );
@@ -1518,36 +1454,31 @@ export function useWorkbenchPanelOpeners({
         "pageId" in matchingPreviewTab.config &&
         matchingPreviewTab.config.pageId === pageId
       ) {
-        await pinPreviewTab(targetPanelId, matchingPreviewTab.id, previewLeafId);
+        await pinPreviewTab(matchingPreviewTab.id, previewLeafId);
         return;
       }
 
       if (options?.openMode === "preview") {
         panelControllerRef.current.updatePreviewTabsByPanel((current) => {
-          const slotKey = makeWorkbenchSessionPanelSlotKey(
-            activeSession.id,
-            targetPanelId,
-            previewLeafId,
-          );
+          const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, previewLeafId);
           return {
             ...current,
-            [slotKey]: makePreviewPageStageTab(activeSession, targetPanelId, {
+            [slotKey]: makePreviewPageStageTab(activeSession, {
               pageId,
               titleSnapshot,
             }),
           };
         });
-        await ensureActivePanelOpenWithoutRefresh(targetPanelId);
+        await ensureActivePanelOpenWithoutRefresh();
         await refreshProjectSessions(sessionProjectId);
         return;
       }
 
       if (sourcePreviewSlot) {
-        clearPanelPreviewTab(activeSession.id, sourcePreviewSlot.panelId, sourcePreviewSlot.leafId);
+        clearPanelPreviewTab(activeSession.id, sourcePreviewSlot.leafId);
       }
       await createSessionViewTab({
         sessionId: activeSession.id,
-        panelId: targetPanelId,
         ...(targetLeafId ? { targetLeafId } : {}),
         kind: "page_stage",
         title: titleSnapshot || pageId,
@@ -1556,7 +1487,7 @@ export function useWorkbenchPanelOpeners({
           titleSnapshot,
         },
       });
-      await ensureActivePanelOpenWithoutRefresh(targetPanelId);
+      await ensureActivePanelOpenWithoutRefresh();
     },
     [
       activeSession,
@@ -1571,7 +1502,7 @@ export function useWorkbenchPanelOpeners({
       previewTabsByPanel,
       refreshProjectSessions,
       rightPanelFullWidth,
-      setActivePanelTab,
+      selectPanelTab,
       updateActivePanel,
     ],
   );
@@ -1589,8 +1520,8 @@ export function useWorkbenchPanelOpeners({
         },
         readPreviews: () => workbenchOwner.read().ephemeralPanels.previewTabsByPanel,
         controller: panelControllerRef.current,
-        lifecycle: { setActivePanelTab, pinPreviewTab },
-        rightPanelFullWidth,
+        lifecycle: { selectPanelTab, pinPreviewTab },
+        panelFullWidth: rightPanelFullWidth,
         createTab: createSessionViewTab,
         prepareClose: preparePageFilePreviewClose,
       });
@@ -1600,7 +1531,7 @@ export function useWorkbenchPanelOpeners({
       presentOwnedScenePageFile,
       preparePageFilePreviewClose,
       workbenchOwner,
-      setActivePanelTab,
+      selectPanelTab,
       pinPreviewTab,
       rightPanelFullWidth,
       createSessionViewTab,
@@ -1613,16 +1544,9 @@ export function useWorkbenchPanelOpeners({
 
       const existing = findCanvasStageTab(activeSession, projectId, canvasBlockId);
       if (existing) {
-        const existingLeafId = resolveLeafIdForPanelTab(
-          activeSession,
-          existing.panelId,
-          existing.id,
-        );
-        clearPanelPreviewTab(activeSession.id, existing.panelId, existingLeafId);
-        await setActivePanelTab(existing.panelId, existing.id, {
-          leafId: existingLeafId,
-          openPanel: true,
-        });
+        const existingLeafId = resolveLeafIdForPanelTab(activeSession, existing.id);
+        clearPanelPreviewTab(activeSession.id, existingLeafId);
+        await selectPanelTab(existing.id);
         return true;
       }
 
@@ -1631,34 +1555,24 @@ export function useWorkbenchPanelOpeners({
         options?.placement?.sourceSurfaceId,
         previewTabsByPanel,
       );
-      const placement = resolveSessionPanelSurfaceTarget(
-        activeSession,
-        options?.targetPanelId ?? "right",
-        options?.placement,
-        {
-          rightPanelFullWidth,
-          sourceSlot: sourcePreviewSlot,
-        },
-      );
-      let panelId = placement.kind === "existing" ? placement.panelId : "right";
+      const placement = resolveSessionPanelSurfaceTarget(activeSession, options?.placement, {
+        panelFullWidth: rightPanelFullWidth,
+        sourceSlot: sourcePreviewSlot,
+      });
       let leafId = placement.kind === "existing" ? placement.leafId : options?.targetLeafId;
-      if (placement.kind === "fallback") panelId = placement.panelId;
       if (placement.kind === "ensure-right") {
         leafId = panelControllerRef.current.durable.ensureLeafToRight(activeSession, {
-          panelId: "right",
           leafId: placement.sourceLeafId,
         });
-        panelId = "right";
       }
       if (leafId === null || leafId === undefined)
-        leafId = resolveSessionPanelActiveLeafId(activeSession, panelId);
+        leafId = resolveSessionPanelActiveLeafId(activeSession);
       if (sourcePreviewSlot) {
-        clearPanelPreviewTab(activeSession.id, sourcePreviewSlot.panelId, sourcePreviewSlot.leafId);
+        clearPanelPreviewTab(activeSession.id, sourcePreviewSlot.leafId);
       }
-      clearPanelPreviewTab(activeSession.id, panelId, leafId);
+      clearPanelPreviewTab(activeSession.id, leafId);
       const created = await createSessionViewTab({
         sessionId: activeSession.id,
-        panelId,
         targetLeafId: leafId,
         kind: "canvas_stage",
         title: titleSnapshot?.trim() || "Canvas",
@@ -1670,10 +1584,7 @@ export function useWorkbenchPanelOpeners({
       });
       if (!created) return false;
 
-      await setActivePanelTab(panelId, created.id, {
-        leafId,
-        openPanel: true,
-      });
+      await selectPanelTab(created.id);
       return true;
     },
     [
@@ -1682,7 +1593,7 @@ export function useWorkbenchPanelOpeners({
       createSessionViewTab,
       previewTabsByPanel,
       rightPanelFullWidth,
-      setActivePanelTab,
+      selectPanelTab,
     ],
   );
 

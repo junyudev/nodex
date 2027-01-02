@@ -1,6 +1,5 @@
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import type {
-  PanelId,
   ProjectSession,
   ProjectSessionSummary,
   WorkbenchPanelState,
@@ -26,14 +25,14 @@ export interface WorkbenchSessionPresentation {
 export type WorkbenchSessionRenderProjection = ProjectSession & {
   /** Moves and first sends need the Session Core admits, even while its composer is ready. */
   readonly draftConfirmation?: Promise<ProjectSession>;
-  panels: Record<PanelId, WorkbenchPanelState>;
+  panel: WorkbenchPanelState;
   tabs: WorkbenchTabProjection[];
 };
 
 /** Panel projection can describe a restored Scene before its exact Session detail is hydrated. */
 export type WorkbenchSessionPanelProjection = Pick<
   WorkbenchSessionRenderProjection,
-  "id" | "panels" | "tabs"
+  "id" | "panel" | "tabs"
 > & {
   readonly projectId?: string | null;
 };

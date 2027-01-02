@@ -1,3 +1,5 @@
+import { resolveWorkbenchPanelCapabilities } from "@/lib/workbench-panel-capabilities";
+import { requestTerminalFocus } from "@/lib/terminal-focus";
 import { LibraryImportLauncherProvider } from "@/features/library-import/library-import-launcher";
 import { createRightPanelOverlayHost } from "@/features/floating-composer/right-panel-overlay-host";
 import { CustomizeItemOpenerContext } from "./customize-item-opener-context";
@@ -101,7 +103,7 @@ import { parseDatabaseId, type DatabaseId } from "../../../shared/database-ident
 import { useInboxCounts, useInboxInvalidation } from "@/features/inbox/use-inbox";
 import { useExecutionHoldInvalidation } from "@/lib/execution-holds-runtime";
 import { WorkbenchThreadSummaryHeader } from "./workbench-thread-summary-header";
-import { ToolbarIconButton, WindowNavigationToolbarButton } from "./workbench-panel-controls";
+import { WindowNavigationToolbarButton } from "./workbench-panel-controls";
 import { ContentIssuesControl } from "@/components/shared/content-issues-control";
 import { useContentHistoryNotices } from "./use-content-history-notices";
 import { contentEditIssues, type ContentEditLocation } from "@/lib/content-edit-issues";
@@ -126,7 +128,7 @@ import {
   inboxFocusTarget,
   type WorkbenchFocusAttempt,
 } from "@/lib/workbench-focus-landing";
-import { requestTerminalFocus, returnFocusFromPanel } from "@/lib/terminal-focus";
+import { useWorkbenchTerminalToggle } from "@/lib/use-workbench-terminal-toggle";
 import { createSecureRuntimeId } from "../../../shared/secure-runtime-id";
 import { BrowserSidebarHiddenWebviewHosts } from "@/features/browser-sidebar/browser-sidebar-hidden-webview-hosts";
 import { browserSidebarRendererWebviewManager } from "@/features/browser-sidebar/browser-sidebar-webview-manager";
@@ -372,10 +374,7 @@ import {
 import { useWorkbenchPanelCommandRouter } from "@/lib/use-workbench-panel-command-router";
 import { useRecordRecentProject } from "@/lib/recent-projects";
 import { useWorkbenchSessionCommands } from "@/lib/use-workbench-session-commands";
-import {
-  useWorkbenchPanelProjection,
-  type PanelGroupTabsByPanel,
-} from "./use-workbench-panel-projection";
+import { useWorkbenchPanelProjection, type PanelGroupTabs } from "./use-workbench-panel-projection";
 import { useWorkbenchSidebarController } from "./use-workbench-sidebar-controller";
 import { useWorkbenchSidebarChrome } from "./use-workbench-sidebar-chrome";
 import { WorkbenchSessionScene } from "./workbench-session-scene";
@@ -391,7 +390,7 @@ import { WorkbenchWindowTitle } from "./workbench-window-title";
 import { PagesTabPicker } from "./pages-tab-picker";
 import { SpaceHome } from "./space-home";
 import { TerminalPanel } from "./workbench-terminal-panel";
-import { buildWorkbenchScenePanels, listWorkbenchSceneTabSurfaces } from "./workbench-scene-panels";
+import { buildWorkbenchScenePanel, listWorkbenchSceneTabSurfaces } from "./workbench-scene-panels";
 import { useContentTabLocations } from "./content-tab-location";
 import { useWorkbenchRouteSurfaces } from "./use-workbench-route-surfaces";
 import {
@@ -456,7 +455,6 @@ import {
 } from "../../../shared/workbench-layout";
 import type {
   Automation,
-  PanelId,
   Project,
   ProjectCreateInput,
   ProjectLifecycleMutationResult,
@@ -476,12 +474,9 @@ import { type RecentPageSession } from "@/lib/use-workbench-profile-preferences"
 import type { PageStageSessionSnapshot } from "@/components/board/page-stage/types";
 import { getCodexSidebarFloatingOuterClassName } from "@/lib/codex-sidebar-auto-reveal";
 import {
-  CloseIcon,
   EnterFullViewIcon,
   MoveToLeftPaneIcon,
   MoveToRightPaneIcon,
-  PanelBottomHiddenIcon,
-  PanelBottomVisibleIcon,
   SidebarHiddenIcon,
   SidebarVisibleIcon,
 } from "@/components/shared/icons";
@@ -529,7 +524,7 @@ import {
   type WorkbenchNewTabOwnerContext,
   type WorkbenchNewTabPlacement,
 } from "@/lib/workbench-new-tab-port";
-import { inboxPagePeek, resolveSessionPanelActiveTabId } from "@/lib/workbench-panel-placement";
+import { inboxPagePeek } from "@/lib/workbench-panel-placement";
 import { formatToggleFullViewShortcutLabel } from "@/lib/workbench-command-shortcuts";
 import {
   oppositeWorkbenchPanelSide,
@@ -552,10 +547,14 @@ import {
 import { panelTabCycleRequestDirectionToOffset } from "@/lib/workbench-panel-tab-cycle";
 import {
   buildWorkbenchScenePanelTabShortcutProjection,
-  projectWorkbenchPanelTabShortcutProjection,
+  concealWorkbenchPanelTabs,
   type WorkbenchPanelTabShortcutState,
 } from "@/lib/workbench-panel-tab-shortcut";
-import { projectWorkspaceRootOrNull, sessionPanelOwner } from "@/lib/workbench-workspace-context";
+import {
+  projectPanelOwner,
+  projectWorkspaceRootOrNull,
+  sessionPanelOwner,
+} from "@/lib/workbench-workspace-context";
 import {
   buildStableWorktreeCreateInput,
   listStableWorktrees,
@@ -577,7 +576,7 @@ import {
 } from "../../../shared/window-navigation";
 import {
   CAPTURE_TO_INBOX_COMMAND_ID,
-  TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+  TOGGLE_TERMINAL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
   TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandInvocation,
@@ -1257,16 +1256,16 @@ export function WorkbenchRuntime({
           state.ephemeralPanels.tabOrderByPanelGroup,
         );
       },
-      set(owner, panelId, leafId, surface, targetIndex) {
+      set(owner, leafId, surface, targetIndex) {
         if (surface && targetIndex !== undefined) {
           const scene =
             workbenchWindow.owner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(owner)];
           if (scene)
             panelController.updateTabOrderByPanelGroup((current) =>
-              orderWorkbenchScenePreview(scene, panelId, leafId, surface.id, targetIndex, current),
+              orderWorkbenchScenePreview(scene, leafId, surface.id, targetIndex, current),
             );
         }
-        const slotKey = makeWorkbenchScenePreviewSlotKey(owner, panelId, leafId);
+        const slotKey = makeWorkbenchScenePreviewSlotKey(owner, leafId);
         const next = {
           ...workbenchWindow.owner.read().ephemeralPanels.previewSurfacesByPanel,
         };
@@ -1382,9 +1381,9 @@ export function WorkbenchRuntime({
   const pinningPreviewTabIdsRef = useRef<Set<string>>(new Set());
   const focusedPanelGroupRef = workbenchWindow.owner.focusedPanelGroupRef;
   const panelTabShortcutStateRef = useRef<WorkbenchPanelTabShortcutState | null>(null);
-  const panelGroupTabsRef = useRef<PanelGroupTabsByPanel>({
-    right: { itemsByLeafId: {}, activeTabIdsByLeafId: {} },
-    bottom: { itemsByLeafId: {}, activeTabIdsByLeafId: {} },
+  const panelGroupTabsRef = useRef<PanelGroupTabs>({
+    itemsByLeafId: {},
+    activeTabIdsByLeafId: {},
   });
   const pendingWorkbenchCommandInvocationsRef = useRef<WorkbenchCommandInvocation[]>([]);
   const presentedSessionRef = useRef<ProjectSession | null>(null);
@@ -1758,8 +1757,7 @@ export function WorkbenchRuntime({
       sceneOwner,
       {
         kind: "open_tab",
-        panelId: input.panelId,
-        groupId: input.targetLeafId ?? scene.panels[input.panelId].layout.activeLeafId,
+        groupId: input.targetLeafId ?? scene.panel.layout.activeLeafId,
         surface: opening,
       },
       {
@@ -1787,8 +1785,7 @@ export function WorkbenchRuntime({
     const scene =
       workbenchWindow.owner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(sceneOwner)];
     if (!scene) return null;
-    const panelId = input.panelId ?? "right";
-    const layout = scene.panels[panelId].layout;
+    const layout = scene.panel.layout;
     const panelHadTabs = listWorkbenchPanelLeaves(layout).some((leaf) =>
       leaf.tabIds.some((tabId) => tabId !== scene.primary?.id),
     );
@@ -1796,7 +1793,6 @@ export function WorkbenchRuntime({
       sceneOwner,
       {
         kind: "open_tab",
-        panelId,
         groupId:
           input.leafId && findWorkbenchPanelLeaf(layout, input.leafId)
             ? input.leafId
@@ -1815,9 +1811,9 @@ export function WorkbenchRuntime({
     );
     // A tab that returns on its own leaves a panel the person hid with tabs in it hidden; a panel
     // that closed because it had nothing left to show opens again with it.
-    if (placed?.panelId && (input.presentation !== "background" || !panelHadTabs))
+    if (placed?.groupId && (input.presentation !== "background" || !panelHadTabs))
       panelController.updatePanelCollapsedOverrides((current) => {
-        const slotKey = makeWorkbenchSessionPanelSlotKey(input.sourceSessionId, placed.panelId!);
+        const slotKey = makeWorkbenchSessionPanelSlotKey(input.sourceSessionId);
         return current[slotKey] === false ? current : { ...current, [slotKey]: false };
       });
     return receipt.tabId;
@@ -1963,21 +1959,13 @@ export function WorkbenchRuntime({
           sessionId: activeSession.id,
         })
       : null);
-  const rightPanel = activeOwnedScene?.panels.right ?? activeSessionPanelModel?.rightPanel ?? null;
-  const bottomPanel =
-    activeOwnedScene?.panels.bottom ?? activeSessionPanelModel?.bottomPanel ?? null;
+  const rightPanel = activeOwnedScene?.panel ?? activeSessionPanelModel?.rightPanel ?? null;
   const rightPanelCollapsed =
     rightPanel && activePanelOwnerKey
-      ? (panelCollapsedOverrides[makeWorkbenchPanelSlotKey(activePanelOwnerKey, "right")] ??
+      ? (panelCollapsedOverrides[makeWorkbenchPanelSlotKey(activePanelOwnerKey)] ??
         rightPanel.collapsed)
       : true;
-  const bottomPanelCollapsed =
-    bottomPanel && activePanelOwnerKey
-      ? (panelCollapsedOverrides[makeWorkbenchPanelSlotKey(activePanelOwnerKey, "bottom")] ??
-        bottomPanel.collapsed)
-      : true;
   const sidePanelOpen = !rightPanelCollapsed;
-  const bottomPanelOpen = !bottomPanelCollapsed;
   if (pageStageHistoryModal) {
     const historyTab =
       presentedScene &&
@@ -2047,10 +2035,6 @@ export function WorkbenchRuntime({
   const {
     appShellHeaderEdgeScroll,
     appShellMainContentLayout,
-    bottomPanelAnimatedHeightCss,
-    bottomPanelHeight,
-    bottomPanelMotion,
-    bottomPanelRequestedHeight,
     effectiveHeaderLeftWidth,
     headerLeftFallbackRailWidth,
     headerLeftFallbackWidth,
@@ -2075,8 +2059,6 @@ export function WorkbenchRuntime({
     panelOwnerKey: activePanelOwnerKey,
     hasActiveSession: Boolean(activeSession),
     destinationRouteOpen: Boolean(activePlugin ?? automationsPath ?? settledPath),
-    bottomPanelOpen,
-    bottomPanelRequestedHeight: bottomPanel?.size.heightPx ?? null,
     headerLeftWidth,
     isMacPlatform,
     applicationMenuBarEnabled,
@@ -2115,28 +2097,21 @@ export function WorkbenchRuntime({
     toast.danger(message);
   }, []);
   useEffect(() => {
-    if (!activePanelOwnerKey || !rightPanel || !bottomPanel) {
+    if (!activePanelOwnerKey || !rightPanel) {
       updatePanelCollapsedOverrides((current) =>
         Object.keys(current).length === 0 ? current : {},
       );
       return;
     }
 
-    const rightKey = makeWorkbenchPanelSlotKey(activePanelOwnerKey, "right");
-    const bottomKey = makeWorkbenchPanelSlotKey(activePanelOwnerKey, "bottom");
+    const slotKey = makeWorkbenchPanelSlotKey(activePanelOwnerKey);
     updatePanelCollapsedOverrides((current) => {
-      const rightMatches = current[rightKey] === rightPanel.collapsed;
-      const bottomMatches = current[bottomKey] === bottomPanel.collapsed;
-      if (!rightMatches && !bottomMatches) {
-        return current;
-      }
-
+      if (current[slotKey] !== rightPanel.collapsed) return current;
       const next = { ...current };
-      if (rightMatches) delete next[rightKey];
-      if (bottomMatches) delete next[bottomKey];
+      delete next[slotKey];
       return next;
     });
-  }, [activePanelOwnerKey, bottomPanel, rightPanel, updatePanelCollapsedOverrides]);
+  }, [activePanelOwnerKey, rightPanel, updatePanelCollapsedOverrides]);
 
   const openSettings = useCallback(() => {
     closePendingWorktreeRoute();
@@ -2510,7 +2485,7 @@ export function WorkbenchRuntime({
             target: { kind: "database-view", databaseViewId },
           },
         },
-        target: { panelId: "right" },
+        target: {},
         mode: "durable",
         navigation: "select-owner",
       });
@@ -2529,7 +2504,6 @@ export function WorkbenchRuntime({
         readonly titleSnapshot?: string;
         readonly placement?: PresentWorkbenchPanelSurfaceInput["target"]["placement"];
         readonly targetLeafId?: string;
-        readonly targetPanelId?: PanelId;
         readonly mode?: PresentWorkbenchPanelSurfaceInput["mode"];
         readonly navigation?: PresentWorkbenchPanelSurfaceInput["navigation"];
         readonly tab?: PresentWorkbenchPanelSurfaceInput["tab"];
@@ -2586,7 +2560,6 @@ export function WorkbenchRuntime({
             owner: options.owner ?? LIBRARY_SCENE_OWNER,
             request,
             target: {
-              panelId: options.targetPanelId ?? "right",
               ...(options.targetLeafId ? { leafId: options.targetLeafId } : {}),
               ...(options.placement ? { placement: options.placement } : {}),
             },
@@ -2674,7 +2647,6 @@ export function WorkbenchRuntime({
     async (
       owner: WorkbenchSceneOwner,
       placement: {
-        readonly panelId: PanelId;
         readonly leafId?: string;
         readonly navigation?: PresentWorkbenchPanelSurfaceInput["navigation"];
         readonly session?: {
@@ -2734,7 +2706,6 @@ export function WorkbenchRuntime({
         {
           owner,
           titleSnapshot: title,
-          targetPanelId: placement.panelId,
           navigation,
           ...(placement.leafId ? { targetLeafId: placement.leafId } : {}),
           ...(placement.isCurrent ? { isCurrent: placement.isCurrent } : {}),
@@ -2936,22 +2907,17 @@ export function WorkbenchRuntime({
   const {
     updateActivePanel,
     setActivePanelCollapsed,
-    setActivePanelTab,
-    pinPreviewTab,
     selectPanelTab,
-    closePanelTab,
+    pinPreviewTab,
+    closeTab,
     closePlanSidePanel,
   } = panelLifecycle;
-  const updateActiveWorkbenchPanel = async (
-    panelId: PanelId,
-    input: Partial<WorkbenchSceneSnapshot["panels"][PanelId]>,
-  ) => {
+  const updateActiveWorkbenchPanel = async (input: Partial<WorkbenchSceneSnapshot["panel"]>) => {
     if (!activeOwnedSceneOwner) {
-      return await updateActivePanel(panelId, input);
+      return await updateActivePanel(input);
     }
     const receipt = await executeSceneCommand(activeOwnedSceneOwner, {
       kind: "set_panel_state",
-      panelId,
       ...(input.collapsed === undefined ? {} : { collapsed: input.collapsed }),
       ...(input.size === undefined ? {} : { size: input.size }),
     });
@@ -2961,15 +2927,11 @@ export function WorkbenchRuntime({
           makeWorkbenchSceneKey(activeOwnedSceneOwner)
         ] ?? null);
   };
-  const setActiveWorkbenchPanelCollapsed = async (panelId: PanelId, collapsed: boolean) => {
-    if (activeOwnedSceneOwner && panelId === "right" && collapsed) {
-      return activeOwnedScene?.panels.right ?? null;
-    }
-    if (!activeOwnedSceneOwner) {
-      return await setActivePanelCollapsed(panelId, collapsed);
-    }
-    return await updateActiveWorkbenchPanel(panelId, { collapsed });
-  };
+  // The panel is all a Project, Inbox or Library shows, so there is nothing to collapse it onto.
+  const setActiveWorkbenchPanelCollapsed = async (collapsed: boolean) =>
+    activeOwnedSceneOwner
+      ? (activeOwnedScene?.panel ?? null)
+      : await setActivePanelCollapsed(collapsed);
   const agentsTabScene =
     workbenchWindow.location.kind === "project" || workbenchWindow.location.kind === "inbox"
       ? activeOwnedScene
@@ -2995,7 +2957,6 @@ export function WorkbenchRuntime({
       projectId: string,
       request: WorkbenchSurfaceOpenRequest,
       options: {
-        readonly panelId?: PanelId;
         readonly targetLeafId?: string;
         readonly placement?: PresentWorkbenchPanelSurfaceInput["target"]["placement"];
         readonly mode?: PresentWorkbenchPanelSurfaceInput["mode"];
@@ -3017,7 +2978,6 @@ export function WorkbenchRuntime({
         owner,
         request,
         target: {
-          panelId: options.panelId ?? "right",
           ...(options.targetLeafId ? { leafId: options.targetLeafId } : {}),
           ...(options.placement ? { placement: options.placement } : {}),
         },
@@ -3062,7 +3022,6 @@ export function WorkbenchRuntime({
           titleSnapshot,
         },
         {
-          panelId: options?.targetPanelId,
           targetLeafId: options?.targetLeafId,
           placement: options?.placement,
         },
@@ -3074,7 +3033,6 @@ export function WorkbenchRuntime({
       projectId: string,
       kind: "browser" | "files" | "terminal",
       options: {
-        readonly panelId: PanelId;
         readonly targetLeafId?: string;
         readonly path?: string;
         readonly url?: string;
@@ -3086,7 +3044,6 @@ export function WorkbenchRuntime({
       const project = projects.find((candidate) => candidate.id === projectId);
       if (!project) return false;
       const panelOptions = {
-        panelId: options.panelId,
         targetLeafId: options.targetLeafId,
       };
       if (kind === "browser") {
@@ -3139,15 +3096,14 @@ export function WorkbenchRuntime({
     async (
       projectId: string,
       action: PanelNewTabActionKind,
-      placement: { readonly panelId: PanelId; readonly leafId?: string },
+      placement: { readonly leafId?: string },
     ): Promise<boolean> => {
-      const panelOptions = { panelId: placement.panelId, targetLeafId: placement.leafId };
+      const panelOptions = { targetLeafId: placement.leafId };
       if (action === "new_page") {
         return await openNewPage({ kind: "project", projectId }, placement);
       }
       if (action === "canvas_stage") {
         return await openProjectSceneCanvas(projectId, primaryCanvasBlockId(projectId), "Canvas", {
-          targetPanelId: placement.panelId,
           targetLeafId: placement.leafId,
         });
       }
@@ -3182,7 +3138,7 @@ export function WorkbenchRuntime({
     async (
       projectId: string,
       destination: PanelDestination,
-      placement: { readonly panelId: PanelId; readonly leafId?: string },
+      placement: { readonly leafId?: string },
     ): Promise<boolean> =>
       await presentProjectSceneSurface(
         projectId,
@@ -3202,7 +3158,7 @@ export function WorkbenchRuntime({
                 target: { kind: "database-view", databaseViewId: destination.databaseViewId },
               },
             },
-        { panelId: placement.panelId, targetLeafId: placement.leafId },
+        { targetLeafId: placement.leafId },
       ),
     [presentProjectSceneSurface],
   );
@@ -3215,7 +3171,7 @@ export function WorkbenchRuntime({
     readScene: (owner) =>
       workbenchWindow.owner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(owner)],
     setActivePanelCollapsed,
-    setActivePanelTab,
+    selectPanelTab,
     windowSessionId,
   });
 
@@ -3241,7 +3197,6 @@ export function WorkbenchRuntime({
   };
   const openPluginFile = (
     owner: WorkbenchSceneOwner,
-    panelId: PanelId,
     sourceSurfaceId: string,
     binding: Extract<PluginAppBinding, { kind: "file" }>,
     title: string,
@@ -3249,7 +3204,7 @@ export function WorkbenchRuntime({
     void presentPanelApp(
       owner,
       binding,
-      { panelId, placement: { kind: "same-group", sourceSurfaceId } },
+      { placement: { kind: "same-group", sourceSurfaceId } },
       "background",
       title,
     ).catch(() =>
@@ -3263,12 +3218,10 @@ export function WorkbenchRuntime({
   };
   const handleOpenPageApp = (
     owner: WorkbenchSceneOwner,
-    panelId: PanelId,
     surfaceId: string,
     binding: Extract<PluginAppBinding, { kind: "page" }>,
   ) => {
     void presentPanelApp(owner, binding, {
-      panelId,
       placement: { kind: "adjacent-right", sourceSurfaceId: surfaceId },
     }).catch(() =>
       toast.danger(
@@ -3367,7 +3320,7 @@ export function WorkbenchRuntime({
               reveal: { kind: "github_thread", ...reveal },
             },
             mode: "durable",
-            target: { panelId: "right" },
+            target: {},
             navigation: "background",
           });
           return result.status === "presented";
@@ -3422,7 +3375,7 @@ export function WorkbenchRuntime({
             titleSnapshot: input.title,
           },
         },
-        target: { panelId: "right", placement: input.placement },
+        target: { placement: input.placement },
         mode: input.openMode ?? "durable",
         navigation: "background",
       });
@@ -3457,7 +3410,7 @@ export function WorkbenchRuntime({
           titleSnapshot,
           reveal: options?.reveal,
         },
-        target: { panelId: "right", placement: options?.placement },
+        target: { placement: options?.placement },
         mode: "durable",
         navigation: session ? "background" : "select-owner",
       });
@@ -3467,7 +3420,7 @@ export function WorkbenchRuntime({
       const result = await sceneNavigator.presentPanelSurface({
         owner: { kind: "session", sessionId },
         request: { kind: "page_stage", config: page, titleSnapshot: page.titleSnapshot },
-        target: { panelId: "right", placement },
+        target: { placement },
         mode: "durable",
         navigation: "background",
       });
@@ -3643,15 +3596,15 @@ export function WorkbenchRuntime({
       const selectHomeTab = (stored: WorkbenchSceneSnapshot | undefined) => {
         const scene = stored ?? materializeInitialWorkbenchScene(CUSTOMIZE_SCENE_OWNER);
         const home = scene.primary
-          ? findWorkbenchPanelLeafForTab(scene.panels.right.layout, scene.primary.id)
+          ? findWorkbenchPanelLeafForTab(scene.panel.layout, scene.primary.id)
           : null;
-        const layout = scene.panels.right.layout;
+        const layout = scene.panel.layout;
         const restored =
           layout.maximizedLeafId === null
             ? scene
-            : maximizeWorkbenchSceneLeaf(scene, { panelId: "right", leafId: null });
+            : maximizeWorkbenchSceneLeaf(scene, { leafId: null });
         return home
-          ? activateWorkbenchSceneSurface(restored, "right", home.id, scene.primary?.id)
+          ? activateWorkbenchSceneSurface(restored, home.id, scene.primary?.id)
           : restored;
       };
       workbenchWindow.setSceneAndNavigate(CUSTOMIZE_SCENE_OWNER, selectHomeTab, destination, {
@@ -3669,15 +3622,12 @@ export function WorkbenchRuntime({
     const ownerKey = makeWorkbenchSceneKey(owner);
     const scene = workbenchWindow.owner.read().windowState.scenesByOwnerKey[ownerKey];
     if (!scene) return;
-    for (const panelId of ["right", "bottom"] as const) {
-      const leaf = findWorkbenchPanelLeafForTab(scene.panels[panelId].layout, surfaceId);
-      if (!leaf) continue;
-      workbenchWindow.focusLanding.request(
-        panelTabFocusTarget(ownerKey, panelId, leaf.id, surfaceId),
-        attempt,
-      );
-      return;
-    }
+    const leaf = findWorkbenchPanelLeafForTab(scene.panel.layout, surfaceId);
+    if (!leaf) return;
+    workbenchWindow.focusLanding.request(
+      panelTabFocusTarget(ownerKey, leaf.id, surfaceId),
+      attempt,
+    );
   };
   const presentCustomizeItem = async (
     item: CustomizeItem,
@@ -3702,7 +3652,7 @@ export function WorkbenchRuntime({
       const result = await sceneNavigator.presentPanelSurface({
         owner: source.owner,
         request: customizeSurfaceRequest(item, options.context ?? source.context, options.title),
-        target: { panelId: "right" },
+        target: {},
         mode: "durable",
         navigation: "background",
         isCurrent,
@@ -3731,7 +3681,7 @@ export function WorkbenchRuntime({
         options.context ?? { hostId: "local", projectId: destination.projectId },
         options.title,
       ),
-      target: { panelId: "right", placement: inboxPagePeek(home.id).placement },
+      target: { placement: inboxPagePeek(home.id).placement },
       mode: options.mode ?? "preview",
       navigation: "background",
       isCurrent,
@@ -4030,8 +3980,6 @@ export function WorkbenchRuntime({
     openProjectScenePanelAction,
     projects,
     windowSessionId,
-    sidePanelOpen,
-    bottomPanelOpen,
     controller: panelController,
     lifecycle: panelLifecycle,
     panelOpeners,
@@ -4039,11 +3987,8 @@ export function WorkbenchRuntime({
     createSessionViewTab,
     resolveProjectDefaultDatabaseViewId,
     openPageStage,
-    openLibraryPage: async (pageId, titleSnapshot, panelId, leafId) => {
-      await presentLibraryTarget(
-        { kind: "page", pageId },
-        { titleSnapshot, targetPanelId: panelId, targetLeafId: leafId },
-      );
+    openLibraryPage: async (pageId, titleSnapshot, leafId) => {
+      await presentLibraryTarget({ kind: "page", pageId }, { titleSnapshot, targetLeafId: leafId });
     },
     commandKeymapState,
     openAgentsTab,
@@ -4078,12 +4023,7 @@ export function WorkbenchRuntime({
 
   const chromeCommands = useWorkbenchChromeCommands({
     activePanelOwner:
-      activePanelOwnerKey && rightPanel && bottomPanel
-        ? {
-            key: activePanelOwnerKey,
-            panels: { right: rightPanel, bottom: bottomPanel },
-          }
-        : null,
+      activePanelOwnerKey && rightPanel ? { key: activePanelOwnerKey, panel: rightPanel } : null,
     controller: panelController,
     lifecycle: {
       setActivePanelCollapsed: setActiveWorkbenchPanelCollapsed,
@@ -4094,22 +4034,16 @@ export function WorkbenchRuntime({
     landOnScene: workbenchWindow.landOnScene,
     workbenchRootRef,
     shellMainContentWidth,
-    shellBodyHeight: shellBodySize.height,
     regularRightPanelWidth,
     rightPanelRequestedWidth,
-    bottomPanelHeight,
-    bottomPanelRequestedHeight,
     rightPanelSide: sessionContentSide,
   });
   const {
     showActiveRightPanel,
     hideActiveRightPanel,
-    showActiveBottomPanel,
-    hideActiveBottomPanel,
     setActiveRightPanelFullWidth,
     executeShellNavigation,
     resizeRightPanel,
-    resizeBottomPanel,
   } = chromeCommands;
   // Back from Settings closes it like Escape, so its return hooks run and history steps back.
   const navigateWindowHistory = (direction: "back" | "forward") => {
@@ -4123,7 +4057,7 @@ export function WorkbenchRuntime({
   /** Shows the Chat in place of the content panel, keeping full view and every content tab. */
   const presentSessionConversationInFullView = () => {
     if (!activeSessionRightPanel) return;
-    void updateActiveWorkbenchPanel("right", {
+    void updateActiveWorkbenchPanel({
       collapsed: true,
       size: { ...activeSessionRightPanel.size, fullWidth: true },
     });
@@ -4133,7 +4067,7 @@ export function WorkbenchRuntime({
     if (!activeSessionRightPanel) return;
     const contentSide = oppositeWorkbenchPanelSide(side);
     updatePreferredSessionContentSide(contentSide);
-    void updateActiveWorkbenchPanel("right", {
+    void updateActiveWorkbenchPanel({
       collapsed: false,
       side: contentSide,
       size: { ...activeSessionRightPanel.size, fullWidth: false },
@@ -4240,10 +4174,9 @@ export function WorkbenchRuntime({
         onOpenPageApp:
           isRemoteSpace() || !activeRenderSession
             ? undefined
-            : (panelId, sourceSurfaceId, binding) =>
+            : (sourceSurfaceId, binding) =>
                 handleOpenPageApp(
                   { kind: "session", sessionId: activeRenderSession.id },
-                  panelId,
                   sourceSurfaceId,
                   binding,
                 ),
@@ -4257,11 +4190,10 @@ export function WorkbenchRuntime({
             : null,
         onOpenPluginFile: isRemoteSpace()
           ? undefined
-          : (panelId, sourceSurfaceId, binding, title) => {
+          : (sourceSurfaceId, binding, title) => {
               if (isRemoteSpace() || activeRenderSession?.projectId !== binding.projectId) return;
               openPluginFile(
                 { kind: "session", sessionId: activeRenderSession.id },
-                panelId,
                 sourceSurfaceId,
                 binding,
                 title,
@@ -4287,17 +4219,13 @@ export function WorkbenchRuntime({
   const mountedBrowserTabIds = useMemo(
     () =>
       activeRenderSession && activeSessionPanelModel
-        ? collectMountedBrowserTabIds(activeRenderSession, activeSessionPanelModel, {
-            right: rightPanelMotion.mounted,
-            bottom: bottomPanelMotion.mounted,
-          })
+        ? collectMountedBrowserTabIds(
+            activeRenderSession,
+            activeSessionPanelModel,
+            rightPanelMotion.mounted,
+          )
         : new Set<string>(),
-    [
-      activeRenderSession,
-      activeSessionPanelModel,
-      bottomPanelMotion.mounted,
-      rightPanelMotion.mounted,
-    ],
+    [activeRenderSession, activeSessionPanelModel, rightPanelMotion.mounted],
   );
   const projectBrowserRetentionTabs: WorkbenchTabProjection[] = (() => {
     if (!activeProjectScene || !activeProject || !projectSceneKey) return [];
@@ -4308,12 +4236,6 @@ export function WorkbenchRuntime({
               id: surface.id,
               sessionId: projectSceneKey,
               projectId: activeProject.id,
-              panelId: findWorkbenchPanelLeafForTab(
-                activeProjectScene.panels.right.layout,
-                surface.id,
-              )
-                ? ("right" as const)
-                : ("bottom" as const),
               title: surface.titleSnapshot,
               order: index,
               stateKey: surface.stateKey,
@@ -4334,15 +4256,12 @@ export function WorkbenchRuntime({
   const visibleProjectBrowserTabIds = (() => {
     const visible = new Set<string>();
     if (!activeProjectScene) return visible;
-    for (const panelId of ["right", "bottom"] as const) {
-      const panel = activeProjectScene.panels[panelId];
-      if (panel.collapsed) continue;
-      for (const leaf of listWorkbenchPanelLeaves(panel.layout)) {
-        const surface = leaf.activeTabId
-          ? activeProjectScene.panelSurfacesById[leaf.activeTabId]
-          : null;
-        if (surface?.kind === "browser") visible.add(surface.id);
-      }
+    if (activeProjectScene.panel.collapsed) return visible;
+    for (const leaf of listWorkbenchPanelLeaves(activeProjectScene.panel.layout)) {
+      const surface = leaf.activeTabId
+        ? activeProjectScene.panelSurfacesById[leaf.activeTabId]
+        : null;
+      if (surface?.kind === "browser") visible.add(surface.id);
     }
     return visible;
   })();
@@ -4365,12 +4284,12 @@ export function WorkbenchRuntime({
       ((crossedMediumWidth && atMediumWidth && sidebarOpen && sidePanelOpen) ||
         (crossedNarrowWidth && atNarrowWidth && sidePanelOpen));
     if (shouldClearRightPanel) {
-      const overrideKey = makeWorkbenchPanelSlotKey(activePanelOwnerKey, "right");
+      const overrideKey = makeWorkbenchPanelSlotKey(activePanelOwnerKey);
       updatePanelCollapsedOverrides((current) => ({
         ...current,
         [overrideKey]: true,
       }));
-      void updateActivePanel("right", {
+      void updateActivePanel({
         collapsed: true,
         size: {
           ...rightPanel.size,
@@ -4499,7 +4418,7 @@ export function WorkbenchRuntime({
   };
 
   const sessionContentTabCount = activeSessionPanelModel
-    ? Object.values(activeSessionPanelModel.renderableTabsByPanelLeaf.right).reduce(
+    ? Object.values(activeSessionPanelModel.renderableTabsByLeaf).reduce(
         (count, tabs) => count + tabs.length,
         0,
       )
@@ -4514,81 +4433,18 @@ export function WorkbenchRuntime({
       setActiveRightPanelFullWidth(fullView);
       return;
     }
-    if (!resolveActivePanelCapabilities("right").actions.browser.available) return;
+    if (!resolveActivePanelCapabilities().actions.browser.available) return;
     // Settle the layout first, so the New tab appears in place without a passing layout.
     setActiveRightPanelFullWidth(fullView);
-    void dispatchPanelAction("browser", { panelId: "right" });
+    void dispatchPanelAction("browser", {});
   };
   const toggleActiveWorkspaceFullView = () => {
     if (!sessionWorkspace) return;
     setSessionWorkspaceFullView(sessionWorkspace.layout !== "full");
   };
 
-  /** What the bottom panel presents when it opens. */
-  const resolveActiveBottomSurface = () => {
-    if (activeOwnedScene) {
-      const tabId = getWorkbenchPanelActiveLeaf(activeOwnedScene.panels.bottom.layout).activeTabId;
-      return tabId ? activeOwnedScene.panelSurfacesById[tabId] : null;
-    }
-    if (!activeSession) return null;
-    const tabId = resolveSessionPanelActiveTabId(activeSession, "bottom");
-    return activeSession.tabs.find((tab) => tab.id === tabId) ?? null;
-  };
-
-  const toggleActiveBottomPanel = () => {
-    if (!activePanelOwnerKey) return;
-    if (bottomPanelOpen) {
-      returnFocusFromPanel("bottom", (focus) => workbenchWindow.landOnScene("composer", focus));
-      void hideActiveBottomPanel();
-      return;
-    }
-
-    const hasBottomPanelContent = activeOwnedScene
-      ? listWorkbenchPanelLeaves(activeOwnedScene.panels.bottom.layout).some(
-          (leaf) => leaf.tabIds.length > 0,
-        )
-      : (activeSessionPanelModel?.bottomRenderableTabs.length ?? 0) > 0;
-    if (hasBottomPanelContent) {
-      const surface = resolveActiveBottomSurface();
-      void showActiveBottomPanel().then(() => requestTerminalFocus(surface));
-      return;
-    }
-
-    if (projectSceneOwner && activeProject) {
-      const workspaceRoot = projectWorkspaceRootOrNull(activeProject);
-      if (!workspaceRoot) {
-        void showActiveBottomPanel();
-        return;
-      }
-      void openProjectSceneManualSurface(activeProject.id, "terminal", {
-        panelId: "bottom",
-        targetLeafId: activeProjectScene?.panels.bottom.layout.activeLeafId,
-      }).then((opened) => {
-        if (!opened) void showActiveBottomPanel();
-      });
-      return;
-    }
-
-    if (activeOwnedSceneOwner) {
-      void showActiveBottomPanel();
-      return;
-    }
-
-    const terminalAvailable = resolveActivePanelCapabilities("bottom").actions.terminal.available;
-    if (activeSession && terminalAvailable) {
-      void dispatchPanelAction("terminal", {
-        panelId: "bottom",
-      });
-      return;
-    }
-
-    void showActiveBottomPanel();
-  };
-
   const resolveNewTabOwnerContext = useCallback(
-    (owner: WorkbenchSceneOwner, panelId: PanelId): WorkbenchNewTabOwnerContext | null => {
-      const canOpenBottomTerminal = (terminalAvailable: boolean) =>
-        panelId === "right" && !bottomPanelOpen && terminalAvailable;
+    (owner: WorkbenchSceneOwner): WorkbenchNewTabOwnerContext | null => {
       if (owner.kind === "session") {
         if (activeSession?.id !== owner.sessionId) return null;
         const project = projects.find((candidate) => candidate.id === activeSession.projectId);
@@ -4598,59 +4454,69 @@ export function WorkbenchRuntime({
           actions: filterAvailablePanelActions(
             panelActions,
             [],
-            panelId,
             sessionPanelOwner(activeSession, project ?? null),
           ),
           currentProjectId: activeSession.projectId,
-          offersApps: panelId === "right" && !isRemoteSpace(),
-          canOpenBottomTerminal: canOpenBottomTerminal(
-            resolveActivePanelCapabilities("bottom").actions.terminal.available,
-          ),
+          offersApps: !isRemoteSpace(),
         };
       }
       if (owner.kind !== "project" || activeProject?.id !== owner.projectId) return null;
-      const projectWorkspaceRoot = projectWorkspaceRootOrNull(activeProject);
       return {
         taskProject,
-        actions: filterAvailablePanelActions(panelActions, [], panelId, {
-          kind: "project",
-          projectId: activeProject.id,
-          projectWorkspaceRoot,
-        }),
+        actions: filterAvailablePanelActions(panelActions, [], projectPanelOwner(activeProject)),
         currentProjectId: activeProject.id,
         offersApps: false,
-        canOpenBottomTerminal: canOpenBottomTerminal(projectWorkspaceRoot !== null),
       };
     },
-    [
-      activeProject,
-      activeSession,
-      bottomPanelOpen,
-      projects,
-      resolveActivePanelCapabilities,
-      panelActions,
-      taskProject,
-    ],
+    [activeProject, activeSession, projects, panelActions, taskProject],
   );
   const { createManualTab: createSessionManualTab } = sessionCommands;
   const runNewTabAction = async (
     action: PanelNewTabActionKind,
-    { owner, panelId, leafId, isCurrent }: WorkbenchNewTabPlacement,
+    { owner, leafId, isCurrent }: WorkbenchNewTabPlacement,
   ) => {
     if (action === "agents") {
-      return await openAgentsTab({ panelId, leafId, isCurrent });
+      return await openAgentsTab({ leafId, isCurrent });
     }
     if (action === "new_page") {
-      return await openNewPage(owner, { panelId, leafId, isCurrent });
+      return await openNewPage(owner, { leafId, isCurrent });
     }
     if (owner.kind === "project") {
-      return await openProjectScenePanelAction(owner.projectId, action, { panelId, leafId });
+      return await openProjectScenePanelAction(owner.projectId, action, { leafId });
     }
     if (owner.kind !== "session" || activeSession?.id !== owner.sessionId) return false;
     // Review is a singleton: an open Review is revealed instead of duplicated.
-    if (action === "review") return await createSessionManualTab("review", panelId, leafId);
-    return await dispatchPanelAction(action, { panelId, leafId });
+    if (action === "review") return await createSessionManualTab("review", leafId);
+    return await dispatchPanelAction(action, { leafId });
   };
+  const terminalCapability = (
+    activeProjectScene && activeProject
+      ? resolveWorkbenchPanelCapabilities({ owner: projectPanelOwner(activeProject) })
+      : resolveActivePanelCapabilities()
+  ).actions.terminal;
+  const toggleTerminal = useWorkbenchTerminalToggle({
+    sceneOwner: presentedScene?.owner ?? null,
+    windowOwner: workbenchWindow.owner,
+    executeSceneCommand,
+    openTerminal: async (owner, leafId) => {
+      if (terminalCapability.reason === "no_cwd") {
+        toast.info(
+          getIntl().formatMessage({
+            id: "workbench.workbenchRuntime.terminalNeedsFolder",
+            defaultMessage: "Add a folder to this project to use a terminal",
+          }),
+        );
+        return;
+      }
+      if (owner.kind === "project")
+        await openProjectScenePanelAction(owner.projectId, "terminal", { leafId });
+      else if (owner.kind === "session") await dispatchPanelAction("terminal", { leafId });
+    },
+    keepPreview: (owner, { tabId, leafId }) =>
+      owner.kind === "session"
+        ? pinPreviewTab(tabId, leafId)
+        : void sceneNavigator.pinPreview({ owner, leafId, surfaceId: tabId }),
+  });
   const openThreadApp = async (
     binding: Extract<PluginAppBinding, { kind: "thread" }>,
     leafId?: string,
@@ -4660,7 +4526,7 @@ export function WorkbenchRuntime({
     await presentPanelApp(
       { kind: "session", sessionId: binding.sessionId },
       binding,
-      { panelId: "right", leafId },
+      { leafId },
       existingChat ? "background" : "select-owner",
     );
     if (existingChat) moveSessionConversationToSide("left");
@@ -4690,7 +4556,6 @@ export function WorkbenchRuntime({
       await presentLibraryTarget(target, {
         owner: placement.owner,
         ...(placement.title ? { titleSnapshot: placement.title } : {}),
-        targetPanelId: placement.panelId,
         targetLeafId: placement.leafId,
         isCurrent: placement.isCurrent,
       }),
@@ -4865,8 +4730,8 @@ export function WorkbenchRuntime({
         return true;
       case CAPTURE_TO_INBOX_COMMAND_ID:
         return captureToInbox(source);
-      case TOGGLE_BOTTOM_PANEL_COMMAND_ID:
-        toggleActiveBottomPanel();
+      case TOGGLE_TERMINAL_COMMAND_ID:
+        void toggleTerminal();
         return true;
       case TOGGLE_SIDE_PANEL_COMMAND_ID:
         toggleActiveSidePanel();
@@ -4904,7 +4769,7 @@ export function WorkbenchRuntime({
       // Panel commands act on the selected chat's panels, so they wait for its details.
       if (
         !selectedSessionDetailReady &&
-        (invocation.commandId === TOGGLE_BOTTOM_PANEL_COMMAND_ID ||
+        (invocation.commandId === TOGGLE_TERMINAL_COMMAND_ID ||
           invocation.commandId === TOGGLE_SIDE_PANEL_COMMAND_ID ||
           invocation.commandId === TOGGLE_FULL_VIEW_COMMAND_ID)
       ) {
@@ -5131,35 +4996,6 @@ export function WorkbenchRuntime({
       : null;
   const panelHeaderActions = activePanelOwnerKey ? (
     <>
-      <HeaderAction
-        actionId="workbench-bottom-panel-toggle"
-        slotPosition="right"
-        align="end"
-        order={200}
-      >
-        <ToolbarIconButton
-          label={intl.formatMessage(
-            commandTitleMessage({
-              id: TOGGLE_BOTTOM_PANEL_COMMAND_ID,
-              title: "Toggle bottom panel",
-            }),
-          )}
-          pressed={bottomPanelOpen}
-          className={TITLEBAR_CONTROL_CLASS}
-          onClick={() =>
-            executeWorkbenchCommand({
-              commandId: TOGGLE_BOTTOM_PANEL_COMMAND_ID,
-              source: "toolbar",
-            })
-          }
-        >
-          {bottomPanelOpen ? (
-            <PanelBottomVisibleIcon className="icon-xs" />
-          ) : (
-            <PanelBottomHiddenIcon className="icon-xs" />
-          )}
-        </ToolbarIconButton>
-      </HeaderAction>
       {!activeOwnedSceneOwner ? (
         <HeaderAction
           actionId="workbench-workspace-tabs"
@@ -5169,10 +5005,10 @@ export function WorkbenchRuntime({
         >
           <WorkspaceTabsControl
             mode={sessionWorkspace?.layout ?? "chat"}
-            tabs={Object.values(panelGroupTabs.right.itemsByLeafId).flat()}
+            tabs={Object.values(panelGroupTabs.itemsByLeafId).flat()}
             activeTabId={
               rightPanel
-                ? panelGroupTabs.right.activeTabIdsByLeafId[rightPanel.layout.activeLeafId]
+                ? panelGroupTabs.activeTabIdsByLeafId[rightPanel.layout.activeLeafId]
                 : null
             }
             onFullViewChange={setSessionWorkspaceFullView}
@@ -5192,14 +5028,14 @@ export function WorkbenchRuntime({
               // With no tabs to show, `New tab` opens one beside the Chat.
               if (
                 !sidePanelOpen &&
-                Object.values(panelGroupTabs.right.itemsByLeafId).flat().length === 0 &&
-                resolveActivePanelCapabilities("right").actions.browser.available
+                Object.values(panelGroupTabs.itemsByLeafId).flat().length === 0 &&
+                resolveActivePanelCapabilities().actions.browser.available
               ) {
-                void dispatchPanelAction("browser", { panelId: "right" });
+                void dispatchPanelAction("browser", {});
                 return;
               }
               if (!rightPanel) return;
-              void updateActiveWorkbenchPanel("right", {
+              void updateActiveWorkbenchPanel({
                 collapsed: false,
                 size: { ...rightPanel.size, fullWidth: false },
               });
@@ -5218,13 +5054,10 @@ export function WorkbenchRuntime({
                 {
                   preparedScene: {
                     ...scene,
-                    panels: {
-                      ...scene.panels,
-                      right: {
-                        ...scene.panels.right,
-                        collapsed: false,
-                        size: { ...scene.panels.right.size, fullWidth: mode === "full" },
-                      },
+                    panel: {
+                      ...scene.panel,
+                      collapsed: false,
+                      size: { ...scene.panel.size, fullWidth: mode === "full" },
                     },
                   },
                 },
@@ -5267,7 +5100,6 @@ export function WorkbenchRuntime({
     (rightPanelFullView || sessionWorkspace?.contentSide === "left")
       ? Math.max(0, effectiveHeaderLeftWidth - WORKBENCH_NAVIGATION_RAIL_WIDTH_PX)
       : 0;
-  const bottomPanelGlobalHeaderInsetWidth = activePanelOwnerKey ? 40 : 0;
 
   // A content pane on the right ends under the global controls; one on the left ends at the
   // Chat, carrying its own full-view toggle.
@@ -5288,20 +5120,6 @@ export function WorkbenchRuntime({
       style={{ width: `calc(${headerRightWidth}px)` }}
     />
   );
-
-  const bottomPanelGlobalHeaderControls = activePanelOwnerKey ? (
-    <div className="pointer-events-auto flex h-full shrink-0 items-center">
-      <ToolbarIconButton
-        label={intl.formatMessage({
-          id: "workbench.workbenchRuntime.close",
-          defaultMessage: "Close",
-        })}
-        onClick={hideActiveBottomPanel}
-      >
-        <CloseIcon className="icon-xs" />
-      </ToolbarIconButton>
-    </div>
-  ) : null;
 
   const primaryDestination = getWorkbenchPrimaryDestination(workbenchWindow.location);
   const showFloatingSidebar =
@@ -5560,20 +5378,12 @@ export function WorkbenchRuntime({
 
   const showingScene = !destinationRouteShell && !settingsPath && !pendingWorktreeRouteShell;
   const modScene = showingScene ? activeOwnedScenePresentation?.scene : undefined;
-  const modSourcePanel =
-    showingScene && sidePanelOpen ? "right" : showingScene && bottomPanelOpen ? "bottom" : null;
+  const modSourceShown = showingScene && sidePanelOpen;
   const ownedModTabId =
-    modScene && modSourcePanel
-      ? getWorkbenchPanelActiveLeaf(modScene.panels[modSourcePanel].layout).activeTabId
+    modScene && modSourceShown
+      ? getWorkbenchPanelActiveLeaf(modScene.panel.layout).activeTabId
       : null;
-  const sessionModTab =
-    modSourcePanel === "right"
-      ? rightActiveRenderableTab
-      : modSourcePanel === "bottom"
-        ? activeSessionPanelModel?.bottomRenderableTabs.find(
-            ({ id }) => id === activeSessionPanelModel.bottomActiveTabId,
-          )
-        : null;
+  const sessionModTab = modSourceShown ? rightActiveRenderableTab : null;
   const modSource = modScene
     ? ownedModTabId
       ? resolveWorkbenchSceneSurface(modScene, ownedModTabId)
@@ -5614,7 +5424,6 @@ export function WorkbenchRuntime({
     }
     if (!modSceneOwner || !modSource) return;
     await presentPanelApp(modSceneOwner, binding, {
-      panelId: modSourcePanel ?? "right",
       placement: {
         kind: binding.kind === "page" ? "adjacent-right" : "same-group",
         sourceSurfaceId: modSource.id,
@@ -5692,7 +5501,8 @@ export function WorkbenchRuntime({
       toggleSidebar={toggleSidebarCollapsed}
       openInbox={captureInbox}
       openAgentsTab={agentsTabScene ? showAgentsTab : null}
-      newPage={newPageOwner ? () => void openNewPage(newPageOwner, { panelId: "right" }) : null}
+      canOpenTerminal={terminalCapability.available}
+      newPage={newPageOwner ? () => void openNewPage(newPageOwner, {}) : null}
       openAutomations={openAutomations}
       openLibraryFiles={() => {
         const projectId = activeProject?.id ?? activeProjectId;
@@ -5728,7 +5538,6 @@ export function WorkbenchRuntime({
   );
   const renderOwnedSceneFileSurface = (
     surface: Extract<WorkbenchSurfaceDescriptor, { kind: "files" }>,
-    context: { readonly active: boolean; readonly panelId: PanelId },
   ) => {
     if (!activeOwnedScene || !activeOwnedSceneOwner || !activeOwnedSceneKey) return null;
     const owner = activeOwnedSceneOwner;
@@ -5740,7 +5549,6 @@ export function WorkbenchRuntime({
       id: surface.id,
       sessionId: sceneKey,
       projectId: surface.config.projectId,
-      panelId: context.panelId,
       kind: "files" as const,
       title: surface.titleSnapshot,
       order: 0,
@@ -5761,7 +5569,7 @@ export function WorkbenchRuntime({
         onOpenFileTab={openWorkspaceFileTab}
         onOpenPluginFile={
           owner.kind === "project" && !isRemoteSpace()
-            ? (binding, title) => openPluginFile(owner, context.panelId, surface.id, binding, title)
+            ? (binding, title) => openPluginFile(owner, surface.id, binding, title)
             : undefined
         }
         onSearchInFiles={() => openCommandPalette({ mode: "text" })}
@@ -5777,7 +5585,7 @@ export function WorkbenchRuntime({
             updateSceneSurfacePresentation(owner, surface.id, { state });
             return;
           }
-          const slotKey = makeWorkbenchScenePreviewSlotKey(owner, entry.panelId, entry.leafId);
+          const slotKey = makeWorkbenchScenePreviewSlotKey(owner, entry.leafId);
           const next = {
             ...workbenchWindow.owner.read().ephemeralPanels.previewSurfacesByPanel,
             [slotKey]: { ...entry.surface, state },
@@ -5789,13 +5597,12 @@ export function WorkbenchRuntime({
   };
   const renderOwnedScenePageFileSurface = (
     surface: Extract<WorkbenchSurfaceDescriptor, { kind: "page_file" }>,
-    context: { readonly active: boolean; readonly panelId: PanelId },
+    context: { readonly active: boolean },
   ) => {
     if (!activeOwnedScene || !activeOwnedSceneOwner) return null;
     const owner = activeOwnedSceneOwner;
     const leaf = findWorkbenchPanelLeafForTab(
-      activeOwnedScenePresentation?.scene.panels[context.panelId].layout ??
-        activeOwnedScene.panels[context.panelId].layout,
+      activeOwnedScenePresentation?.scene.panel.layout ?? activeOwnedScene.panel.layout,
       surface.id,
     );
     return (
@@ -5807,7 +5614,6 @@ export function WorkbenchRuntime({
           if (leaf)
             sceneNavigator.pinPreview({
               owner,
-              panelId: context.panelId,
               leafId: leaf.id,
               surfaceId: surface.id,
             });
@@ -5824,7 +5630,6 @@ export function WorkbenchRuntime({
               config: { pageId, titleSnapshot: title },
             },
             target: {
-              panelId: context.panelId,
               placement: { kind: "same-group", sourceSurfaceId: surface.id },
             },
             mode: "durable",
@@ -5836,7 +5641,7 @@ export function WorkbenchRuntime({
   };
   const renderProjectSceneSurface = (
     surface: WorkbenchSurfaceDescriptor,
-    context: { readonly active: boolean; readonly panelId: PanelId },
+    context: { readonly active: boolean },
   ) => {
     if (!activeProjectScene || !activeProject || !projectSceneKey) return null;
     const activeProjectId = activeProject.id;
@@ -5853,13 +5658,12 @@ export function WorkbenchRuntime({
         (entry) => entry.surface.id === surface.id,
       ) ?? null;
     const leafId =
-      findWorkbenchPanelLeafForTab(activeProjectScene.panels[context.panelId].layout, surface.id)
-        ?.id ?? activeProjectScene.panels[context.panelId].layout.activeLeafId;
+      findWorkbenchPanelLeafForTab(activeProjectScene.panel.layout, surface.id)?.id ??
+      activeProjectScene.panel.layout.activeLeafId;
     const common = {
       id: surface.id,
       sessionId: projectSceneKey,
       projectId: activeProject.id,
-      panelId: context.panelId,
       title: surface.titleSnapshot,
       order: 0,
       stateKey: surface.stateKey,
@@ -5883,13 +5687,13 @@ export function WorkbenchRuntime({
               target: { kind: "project-default" },
             },
           },
-          { panelId: context.panelId, placement },
+          { placement },
         );
         return;
       }
       void presentLibraryTarget(
         { kind: "database", databaseId },
-        { owner: activeProjectScene.owner, targetPanelId: context.panelId, placement },
+        { owner: activeProjectScene.owner, placement },
       );
     };
     const closeSurface = () => {
@@ -5954,17 +5758,13 @@ export function WorkbenchRuntime({
             onOpenDatabase={(databaseId) => {
               // The Board button opens this Project's default View beside its Home.
               if (databaseId === homeProject?.databaseId) {
-                void presentProjectSceneSurface(
-                  projectId,
-                  {
-                    kind: "db_view",
-                    config: {
-                      routingContext: { kind: "project", projectId },
-                      target: { kind: "project-default" },
-                    },
+                void presentProjectSceneSurface(projectId, {
+                  kind: "db_view",
+                  config: {
+                    routingContext: { kind: "project", projectId },
+                    target: { kind: "project-default" },
                   },
-                  { panelId: context.panelId },
-                );
+                });
                 return;
               }
               void openResourceTarget({
@@ -6005,7 +5805,6 @@ export function WorkbenchRuntime({
             void presentLibraryTarget(target, {
               ...options,
               owner: activeProjectScene.owner,
-              targetPanelId: context.panelId,
               placement: options?.placement ?? { kind: "same-group", sourceSurfaceId: surface.id },
             });
           }}
@@ -6154,14 +5953,13 @@ export function WorkbenchRuntime({
           onOpenPageApp={
             isRemoteSpace()
               ? undefined
-              : (binding) => handleOpenPageApp(sceneOwner, context.panelId, surface.id, binding)
+              : (binding) => handleOpenPageApp(sceneOwner, surface.id, binding)
           }
           onOpenPage={(pageId, titleSnapshot, placement, blockId) => {
             void presentLibraryTarget(
               { kind: "page", pageId },
               {
                 owner: sceneOwner,
-                targetPanelId: context.panelId,
                 titleSnapshot,
                 placement,
                 blockId,
@@ -6173,7 +5971,6 @@ export function WorkbenchRuntime({
               { kind: "canvas", canvasId },
               {
                 owner: sceneOwner,
-                targetPanelId: context.panelId,
                 titleSnapshot,
                 placement: { kind: "same-group", sourceSurfaceId: surface.id },
               },
@@ -6182,8 +5979,7 @@ export function WorkbenchRuntime({
           onOpenDatabase={openDatabaseInSourceGroup}
           onOpenTerminalPanel={() => {
             void openProjectSceneManualSurface(activeProject.id, "terminal", {
-              panelId: "bottom",
-              targetLeafId: activeProjectScene.panels.bottom.layout.activeLeafId,
+              targetLeafId: activeProjectScene.panel.layout.activeLeafId,
             });
           }}
           onOpenCodexThread={async (threadId) => {
@@ -6219,7 +6015,7 @@ export function WorkbenchRuntime({
       return context.active ? (
         <PluginAppView binding={surface.config} onOpenPlugins={openCustomize} />
       ) : null;
-    if (surface.kind === "files") return renderOwnedSceneFileSurface(surface, context);
+    if (surface.kind === "files") return renderOwnedSceneFileSurface(surface);
 
     if (surface.kind === "browser") {
       const tab: WorkbenchTabProjection = {
@@ -6235,7 +6031,6 @@ export function WorkbenchRuntime({
         <WorkbenchBrowserSidebarPanel
           owner={{ kind: "project", projectId: activeProject.id }}
           surfaceId={surface.id}
-          panelId={context.panelId}
           tab={tab}
           surfaceContext={{
             browserConversationId: makeWorkbenchBrowserConversationId({
@@ -6288,7 +6083,6 @@ export function WorkbenchRuntime({
           projectSessionId={null}
           onNewTerminalTab={() => {
             void openProjectSceneManualSurface(activeProject.id, "terminal", {
-              panelId: context.panelId,
               targetLeafId: leafId,
             });
           }}
@@ -6300,7 +6094,7 @@ export function WorkbenchRuntime({
   };
   const renderLibrarySceneSurface = (
     surface: WorkbenchSurfaceDescriptor,
-    context: { readonly active: boolean; readonly panelId: PanelId },
+    context: { readonly active: boolean },
   ) => {
     if (!activeLibraryScene || !librarySceneOwner) {
       return null;
@@ -6322,14 +6116,13 @@ export function WorkbenchRuntime({
       void presentLibraryTarget(target, {
         owner: librarySceneOwner,
         titleSnapshot,
-        targetPanelId: context.panelId,
         placement: placement ?? { kind: "same-group", sourceSurfaceId: surface.id },
       });
     };
 
     if (isCustomizeItemSurface(surface)) return renderCustomizeItem(librarySceneOwner, surface);
     if (surface.kind === "page_file") return renderOwnedScenePageFileSurface(surface, context);
-    if (surface.kind === "files") return renderOwnedSceneFileSurface(surface, context);
+    if (surface.kind === "files") return renderOwnedSceneFileSurface(surface);
     if (surface.kind === "github_thread")
       return (
         <WorkbenchGitHubThreadSurface
@@ -6364,7 +6157,6 @@ export function WorkbenchRuntime({
                 { kind: "page", pageId },
                 {
                   owner: librarySceneOwner,
-                  targetPanelId: context.panelId,
                   ...inboxPagePeek(surface.id),
                 },
               )
@@ -6453,8 +6245,7 @@ export function WorkbenchRuntime({
           onOpenPageApp={
             isRemoteSpace()
               ? undefined
-              : (binding) =>
-                  handleOpenPageApp(librarySceneOwner, context.panelId, surface.id, binding)
+              : (binding) => handleOpenPageApp(librarySceneOwner, surface.id, binding)
           }
           onOpenDatabase={(databaseId) => openInSourceGroup({ kind: "database", databaseId })}
           onOpenPage={(pageId, titleSnapshot, placement, blockId) => {
@@ -6465,7 +6256,6 @@ export function WorkbenchRuntime({
                 titleSnapshot,
                 placement,
                 blockId,
-                targetPanelId: context.panelId,
               },
             );
           }}
@@ -6525,16 +6315,16 @@ export function WorkbenchRuntime({
   const presentedProjectScene = projectScenePresentation?.scene;
   const projectAgentDockAnchor = presentedProjectScene
     ? resolveProjectAgentDockAnchor(
-        presentedProjectScene.panels.right.layout,
+        presentedProjectScene.panel.layout,
         presentedProjectScene.primary?.kind === "inbox" ? presentedProjectScene.primary.id : null,
       )
     : "stack";
   const projectDefaultViewOpen = Object.values(presentedProjectScene?.panelSurfacesById ?? {}).some(
     (surface) => surface.kind === "db_view" && isProjectDefaultView(surface.config, activeProject),
   );
-  const projectScenePanels =
+  const projectScenePanel =
     projectScenePresentation && activeProject && panelController.sceneDurable
-      ? buildWorkbenchScenePanels({
+      ? buildWorkbenchScenePanel({
           openWebLink: linkRouter.openLink,
           intl,
           scene: projectScenePresentation.scene,
@@ -6559,48 +6349,41 @@ export function WorkbenchRuntime({
                 : []),
               ...Object.values(projectScenePresentation.scene.panelSurfacesById),
             ],
-            "right",
-            {
-              kind: "project",
-              projectId: activeProject.id,
-              projectWorkspaceRoot: projectWorkspaceRootOrNull(activeProject),
-            },
+            projectPanelOwner(activeProject),
           ),
           currentProjectDbViewExists: projectDefaultViewOpen,
           rightPanelHeaderAfterList,
           rightPanelHeaderStartInsetWidth,
-          bottomPanelGlobalHeaderInsetWidth,
           rightPanelActiveLeafRef:
             projectAgentDockAnchor === "active-group"
               ? projectAgentDockGroupHost.attach
               : undefined,
           renderSurface: renderProjectSceneSurface,
-          onFocusGroup: (panelId, leafId) => {
-            panelCommands.rememberFocusedPanelGroup(panelId, leafId);
+          onFocusGroup: (leafId) => {
+            panelCommands.rememberFocusedPanelGroup(leafId);
           },
-          onPinPreview: (panelId, leafId, surfaceId) => {
+          onPinPreview: (leafId, surfaceId) => {
             sceneNavigator.pinPreview({
               owner: projectScenePresentation.scene.owner,
-              panelId,
               leafId,
               surfaceId,
             });
           },
-          onOpenAction: (panelId, leafId, action) => {
+          onOpenAction: (leafId, action) => {
             if (action === "agents") {
-              void openAgentsTab({ panelId, leafId });
+              void openAgentsTab({ leafId });
               return;
             }
-            void openProjectScenePanelAction(activeProject.id, action, { panelId, leafId });
+            void openProjectScenePanelAction(activeProject.id, action, { leafId });
           },
-          onOpenDestination: async (panelId, leafId, destination) => {
-            await openProjectSceneDestination(activeProject.id, destination, { panelId, leafId });
+          onOpenDestination: async (leafId, destination) => {
+            await openProjectSceneDestination(activeProject.id, destination, { leafId });
           },
         })
       : null;
-  const singletonScenePanels =
+  const singletonScenePanel =
     singletonScenePresentation && panelController.sceneDurable
-      ? buildWorkbenchScenePanels({
+      ? buildWorkbenchScenePanel({
           openWebLink: linkRouter.openLink,
           intl,
           scene: singletonScenePresentation.scene,
@@ -6623,7 +6406,6 @@ export function WorkbenchRuntime({
           currentProjectDbViewExists: false,
           rightPanelHeaderAfterList,
           rightPanelHeaderStartInsetWidth,
-          bottomPanelGlobalHeaderInsetWidth,
           renderSurface: (surface, context) => {
             if (!customizeLocation) return renderLibrarySceneSurface(surface, context);
             if (surface.kind !== "customize")
@@ -6636,10 +6418,10 @@ export function WorkbenchRuntime({
           },
           renderNewTab: customizeLocation
             ? undefined
-            : (panelId, leafId) => (
+            : (leafId) => (
                 <PagesTabPicker
                   onOpenAgents={
-                    singletonScenePresentation.scene.owner.kind === "inbox" && panelId === "right"
+                    singletonScenePresentation.scene.owner.kind === "inbox"
                       ? showAgentsTab
                       : undefined
                   }
@@ -6648,7 +6430,6 @@ export function WorkbenchRuntime({
                       owner: singletonScenePresentation.scene.owner,
                       titleSnapshot,
                       reveal,
-                      targetPanelId: panelId,
                       targetLeafId: leafId,
                     });
                   }}
@@ -6656,26 +6437,24 @@ export function WorkbenchRuntime({
               ),
           renderEmptyLeaf: customizeLocation
             ? undefined
-            : (panelId, leafId) => (
+            : (leafId) => (
                 <SpaceHome
                   onOpenTarget={(target, titleSnapshot, reveal) => {
                     void presentLibraryTarget(target, {
                       owner: singletonScenePresentation.scene.owner,
                       titleSnapshot,
                       reveal,
-                      targetPanelId: panelId,
                       targetLeafId: leafId,
                     });
                   }}
                 />
               ),
-          onFocusGroup: (panelId, leafId) => {
-            panelCommands.rememberFocusedPanelGroup(panelId, leafId);
+          onFocusGroup: (leafId) => {
+            panelCommands.rememberFocusedPanelGroup(leafId);
           },
-          onPinPreview: (panelId, leafId, surfaceId) => {
+          onPinPreview: (leafId, surfaceId) => {
             sceneNavigator.pinPreview({
               owner: singletonScenePresentation.scene.owner,
-              panelId,
               leafId,
               surfaceId,
             });
@@ -6691,21 +6470,15 @@ export function WorkbenchRuntime({
           projection: buildWorkbenchScenePanelTabShortcutProjection(
             activeOwnedScenePresentation.scene,
           ),
-          selectTab: ({ panelId, tabId, leafId }) => {
+          selectTab: ({ tabId, leafId }) => {
             if (activeOwnedScenePresentation.previewSurfaceIds.has(tabId)) {
               return;
             }
             sceneNavigator.clearPreview({
               owner: activeOwnedSceneOwner,
-              panelId,
               leafId,
             });
-            panelController.sceneDurable?.activateSurface(
-              activeOwnedSceneOwner,
-              panelId,
-              leafId,
-              tabId,
-            );
+            panelController.sceneDurable?.activateSurface(activeOwnedSceneOwner, leafId, tabId);
           },
           closeTab: async ({ tabId }) => {
             await closeActiveOwnedScenePanelTab(tabId);
@@ -6714,11 +6487,13 @@ export function WorkbenchRuntime({
       : activeSession
         ? {
             ownerKey: activePanelOwnerKey,
-            projection: projectWorkbenchPanelTabShortcutProjection(panelGroupTabs, {
-              rightContentConcealed: sessionConversationFillsFullView,
-            }),
-            selectTab: ({ panelId, tabId, leafId }) => selectPanelTab(panelId, tabId, leafId),
-            closeTab: ({ panelId, tabId, leafId }) => closePanelTab(panelId, tabId, leafId),
+            projection: sessionConversationFillsFullView
+              ? concealWorkbenchPanelTabs(panelGroupTabs)
+              : panelGroupTabs,
+            selectTab: ({ tabId }) => selectPanelTab(tabId),
+            closeTab: async ({ tabId }) => {
+              await closeTab(tabId);
+            },
           }
         : null
     : null;
@@ -6879,27 +6654,18 @@ export function WorkbenchRuntime({
         primaryTestId="project-scene-surface"
         primaryHidden
         rightPanelTestId="project-right-panel"
-        bottomPanelTestId="project-bottom-panel"
         layout={{
           appShellMainContentLayout: "default",
           rightPanelTargetWidth,
-          bottomPanelHeight,
           rightPanel: {
             ...rightPanelMotion,
             open: sidePanelOpen,
             fullWidth: rightPanelFullWidth,
-            content: projectScenePanels?.right ?? null,
-          },
-          bottomPanel: {
-            ...bottomPanelMotion,
-            open: bottomPanelOpen,
-            content: projectScenePanels?.bottom ?? null,
+            content: projectScenePanel,
           },
         }}
         chrome={{
-          bottomPanelGlobalHeaderControls,
           resizeRightPanel,
-          resizeBottomPanel,
         }}
       />
     ) : null;
@@ -6926,27 +6692,18 @@ export function WorkbenchRuntime({
           primaryTestId={`${singletonSceneKey}-primary-surface`}
           primaryHidden
           rightPanelTestId={`${singletonSceneKey}-right-panel`}
-          bottomPanelTestId={`${singletonSceneKey}-bottom-panel`}
           layout={{
             appShellMainContentLayout: "default",
             rightPanelTargetWidth,
-            bottomPanelHeight,
             rightPanel: {
               ...rightPanelMotion,
               open: sidePanelOpen,
               fullWidth: rightPanelFullWidth,
-              content: singletonScenePanels?.right ?? null,
-            },
-            bottomPanel: {
-              ...bottomPanelMotion,
-              open: bottomPanelOpen,
-              content: singletonScenePanels?.bottom ?? null,
+              content: singletonScenePanel,
             },
           }}
           chrome={{
-            bottomPanelGlobalHeaderControls,
             resizeRightPanel,
-            resizeBottomPanel,
           }}
         />
       </WorkbenchSessionScopePath>
@@ -6956,7 +6713,6 @@ export function WorkbenchRuntime({
     filterAvailablePanelActions(
       PANEL_NEW_TAB_ACTIONS,
       activeRenderSession.tabs,
-      "right",
       sessionPanelOwner(activeRenderSession, activeSessionProject),
     ).some((action) => action.kind === "side_chat");
   const activeSessionRoute =
@@ -6988,19 +6744,14 @@ export function WorkbenchRuntime({
         layout={{
           appShellMainContentLayout,
           rightPanelTargetWidth,
-          bottomPanelHeight,
           rightPanel: rightPanelMotion,
-          bottomPanel: bottomPanelMotion,
           rightPanelHeaderStartInsetWidth,
-          bottomPanelGlobalHeaderInsetWidth,
         }}
         chrome={{
           isMac: isMacPlatform,
           commandKeymapState,
           rightPanelHeaderAfterList,
-          bottomPanelGlobalHeaderControls,
           resizeRightPanel,
-          resizeBottomPanel,
         }}
         threadPageProps={{
           session: activeRenderSession,
@@ -7056,7 +6807,6 @@ export function WorkbenchRuntime({
             ? (input) =>
                 openSideChat({
                   ...input,
-                  targetPanelId: "right",
                 })
             : undefined,
           onOpenMcpAppSidePanel: openMcpAppSidePanel,
@@ -7148,7 +6898,7 @@ export function WorkbenchRuntime({
         async () => {
           await openNewPage(
             { kind: "session", sessionId: session.id },
-            { panelId: "right", navigation: "background", session },
+            { navigation: "background", session },
           );
         },
         {
@@ -7328,7 +7078,6 @@ export function WorkbenchRuntime({
                         "--app-shell-sidebar-width": `${sidebarWidth}px`,
                         "--spacing-token-safe-header-left": `${applicationMenuBarEnabled ? 8 : safeHeaderLeftWidth}px`,
                         "--spacing-token-safe-header-right": `${safeHeaderRightWidth}px`,
-                        "--app-shell-bottom-panel-height": bottomPanelAnimatedHeightCss,
                         width: "calc(100vw / var(--codex-window-zoom, 1))",
                         height: "calc(100vh / var(--codex-window-zoom, 1))",
                         zoom: "var(--codex-window-zoom, 1)",

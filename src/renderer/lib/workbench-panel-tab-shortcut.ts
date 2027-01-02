@@ -1,4 +1,3 @@
-import type { PanelId } from "./types";
 import { listWorkbenchPanelLeaves } from "../../shared/workbench-panel-layout";
 import {
   resolveWorkbenchSceneSurface,
@@ -10,15 +9,12 @@ export interface WorkbenchPanelTabShortcutItem {
   readonly closable?: boolean;
 }
 
-export interface WorkbenchPanelTabShortcutGroup {
+export interface WorkbenchPanelTabShortcutProjection {
   readonly itemsByLeafId: Readonly<Record<string, readonly WorkbenchPanelTabShortcutItem[]>>;
   readonly activeTabIdsByLeafId: Readonly<Record<string, string | null>>;
 }
 
-export type WorkbenchPanelTabShortcutProjection = Record<PanelId, WorkbenchPanelTabShortcutGroup>;
-
 export interface WorkbenchPanelTabShortcutTarget {
-  readonly panelId: PanelId;
   readonly tabId: string;
   readonly leafId: string;
 }
@@ -32,66 +28,31 @@ export interface WorkbenchPanelTabShortcutState {
 
 export interface WorkbenchPanelTabShortcutFocus {
   readonly ownerKey: string;
-  readonly panelId: PanelId;
   readonly leafId: string;
 }
 
-export function projectWorkbenchPanelTabShortcutProjection(
-  groups: Readonly<{
-    readonly [panelId in PanelId]: {
-      readonly itemsByLeafId: Readonly<Record<string, readonly WorkbenchPanelTabShortcutItem[]>>;
-      readonly activeTabIdsByLeafId: Readonly<Record<string, string | null>>;
-    };
-  }>,
-  options: {
-    /**
-     * The Chat fills a full view: content tabs stay listed but none is presented, so tab
-     * shortcuts never close or cycle a tab the user cannot see.
-     */
-    readonly rightContentConcealed?: boolean;
-  } = {},
-): WorkbenchPanelTabShortcutProjection {
-  const right = projectPanelTabShortcutGroup(groups.right);
+/**
+ * The Chat fills a full view: content tabs stay listed but none is presented, so tab
+ * shortcuts never close or cycle a tab the user cannot see.
+ */
+export function concealWorkbenchPanelTabs({
+  itemsByLeafId,
+}: WorkbenchPanelTabShortcutProjection): WorkbenchPanelTabShortcutProjection {
   return {
-    right: options.rightContentConcealed
-      ? {
-          itemsByLeafId: right.itemsByLeafId,
-          activeTabIdsByLeafId: Object.fromEntries(
-            Object.keys(right.itemsByLeafId).map((leafId) => [leafId, null]),
-          ),
-        }
-      : right,
-    bottom: projectPanelTabShortcutGroup(groups.bottom),
+    itemsByLeafId,
+    activeTabIdsByLeafId: Object.fromEntries(
+      Object.keys(itemsByLeafId).map((leafId) => [leafId, null]),
+    ),
   };
 }
 
 export function buildWorkbenchScenePanelTabShortcutProjection(
   scene: WorkbenchSceneSnapshot,
 ): WorkbenchPanelTabShortcutProjection {
-  return {
-    right: buildScenePanelTabShortcutGroup(scene, "right"),
-    bottom: buildScenePanelTabShortcutGroup(scene, "bottom"),
-  };
-}
-
-function projectPanelTabShortcutGroup(group: {
-  readonly itemsByLeafId: Readonly<Record<string, readonly WorkbenchPanelTabShortcutItem[]>>;
-  readonly activeTabIdsByLeafId: Readonly<Record<string, string | null>>;
-}): WorkbenchPanelTabShortcutGroup {
-  return {
-    itemsByLeafId: group.itemsByLeafId,
-    activeTabIdsByLeafId: group.activeTabIdsByLeafId,
-  };
-}
-
-function buildScenePanelTabShortcutGroup(
-  scene: WorkbenchSceneSnapshot,
-  panelId: PanelId,
-): WorkbenchPanelTabShortcutGroup {
   const itemsByLeafId: Record<string, readonly WorkbenchPanelTabShortcutItem[]> = {};
   const activeTabIdsByLeafId: Record<string, string | null> = {};
 
-  for (const leaf of listWorkbenchPanelLeaves(scene.panels[panelId].layout)) {
+  for (const leaf of listWorkbenchPanelLeaves(scene.panel.layout)) {
     const items = leaf.tabIds.flatMap((surfaceId) => {
       const surface = resolveWorkbenchSceneSurface(scene, surfaceId);
       if (!surface) return [];

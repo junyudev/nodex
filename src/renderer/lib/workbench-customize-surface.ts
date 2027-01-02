@@ -96,7 +96,7 @@ export function customizeSurfaceRequest(
 
 export function activeCustomizeItem(scene: WorkbenchSceneSnapshot | null): CustomizeItem | null {
   if (scene?.primary?.kind !== "customize") return null;
-  const layout = scene.panels.right.layout;
+  const layout = scene.panel.layout;
   const home = findWorkbenchPanelLeafForTab(layout, scene.primary.id);
   if (!home) return null;
   const active = getWorkbenchPanelActiveLeaf(layout);
@@ -186,7 +186,7 @@ export function updateCustomizeSurface(
   }
   const entry = previews.find(({ surface }) => surface.id === source.id);
   if (!entry) return "ignored";
-  const slot = makeWorkbenchScenePreviewSlotKey(sceneOwner, entry.panelId, entry.leafId);
+  const slot = makeWorkbenchScenePreviewSlotKey(sceneOwner, entry.leafId);
   owner.dispatchEphemeral({
     type: "update",
     field: "previewSurfacesByPanel",

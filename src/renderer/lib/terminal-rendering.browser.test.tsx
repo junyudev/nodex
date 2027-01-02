@@ -37,8 +37,8 @@ describe("terminal focus", () => {
     config: { terminalSessionId },
   });
 
-  function returnFocusFromBottomPanel(sceneComposer?: HTMLElement) {
-    returnFocusFromPanel("bottom", () => sceneComposer?.focus());
+  function returnFocusFromPanelTo(sceneComposer?: HTMLElement) {
+    returnFocusFromPanel(() => sceneComposer?.focus());
   }
 
   function appendTerminalTab(terminalId: string): HTMLTextAreaElement {
@@ -47,17 +47,17 @@ describe("terminal focus", () => {
     surface.dataset.codexTerminal = "true";
     const input = document.createElement("textarea");
     surface.append(input);
-    bottomPanel().append(surface);
+    terminalPanel().append(surface);
     return input;
   }
 
-  function bottomPanel(): HTMLElement {
+  function terminalPanel(): HTMLElement {
     const existing = document.querySelector<HTMLElement>(
-      '[data-app-shell-focus-area="bottom-panel"]',
+      '[data-app-shell-focus-area="right-panel"]',
     );
     if (existing) return existing;
     const panel = document.createElement("section");
-    panel.dataset.appShellFocusArea = "bottom-panel";
+    panel.dataset.appShellFocusArea = "right-panel";
     document.body.append(panel);
     return panel;
   }
@@ -83,7 +83,7 @@ describe("terminal focus", () => {
   afterEach(() => {
     vi.useRealTimers();
     // Ends any request a test left waiting and forgets what the cursor left.
-    returnFocusFromBottomPanel();
+    returnFocusFromPanelTo();
     for (const unregister of unregisterTargets.splice(0)) unregister();
     document.body.replaceChildren();
   });
@@ -151,7 +151,7 @@ describe("terminal focus", () => {
       expect(mountTerminal("terminal-b").focus).not.toHaveBeenCalled();
     });
 
-    test("an open dialog keeps the cursor", () => {
+    test("an open dialog keeps the cursor, and one that is closing gives it up", () => {
       const dialog = document.createElement("div");
       dialog.setAttribute("role", "dialog");
       const search = document.createElement("input");
@@ -165,6 +165,11 @@ describe("terminal focus", () => {
 
       requestTerminalFocus(terminal("terminal-b"));
       expect(mountTerminal("terminal-b").focus).not.toHaveBeenCalled();
+
+      // The palette keeps the keyboard while it fades, though its command has already run.
+      dialog.dataset.closed = "";
+      requestTerminalFocus(terminal("terminal-a"));
+      expect(mounted.focus).toHaveBeenCalledTimes(1);
     });
 
     test("a Terminal that has unmounted waits for its next mount", () => {
@@ -188,7 +193,7 @@ describe("terminal focus", () => {
       rememberFocusBeforeTerminal(editor);
       input.focus();
 
-      returnFocusFromBottomPanel();
+      returnFocusFromPanelTo();
       await nextFrame();
 
       expect(document.activeElement).toBe(editor);
@@ -205,7 +210,7 @@ describe("terminal focus", () => {
       leaveEmbeddedPage(page);
       input.focus();
 
-      returnFocusFromBottomPanel(composer);
+      returnFocusFromPanelTo(composer);
       await nextFrame();
 
       expect(document.activeElement).toBe(page);
@@ -220,7 +225,7 @@ describe("terminal focus", () => {
       editor.remove();
       input.focus();
 
-      returnFocusFromBottomPanel(composer);
+      returnFocusFromPanelTo(composer);
       await nextFrame();
 
       expect(document.activeElement).toBe(composer);
@@ -232,7 +237,7 @@ describe("terminal focus", () => {
       document.body.append(next);
       appendTerminalTab("terminal-a").focus();
 
-      returnFocusFromBottomPanel(composer);
+      returnFocusFromPanelTo(composer);
       next.focus();
       await nextFrame();
 
@@ -246,7 +251,7 @@ describe("terminal focus", () => {
       appendTerminalTab("terminal-a");
       editor.focus();
 
-      returnFocusFromBottomPanel();
+      returnFocusFromPanelTo();
       await nextFrame();
 
       expect(document.activeElement).toBe(editor);
@@ -255,7 +260,7 @@ describe("terminal focus", () => {
     test("a cursor resting on the page moves to the composer", async () => {
       const composer = appendComposer();
 
-      returnFocusFromBottomPanel(composer);
+      returnFocusFromPanelTo(composer);
       await nextFrame();
 
       expect(document.activeElement).toBe(composer);
@@ -265,7 +270,7 @@ describe("terminal focus", () => {
       const composer = appendComposer();
       requestTerminalFocus(terminal("terminal-a"));
 
-      returnFocusFromBottomPanel(composer);
+      returnFocusFromPanelTo(composer);
       await nextFrame();
 
       expect(mountTerminal("terminal-a").focus).not.toHaveBeenCalled();
@@ -274,19 +279,25 @@ describe("terminal focus", () => {
   });
 
   describe("rememberFocusBeforeTerminal", () => {
-    test("ignores controls and other Terminals, which are no place to return to", async () => {
+    test("ignores controls, palettes and other Terminals, which are no place to return to", async () => {
       const composer = appendComposer();
       const button = document.createElement("button");
       button.textContent = "Toggle";
       document.body.append(button);
+      const palette = document.createElement("div");
+      palette.setAttribute("role", "dialog");
+      const search = document.createElement("input");
+      palette.append(search);
+      document.body.append(palette);
       const other = appendTerminalTab("terminal-b");
       const input = appendTerminalTab("terminal-a");
 
       rememberFocusBeforeTerminal(button);
       rememberFocusBeforeTerminal(other);
+      rememberFocusBeforeTerminal(search);
       rememberFocusBeforeTerminal(null);
       input.focus();
-      returnFocusFromBottomPanel(composer);
+      returnFocusFromPanelTo(composer);
       await nextFrame();
 
       expect(document.activeElement).toBe(composer);
@@ -388,19 +399,19 @@ describe("terminal renderer", () => {
     }
   });
 
-  test("the bottom panel toggle reaches the application menu instead of the shell", () => {
+  test("the Terminal shortcut reaches the application menu instead of the shell", () => {
     const { renderer, dispose } = openRenderer();
     try {
       const term = renderer.terminal;
       const outgoing = vi.fn();
       term.onData(outgoing);
-      const press = (isBottomPanelToggle: (event: KeyboardEvent) => boolean) => {
+      const press = (isTerminalToggle: (event: KeyboardEvent) => boolean) => {
         term.attachCustomKeyEventHandler((event) =>
           handleKey({
             event,
             term,
             platform: "linux",
-            isBottomPanelToggle,
+            isTerminalToggle,
             onPaste: () => true,
             clearSession: () => {},
             sendText: () => {},

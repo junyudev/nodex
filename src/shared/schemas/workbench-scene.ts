@@ -31,7 +31,6 @@ import {
   inboxSurface,
   isLibrarySceneSurfaceAllowed,
   isWorkbenchCustomizeItemKind,
-  isWorkbenchAgentsPanelAllowed,
   isWorkbenchScenePanelSurfaceAllowed,
   makeWorkbenchSceneKey,
   migrateWorkbenchSceneV1ToV4,
@@ -56,6 +55,7 @@ import { WorkbenchImageEditorSurfaceConfigSchema } from "./workbench-image-edito
 import { WorkbenchSideChatSurfaceConfigSchema } from "./workbench-side-chat";
 import { WorkbenchAgentsSurfaceConfigSchema } from "./workbench-agents";
 import {
+  foldStoredPanelPair,
   MAX_WORKBENCH_SESSION_VIEW_JSON_BYTES,
   WorkbenchPanelStateSchema,
 } from "./workbench-session-view";
@@ -588,13 +588,7 @@ const workbenchSceneSnapshotFields = {
   owner: WorkbenchSceneOwnerSchema,
   primary: WorkbenchSurfaceDescriptorSchema.nullable(),
   panelSurfacesById: z.record(surfaceIdSchema, WorkbenchSurfaceDescriptorSchema),
-  panels: z
-    .object({
-      right: WorkbenchPanelStateSchema,
-      bottom: WorkbenchPanelStateSchema,
-    })
-    .strict(),
-  lastFocusedPanelId: z.enum(["right", "bottom"]).nullable(),
+  panel: WorkbenchPanelStateSchema,
   touchedAt: z.iso.datetime(),
 } as const;
 
@@ -623,13 +617,7 @@ const workbenchSceneSnapshotFieldsV3 = {
   owner: WorkbenchSceneOwnerV3Schema,
   primary: WorkbenchSurfaceDescriptorV3Schema,
   panelSurfacesById: z.record(surfaceIdSchema, WorkbenchSurfaceDescriptorV3Schema),
-  panels: z
-    .object({
-      right: WorkbenchPanelStateSchema,
-      bottom: WorkbenchPanelStateSchema,
-    })
-    .strict(),
-  lastFocusedPanelId: z.enum(["right", "bottom"]).nullable(),
+  panel: WorkbenchPanelStateSchema,
   touchedAt: z.iso.datetime(),
 } as const;
 
@@ -648,14 +636,17 @@ const WorkbenchSceneSnapshotV2InputSchema = z
   })
   .strict() satisfies z.ZodType<WorkbenchSceneSnapshotV2>;
 
-export const WorkbenchSceneSnapshotV3InputSchema = z
-  .object({
-    version: z.literal(3),
-    ...workbenchSceneSnapshotFieldsV3,
-    composerOverlay: WorkbenchComposerOverlayStateSchema,
-    agentDock: WorkbenchAgentDockStateSchema.nullable(),
-  })
-  .strict() satisfies z.ZodType<WorkbenchSceneSnapshotV3>;
+export const WorkbenchSceneSnapshotV3InputSchema = z.preprocess(
+  foldRawScenePanels,
+  z
+    .object({
+      version: z.literal(3),
+      ...workbenchSceneSnapshotFieldsV3,
+      composerOverlay: WorkbenchComposerOverlayStateSchema,
+      agentDock: WorkbenchAgentDockStateSchema.nullable(),
+    })
+    .strict(),
+) satisfies z.ZodType<WorkbenchSceneSnapshotV3>;
 
 function validateWorkbenchSceneV4(scene: WorkbenchSceneSnapshotV4, context: z.RefinementCtx) {
   if (scene.owner.kind !== "resource") return;
@@ -683,10 +674,8 @@ function validateWorkbenchSceneV4(scene: WorkbenchSceneSnapshotV4, context: z.Re
     });
   }
 
-  const rightIds = flattenWorkbenchPanelTabIds(scene.panels.right.layout);
-  const bottomIds = flattenWorkbenchPanelTabIds(scene.panels.bottom.layout);
   const placementCount = new Map<string, number>();
-  for (const surfaceId of [...rightIds, ...bottomIds]) {
+  for (const surfaceId of flattenWorkbenchPanelTabIds(scene.panel.layout)) {
     placementCount.set(surfaceId, (placementCount.get(surfaceId) ?? 0) + 1);
   }
   for (const surfaceId of Object.keys(scene.panelSurfacesById)) {
@@ -703,7 +692,7 @@ function validateWorkbenchSceneV4(scene: WorkbenchSceneSnapshotV4, context: z.Re
     }
     context.addIssue({
       code: "custom",
-      path: ["panels"],
+      path: ["panel"],
       message: `Panel placement references unknown surface ${surfaceId}`,
     });
   }
@@ -734,26 +723,26 @@ function validateWorkbenchSceneV4(scene: WorkbenchSceneSnapshotV4, context: z.Re
       message: "Resource Scene cannot own execution composer state",
     });
   }
-  if (placementCount.get(scene.primary.id) !== 1 || bottomIds.includes(scene.primary.id)) {
+  if (placementCount.get(scene.primary.id) !== 1) {
     context.addIssue({
       code: "custom",
       path: ["primary", "id"],
-      message: "Resource primary must be placed once in the right surface stack",
+      message: "Resource primary must be placed once in the panel",
     });
   }
-  const primaryLeaf = findWorkbenchPanelLeafForTab(scene.panels.right.layout, scene.primary.id);
+  const primaryLeaf = findWorkbenchPanelLeafForTab(scene.panel.layout, scene.primary.id);
   if (!primaryLeaf || primaryLeaf.tabIds[0] !== scene.primary.id) {
     context.addIssue({
       code: "custom",
-      path: ["panels", "right", "layout"],
+      path: ["panel", "layout"],
       message: "Resource primary must be the first tab in its leaf",
     });
   }
-  if (scene.panels.right.collapsed || scene.panels.right.size.fullWidth !== true) {
+  if (scene.panel.collapsed || scene.panel.size.fullWidth !== true) {
     context.addIssue({
       code: "custom",
-      path: ["panels", "right"],
-      message: "Resource right surface stack must remain open and full width",
+      path: ["panel"],
+      message: "Resource panel must remain open and full width",
     });
   }
   const allowedKinds = new Set(["db_view", "page_stage", "canvas_stage", "browser"]);
@@ -773,7 +762,7 @@ function validateWorkbenchSceneV4(scene: WorkbenchSceneSnapshotV4, context: z.Re
 }
 
 export const WorkbenchSceneSnapshotV4InputSchema = z.preprocess(
-  stripLegacySurfaceFieldsFromScene,
+  (value) => stripLegacySurfaceFieldsFromScene(foldRawScenePanels(value)),
   z
     .object({
       version: z.literal(4),
@@ -903,28 +892,20 @@ function stripOwnerInvalidPanelSurfacesFromScene(value: unknown): unknown {
   if (removedSurfaceIds.length === 0) return value;
   const removedSurfaceIdSet = new Set(removedSurfaceIds);
 
-  const panels = scene.panels;
-  if (!panels || typeof panels !== "object" || Array.isArray(panels)) return value;
-  const panelRecord = panels as Record<string, unknown>;
-  const stripPanel = (panel: unknown): unknown => {
-    const parsed = WorkbenchPanelStateSchema.safeParse(panel);
-    if (!parsed.success) return panel;
-    const layout = removedSurfaceIds.reduce(
-      (current, surfaceId) => removeWorkbenchPanelTab(current, surfaceId),
-      parsed.data.layout,
-    );
-    return { ...parsed.data, layout };
-  };
+  const panel = WorkbenchPanelStateSchema.safeParse(scene.panel);
+  if (!panel.success) return value;
 
   return {
     ...scene,
     panelSurfacesById: Object.fromEntries(
       Object.entries(surfaces).filter(([surfaceId]) => !removedSurfaceIdSet.has(surfaceId)),
     ),
-    panels: {
-      ...panelRecord,
-      right: stripPanel(panelRecord.right),
-      bottom: stripPanel(panelRecord.bottom),
+    panel: {
+      ...panel.data,
+      layout: removedSurfaceIds.reduce(
+        (current, surfaceId) => removeWorkbenchPanelTab(current, surfaceId),
+        panel.data.layout,
+      ),
     },
   };
 }
@@ -964,15 +945,18 @@ function migrateRawSceneToV9(value: unknown): unknown {
   };
 }
 
-function migrateWorkbenchSceneSnapshot(value: unknown): unknown {
-  const record =
-    value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
+/** Before v12 a Scene had a second panel below its first. */
+function foldRawScenePanels(value: unknown): unknown {
+  return isRawRecord(value) ? foldStoredPanelPair(value) : value;
+}
+
+function migrateWorkbenchSceneSnapshot(stored: unknown): unknown {
+  const value = foldRawScenePanels(stored);
+  const record = isRawRecord(value) ? value : null;
   if (record?.version === WORKBENCH_SCENE_VERSION) {
     return stripOwnerInvalidPanelSurfacesFromScene(value);
   }
-  if (record?.version === 9 || record?.version === 10) {
+  if (record?.version === 9 || record?.version === 10 || record?.version === 11) {
     return stripOwnerInvalidPanelSurfacesFromScene(
       stripLegacySurfaceFieldsFromScene({ ...record, version: WORKBENCH_SCENE_VERSION }),
     );
@@ -1033,18 +1017,6 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
           message: "A Scene can have only one Aerial view",
         });
       }
-      for (const [surfaceId] of agents) {
-        const panelId = findWorkbenchPanelLeafForTab(scene.panels.bottom.layout, surfaceId)
-          ? "bottom"
-          : "right";
-        if (isWorkbenchAgentsPanelAllowed(scene.owner, panelId)) continue;
-        context.addIssue({
-          code: "custom",
-          path: ["panelSurfacesById", surfaceId],
-          message: "Agents cannot be placed in this Scene panel",
-        });
-      }
-
       if (entries.length > WORKBENCH_SCENE_MAX_PANEL_SURFACES) {
         context.addIssue({
           code: "custom",
@@ -1070,12 +1042,8 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
         });
       }
 
-      const placedIds = [
-        ...flattenWorkbenchPanelTabIds(scene.panels.right.layout),
-        ...flattenWorkbenchPanelTabIds(scene.panels.bottom.layout),
-      ];
       const placementCount = new Map<string, number>();
-      for (const surfaceId of placedIds) {
+      for (const surfaceId of flattenWorkbenchPanelTabIds(scene.panel.layout)) {
         placementCount.set(surfaceId, (placementCount.get(surfaceId) ?? 0) + 1);
       }
       for (const surfaceId of Object.keys(scene.panelSurfacesById)) {
@@ -1090,7 +1058,7 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
         if (scene.panelSurfacesById[surfaceId] || surfaceId === scene.primary?.id) continue;
         context.addIssue({
           code: "custom",
-          path: ["panels"],
+          path: ["panel"],
           message: `Panel placement references unknown surface ${surfaceId}`,
         });
       }
@@ -1125,31 +1093,22 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
             message: "A Home must be placed exactly once",
           });
         }
-        if (
-          flattenWorkbenchPanelTabIds(scene.panels.bottom.layout).includes(scene.primary?.id ?? "")
-        ) {
-          context.addIssue({
-            code: "custom",
-            path: ["panels", "bottom"],
-            message: "A Home must stay in the right surface stack",
-          });
-        }
         const primaryLeaf = findWorkbenchPanelLeafForTab(
-          scene.panels.right.layout,
+          scene.panel.layout,
           scene.primary?.id ?? "",
         );
         if (!primaryLeaf || primaryLeaf.tabIds[0] !== scene.primary?.id) {
           context.addIssue({
             code: "custom",
-            path: ["panels", "right", "layout"],
+            path: ["panel", "layout"],
             message: "A Home must be the first tab in its leaf",
           });
         }
-        if (scene.panels.right.collapsed || scene.panels.right.size.fullWidth !== true) {
+        if (scene.panel.collapsed || scene.panel.size.fullWidth !== true) {
           context.addIssue({
             code: "custom",
-            path: ["panels", "right"],
-            message: "A Home's surface stack must remain open and full width",
+            path: ["panel"],
+            message: "A Home's panel must remain open and full width",
           });
         }
         if (scene.owner.kind === "project") {
@@ -1206,11 +1165,11 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
             message: "Library Scene cannot own execution composer state",
           });
         }
-        if (scene.panels.right.collapsed || scene.panels.right.size.fullWidth !== true) {
+        if (scene.panel.collapsed || scene.panel.size.fullWidth !== true) {
           context.addIssue({
             code: "custom",
-            path: ["panels", "right"],
-            message: "Library right surface stack must remain open and full width",
+            path: ["panel"],
+            message: "Library panel must remain open and full width",
           });
         }
         if (entries.some(([, surface]) => !isLibrarySceneSurfaceAllowed(surface))) {

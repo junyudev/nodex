@@ -158,8 +158,6 @@ describe("buildThreadSummaryPanelBrowserRow", () => {
       configTitle: "Release notes",
       url: "https://www.example.com/docs/page",
       faviconUrl: " https://example.com/favicon.ico ",
-      panelId: "right",
-      leafId: "leaf-a",
       isAgentWorking: true,
     });
 
@@ -168,8 +166,6 @@ describe("buildThreadSummaryPanelBrowserRow", () => {
     expect(row.url).toBe("https://www.example.com/docs/page");
     expect(row.faviconUrl).toBe("https://example.com/favicon.ico");
     expect(row.isAgentWorking).toBe(true);
-    expect(row.panelId).toBe("right");
-    expect(row.leafId).toBe("leaf-a");
   });
 
   test("uses display URL when the browser title is blank or a new-tab placeholder", () => {
@@ -219,22 +215,18 @@ describe("buildThreadSummaryPanelBrowserRows", () => {
       updatedAt: 1,
     };
     const rows = buildThreadSummaryPanelBrowserRows({
-      rightTabs: [
+      panelTabs: [
         {
           browserTabId: "browser-one",
           workbenchTabId: "tab-one",
           tabTitle: "Stale",
-          panelId: "right",
-          leafId: "leaf-right",
         },
       ],
-      bottomTabs: [],
       pendingTabs: [
         {
           browserTabId: "browser-one",
           workbenchTabId: "preview-one",
           tabTitle: "Duplicate",
-          panelId: "bottom",
         },
       ],
       runtimeTabs: [
@@ -523,8 +515,6 @@ describe("thread summary panel side chat row model", () => {
           id: "sidechat:thread-side",
           title: "Investigate layout",
           threadId: "thread-side",
-          panelId: "right",
-          leafId: "leaf-a",
         },
         makeConversation({ statusType: "active" }),
       );
@@ -532,8 +522,6 @@ describe("thread summary panel side chat row model", () => {
       expect(row.id).toBe("sidechat:thread-side");
       expect(row.title).toBe("Investigate layout");
       expect(row.status).toBe("running");
-      expect(row.panelId).toBe("right");
-      expect(row.leafId).toBe("leaf-a");
     });
 
     test("does not treat a tab without a loaded conversation as response-in-progress", () => {
@@ -542,13 +530,11 @@ describe("thread summary panel side chat row model", () => {
           id: "sidechat-loading:thread-main:1",
           title: "Side chat",
           threadId: null,
-          panelId: "bottom",
         },
         null,
       );
 
       expect(row.status).toBe(null);
-      expect(row.leafId).toBe(null);
     });
   });
 
@@ -579,11 +565,11 @@ describe("thread summary panel side chat row model", () => {
   });
 
   describe("buildThreadSummaryPanelSessionSideChatRows", () => {
-    test("lists every side chat newest first, placing the open ones in their tabs", () => {
+    test("lists every side chat newest first, naming the open ones after their tabs", () => {
       const rows = buildThreadSummaryPanelSessionSideChatRows({
         open: [
-          { sessionId: "older", title: "Renamed by its request", panelId: "bottom", leafId: "b" },
-          { sessionId: "new", title: "Side chat 2", panelId: "right", leafId: "a" },
+          { sessionId: "older", title: "Renamed by its request" },
+          { sessionId: "new", title: "Side chat 2" },
         ],
         listed: [
           { sessionId: "older", title: "Side chat", unread: true },
@@ -600,29 +586,21 @@ describe("thread summary panel side chat row model", () => {
           id: "sidechat-session:new",
           title: "Side chat 2",
           status: null,
-          panelId: "right",
-          leafId: "a",
         },
         {
           id: "sidechat-session:older",
           title: "Renamed by its request",
           status: "unread",
-          panelId: "bottom",
-          leafId: "b",
         },
         {
           id: "sidechat-session:closed",
           title: "Closed question",
           status: "running",
-          panelId: undefined,
-          leafId: null,
         },
         {
           id: "sidechat-session:asking",
           title: "Asking",
           status: "attention",
-          panelId: undefined,
-          leafId: null,
         },
       ]);
     });
@@ -639,7 +617,7 @@ describe("thread summary panel side chat row model", () => {
 
     test("keeps an open side chat the read has not reached after the listed ones", () => {
       const rows = buildThreadSummaryPanelSessionSideChatRows({
-        open: [{ sessionId: "old-open", title: "Old question", panelId: "right", leafId: "a" }],
+        open: [{ sessionId: "old-open", title: "Old question" }],
         listed: [{ sessionId: "newest", title: "Newest question" }],
         listComplete: false,
         statusOf: () => null,

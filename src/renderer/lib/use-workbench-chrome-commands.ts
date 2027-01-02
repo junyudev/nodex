@@ -23,8 +23,6 @@ import type { WorkbenchPanelState } from "../../shared/workbench-session-view";
 export const RIGHT_PANEL_DEFAULT_WIDTH = 600;
 const RIGHT_PANEL_MIN_WIDTH = 320;
 const RIGHT_PANEL_MAIN_MIN_WIDTH = 352;
-export const BOTTOM_PANEL_DEFAULT_HEIGHT = 280;
-const BOTTOM_PANEL_MIN_HEIGHT = 160;
 
 export function clampRegularRightPanelWidth(width: number, sessionWidth: number): number {
   const maxWidth =
@@ -34,14 +32,6 @@ export function clampRegularRightPanelWidth(width: number, sessionWidth: number)
   return Math.min(maxWidth, Math.max(RIGHT_PANEL_MIN_WIDTH, width));
 }
 
-export function clampBottomPanelHeight(height: number, sessionHeight: number): number {
-  const maxHeight =
-    sessionHeight > 0
-      ? Math.max(BOTTOM_PANEL_MIN_HEIGHT, Math.floor(sessionHeight / 2))
-      : BOTTOM_PANEL_DEFAULT_HEIGHT;
-  return Math.min(maxHeight, Math.max(BOTTOM_PANEL_MIN_HEIGHT, height));
-}
-
 function readCodexWindowZoom(root: HTMLElement | null): number {
   const rawZoom = root ? window.getComputedStyle(root).getPropertyValue("--codex-window-zoom") : "";
   const parsedZoom = Number.parseFloat(rawZoom);
@@ -49,20 +39,14 @@ function readCodexWindowZoom(root: HTMLElement | null): number {
 }
 
 interface PanelLifecycle {
-  readonly setActivePanelCollapsed: (
-    panelId: "right" | "bottom",
-    collapsed: boolean,
-  ) => Promise<unknown>;
-  readonly updateActivePanel: (
-    panelId: "right" | "bottom",
-    input: Partial<WorkbenchPanelState>,
-  ) => Promise<unknown>;
+  readonly setActivePanelCollapsed: (collapsed: boolean) => Promise<unknown>;
+  readonly updateActivePanel: (input: Partial<WorkbenchPanelState>) => Promise<unknown>;
 }
 
 interface WorkbenchChromeCommandsInput {
   readonly activePanelOwner: {
     readonly key: string;
-    readonly panels: Readonly<Record<"right" | "bottom", WorkbenchPanelState>>;
+    readonly panel: WorkbenchPanelState;
   } | null;
   readonly controller: WorkbenchPanelController;
   readonly lifecycle: PanelLifecycle;
@@ -71,11 +55,8 @@ interface WorkbenchChromeCommandsInput {
   readonly landOnScene: WorkbenchWindowOwner["landOnScene"];
   readonly workbenchRootRef: RefObject<HTMLDivElement | null>;
   readonly shellMainContentWidth: MotionValue<number>;
-  readonly shellBodyHeight: MotionValue<number>;
   readonly regularRightPanelWidth: MotionValue<number>;
   readonly rightPanelRequestedWidth: MotionValue<number>;
-  readonly bottomPanelHeight: MotionValue<number>;
-  readonly bottomPanelRequestedHeight: MotionValue<number>;
   /** The content panel's physical side; its resize handle sits on the edge facing the Chat. */
   readonly rightPanelSide: "left" | "right";
 }
@@ -94,11 +75,8 @@ export function useWorkbenchChromeCommands({
   landOnScene,
   workbenchRootRef,
   shellMainContentWidth,
-  shellBodyHeight,
   regularRightPanelWidth,
   rightPanelRequestedWidth,
-  bottomPanelHeight,
-  bottomPanelRequestedHeight,
   rightPanelSide,
 }: WorkbenchChromeCommandsInput) {
   const panelControllerRef = useRef(controller);
@@ -108,43 +86,33 @@ export function useWorkbenchChromeCommands({
   const { setActivePanelCollapsed, updateActivePanel } = lifecycle;
   const showActiveRightPanel = useCallback(async () => {
     if (!activePanelOwner) return;
-    await setActivePanelCollapsed("right", false);
+    await setActivePanelCollapsed(false);
   }, [activePanelOwner, setActivePanelCollapsed]);
 
   const hideActiveRightPanel = useCallback(async () => {
     if (!activePanelOwner) return;
-    if (workbenchPanelContainsFocus("right", readWorkbenchFocusedElement()))
-      returnFocusFromPanel("right", (attempt) => landOnScene("composer", attempt));
-    await updateActivePanel("right", {
+    if (workbenchPanelContainsFocus(readWorkbenchFocusedElement()))
+      returnFocusFromPanel((attempt) => landOnScene("composer", attempt));
+    await updateActivePanel({
       collapsed: true,
-      size: { ...activePanelOwner.panels.right.size, fullWidth: false },
+      size: { ...activePanelOwner.panel.size, fullWidth: false },
     });
   }, [activePanelOwner, landOnScene, updateActivePanel]);
-
-  const showActiveBottomPanel = useCallback(async () => {
-    if (!activePanelOwner) return;
-    await setActivePanelCollapsed("bottom", false);
-  }, [activePanelOwner, setActivePanelCollapsed]);
-
-  const hideActiveBottomPanel = useCallback(async () => {
-    if (!activePanelOwner) return;
-    await setActivePanelCollapsed("bottom", true);
-  }, [activePanelOwner, setActivePanelCollapsed]);
 
   const setActiveRightPanelFullWidth = useCallback(
     (fullWidth: boolean) => {
       if (!activePanelOwner) return;
-      const overrideKey = makeWorkbenchPanelSlotKey(activePanelOwner.key, "right");
+      const overrideKey = makeWorkbenchPanelSlotKey(activePanelOwner.key);
       panelControllerRef.current.updatePanelCollapsedOverrides((current) => ({
         ...current,
         [overrideKey]: false,
       }));
       void runWithCleanup(
         async () => {
-          await updateActivePanel("right", {
+          await updateActivePanel({
             collapsed: false,
             size: {
-              ...activePanelOwner.panels.right.size,
+              ...activePanelOwner.panel.size,
               fullWidth,
             },
           });
@@ -187,10 +155,10 @@ export function useWorkbenchChromeCommands({
 
   const startPointerDrag = usePointerDrag();
   const persistResizedPanel = useCallback(
-    (panelId: "right" | "bottom", size: WorkbenchPanelState["size"], restore: () => void) => {
+    (size: WorkbenchPanelState["size"], restore: () => void) => {
       void runWithCleanup(
         async () => {
-          await updateActivePanel(panelId, { size });
+          await updateActivePanel({ size });
         },
         {
           onError: (error) => {
@@ -219,7 +187,7 @@ export function useWorkbenchChromeCommands({
       const restoreRequestedWidth = () => {
         rightPanelRequestedWidth.set(
           clampRegularRightPanelWidth(
-            activePanelOwner?.panels.right.size.widthPx ?? RIGHT_PANEL_DEFAULT_WIDTH,
+            activePanelOwner?.panel.size.widthPx ?? RIGHT_PANEL_DEFAULT_WIDTH,
             sizingWidth,
           ),
         );
@@ -250,8 +218,7 @@ export function useWorkbenchChromeCommands({
             return;
           }
           persistResizedPanel(
-            "right",
-            { ...activePanelOwner.panels.right.size, widthPx: latestWidth },
+            { ...activePanelOwner.panel.size, widthPx: latestWidth },
             restoreRequestedWidth,
           );
         },
@@ -271,70 +238,11 @@ export function useWorkbenchChromeCommands({
     ],
   );
 
-  const resizeBottomPanel = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const windowZoom = readCodexWindowZoom(workbenchRootRef.current);
-      const startY = event.clientY / windowZoom;
-      const sizingHeight = shellBodyHeight.get();
-      const startHeight = bottomPanelHeight.get();
-      const restoreRequestedHeight = () => {
-        bottomPanelRequestedHeight.set(
-          clampBottomPanelHeight(
-            activePanelOwner?.panels.bottom.size.heightPx ?? BOTTOM_PANEL_DEFAULT_HEIGHT,
-            sizingHeight,
-          ),
-        );
-      };
-
-      let latestHeight = startHeight;
-      let closedByResize = false;
-      const started = startPointerDrag(event, {
-        onMove: (moveEvent) => {
-          if (closedByResize) return;
-          const rawHeight = startHeight + startY - moveEvent.clientY / windowZoom;
-          if (rawHeight < BOTTOM_PANEL_MIN_HEIGHT) {
-            closedByResize = true;
-            restoreRequestedHeight();
-            void setActivePanelCollapsed("bottom", true);
-            return;
-          }
-          latestHeight = clampBottomPanelHeight(rawHeight, sizingHeight);
-          bottomPanelRequestedHeight.set(latestHeight);
-        },
-        onEnd: (end) => {
-          if (end !== "release" || closedByResize || !activePanelOwner) {
-            restoreRequestedHeight();
-            return;
-          }
-          persistResizedPanel(
-            "bottom",
-            { ...activePanelOwner.panels.bottom.size, heightPx: latestHeight },
-            restoreRequestedHeight,
-          );
-        },
-      });
-      if (started) bottomPanelRequestedHeight.set(startHeight);
-    },
-    [
-      activePanelOwner,
-      bottomPanelHeight,
-      bottomPanelRequestedHeight,
-      persistResizedPanel,
-      setActivePanelCollapsed,
-      shellBodyHeight,
-      startPointerDrag,
-      workbenchRootRef,
-    ],
-  );
-
   return {
     showActiveRightPanel,
     hideActiveRightPanel,
-    showActiveBottomPanel,
-    hideActiveBottomPanel,
     setActiveRightPanelFullWidth,
     executeShellNavigation,
     resizeRightPanel,
-    resizeBottomPanel,
   };
 }

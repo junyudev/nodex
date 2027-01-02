@@ -59,9 +59,7 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
         await documentFocus(inbox).toBe(true);
         await projectScene.getByRole("button", { name: "Project tasks", exact: true }).click();
         await expect(inbox).toHaveCount(0);
-        const boardTab = page
-          .locator('[data-panel-tab-row^="right:"]')
-          .getByRole("tab", { selected: true });
+        const boardTab = page.locator("[data-panel-tab-row]").getByRole("tab", { selected: true });
         await boardTab.focus();
         await chat.click();
         await documentFocus(session.locator(composer)).toBe(true);

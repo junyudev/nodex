@@ -31,7 +31,6 @@ import type { WorkbenchWindowOwner } from "./workbench-window-owner";
 import type { WorkbenchSessionRenderProjection } from "./workbench-session-presentation";
 import type { ThreadStageActions } from "@/features/local-conversation";
 import type {
-  PanelId,
   WorkbenchPanelSplitSide,
   WorkbenchTabCreateInput,
   WorkbenchTabProjection,
@@ -89,10 +88,9 @@ export function useWorkbenchPanelLifecycle({
   );
 
   const updateActivePanel = useCallback(
-    async (panelId: PanelId, input: Partial<ProjectSession["panels"][PanelId]>) => {
+    async (input: Partial<ProjectSession["panel"]>) => {
       const receipt = await execute({
         kind: "set_panel_state",
-        panelId,
         ...(input.side === undefined ? {} : { side: input.side }),
         ...(input.collapsed === undefined ? {} : { collapsed: input.collapsed }),
         ...(input.size === undefined ? {} : { size: input.size }),
@@ -102,48 +100,34 @@ export function useWorkbenchPanelLifecycle({
     [activeSession, execute],
   );
   const setActivePanelCollapsed = useCallback(
-    (panelId: PanelId, collapsed: boolean) => updateActivePanel(panelId, { collapsed }),
+    (collapsed: boolean) => updateActivePanel({ collapsed }),
     [updateActivePanel],
   );
-  const clearPanelPreviewTab = useCallback(
-    (sessionId: string, panelId: PanelId, leafId?: string | null) => {
-      panelControllerRef.current.updatePreviewTabsByPanel((current) => {
-        const keys = leafId
-          ? [
-              makeWorkbenchSessionPanelSlotKey(sessionId, panelId, leafId),
-              makeWorkbenchSessionPanelSlotKey(sessionId, panelId),
-            ]
-          : [makeWorkbenchSessionPanelSlotKey(sessionId, panelId)];
-        if (!keys.some((key) => key in current)) return current;
-        const next = { ...current };
-        for (const key of keys) delete next[key];
-        return next;
-      });
-    },
-    [],
-  );
-  const setActivePanelTab = useCallback(
-    async (
-      _panelId: PanelId,
-      tabId: string,
-      _options?: { openPanel?: boolean; leafId?: string },
-    ) => {
+  const clearPanelPreviewTab = useCallback((sessionId: string, leafId?: string | null) => {
+    panelControllerRef.current.updatePreviewTabsByPanel((current) => {
+      const keys = leafId
+        ? [
+            makeWorkbenchSessionPanelSlotKey(sessionId, leafId),
+            makeWorkbenchSessionPanelSlotKey(sessionId),
+          ]
+        : [makeWorkbenchSessionPanelSlotKey(sessionId)];
+      if (!keys.some((key) => key in current)) return current;
+      const next = { ...current };
+      for (const key of keys) delete next[key];
+      return next;
+    });
+  }, []);
+  const selectPanelTab = useCallback(
+    async (tabId: string) => {
       await execute({ kind: "activate_tab", tabId });
     },
     [execute],
   );
-  const selectPanelTab = useCallback(
-    async (panelId: PanelId, tabId: string, leafId?: string) =>
-      setActivePanelTab(panelId, tabId, { leafId }),
-    [setActivePanelTab],
-  );
   const reorderTabs = useCallback(
-    async (panelId: PanelId, tabId: string, targetIndex: number, leafId?: string) => {
+    async (tabId: string, targetIndex: number, leafId?: string) => {
       const presentation = readPresentation();
-      const group = presentation?.groups.find(
-        (candidate) =>
-          candidate.panelId === panelId &&
-          (leafId ? candidate.groupId === leafId : candidate.tabIds.includes(tabId)),
+      const group = presentation?.groups.find((candidate) =>
+        leafId ? candidate.groupId === leafId : candidate.tabIds.includes(tabId),
       );
       if (!group) return;
       const nextIndex = resolveSameLeafInsertionIndex({
@@ -154,7 +138,7 @@ export function useWorkbenchPanelLifecycle({
       if (nextIndex === null || group.tabIds.indexOf(tabId) === nextIndex) return;
       const tabIds = group.tabIds.filter((id) => id !== tabId);
       tabIds.splice(nextIndex, 0, tabId);
-      await execute({ kind: "reorder_tabs", panelId, groupId: group.groupId, tabIds });
+      await execute({ kind: "reorder_tabs", groupId: group.groupId, tabIds });
     },
     [execute, readPresentation],
   );
@@ -174,16 +158,8 @@ export function useWorkbenchPanelLifecycle({
     },
     [execute],
   );
-  const closePanelTab = useCallback(
-    async (_panelId: PanelId, tabId: string, _leafId?: string) => closeTab(tabId),
-    [closeTab],
-  );
   const closeEphemeralPanelTab = useCallback(
-    async (
-      _panelId: PanelId,
-      tabId: string,
-      replacementTabId: string | null = null,
-    ): Promise<boolean> => {
+    async (tabId: string, replacementTabId: string | null = null): Promise<boolean> => {
       const tab = readPresentation()?.tabs.find((candidate) => candidate.tabId === tabId);
       if (!tab?.auxiliary) return false;
       const receipt = await execute(
@@ -213,11 +189,10 @@ export function useWorkbenchPanelLifecycle({
     )?.selectedTabId;
     const next = presentation?.tabs.find((candidate) => candidate.tabId === selectedTabId);
     if (next?.surface?.kind === "terminal") requestTerminalFocus(next.surface);
-    else if (next && presentation && tab.panelId && tab.groupId)
+    else if (next && presentation && tab.groupId)
       windowOwner.focusLanding.request(
         panelTabFocusTarget(
           makeWorkbenchSceneKey(presentation.sceneOwner),
-          tab.panelId,
           tab.groupId,
           next.tabId,
         ),
@@ -237,22 +212,19 @@ export function useWorkbenchPanelLifecycle({
       const plan = planTabsBySession[activeSession.id]?.find(
         (tab) => tab.id === "plan" && tab.planKey === input.planKey,
       );
-      if (plan) await closeEphemeralPanelTab("right", plan.id);
+      if (plan) await closeEphemeralPanelTab(plan.id);
     },
     [activeSession, closeEphemeralPanelTab, planTabsBySession],
   );
-  const pinPreviewTab = async (panelId: PanelId, tabId: string, leafId?: string) => {
+  const pinPreviewTab = async (tabId: string, leafId?: string) => {
     if (!activeSession) return;
     const targetLeafId =
       leafId ??
       readPresentation()?.tabs.find((tab) => tab.tabId === tabId)?.groupId ??
-      resolveSessionPanelActiveLeafId(activeSession, panelId);
+      resolveSessionPanelActiveLeafId(activeSession);
     const imagePreview = (imageEditorTabsBySession[activeSession.id] ?? []).find(
       (tab) =>
-        tab.id === tabId &&
-        tab.preview === true &&
-        tab.panelId === panelId &&
-        (tab.leafId ?? targetLeafId) === targetLeafId,
+        tab.id === tabId && tab.preview === true && (tab.leafId ?? targetLeafId) === targetLeafId,
     );
     if (imagePreview) {
       if (pinningPreviewTabIdsRef.current.has(tabId)) return;
@@ -277,7 +249,6 @@ export function useWorkbenchPanelLifecycle({
           }
           const created = await createSessionViewTab({
             sessionId: activeSession.id,
-            panelId,
             targetLeafId,
             clientTabId: imagePreview.id,
             title: imagePreview.title,
@@ -301,7 +272,6 @@ export function useWorkbenchPanelLifecycle({
           }
           panelControllerRef.current.removeEphemeralTab({
             sessionId: activeSession.id,
-            panelId,
             leafId: targetLeafId,
             tabId,
           });
@@ -321,25 +291,23 @@ export function useWorkbenchPanelLifecycle({
     }
     const previewTabsByPanel = windowOwner.read().ephemeralPanels.previewTabsByPanel;
     const previewTab =
-      previewTabsByPanel[
-        makeWorkbenchSessionPanelSlotKey(activeSession.id, panelId, targetLeafId)
-      ] ?? previewTabsByPanel[makeWorkbenchSessionPanelSlotKey(activeSession.id, panelId)];
+      previewTabsByPanel[makeWorkbenchSessionPanelSlotKey(activeSession.id, targetLeafId)] ??
+      previewTabsByPanel[makeWorkbenchSessionPanelSlotKey(activeSession.id)];
     if (!previewTab || previewTab.id !== tabId) return;
     if (pinningPreviewTabIdsRef.current.has(tabId)) return;
 
     pinningPreviewTabIdsRef.current.add(tabId);
     await runWithCleanup(
       async () => {
-        panelControllerRef.current.durable.activateTab(activeSession, panelId, targetLeafId);
+        panelControllerRef.current.durable.activateTab(activeSession, targetLeafId);
         const createInput = makePinnedPreviewTabCreateInput(
           activeSession,
-          panelId,
           targetLeafId,
           previewTab,
         );
         const created = await createSessionViewTab(createInput);
         if (!created) return;
-        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, panelId, targetLeafId);
+        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, targetLeafId);
         panelControllerRef.current.updatePreviewTabsByPanel((current) => {
           if (!sameWorkbenchPreviewInstance(current[slotKey], previewTab)) return current;
           const next = { ...current };
@@ -358,20 +326,14 @@ export function useWorkbenchPanelLifecycle({
   const moveTabToPanel = useCallback(
     async (
       tabId: string,
-      targetPanelId: PanelId,
       targetLeafId?: string,
       targetIndex?: number,
       splitTarget?: { leafId: string; side: WorkbenchPanelSplitSide },
     ) => {
       const presentation = readPresentation();
-      const groupId =
-        splitTarget?.leafId ??
-        targetLeafId ??
-        presentation?.panels.find((panel) => panel.panelId === targetPanelId)?.activeGroupId;
+      const groupId = splitTarget?.leafId ?? targetLeafId ?? presentation?.panel.activeGroupId;
       if (!groupId || !presentation) return;
-      const group = presentation.groups.find(
-        (candidate) => candidate.panelId === targetPanelId && candidate.groupId === groupId,
-      );
+      const group = presentation.groups.find((candidate) => candidate.groupId === groupId);
       if (!group) return;
       const index = splitTarget
         ? 0
@@ -382,7 +344,6 @@ export function useWorkbenchPanelLifecycle({
       await execute({
         kind: "move_tab",
         tabId,
-        panelId: targetPanelId,
         groupId,
         index,
         ...(splitTarget ? { splitSide: splitTarget.side } : {}),
@@ -391,10 +352,9 @@ export function useWorkbenchPanelLifecycle({
     [execute, readPresentation],
   );
   const splitPanelGroup = useCallback(
-    async (panelId: PanelId, leafId: string, side: WorkbenchPanelSplitSide, tabId?: string) => {
+    async (leafId: string, side: WorkbenchPanelSplitSide, tabId?: string) => {
       await execute({
         kind: "split_group",
-        panelId,
         groupId: leafId,
         side,
         ...(tabId ? { tabId } : {}),
@@ -403,40 +363,35 @@ export function useWorkbenchPanelLifecycle({
     [execute],
   );
   const activatePanelGroup = useCallback(
-    async (panelId: PanelId, leafId: string, tabId?: string | null) => {
+    async (leafId: string, tabId?: string | null) => {
       if (tabId) {
         await execute({ kind: "activate_tab", tabId });
         return;
       }
       if (!activeSession) return;
-      panelControllerRef.current.durable.activateTab(activeSession, panelId, leafId);
+      panelControllerRef.current.durable.activateTab(activeSession, leafId);
     },
     [activeSession, execute],
   );
   const resizePanelGroup = useCallback(
-    async (panelId: PanelId, branchId: string, ratio: number) => {
+    async (branchId: string, ratio: number) => {
       if (!activeSession) return;
-      panelControllerRef.current.durable.resizeBranch(activeSession, { panelId, branchId, ratio });
+      panelControllerRef.current.durable.resizeBranch(activeSession, { branchId, ratio });
     },
     [activeSession],
   );
-  const ensureActivePanelOpenWithoutRefresh = useCallback(
-    async (panelId: PanelId) => {
-      if (!activeSession?.panels[panelId].collapsed) return;
-      await updateActivePanel(panelId, { collapsed: false });
-    },
-    [activeSession, updateActivePanel],
-  );
+  const ensureActivePanelOpenWithoutRefresh = useCallback(async () => {
+    if (!activeSession?.panel.collapsed) return;
+    await updateActivePanel({ collapsed: false });
+  }, [activeSession, updateActivePanel]);
   return {
     updateActivePanel,
     setActivePanelCollapsed,
     clearPanelPreviewTab,
-    setActivePanelTab,
+    selectPanelTab,
     reorderTabs,
     closeTab,
     closeEphemeralPanelTab,
-    closePanelTab,
-    selectPanelTab,
     closePlanSidePanel,
     pinPreviewTab,
     moveTabToPanel,

@@ -25,8 +25,8 @@ Session placement; see [Agent Runtime behavior](agent-runtime-behavior.md#sessio
 
 - Aerial view is the `agents` surface. A Scene holds at most one; opening it again selects the one
   already open, with the scope it keeps.
-- It opens in the Library Inbox Scene, a Project Scene and a chat's content or bottom panel, never
-  in Space.
+- It opens in the Library Inbox Scene, a Project Scene and a chat's content panel, never in
+  Space.
 - **Aerial view** in an Inbox's header, beside the Board button, opens it in the group to the
   Inbox's right, creating that split, so the Inbox and Aerial view show side by side. A chat's
   Subagents map offers **Aerial view** beside its Map and List switch, which opens it beside that

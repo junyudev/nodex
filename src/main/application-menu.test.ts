@@ -9,7 +9,8 @@ import {
   buildWorkbenchViewMenu,
   INSTALL_CLI_MENU_ITEM_ID,
   SET_UP_AGENT_SKILLS_MENU_ITEM_ID,
-  TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID,
+  TOGGLE_SIDE_PANEL_MENU_ITEM_ID,
+  TOGGLE_TERMINAL_MENU_ITEM_ID,
   TOGGLE_FULL_VIEW_MENU_ITEM_ID,
 } from "./application-menu";
 import { ApplicationMenuSnapshots } from "./application-menu-snapshot";
@@ -87,9 +88,9 @@ describe("application-menu", () => {
     });
 
     test.each(["macOS", "windows", "linux"] as const)(
-      "builds the bottom-panel accelerator on %s",
+      "builds the terminal accelerator on %s",
       (platform) => {
-        expect(workbenchMenuItem(TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID, platform).accelerator).toBe(
+        expect(workbenchMenuItem(TOGGLE_TERMINAL_MENU_ITEM_ID, platform).accelerator).toBe(
           "CommandOrControl+J",
         );
       },
@@ -97,34 +98,29 @@ describe("application-menu", () => {
 
     test("uses the custom primary accelerator and preserves explicit unassignment", () => {
       expect(
-        workbenchMenuItem(TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID, "macOS", {
-          toggleBottomPanel: ["CmdOrCtrl+Alt+J"],
+        workbenchMenuItem(TOGGLE_TERMINAL_MENU_ITEM_ID, "macOS", {
+          toggleTerminal: ["CmdOrCtrl+Alt+J"],
         }).accelerator,
       ).toBe("CommandOrControl+Alt+J");
       expect(
-        workbenchMenuItem(TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID, "macOS", {
-          toggleBottomPanel: [],
+        workbenchMenuItem(TOGGLE_TERMINAL_MENU_ITEM_ID, "macOS", {
+          toggleTerminal: [],
         }).accelerator,
       ).toBeUndefined();
     });
 
     test("dispatches the typed workbench command once", () => {
       const invocations: unknown[] = [];
-      const item = workbenchMenuItem(
-        TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID,
-        "macOS",
-        {},
-        (invocation) => {
-          invocations.push(invocation);
-        },
-      );
+      const item = workbenchMenuItem(TOGGLE_TERMINAL_MENU_ITEM_ID, "macOS", {}, (invocation) => {
+        invocations.push(invocation);
+      });
 
       if (typeof item.click !== "function") throw new Error("Expected a menu click handler");
       item.click({} as never, {} as never, {} as never);
 
       expect(invocations).toEqual([
         {
-          commandId: "toggleBottomPanel",
+          commandId: "toggleTerminal",
           source: "menu",
         },
       ]);
@@ -148,14 +144,14 @@ describe("application-menu", () => {
       },
     );
 
-    test("places full view next to the bottom panel and dispatches it once", () => {
+    test("places full view next to the side panel and dispatches it once", () => {
       const invocations: WorkbenchCommandInvocation[] = [];
       const menu = viewMenu(createCommandKeymapState({}, "macOS"), (invocation) =>
         invocations.push(invocation),
       );
       const items = menu.submenu as MenuItemConstructorOptions[];
-      const bottomIndex = items.findIndex((item) => item.id === TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID);
-      const item = items[bottomIndex + 1];
+      const sidePanelIndex = items.findIndex((item) => item.id === TOGGLE_SIDE_PANEL_MENU_ITEM_ID);
+      const item = items[sidePanelIndex + 1];
       expect(item?.id).toBe(TOGGLE_FULL_VIEW_MENU_ITEM_ID);
       expect(item?.label).toBe("Toggle Full View");
       if (typeof item?.click !== "function") throw new Error("Expected a menu click handler");

@@ -42,10 +42,9 @@ import { createSecureRuntimeId } from "./secure-runtime-id";
 import type { WorkbenchReviewConfig } from "./workbench-review";
 import type { WorkbenchImageEditorSurfaceConfig } from "./workbench-image-editor";
 
-export const WORKBENCH_SESSION_VIEW_VERSION = 4 as const;
+export const WORKBENCH_SESSION_VIEW_VERSION = 5 as const;
 export const WORKBENCH_SESSION_VIEW_MAX_TABS = 2_048;
 
-export type WorkbenchPanelId = "right" | "bottom";
 export type WorkbenchPanelSide = "left" | "right";
 export type {
   WorkbenchPanelLayout,
@@ -58,12 +57,11 @@ export type {
 
 export interface WorkbenchPanelSize {
   widthPx?: number;
-  heightPx?: number;
   fullWidth?: boolean;
 }
 
 export interface WorkbenchPanelState {
-  /** Physical content placement; absent follows the Profile preference. Session right panel only. */
+  /** Physical content placement; absent follows the Profile preference. Session Scenes only. */
   side?: WorkbenchPanelSide;
   collapsed: boolean;
   layout: WorkbenchPanelLayout;
@@ -171,8 +169,7 @@ export interface WorkbenchSessionViewSnapshot {
   version: typeof WORKBENCH_SESSION_VIEW_VERSION;
   sessionId: string;
   tabsById: Record<string, WorkbenchSessionViewTab>;
-  panels: Record<WorkbenchPanelId, WorkbenchPanelState>;
-  lastFocusedPanelId: WorkbenchPanelId | null;
+  panel: WorkbenchPanelState;
   touchedAt: string;
 }
 
@@ -181,7 +178,6 @@ export interface WorkbenchSessionViewIdentityFactory {
 }
 
 export interface WorkbenchSessionViewTabCreateInput {
-  panelId: WorkbenchPanelId;
   presentation?: WorkbenchSurfacePresentation;
   targetLeafId?: string;
   targetIndex?: number;
@@ -198,7 +194,6 @@ export interface WorkbenchSessionViewTabRemoveOptions {
 
 export interface WorkbenchSessionViewTabMoveInput {
   tabId: string;
-  targetPanelId: WorkbenchPanelId;
   targetLeafId?: string;
   targetIndex?: number;
   preserveEmptyLeafIds?: string[];
@@ -210,7 +205,6 @@ export interface WorkbenchSessionViewTabMoveInput {
 }
 
 export interface WorkbenchSessionViewLeafInput {
-  panelId: WorkbenchPanelId;
   leafId: string;
 }
 
@@ -242,9 +236,7 @@ export interface CloneWorkbenchLayout {
   sessionViewsBySessionId: Record<string, WorkbenchSessionViewSnapshot>;
 }
 
-const PANEL_IDS = ["right", "bottom"] as const satisfies readonly WorkbenchPanelId[];
-const DEFAULT_RIGHT_WIDTH_PX = 600;
-const DEFAULT_BOTTOM_HEIGHT_PX = 280;
+const DEFAULT_PANEL_WIDTH_PX = 600;
 const MIN_PANEL_SIZE_PX = 80;
 const MAX_PANEL_SIZE_PX = 10_000;
 
@@ -260,18 +252,11 @@ function defaultIdentityFactory(): WorkbenchSessionViewIdentityFactory {
   };
 }
 
-function createPanel(
-  panelId: WorkbenchPanelId,
-  collapsed: boolean,
-  leafId: string,
-): WorkbenchPanelState {
+function createPanel(collapsed: boolean, leafId: string): WorkbenchPanelState {
   return {
     collapsed,
     layout: makeWorkbenchPanelLayout([], null, leafId),
-    size:
-      panelId === "right"
-        ? { widthPx: DEFAULT_RIGHT_WIDTH_PX, fullWidth: false }
-        : { heightPx: DEFAULT_BOTTOM_HEIGHT_PX },
+    size: { widthPx: DEFAULT_PANEL_WIDTH_PX, fullWidth: false },
   };
 }
 
@@ -280,18 +265,10 @@ function clampPanelSize(value: number | undefined): number | undefined {
   return Math.min(MAX_PANEL_SIZE_PX, Math.max(MIN_PANEL_SIZE_PX, value));
 }
 
-function normalizePanelSize(
-  panelId: WorkbenchPanelId,
-  value: WorkbenchPanelSize,
-): WorkbenchPanelSize {
-  if (panelId === "right") {
-    return {
-      widthPx: clampPanelSize(value.widthPx) ?? DEFAULT_RIGHT_WIDTH_PX,
-      fullWidth: value.fullWidth === true,
-    };
-  }
+function normalizePanelSize(value: WorkbenchPanelSize): WorkbenchPanelSize {
   return {
-    heightPx: clampPanelSize(value.heightPx) ?? DEFAULT_BOTTOM_HEIGHT_PX,
+    widthPx: clampPanelSize(value.widthPx) ?? DEFAULT_PANEL_WIDTH_PX,
+    fullWidth: value.fullWidth === true,
   };
 }
 
@@ -310,8 +287,8 @@ function mapPanelNode(
 function removeDuplicateAndUnknownTabIds(
   layout: WorkbenchPanelLayout,
   knownTabIds: ReadonlySet<string>,
-  seenTabIds: Set<string>,
 ): WorkbenchPanelLayout {
+  const seenTabIds = new Set<string>();
   return {
     ...layout,
     root: mapPanelNode(layout.root, (leaf) => {
@@ -341,18 +318,6 @@ function touch(
   return { ...view, touchedAt };
 }
 
-function panelContainingTab(
-  view: WorkbenchSessionViewSnapshot,
-  tabId: string,
-): WorkbenchPanelId | null {
-  for (const panelId of PANEL_IDS) {
-    if (findWorkbenchPanelLeafForTab(view.panels[panelId].layout, tabId)) {
-      return panelId;
-    }
-  }
-  return null;
-}
-
 export function createEmptyWorkbenchSessionView(
   sessionId: string,
   options: {
@@ -365,11 +330,7 @@ export function createEmptyWorkbenchSessionView(
     version: WORKBENCH_SESSION_VIEW_VERSION,
     sessionId,
     tabsById: {},
-    panels: {
-      right: createPanel("right", true, identityFactory.createId("leaf")),
-      bottom: createPanel("bottom", true, identityFactory.createId("leaf")),
-    },
-    lastFocusedPanelId: null,
+    panel: createPanel(true, identityFactory.createId("leaf")),
     touchedAt: options.touchedAt ?? currentIso(),
   };
 }
@@ -382,41 +343,26 @@ export function normalizeWorkbenchSessionView(
     .slice(0, WORKBENCH_SESSION_VIEW_MAX_TABS);
   const tabsById = Object.fromEntries(tabEntries);
   const knownTabIds = new Set(Object.keys(tabsById));
-  const seenTabIds = new Set<string>();
-  const panels = {} as Record<WorkbenchPanelId, WorkbenchPanelState>;
-
-  for (const panelId of PANEL_IDS) {
-    const panel = value.panels[panelId];
-    const repaired = removeDuplicateAndUnknownTabIds(panel.layout, knownTabIds, seenTabIds);
-    const placedTabIds = flattenWorkbenchPanelTabIds(repaired);
-    panels[panelId] = {
-      ...(panelId === "right" && (panel.side === "left" || panel.side === "right")
-        ? { side: panel.side }
-        : {}),
-      collapsed: panel.collapsed,
-      layout: normalizeWorkbenchPanelLayout(repaired, placedTabIds),
-      size: normalizePanelSize(panelId, panel.size),
-    };
+  const repaired = removeDuplicateAndUnknownTabIds(value.panel.layout, knownTabIds);
+  const placedTabIds = flattenWorkbenchPanelTabIds(repaired);
+  const placed = new Set(placedTabIds);
+  let layout = normalizeWorkbenchPanelLayout(repaired, placedTabIds);
+  for (const tabId of Object.keys(tabsById)) {
+    if (!placed.has(tabId)) layout = moveWorkbenchPanelTab(layout, { tabId });
   }
 
-  const unplacedTabIds = Object.keys(tabsById).filter((tabId) => !seenTabIds.has(tabId));
-  for (const tabId of unplacedTabIds) {
-    panels.right = {
-      ...panels.right,
-      layout: moveWorkbenchPanelTab(panels.right.layout, { tabId }),
-    };
-  }
-
-  const lastFocusedPanelId =
-    value.lastFocusedPanelId && !panels[value.lastFocusedPanelId].collapsed
-      ? value.lastFocusedPanelId
-      : null;
   return {
     version: WORKBENCH_SESSION_VIEW_VERSION,
     sessionId: value.sessionId,
     tabsById,
-    panels,
-    lastFocusedPanelId,
+    panel: {
+      ...(value.panel.side === "left" || value.panel.side === "right"
+        ? { side: value.panel.side }
+        : {}),
+      collapsed: value.panel.collapsed,
+      layout,
+      size: normalizePanelSize(value.panel.size),
+    },
     touchedAt: value.touchedAt,
   };
 }
@@ -439,20 +385,13 @@ export function materializeInitialWorkbenchSessionView(
   return createWorkbenchSessionViewTab(
     {
       ...empty,
-      panels: {
-        ...empty.panels,
-        right: {
-          ...empty.panels.right,
-          collapsed: false,
-          size: {
-            ...empty.panels.right.size,
-            fullWidth: true,
-          },
-        },
+      panel: {
+        ...empty.panel,
+        collapsed: false,
+        size: { ...empty.panel.size, fullWidth: true },
       },
     },
     {
-      panelId: "right",
       tab: {
         id: tabId,
         kind: "db_view",
@@ -475,7 +414,7 @@ export function createWorkbenchSessionViewTab(
   if (view.tabsById[input.tab.id]) return view;
   if (Object.keys(view.tabsById).length >= WORKBENCH_SESSION_VIEW_MAX_TABS) return view;
 
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   const presentation = input.presentation ?? "activate";
   const layout =
     presentation === "background"
@@ -496,15 +435,11 @@ export function createWorkbenchSessionViewTab(
         ...view.tabsById,
         [input.tab.id]: input.tab,
       },
-      panels: {
-        ...view.panels,
-        [input.panelId]: {
-          ...panel,
-          collapsed: presentation === "background" ? panel.collapsed : false,
-          layout,
-        },
+      panel: {
+        ...panel,
+        collapsed: presentation === "background" ? panel.collapsed : false,
+        layout,
       },
-      lastFocusedPanelId: presentation === "background" ? view.lastFocusedPanelId : input.panelId,
     }),
   );
 }
@@ -534,42 +469,34 @@ export function removeWorkbenchSessionViewTab(
   if (!view.tabsById[tabId]) return view;
   const tabsById = { ...view.tabsById };
   delete tabsById[tabId];
-  const panels = { ...view.panels };
-  for (const panelId of PANEL_IDS) {
-    const panel = panels[panelId];
-    const withoutTab = removeWorkbenchPanelTab(panel.layout, tabId, options);
-    panels[panelId] = {
-      ...panel,
-      layout: pruneEmptyWorkbenchPanelLeaves(withoutTab, {
-        preserveLeafIds: options.preserveEmptyLeafIds,
-        preferredActiveLeafId: options.preferredActiveLeafId,
-        preferredActiveTabId: options.preferredActiveTabId,
-      }),
-    };
-  }
-  return normalizeWorkbenchSessionView(touch({ ...view, tabsById, panels }));
+  const layout = pruneEmptyWorkbenchPanelLeaves(
+    removeWorkbenchPanelTab(view.panel.layout, tabId, options),
+    {
+      preserveLeafIds: options.preserveEmptyLeafIds,
+      preferredActiveLeafId: options.preferredActiveLeafId,
+      preferredActiveTabId: options.preferredActiveTabId,
+    },
+  );
+  return normalizeWorkbenchSessionView(
+    touch({ ...view, tabsById, panel: { ...view.panel, layout } }),
+  );
 }
 
 export function activateWorkbenchSessionViewTab(
   view: WorkbenchSessionViewSnapshot,
-  panelId: WorkbenchPanelId,
   leafId: string,
   tabId?: string | null,
 ): WorkbenchSessionViewSnapshot {
-  const panel = view.panels[panelId];
+  const { panel } = view;
   if (!findWorkbenchPanelLeaf(panel.layout, leafId)) return view;
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels: {
-        ...view.panels,
-        [panelId]: {
-          ...panel,
-          collapsed: false,
-          layout: activateWorkbenchPanelLeaf(panel.layout, leafId, tabId),
-        },
+      panel: {
+        ...panel,
+        collapsed: false,
+        layout: activateWorkbenchPanelLeaf(panel.layout, leafId, tabId),
       },
-      lastFocusedPanelId: panelId,
     }),
   );
 }
@@ -578,7 +505,7 @@ export function splitWorkbenchSessionViewLeaf(
   view: WorkbenchSessionViewSnapshot,
   input: WorkbenchSessionViewLeafSplitInput,
 ): WorkbenchSessionViewSnapshot {
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   const identityFactory = input.identityFactory ?? defaultIdentityFactory();
   const layout = splitWorkbenchPanelLeaf(panel.layout, {
     leafId: input.leafId,
@@ -590,11 +517,7 @@ export function splitWorkbenchSessionViewLeaf(
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels: {
-        ...view.panels,
-        [input.panelId]: { ...panel, collapsed: false, layout },
-      },
-      lastFocusedPanelId: input.panelId,
+      panel: { ...panel, collapsed: false, layout },
     }),
   );
 }
@@ -605,7 +528,7 @@ export function ensureWorkbenchSessionViewLeafToRight(
     identityFactory?: WorkbenchSessionViewIdentityFactory;
   },
 ): { view: WorkbenchSessionViewSnapshot; leafId: string; created: boolean } {
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   const sourceLeaf = findWorkbenchPanelLeaf(panel.layout, input.leafId);
   if (!sourceLeaf) return { view, leafId: input.leafId, created: false };
   const leaves = listWorkbenchPanelLeaves(panel.layout);
@@ -613,7 +536,7 @@ export function ensureWorkbenchSessionViewLeafToRight(
   const existingRightLeaf = leaves[sourceIndex + 1];
   if (existingRightLeaf) {
     return {
-      view: activateWorkbenchSessionViewTab(view, input.panelId, existingRightLeaf.id),
+      view: activateWorkbenchSessionViewTab(view, existingRightLeaf.id),
       leafId: existingRightLeaf.id,
       created: false,
     };
@@ -635,7 +558,7 @@ export function insertWorkbenchSessionViewLeaf(
     identityFactory?: WorkbenchSessionViewIdentityFactory;
   },
 ): { view: WorkbenchSessionViewSnapshot; leafId: string | null } {
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   if (!findWorkbenchPanelLeaf(panel.layout, input.leafId)) return { view, leafId: null };
   const identityFactory = input.identityFactory ?? defaultIdentityFactory();
   const leafId = identityFactory.createId("leaf");
@@ -649,11 +572,7 @@ export function insertWorkbenchSessionViewLeaf(
     view: normalizeWorkbenchSessionView(
       touch({
         ...view,
-        panels: {
-          ...view.panels,
-          [input.panelId]: { ...panel, collapsed: false, layout },
-        },
-        lastFocusedPanelId: input.panelId,
+        panel: { ...panel, collapsed: false, layout },
       }),
     ),
     leafId,
@@ -664,15 +583,12 @@ export function mergeWorkbenchSessionViewLeaf(
   view: WorkbenchSessionViewSnapshot,
   input: WorkbenchSessionViewLeafInput,
 ): WorkbenchSessionViewSnapshot {
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   const layout = mergeWorkbenchPanelLeaf(panel.layout, input.leafId);
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels: {
-        ...view.panels,
-        [input.panelId]: { ...panel, layout },
-      },
+      panel: { ...panel, layout },
     }),
   );
 }
@@ -682,48 +598,36 @@ export function moveWorkbenchSessionViewTab(
   input: WorkbenchSessionViewTabMoveInput,
 ): WorkbenchSessionViewSnapshot {
   if (!view.tabsById[input.tabId]) return view;
-  const sourcePanelId = panelContainingTab(view, input.tabId);
-  if (!sourcePanelId) return view;
+  const { panel } = view;
+  if (!findWorkbenchPanelLeafForTab(panel.layout, input.tabId)) return view;
 
-  const panels = { ...view.panels };
-  const sourcePanel = panels[sourcePanelId];
-  panels[sourcePanelId] = {
-    ...sourcePanel,
-    layout: pruneEmptyWorkbenchPanelLeaves(
-      removeWorkbenchPanelTab(sourcePanel.layout, input.tabId),
-      { preserveLeafIds: input.preserveEmptyLeafIds },
-    ),
-  };
-
-  let targetPanel = panels[input.targetPanelId];
+  let layout: WorkbenchPanelLayout = pruneEmptyWorkbenchPanelLeaves(
+    removeWorkbenchPanelTab(panel.layout, input.tabId),
+    { preserveLeafIds: input.preserveEmptyLeafIds },
+  );
   let targetLeafId = input.targetLeafId;
   if (input.splitTarget) {
     const identityFactory = input.identityFactory ?? defaultIdentityFactory();
     targetLeafId = identityFactory.createId("leaf");
-    targetPanel = {
-      ...targetPanel,
-      layout: insertWorkbenchPanelLeaf(targetPanel.layout, {
-        leafId: input.splitTarget.leafId,
-        newLeafId: targetLeafId,
-        newBranchId: identityFactory.createId("branch"),
-        side: input.splitTarget.side,
-      }),
-    };
+    layout = insertWorkbenchPanelLeaf(layout, {
+      leafId: input.splitTarget.leafId,
+      newLeafId: targetLeafId,
+      newBranchId: identityFactory.createId("branch"),
+      side: input.splitTarget.side,
+    });
   }
-  panels[input.targetPanelId] = {
-    ...targetPanel,
-    collapsed: false,
-    layout: moveWorkbenchPanelTab(targetPanel.layout, {
-      tabId: input.tabId,
-      targetLeafId,
-      targetIndex: input.targetIndex,
-    }),
-  };
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels,
-      lastFocusedPanelId: input.targetPanelId,
+      panel: {
+        ...panel,
+        collapsed: false,
+        layout: moveWorkbenchPanelTab(layout, {
+          tabId: input.tabId,
+          targetLeafId,
+          targetIndex: input.targetIndex,
+        }),
+      },
     }),
   );
 }
@@ -731,21 +635,17 @@ export function moveWorkbenchSessionViewTab(
 export function reorderWorkbenchSessionViewTabs(
   view: WorkbenchSessionViewSnapshot,
   input: {
-    panelId: WorkbenchPanelId;
     leafId: string;
     orderedTabIds: string[];
   },
 ): WorkbenchSessionViewSnapshot {
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels: {
-        ...view.panels,
-        [input.panelId]: {
-          ...panel,
-          layout: reorderWorkbenchPanelLeafTabs(panel.layout, input.leafId, input.orderedTabIds),
-        },
+      panel: {
+        ...panel,
+        layout: reorderWorkbenchPanelLeafTabs(panel.layout, input.leafId, input.orderedTabIds),
       },
     }),
   );
@@ -754,21 +654,17 @@ export function reorderWorkbenchSessionViewTabs(
 export function resizeWorkbenchSessionViewBranch(
   view: WorkbenchSessionViewSnapshot,
   input: {
-    panelId: WorkbenchPanelId;
     branchId: string;
     ratio: number;
   },
 ): WorkbenchSessionViewSnapshot {
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels: {
-        ...view.panels,
-        [input.panelId]: {
-          ...panel,
-          layout: setWorkbenchPanelBranchRatio(panel.layout, input.branchId, input.ratio),
-        },
+      panel: {
+        ...panel,
+        layout: setWorkbenchPanelBranchRatio(panel.layout, input.branchId, input.ratio),
       },
     }),
   );
@@ -777,20 +673,16 @@ export function resizeWorkbenchSessionViewBranch(
 export function maximizeWorkbenchSessionViewLeaf(
   view: WorkbenchSessionViewSnapshot,
   input: {
-    panelId: WorkbenchPanelId;
     leafId: string | null;
   },
 ): WorkbenchSessionViewSnapshot {
-  const panel = view.panels[input.panelId];
+  const { panel } = view;
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels: {
-        ...view.panels,
-        [input.panelId]: {
-          ...panel,
-          layout: setWorkbenchPanelMaximizedLeaf(panel.layout, input.leafId),
-        },
+      panel: {
+        ...panel,
+        layout: setWorkbenchPanelMaximizedLeaf(panel.layout, input.leafId),
       },
     }),
   );
@@ -798,26 +690,18 @@ export function maximizeWorkbenchSessionViewLeaf(
 
 export function patchWorkbenchSessionViewPanel(
   view: WorkbenchSessionViewSnapshot,
-  panelId: WorkbenchPanelId,
   patch: WorkbenchSessionViewPanelPatch,
 ): WorkbenchSessionViewSnapshot {
-  const panel = view.panels[panelId];
+  const { panel } = view;
   return normalizeWorkbenchSessionView(
     touch({
       ...view,
-      panels: {
-        ...view.panels,
-        [panelId]: {
-          ...panel,
-          ...(patch.side === undefined ? {} : { side: patch.side }),
-          ...(patch.collapsed === undefined ? {} : { collapsed: patch.collapsed }),
-          size: {
-            ...panel.size,
-            ...patch.size,
-          },
-        },
+      panel: {
+        ...panel,
+        ...(patch.side === undefined ? {} : { side: patch.side }),
+        ...(patch.collapsed === undefined ? {} : { collapsed: patch.collapsed }),
+        size: { ...panel.size, ...patch.size },
       },
-      lastFocusedPanelId: patch.collapsed === false ? panelId : view.lastFocusedPanelId,
     }),
   );
 }
@@ -889,34 +773,30 @@ function cloneSessionView(
       return [id, cloned];
     }),
   );
-  const panels = {} as Record<WorkbenchPanelId, WorkbenchPanelState>;
-  for (const panelId of PANEL_IDS) {
-    const panel = view.panels[panelId];
-    const nodeIds = new Map<string, string>();
-    const root = clonePanelNode(panel.layout.root, tabIds, nodeIds, identityFactory);
-    panels[panelId] = {
-      ...panel,
-      layout: {
-        ...panel.layout,
-        root,
-        activeLeafId:
-          nodeIds.get(panel.layout.activeLeafId) ??
-          listWorkbenchPanelLeaves({ ...panel.layout, root })[0]?.id ??
-          identityFactory.createId("leaf"),
-        mruLeafIds: panel.layout.mruLeafIds.flatMap((leafId) => {
-          const mapped = nodeIds.get(leafId);
-          return mapped ? [mapped] : [];
-        }),
-        maximizedLeafId: panel.layout.maximizedLeafId
-          ? (nodeIds.get(panel.layout.maximizedLeafId) ?? null)
-          : null,
-      },
-    };
-  }
+  const { layout } = view.panel;
+  const nodeIds = new Map<string, string>();
+  const root = clonePanelNode(layout.root, tabIds, nodeIds, identityFactory);
   return normalizeWorkbenchSessionView({
     ...view,
     tabsById,
-    panels,
+    panel: {
+      ...view.panel,
+      layout: {
+        ...layout,
+        root,
+        activeLeafId:
+          nodeIds.get(layout.activeLeafId) ??
+          listWorkbenchPanelLeaves({ ...layout, root })[0]?.id ??
+          identityFactory.createId("leaf"),
+        mruLeafIds: layout.mruLeafIds.flatMap((leafId) => {
+          const mapped = nodeIds.get(leafId);
+          return mapped ? [mapped] : [];
+        }),
+        maximizedLeafId: layout.maximizedLeafId
+          ? (nodeIds.get(layout.maximizedLeafId) ?? null)
+          : null,
+      },
+    },
     touchedAt: currentIso(),
   });
 }

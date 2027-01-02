@@ -54,7 +54,7 @@ export function makeSessionSceneFixture(
     panelSurfacesById: Object.fromEntries(
       session.tabs.map((tab) => [tab.id, surfaceFromProjection(tab)]),
     ),
-    panels: session.panels,
+    panel: session.panel,
     touchedAt: session.updatedAt,
   });
 }

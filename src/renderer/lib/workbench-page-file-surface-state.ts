@@ -62,7 +62,7 @@ export function updateWorkbenchPageFileConfig(
     state.ephemeralPanels.previewSurfacesByPanel,
   ).find((entry) => entry.surface.id === surfaceId);
   if (!entry) return;
-  const slotKey = makeWorkbenchScenePreviewSlotKey(sceneOwner, entry.panelId, entry.leafId);
+  const slotKey = makeWorkbenchScenePreviewSlotKey(sceneOwner, entry.leafId);
   owner.dispatchEphemeral({
     type: "update",
     field: "previewSurfacesByPanel",

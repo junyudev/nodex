@@ -5,6 +5,7 @@ import path from "node:path";
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import type { ElectronApplication } from "playwright";
 import type { TerminalDataEvent, TerminalSessionSnapshot } from "../../src/shared/types";
+import { reopenTerminal, terminalInput, terminalSurface, toggleTerminal } from "./support/terminal";
 
 const fixtureScript = path.resolve("tests/e2e/fixtures/terminal-fidelity.mjs");
 const pollution = {
@@ -26,7 +27,6 @@ const quote = (argument: string) => "'" + argument.replaceAll("'", "'\"'\"'") + 
 interface TerminalFixture {
   page: Page;
   application: ElectronApplication;
-  toggle: Locator;
   surface: Locator;
   screen: Locator;
   rows: Locator;
@@ -92,12 +92,11 @@ const test = base.extend<{
       },
       async ({ page, application, readRuntimeLogs }) => {
         await page.getByRole("button", { name: "New chat", exact: true }).first().click();
-        const toggle = page.getByRole("button", { name: "Toggle bottom panel", exact: true });
-        await toggle.click();
-        const surface = page.locator("[data-codex-terminal=true]");
+        await toggleTerminal({ application, page });
+        const surface = terminalSurface(page);
         const screen = surface.locator(".xterm-screen");
         const rows = screen.locator(".xterm-rows");
-        const input = page.getByRole("textbox", { name: "Terminal input" });
+        const input = terminalInput(page);
         await expect(screen).toBeVisible();
         const panelId = await surface.getAttribute("id");
         if (!panelId?.startsWith("terminal-panel-"))
@@ -122,7 +121,6 @@ const test = base.extend<{
         await use({
           page,
           application,
-          toggle,
           surface,
           screen,
           rows,
@@ -204,13 +202,6 @@ async function expectPaint(rows: Locator, text: string, foreground: string, back
 const indexedBlue = "var(--color-codex-terminal-ansi-blue)";
 const indexedGreen = "var(--color-codex-terminal-ansi-green)";
 
-async function reopen(toggle: Locator, screen: Locator) {
-  await toggle.click();
-  await expect(screen).toHaveCount(0);
-  await toggle.click();
-  await expect(screen).toBeVisible();
-}
-
 async function expectEnvironment(
   terminal: { run: (name: string) => Promise<void>; readInput: () => Promise<string> },
   noColor: string | null,
@@ -288,8 +279,7 @@ test.describe("Terminal fidelity", () => {
   test("restores alternate-screen colour and repaints on reopen without replying to replay", async ({
     terminal,
   }, testInfo) => {
-    const { page, rows, surface, screen, run, toggle, focus, readInput, snapshot, sessionId } =
-      terminal;
+    const { page, rows, surface, screen, run, focus, readInput, snapshot, sessionId } = terminal;
     const traffic = await observeLiveOutput(page, sessionId);
     const originalReplies = "\x1b[3;10R\x1b[?1;2c";
     try {
@@ -309,7 +299,7 @@ test.describe("Terminal fidelity", () => {
       const beforeHide = await frame();
       if (!beforeHide) throw new Error("Initial alternate frame was unavailable");
       const start = (await traffic.jsonValue()).length;
-      await reopen(toggle, screen);
+      await reopenTerminal(terminal);
       // Check the PTY's actual SIGWINCH output, including a repaint that may be immediately
       // followed by another layout resize before Chromium paints that intermediate frame.
       await expect
@@ -323,9 +313,7 @@ test.describe("Terminal fidelity", () => {
       await expectPaint(rows, "ALTERNATE CONTENT", indexedBlue, indexedGreen);
       expect(await readInput()).toBe(originalReplies);
 
-      const tab = page
-        .locator('[data-panel-tab-row^="bottom:"]')
-        .getByRole("tab", { selected: true });
+      const tab = page.locator("[data-panel-tab-row]").getByRole("tab", { selected: true });
       const originalTabId = await tab.getAttribute("id");
       if (!originalTabId) throw new Error("The selected terminal tab has no identity");
       const originalSurface = page.locator(
@@ -379,7 +367,7 @@ test.describe("Terminal fidelity", () => {
     terminal,
   }) => {
     test.skip(process.platform !== "darwin", "This case exercises the macOS Meta+K shortcut");
-    const { page, run, rows, toggle, screen, focus } = terminal;
+    const { page, run, rows, focus } = terminal;
     await run("clear");
     await expect(rows).toContainText("BEFORE-CLEAR");
     await focus();
@@ -387,7 +375,7 @@ test.describe("Terminal fidelity", () => {
     await page.keyboard.press("Meta+k");
     await expect(rows).not.toContainText("BEFORE-CLEAR");
     await expect(palette).toHaveCount(0);
-    await reopen(toggle, screen);
+    await reopenTerminal(terminal);
     await focus();
     await page.keyboard.insertText("!");
     await expect(rows).toContainText("AFTER-CLEAR");
@@ -439,7 +427,7 @@ test.describe("Terminal fidelity", () => {
   test("delivers a 4 MB burst in order through the live rows and replay tail and still accepts input", async ({
     terminal,
   }, testInfo) => {
-    const { page, sessionId, run, rows, toggle, screen, snapshot, focus } = terminal;
+    const { page, sessionId, run, rows, snapshot, focus } = terminal;
     const traffic = await observeLiveOutput(page, sessionId);
     const readNumbers = (value: string) =>
       [...value.matchAll(/BURST (\d{6}) x{35}/g)].map((match) => Number(match[1]));
@@ -461,9 +449,12 @@ test.describe("Terminal fidelity", () => {
       expect(state?.truncated).toBe(true);
       expect(state?.buffer.length).toBeLessThanOrEqual(16_000);
       expectContiguousTail(readNumbers(state?.buffer ?? ""), 300);
-      await reopen(toggle, screen);
-      await expect(rows).toContainText("BURST-DONE");
-      expectContiguousTail(readNumbers((await rows.textContent()) ?? ""), 3);
+      await reopenTerminal(terminal);
+      // The Terminal paints its tail before it has been measured, then fills the panel.
+      await expect(async () => {
+        await expect(rows).toContainText("BURST-DONE");
+        expectContiguousTail(readNumbers((await rows.textContent()) ?? ""), 3);
+      }).toPass();
       await focus();
       await page.keyboard.insertText("!");
       await expect(rows).toContainText("INPUT-ACCEPTED");
@@ -493,7 +484,7 @@ test.describe("Terminal fidelity", () => {
   });
 
   test("retires an exited shell and opens a working new Terminal", async ({ terminal }) => {
-    const { page, enter, toggle, surface, rows, snapshot } = terminal;
+    const { page, enter, surface, rows, snapshot } = terminal;
     const oldId = await surface.getAttribute("id");
     await enter("exit 0");
     await expect.poll(snapshot).toMatchObject({
@@ -503,8 +494,7 @@ test.describe("Terminal fidelity", () => {
       viewLease: null,
     });
     await expect(page.locator(`[id=${JSON.stringify(oldId)}]`)).toHaveCount(0);
-    if ((await toggle.getAttribute("aria-pressed")) === "true") await toggle.click();
-    await toggle.click();
+    await toggleTerminal(terminal);
     await expect(surface).toBeVisible();
     expect(await surface.getAttribute("id")).not.toBe(oldId);
     await enter("printf 'NEW-TERMINAL-%s\\n' WORKS");

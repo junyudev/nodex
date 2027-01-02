@@ -4,7 +4,6 @@ import {
   type FileLinkTarget,
   buildFileUrl,
 } from "../../shared/file-link-openers";
-import type { PanelId } from "./types";
 import { openFileLink, type FileLinkOpenPort } from "./file-system-operations";
 import {
   canonicalWorkbenchFilePath,
@@ -31,7 +30,6 @@ export interface FileReferenceOpenInput {
   readonly cwd?: string | null;
   readonly workspaceRoot?: string | null;
   readonly title?: string;
-  readonly panelId?: PanelId;
   readonly mode?: "preview" | "durable";
   readonly external?: boolean;
   readonly sidePanel?: boolean;
@@ -48,7 +46,6 @@ export interface FileReferenceRouterPort {
     kind?: "file" | "directory";
     path: string;
     title: string;
-    panelId: PanelId;
     mode?: "preview" | "durable";
     workspaceRoot?: string | null;
     location?: Pick<FileLinkTarget, "line" | "column" | "endLine" | "endColumn">;
@@ -172,7 +169,6 @@ export function createFileReferenceRouter({
           kind: options?.kind,
           path: resolvedTarget.path,
           title: getTargetTitle(resolvedTarget, options?.title),
-          panelId: options?.panelId ?? "right",
           mode: options?.mode ?? "preview",
           workspaceRoot: options?.workspaceRoot,
           ...(options?.isCurrent ? { isCurrent: options.isCurrent } : {}),

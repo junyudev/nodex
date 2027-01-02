@@ -6,7 +6,6 @@ import type { WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
 import type { WorkbenchSessionRenderProjection } from "./workbench-session-presentation";
 import type { WorkbenchPanelController } from "./use-workbench-panel-controller";
 import {
-  resolveLeafIdForPanelTab,
   resolveSessionPanelActiveLeafId,
   resolveSessionPanelSurfaceTarget,
   type WorkbenchSurfaceRelativePlacement,
@@ -34,7 +33,7 @@ export type OpenPageFileTabHandler = (input: OpenPageFileTabInput) => Promise<bo
 
 type Lifecycle = Pick<
   ReturnType<typeof useWorkbenchPanelLifecycle>,
-  "setActivePanelTab" | "pinPreviewTab"
+  "selectPanelTab" | "pinPreviewTab"
 >;
 
 export function findPageFileTab(
@@ -62,7 +61,7 @@ export async function openSessionPageFileTab(
       "updatePreviewTabsByPanel" | "updateTabOrderByPanelGroup"
     > & { readonly durable: Pick<WorkbenchPanelController["durable"], "ensureLeafToRight"> };
     readonly lifecycle: Lifecycle;
-    readonly rightPanelFullWidth: boolean;
+    readonly panelFullWidth: boolean;
     readonly createTab: (input: WorkbenchTabCreateInput) => Promise<WorkbenchTabProjection | null>;
     readonly prepareClose: typeof prepareWorkbenchSceneSurfaceClose;
   },
@@ -70,19 +69,14 @@ export async function openSessionPageFileTab(
   const session = ports.readSession();
   const existing = findPageFileTab(session, input);
   if (existing) {
-    await ports.lifecycle.setActivePanelTab(existing.panelId, existing.id, {
-      leafId: resolveLeafIdForPanelTab(session, existing.panelId, existing.id),
-      openPanel: true,
-    });
+    await ports.lifecycle.selectPanelTab(existing.id);
     return true;
   }
   const previews = ports.readPreviews();
-  const entries = (["right", "bottom"] as const).flatMap((panelId) =>
-    listWorkbenchPanelLeaves(session.panels[panelId].layout).flatMap((leaf) => {
-      const tab = getRenderablePanelPreviewTab(session, panelId, leaf.id, previews);
-      return tab ? [{ panelId, leafId: leaf.id, tab }] : [];
-    }),
-  );
+  const entries = listWorkbenchPanelLeaves(session.panel.layout).flatMap((leaf) => {
+    const tab = getRenderablePanelPreviewTab(session, leaf.id, previews);
+    return tab ? [{ leafId: leaf.id, tab }] : [];
+  });
   const matching = entries.find(
     ({ tab }) =>
       tab.kind === "page_file" &&
@@ -91,31 +85,26 @@ export async function openSessionPageFileTab(
   );
   if (matching) {
     if (input.openMode !== "preview") {
-      await ports.lifecycle.pinPreviewTab(matching.panelId, matching.tab.id, matching.leafId);
+      await ports.lifecycle.pinPreviewTab(matching.tab.id, matching.leafId);
       return findPageFileTab(ports.readSession(), input) !== null;
     }
-    await ports.lifecycle.setActivePanelTab(matching.panelId, matching.tab.id, {
-      leafId: matching.leafId,
-      openPanel: true,
-    });
+    await ports.lifecycle.selectPanelTab(matching.tab.id);
     return true;
   }
   const source = entries.find(({ tab }) => tab.id === input.placement?.sourceSurfaceId);
-  const target = resolveSessionPanelSurfaceTarget(session, "right", input.placement, {
-    rightPanelFullWidth: ports.rightPanelFullWidth,
+  const target = resolveSessionPanelSurfaceTarget(session, input.placement, {
+    panelFullWidth: ports.panelFullWidth,
     sourceSlot: source,
   });
-  const panelId = target.kind === "existing" ? target.panelId : "right";
   const leafId =
     target.kind === "existing"
       ? target.leafId
       : target.kind === "ensure-right"
         ? ports.controller.durable.ensureLeafToRight(session, {
-            panelId,
             leafId: target.sourceLeafId,
           })
-        : resolveSessionPanelActiveLeafId(session, panelId);
-  const leaf = findWorkbenchPanelLeaf(session.panels[panelId].layout, leafId);
+        : resolveSessionPanelActiveLeafId(session);
+  const leaf = findWorkbenchPanelLeaf(session.panel.layout, leafId);
   const sourceIndex =
     input.placement?.kind === "same-group"
       ? leaf?.tabIds.indexOf(input.placement.sourceSurfaceId)
@@ -127,28 +116,18 @@ export async function openSessionPageFileTab(
         ? (source.tab.previewTargetIndex ?? leaf?.tabIds.length ?? 0) + 1
         : undefined;
   // Replacing the source's preview slot must not remove the Page the File came from.
-  if (source?.tab.kind === "page_stage" && source.panelId === panelId && source.leafId === leafId) {
-    await ports.lifecycle.pinPreviewTab(panelId, source.tab.id, leafId);
+  if (source?.tab.kind === "page_stage" && source.leafId === leafId) {
+    await ports.lifecycle.pinPreviewTab(source.tab.id, leafId);
     if (!ports.readSession().tabs.some((tab) => tab.id === source.tab.id)) return false;
   }
-  const before = getRenderablePanelPreviewTab(
-    ports.readSession(),
-    panelId,
-    leafId,
-    ports.readPreviews(),
-  );
+  const before = getRenderablePanelPreviewTab(ports.readSession(), leafId, ports.readPreviews());
   if (before) {
     const canClose = await ports.prepareClose(
       { kind: "session", sessionId: session.id },
       workbenchSurfaceFromPreviewTab(before),
     );
     if (!canClose) return false;
-    const current = getRenderablePanelPreviewTab(
-      ports.readSession(),
-      panelId,
-      leafId,
-      ports.readPreviews(),
-    );
+    const current = getRenderablePanelPreviewTab(ports.readSession(), leafId, ports.readPreviews());
     if (!sameWorkbenchPreviewInstance(before, current)) return false;
   }
   const config = {
@@ -157,10 +136,10 @@ export async function openSessionPageFileTab(
     logicalPath: input.logicalPath,
     titleSnapshot: input.title,
   };
-  const slotKey = makeWorkbenchSessionPanelSlotKey(session.id, panelId, leafId);
+  const slotKey = makeWorkbenchSessionPanelSlotKey(session.id, leafId);
   if (input.openMode === "preview") {
     const tab: ProjectSessionPreviewTab = {
-      ...makePreviewWorkbenchTabProjection(session, panelId, {
+      ...makePreviewWorkbenchTabProjection(session, {
         kind: "page_file",
         title: input.title,
         config,
@@ -181,12 +160,11 @@ export async function openSessionPageFileTab(
         return { ...current, [slotKey]: ids };
       });
     }
-    await ports.lifecycle.setActivePanelTab(panelId, tab.id, { leafId, openPanel: true });
+    await ports.lifecycle.selectPanelTab(tab.id);
     return true;
   }
   const created = await ports.createTab({
     sessionId: session.id,
-    panelId,
     targetLeafId: leafId,
     targetIndex,
     openerTabId: input.placement?.sourceSurfaceId,
@@ -201,6 +179,6 @@ export async function openSessionPageFileTab(
     delete next[slotKey];
     return next;
   });
-  await ports.lifecycle.setActivePanelTab(panelId, created.id, { leafId, openPanel: true });
+  await ports.lifecycle.selectPanelTab(created.id);
   return true;
 }

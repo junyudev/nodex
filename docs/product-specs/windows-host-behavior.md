@@ -165,7 +165,7 @@ Each Workbench window has a 36 logical pixel application row above its workspace
 The row scales with app zoom and contains one sidebar/back/forward navigation group,
 File, Edit, View and Help, and a native drag surface. Measured Window Controls Overlay
 geometry reserves the native minimize, maximize and close buttons only in this row.
-Workspace tabs, Page and chat headers, right and bottom panels, and content full view
+Workspace tabs, Page and chat headers, the content panel, and content full view
 remain below it, with ordinary content padding. Content full view and OS fullscreen
 are distinct; OS fullscreen clears native-control exclusions.
 

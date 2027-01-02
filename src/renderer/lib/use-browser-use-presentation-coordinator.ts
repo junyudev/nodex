@@ -32,7 +32,7 @@ import { resolveWorkbenchPanelSlotLeafId } from "./workbench-panel-slot-key";
 import type { WorkbenchPanelController } from "./use-workbench-panel-controller";
 import type { WorkbenchSessionCatalog } from "./use-workbench-session-catalog";
 import type { WorkbenchSessionRenderProjection } from "./workbench-session-presentation";
-import type { PanelId, WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
+import type { WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
 
 const resolveBrowserUsePresentationCommand = defineRendererCommand({
   key: "browser_use.resolve_presentation",
@@ -56,18 +56,11 @@ interface BrowserUsePresentationCoordinatorInput {
   readonly createSessionViewTab: (
     input: WorkbenchTabCreateInput,
   ) => Promise<WorkbenchTabProjection | null>;
-  readonly pinPreviewTab: (panelId: PanelId, tabId: string, leafId?: string) => Promise<void>;
+  readonly pinPreviewTab: (tabId: string, leafId?: string) => Promise<void>;
   /** The stored Scene of an owner, whether or not the window presents it. */
   readonly readScene: (owner: WorkbenchSceneOwner) => WorkbenchSceneSnapshot | undefined;
-  readonly setActivePanelCollapsed: (panelId: PanelId, collapsed: boolean) => Promise<unknown>;
-  readonly setActivePanelTab: (
-    panelId: PanelId,
-    tabId: string,
-    options?: {
-      leafId?: string;
-      openPanel?: boolean;
-    },
-  ) => Promise<void>;
+  readonly setActivePanelCollapsed: (collapsed: boolean) => Promise<unknown>;
+  readonly selectPanelTab: (tabId: string) => Promise<void>;
   readonly windowSessionId: string;
 }
 
@@ -83,7 +76,7 @@ export function useBrowserUsePresentationCoordinator({
   pinPreviewTab,
   readScene,
   setActivePanelCollapsed,
-  setActivePanelTab,
+  selectPanelTab,
   windowSessionId,
 }: BrowserUsePresentationCoordinatorInput): BrowserUsePresentationCoordinator {
   const runtime = useBrowserSidebarRendererState();
@@ -128,13 +121,10 @@ export function useBrowserUsePresentationCoordinator({
       const existing = findWorkbenchBrowserTabByRuntimeId(activeSession.tabs, request.browserTabId);
       if (!request.visible) {
         if (existing) {
-          const leafId = resolveLeafIdForPanelTab(activeSession, existing.panelId, existing.id);
-          const leaf = findWorkbenchPanelLeaf(
-            activeSession.panels[existing.panelId].layout,
-            leafId,
-          );
+          const leafId = resolveLeafIdForPanelTab(activeSession, existing.id);
+          const leaf = findWorkbenchPanelLeaf(activeSession.panel.layout, leafId);
           if (leaf?.activeTabId === existing.id) {
-            await setActivePanelCollapsed(existing.panelId, true);
+            await setActivePanelCollapsed(true);
           }
         }
         await finish("accepted");
@@ -142,10 +132,7 @@ export function useBrowserUsePresentationCoordinator({
       }
 
       if (existing) {
-        await setActivePanelTab(existing.panelId, existing.id, {
-          leafId: resolveLeafIdForPanelTab(activeSession, existing.panelId, existing.id),
-          openPanel: true,
-        });
+        await selectPanelTab(existing.id);
         await finish("accepted");
         return;
       }
@@ -159,23 +146,16 @@ export function useBrowserUsePresentationCoordinator({
         ) ?? null;
       if (previewEntry) {
         const preview = previewEntry[1];
-        const previewLeafId = resolveWorkbenchPanelSlotLeafId(
-          previewEntry[0],
-          activeSession.id,
-          preview.panelId,
-        );
-        await pinPreviewTab(preview.panelId, preview.id, previewLeafId ?? undefined);
-        await setActivePanelTab(preview.panelId, preview.id, {
-          ...(previewLeafId ? { leafId: previewLeafId } : {}),
-          openPanel: true,
-        });
+        const previewLeafId = resolveWorkbenchPanelSlotLeafId(previewEntry[0], activeSession.id);
+        await pinPreviewTab(preview.id, previewLeafId ?? undefined);
+        await selectPanelTab(preview.id);
         await finish("accepted");
         return;
       }
 
       const snapshot =
         runtime.state.tabs.find((tab) => matchesBrowserSidebarTabIdentity(tab, request)) ?? null;
-      const targetLeafId = resolveSessionPanelActiveLeafId(activeSession, "right");
+      const targetLeafId = resolveSessionPanelActiveLeafId(activeSession);
       const created = await createSessionViewTab(
         buildBrowserUseWorkbenchTabCreateInput({
           request,
@@ -188,10 +168,7 @@ export function useBrowserUsePresentationCoordinator({
         await finish("unavailable", "Browser tab could not be created");
         return;
       }
-      await setActivePanelTab("right", created.id, {
-        leafId: targetLeafId,
-        openPanel: true,
-      });
+      await selectPanelTab(created.id);
       await finish("accepted");
     },
     [
@@ -202,7 +179,7 @@ export function useBrowserUsePresentationCoordinator({
       respond,
       runtime.state.tabs,
       setActivePanelCollapsed,
-      setActivePanelTab,
+      selectPanelTab,
     ],
   );
 
@@ -218,32 +195,16 @@ export function useBrowserUsePresentationCoordinator({
         ) ?? null;
       if (!request.visible) {
         if (!existing) return;
-        const panelId =
-          (["right", "bottom"] as const).find((candidate) =>
-            findWorkbenchPanelLeafForTab(presentation.scene.panels[candidate].layout, existing.id),
-          ) ?? null;
-        if (!panelId) return;
-        const leaf = findWorkbenchPanelLeafForTab(
-          presentation.scene.panels[panelId].layout,
-          existing.id,
-        );
+        const leaf = findWorkbenchPanelLeafForTab(presentation.scene.panel.layout, existing.id);
         if (leaf?.activeTabId !== existing.id) return;
-        controller.durable.patchPanel(presentation.domain, panelId, { collapsed: true });
+        controller.durable.patchPanel(presentation.domain, { collapsed: true });
         return;
       }
       if (existing) {
-        const panelId =
-          (["right", "bottom"] as const).find((candidate) =>
-            findWorkbenchPanelLeafForTab(presentation.scene.panels[candidate].layout, existing.id),
-          ) ?? null;
-        if (!panelId) return;
-        const leaf = findWorkbenchPanelLeafForTab(
-          presentation.scene.panels[panelId].layout,
-          existing.id,
-        );
+        const leaf = findWorkbenchPanelLeafForTab(presentation.scene.panel.layout, existing.id);
         if (!leaf) return;
-        controller.durable.activateTab(presentation.domain, panelId, leaf.id, existing.id);
-        controller.durable.patchPanel(presentation.domain, panelId, { collapsed: false });
+        controller.durable.activateTab(presentation.domain, leaf.id, existing.id);
+        controller.durable.patchPanel(presentation.domain, { collapsed: false });
         return;
       }
 
@@ -253,14 +214,13 @@ export function useBrowserUsePresentationCoordinator({
         request,
         sessionId: presentation.domain.id,
         snapshot,
-        targetLeafId: presentation.scene.panels.right.layout.activeLeafId ?? undefined,
+        targetLeafId: presentation.scene.panel.layout.activeLeafId ?? undefined,
       });
       controller.durable.createTab(presentation.domain, {
-        panelId: "right",
         targetLeafId: createInput.targetLeafId,
         tab: workbenchSurfaceFromCreateInput(createInput),
       });
-      controller.durable.patchPanel(presentation.domain, "right", { collapsed: false });
+      controller.durable.patchPanel(presentation.domain, { collapsed: false });
     },
   );
 
@@ -401,10 +361,9 @@ export function useBrowserUsePresentationCoordinator({
         },
         sessionId: presentation.domain.id,
         snapshot,
-        targetLeafId: presentation.scene.panels.right.layout.activeLeafId,
+        targetLeafId: presentation.scene.panel.layout.activeLeafId,
       });
       controller.durable.createTab(presentation.domain, {
-        panelId: "right",
         presentation: "background",
         targetLeafId: createInput.targetLeafId,
         tab: workbenchSurfaceFromCreateInput(createInput),

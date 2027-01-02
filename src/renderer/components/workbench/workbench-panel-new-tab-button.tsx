@@ -15,7 +15,7 @@ import {
   type PanelNewTabActionKind,
 } from "@/lib/workbench-panel-actions";
 import type { CommandKeymapState } from "../../../shared/command-keybindings";
-import type { PanelId, Project } from "@/lib/types";
+import type { Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { PanelDestinationPicker } from "./panel-destination-picker";
 import type {
@@ -31,7 +31,6 @@ interface WorkbenchPanelNewTabButtonProps {
   readonly additionalActions?: ReactNode;
   readonly actions: readonly PanelNewTabAction[];
   readonly projects: readonly Project[];
-  readonly panelId: PanelId;
   readonly currentProjectId: string | null;
   readonly currentProjectDbViewExists: boolean;
   readonly isMac: boolean;
@@ -49,7 +48,6 @@ export function WorkbenchPanelNewTabButton({
   additionalActions,
   actions,
   projects,
-  panelId,
   currentProjectId,
   currentProjectDbViewExists,
   isMac,
@@ -67,8 +65,8 @@ export function WorkbenchPanelNewTabButton({
         defaultMessage: "New tab",
       })
     : intl.formatMessage({
-        id: "workbench.workbenchPanelNewTabButton.openBottomPanelTab",
-        defaultMessage: "Open bottom panel tab",
+        id: "workbench.workbenchPanelNewTabButton.openTab",
+        defaultMessage: "Open tab",
       });
 
   return (
@@ -84,8 +82,7 @@ export function WorkbenchPanelNewTabButton({
       contentWidth="menuWide"
       triggerTooltipContent={title}
       triggerTooltipShortcutLabel={
-        // The New tab shortcut opens in the side panel.
-        newTabAction && panelId === newTabAction.defaultPanelId
+        newTabAction
           ? (resolvePanelActionShortcutLabel(newTabAction, isMac, commandKeymapState) ?? undefined)
           : undefined
       }

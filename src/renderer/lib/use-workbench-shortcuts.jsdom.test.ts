@@ -242,7 +242,7 @@ describe("handleWorkbenchShortcut", () => {
     expect(handled).toBe(false);
   });
 
-  test("Cmd+J requests the bottom-panel command from editable targets", () => {
+  test("Cmd+J requests the Terminal command from editable targets", () => {
     const commands: string[] = [];
     const handled = handleWorkbenchShortcut(
       {
@@ -260,10 +260,10 @@ describe("handleWorkbenchShortcut", () => {
     );
 
     expect(handled).toBe(true);
-    expect(commands).toEqual(["toggleBottomPanel"]);
+    expect(commands).toEqual(["toggleTerminal"]);
   });
 
-  test("Ctrl+J requests the bottom-panel command on Windows and Linux", () => {
+  test("Ctrl+J requests the Terminal command on Windows and Linux", () => {
     const commands: string[] = [];
     const handled = handleWorkbenchShortcut(
       {
@@ -281,7 +281,7 @@ describe("handleWorkbenchShortcut", () => {
     );
 
     expect(handled).toBe(true);
-    expect(commands).toEqual(["toggleBottomPanel"]);
+    expect(commands).toEqual(["toggleTerminal"]);
   });
 
   test.each([
@@ -534,7 +534,7 @@ describe("handleWorkbenchShortcut", () => {
     expect(requests).toBe(1);
   });
 
-  test("an explicitly unassigned bottom-panel command does not handle Cmd+J", () => {
+  test("an explicitly unassigned Terminal command does not handle Cmd+J", () => {
     const handled = handleWorkbenchShortcut(
       {
         key: "j",
@@ -545,7 +545,7 @@ describe("handleWorkbenchShortcut", () => {
         target: null,
       },
       makeActions({
-        commandKeymapState: createCommandKeymapState({ toggleBottomPanel: [] }, "macOS"),
+        commandKeymapState: createCommandKeymapState({ toggleTerminal: [] }, "macOS"),
         onRequestWorkbenchCommand: () => {
           throw new Error("Explicitly unassigned commands must not execute");
         },
@@ -556,12 +556,12 @@ describe("handleWorkbenchShortcut", () => {
     expect(handled).toBe(false);
   });
 
-  test("a custom bottom-panel binding replaces the default binding", () => {
+  test("a custom Terminal binding replaces the default binding", () => {
     const commands: string[] = [];
     const actions = makeActions({
       commandKeymapState: createCommandKeymapState(
         {
-          toggleBottomPanel: ["CmdOrCtrl+Alt+J"],
+          toggleTerminal: ["CmdOrCtrl+Alt+J"],
         },
         "macOS",
       ),
@@ -595,7 +595,7 @@ describe("handleWorkbenchShortcut", () => {
 
     expect(defaultHandled).toBe(false);
     expect(customHandled).toBe(true);
-    expect(commands).toEqual(["toggleBottomPanel"]);
+    expect(commands).toEqual(["toggleTerminal"]);
   });
 
   test("Cmd+N is reserved for the workbench shell new chat action", () => {

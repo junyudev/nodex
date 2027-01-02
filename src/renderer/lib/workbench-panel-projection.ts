@@ -1,5 +1,5 @@
 import type { ThreadPlanSidePanelState } from "@/features/local-conversation/thread-stage-types";
-import type { PanelId, WorkbenchPanelState, WorkbenchTabProjection } from "@/lib/types";
+import type { WorkbenchPanelState, WorkbenchTabProjection } from "@/lib/types";
 import type { WorkbenchSessionPanelProjection } from "@/lib/workbench-session-presentation";
 import {
   readPageStagePanelTabPageRef,
@@ -27,22 +27,16 @@ import {
 
 export interface SessionPanelRenderModel {
   rightPanel: WorkbenchPanelState;
-  bottomPanel: WorkbenchPanelState;
   rightActiveLeafId: string;
-  bottomActiveLeafId: string;
   rightRenderableTabs: ProjectSessionRenderableTab[];
-  bottomRenderableTabs: ProjectSessionRenderableTab[];
   rightActiveTabId: string | null;
-  bottomActiveTabId: string | null;
   rightPanelCollapsed: boolean;
-  bottomPanelCollapsed: boolean;
   sidePanelOpen: boolean;
-  bottomPanelOpen: boolean;
   rightPanelFullWidth: boolean;
   rightActiveRenderableTab: ProjectSessionRenderableTab | null;
   threadPlanSidePanelState: ThreadPlanSidePanelState | null;
-  renderableTabsByPanelLeaf: Record<PanelId, Record<string, ProjectSessionRenderableTab[]>>;
-  activeTabIdsByPanelLeaf: Record<PanelId, Record<string, string | null>>;
+  renderableTabsByLeaf: Record<string, ProjectSessionRenderableTab[]>;
+  activeTabIdsByLeaf: Record<string, string | null>;
   browserRetentionTabs: WorkbenchTabProjection[];
   visibleBrowserTabIds: ReadonlySet<string>;
 }
@@ -81,30 +75,28 @@ export function shouldExpandImageEditorPanelForViewChange(input: {
 
 function hasDurablePanelTabInLeaf(
   session: WorkbenchSessionPanelProjection,
-  panelId: PanelId,
   leafId: string,
   tabId: string,
 ): boolean {
-  const leaf = findWorkbenchPanelLeaf(session.panels[panelId].layout, leafId);
+  const leaf = findWorkbenchPanelLeaf(session.panel.layout, leafId);
   if (!leaf?.tabIds.includes(tabId)) return false;
-  return session.tabs.some((tab) => tab.id === tabId && tab.panelId === panelId);
+  return session.tabs.some((tab) => tab.id === tabId);
 }
 
 export function getRenderablePanelPreviewTab(
   session: WorkbenchSessionPanelProjection,
-  panelId: PanelId,
   leafId: string,
   previewTabsByPanel: Record<string, ProjectSessionPreviewTab>,
 ): ProjectSessionPreviewTab | null {
-  const activeLeafId = resolveSessionPanelActiveLeafId(session, panelId);
+  const activeLeafId = resolveSessionPanelActiveLeafId(session);
   const previewTab =
-    previewTabsByPanel[makeWorkbenchSessionPanelSlotKey(session.id, panelId, leafId)] ??
+    previewTabsByPanel[makeWorkbenchSessionPanelSlotKey(session.id, leafId)] ??
     (leafId === activeLeafId
-      ? previewTabsByPanel[makeWorkbenchSessionPanelSlotKey(session.id, panelId)]
+      ? previewTabsByPanel[makeWorkbenchSessionPanelSlotKey(session.id)]
       : null) ??
     null;
   if (!previewTab) return null;
-  if (hasDurablePanelTabInLeaf(session, panelId, leafId, previewTab.id)) {
+  if (hasDurablePanelTabInLeaf(session, leafId, previewTab.id)) {
     return null;
   }
   return previewTab;
@@ -130,15 +122,12 @@ function resolveActiveRenderableTabId(
 function activeEphemeralTabId(
   activeByPanel: Record<string, string>,
   sessionId: string,
-  panelId: PanelId,
   leafId: string,
   activeLeafId: string,
 ): string | null {
   return (
-    activeByPanel[makeWorkbenchSessionPanelSlotKey(sessionId, panelId, leafId)] ??
-    (leafId === activeLeafId
-      ? activeByPanel[makeWorkbenchSessionPanelSlotKey(sessionId, panelId)]
-      : null) ??
+    activeByPanel[makeWorkbenchSessionPanelSlotKey(sessionId, leafId)] ??
+    (leafId === activeLeafId ? activeByPanel[makeWorkbenchSessionPanelSlotKey(sessionId)] : null) ??
     null
   );
 }
@@ -166,155 +155,114 @@ export function buildSessionPanelRenderModel(
     panelCollapsedOverrides,
     activePlanKeyBySession,
   } = input;
-  const rightPanel = session.panels.right;
-  const bottomPanel = session.panels.bottom;
-  const rightActiveLeafId = resolveSessionPanelActiveLeafId(session, "right");
-  const bottomActiveLeafId = resolveSessionPanelActiveLeafId(session, "bottom");
-  const renderableTabsByPanelLeaf: Record<
-    PanelId,
-    Record<string, ProjectSessionRenderableTab[]>
-  > = {
-    right: {},
-    bottom: {},
-  };
-  const activeTabIdsByPanelLeaf: Record<PanelId, Record<string, string | null>> = {
-    right: {},
-    bottom: {},
-  };
+  const rightPanel = session.panel;
+  const rightActiveLeafId = resolveSessionPanelActiveLeafId(session);
+  const renderableTabsByLeaf: Record<string, ProjectSessionRenderableTab[]> = {};
+  const activeTabIdsByLeaf: Record<string, string | null> = {};
   const durableById = new Map(session.tabs.map((tab) => [tab.id, tab]));
 
-  for (const panelId of ["right", "bottom"] as const) {
-    const panel = session.panels[panelId];
-    const activeLeafId = panelId === "right" ? rightActiveLeafId : bottomActiveLeafId;
-    const leaves = listWorkbenchPanelLeaves(panel.layout);
-    const leafIds = new Set(leaves.map((leaf) => leaf.id));
-    // A renderer-only tab whose group closed under it presents in the active group, never nowhere.
-    const presentedLeafId = (tab: { leafId?: string }) =>
-      tab.leafId !== undefined && leafIds.has(tab.leafId) ? tab.leafId : activeLeafId;
-    for (const leaf of leaves) {
-      const durableTabs = leaf.tabIds.flatMap((tabId) => {
-        const tab = durableById.get(tabId);
-        return tab && tab.panelId === panelId ? [tab] : [];
-      });
-      const matchingLeaf = (tab: { panelId: PanelId; leafId?: string }) =>
-        tab.panelId === panelId && presentedLeafId(tab) === leaf.id;
-      const sideChatTabs = (sideChatTabsBySession[session.id] ?? []).filter(matchingLeaf);
-      const mcpAppTabs = (mcpAppTabsBySession[session.id] ?? []).filter(matchingLeaf);
-      const planTabs = (planTabsBySession[session.id] ?? []).filter(matchingLeaf);
-      const automationTabs = (automationTabsBySession[session.id] ?? []).filter(matchingLeaf);
-      const backgroundAgentTabs = (backgroundAgentTabsBySession[session.id] ?? []).filter(
-        matchingLeaf,
+  const leaves = listWorkbenchPanelLeaves(rightPanel.layout);
+  const leafIds = new Set(leaves.map((leaf) => leaf.id));
+  // A renderer-only tab whose group closed under it presents in the active group, never nowhere.
+  const presentedLeafId = (tab: { leafId?: string }) =>
+    tab.leafId !== undefined && leafIds.has(tab.leafId) ? tab.leafId : rightActiveLeafId;
+  for (const leaf of leaves) {
+    const durableTabs = leaf.tabIds.flatMap((tabId) => {
+      const tab = durableById.get(tabId);
+      return tab ? [tab] : [];
+    });
+    const matchingLeaf = (tab: { leafId?: string }) => presentedLeafId(tab) === leaf.id;
+    const sideChatTabs = (sideChatTabsBySession[session.id] ?? []).filter(matchingLeaf);
+    const mcpAppTabs = (mcpAppTabsBySession[session.id] ?? []).filter(matchingLeaf);
+    const planTabs = (planTabsBySession[session.id] ?? []).filter(matchingLeaf);
+    const automationTabs = (automationTabsBySession[session.id] ?? []).filter(matchingLeaf);
+    const backgroundAgentTabs = (backgroundAgentTabsBySession[session.id] ?? []).filter(
+      matchingLeaf,
+    );
+    const processOutputTabs = (processOutputTabsBySession[session.id] ?? []).filter(matchingLeaf);
+    const imageEditorTabs = (imageEditorTabsBySession[session.id] ?? []).filter(matchingLeaf);
+    const previewTab = getRenderablePanelPreviewTab(session, leaf.id, previewTabsByPanel);
+    const tabsWithPreview: ProjectSessionRenderableTab[] = [
+      ...durableTabs,
+      ...sideChatTabs,
+      ...mcpAppTabs,
+      ...planTabs,
+      ...automationTabs,
+      ...backgroundAgentTabs,
+      ...processOutputTabs,
+      ...imageEditorTabs,
+    ];
+    if (previewTab)
+      tabsWithPreview.splice(
+        previewTab.previewTargetIndex ?? tabsWithPreview.length,
+        0,
+        previewTab,
       );
-      const processOutputTabs = (processOutputTabsBySession[session.id] ?? []).filter(matchingLeaf);
-      const imageEditorTabs = (imageEditorTabsBySession[session.id] ?? []).filter(matchingLeaf);
-      const previewTab = getRenderablePanelPreviewTab(
-        session,
-        panelId,
-        leaf.id,
-        previewTabsByPanel,
-      );
-      const tabsWithPreview: ProjectSessionRenderableTab[] = [
-        ...durableTabs,
-        ...sideChatTabs,
-        ...mcpAppTabs,
-        ...planTabs,
-        ...automationTabs,
-        ...backgroundAgentTabs,
-        ...processOutputTabs,
-        ...imageEditorTabs,
-      ];
-      if (previewTab)
-        tabsWithPreview.splice(
-          previewTab.previewTargetIndex ?? tabsWithPreview.length,
-          0,
-          previewTab,
-        );
-      const renderableTabs = orderWorkbenchPanelTabs<ProjectSessionRenderableTab>(
-        tabsWithPreview,
-        input.tabOrderByPanelGroup?.[
-          makeWorkbenchSessionPanelSlotKey(session.id, panelId, leaf.id)
-        ],
-      );
-      const sideChatActiveTabId = activeEphemeralTabId(
-        sideChatActiveTabByPanel,
-        session.id,
-        panelId,
-        leaf.id,
-        activeLeafId,
-      );
-      const mcpAppActiveTabId = activeEphemeralTabId(
-        mcpAppActiveTabByPanel,
-        session.id,
-        panelId,
-        leaf.id,
-        activeLeafId,
-      );
-      const planActiveTabId = activeEphemeralTabId(
-        planActiveTabByPanel,
-        session.id,
-        panelId,
-        leaf.id,
-        activeLeafId,
-      );
-      const automationActiveTabId = activeEphemeralTabId(
-        automationActiveTabByPanel,
-        session.id,
-        panelId,
-        leaf.id,
-        activeLeafId,
-      );
-      const backgroundAgentActiveTabId = activeEphemeralTabId(
-        backgroundAgentActiveTabByPanel,
-        session.id,
-        panelId,
-        leaf.id,
-        activeLeafId,
-      );
-      const processOutputActiveTabId = activeEphemeralTabId(
-        processOutputActiveTabByPanel,
-        session.id,
-        panelId,
-        leaf.id,
-        activeLeafId,
-      );
-      const imageEditorActiveTabId = activeEphemeralTabId(
-        imageEditorActiveTabByPanel,
-        session.id,
-        panelId,
-        leaf.id,
-        activeLeafId,
-      );
+    const renderableTabs = orderWorkbenchPanelTabs<ProjectSessionRenderableTab>(
+      tabsWithPreview,
+      input.tabOrderByPanelGroup?.[makeWorkbenchSessionPanelSlotKey(session.id, leaf.id)],
+    );
+    const sideChatActiveTabId = activeEphemeralTabId(
+      sideChatActiveTabByPanel,
+      session.id,
+      leaf.id,
+      rightActiveLeafId,
+    );
+    const mcpAppActiveTabId = activeEphemeralTabId(
+      mcpAppActiveTabByPanel,
+      session.id,
+      leaf.id,
+      rightActiveLeafId,
+    );
+    const planActiveTabId = activeEphemeralTabId(
+      planActiveTabByPanel,
+      session.id,
+      leaf.id,
+      rightActiveLeafId,
+    );
+    const automationActiveTabId = activeEphemeralTabId(
+      automationActiveTabByPanel,
+      session.id,
+      leaf.id,
+      rightActiveLeafId,
+    );
+    const backgroundAgentActiveTabId = activeEphemeralTabId(
+      backgroundAgentActiveTabByPanel,
+      session.id,
+      leaf.id,
+      rightActiveLeafId,
+    );
+    const processOutputActiveTabId = activeEphemeralTabId(
+      processOutputActiveTabByPanel,
+      session.id,
+      leaf.id,
+      rightActiveLeafId,
+    );
+    const imageEditorActiveTabId = activeEphemeralTabId(
+      imageEditorActiveTabByPanel,
+      session.id,
+      leaf.id,
+      rightActiveLeafId,
+    );
 
-      renderableTabsByPanelLeaf[panelId][leaf.id] = renderableTabs;
-      activeTabIdsByPanelLeaf[panelId][leaf.id] = resolveActiveRenderableTabId(
-        renderableTabs,
-        leaf.activeTabId,
-        [
-          previewTab?.id ?? null,
-          planActiveTabId,
-          automationActiveTabId,
-          mcpAppActiveTabId,
-          sideChatActiveTabId,
-          backgroundAgentActiveTabId,
-          processOutputActiveTabId,
-          imageEditorActiveTabId,
-        ],
-      );
-    }
+    renderableTabsByLeaf[leaf.id] = renderableTabs;
+    activeTabIdsByLeaf[leaf.id] = resolveActiveRenderableTabId(renderableTabs, leaf.activeTabId, [
+      previewTab?.id ?? null,
+      planActiveTabId,
+      automationActiveTabId,
+      mcpAppActiveTabId,
+      sideChatActiveTabId,
+      backgroundAgentActiveTabId,
+      processOutputActiveTabId,
+      imageEditorActiveTabId,
+    ]);
   }
 
-  const rightRenderableTabs = renderableTabsByPanelLeaf.right[rightActiveLeafId] ?? [];
-  const bottomRenderableTabs = renderableTabsByPanelLeaf.bottom[bottomActiveLeafId] ?? [];
-  const rightActiveTabId = activeTabIdsByPanelLeaf.right[rightActiveLeafId] ?? null;
-  const bottomActiveTabId = activeTabIdsByPanelLeaf.bottom[bottomActiveLeafId] ?? null;
+  const rightRenderableTabs = renderableTabsByLeaf[rightActiveLeafId] ?? [];
+  const rightActiveTabId = activeTabIdsByLeaf[rightActiveLeafId] ?? null;
   const rightPanelCollapsed =
-    panelCollapsedOverrides[makeWorkbenchSessionPanelSlotKey(session.id, "right")] ??
-    rightPanel.collapsed;
-  const bottomPanelCollapsed =
-    panelCollapsedOverrides[makeWorkbenchSessionPanelSlotKey(session.id, "bottom")] ??
-    bottomPanel.collapsed;
+    panelCollapsedOverrides[makeWorkbenchSessionPanelSlotKey(session.id)] ?? rightPanel.collapsed;
   const sidePanelOpen = !rightPanelCollapsed;
-  const bottomPanelOpen = !bottomPanelCollapsed;
   const rightActiveRenderableTab = rightActiveTabId
     ? (rightRenderableTabs.find((tab) => tab.id === rightActiveTabId) ?? null)
     : null;
@@ -329,36 +277,19 @@ export function buildSessionPanelRenderModel(
     ),
   ];
   const browserTabIds = new Set(browserRetentionTabs.map((tab) => tab.id));
-  const visibleBrowserTabIds = new Set<string>();
-  const collectVisibleBrowserTabIds = (panelId: PanelId, panelOpen: boolean) => {
-    if (!panelOpen) return;
-    const layout = session.panels[panelId].layout;
-    const leafIds = layout.maximizedLeafId
-      ? [layout.maximizedLeafId]
-      : listWorkbenchPanelLeaves(layout).map((leaf) => leaf.id);
-    for (const leafId of leafIds) {
-      const tabId = activeTabIdsByPanelLeaf[panelId][leafId];
-      if (tabId && browserTabIds.has(tabId)) {
-        visibleBrowserTabIds.add(tabId);
-      }
-    }
-  };
-  collectVisibleBrowserTabIds("right", sidePanelOpen);
-  collectVisibleBrowserTabIds("bottom", bottomPanelOpen);
+  const visibleBrowserTabIds = new Set(
+    (sidePanelOpen ? presentedActiveTabIds(rightPanel.layout, activeTabIdsByLeaf) : []).filter(
+      (tabId) => browserTabIds.has(tabId),
+    ),
+  );
 
   return {
     rightPanel,
-    bottomPanel,
     rightActiveLeafId,
-    bottomActiveLeafId,
     rightRenderableTabs,
-    bottomRenderableTabs,
     rightActiveTabId,
-    bottomActiveTabId,
     rightPanelCollapsed,
-    bottomPanelCollapsed,
     sidePanelOpen,
-    bottomPanelOpen,
     rightPanelFullWidth,
     rightActiveRenderableTab,
     threadPlanSidePanelState: {
@@ -366,36 +297,36 @@ export function buildSessionPanelRenderModel(
       activePlanKey: activePlanKeyBySession[session.id] ?? null,
       activeRightPanelTabId: sidePanelOpen ? rightActiveTabId : null,
     },
-    renderableTabsByPanelLeaf,
-    activeTabIdsByPanelLeaf,
+    renderableTabsByLeaf,
+    activeTabIdsByLeaf,
     browserRetentionTabs,
     visibleBrowserTabIds,
   };
 }
 
+/** The selected tab of every group on screen; a maximized group hides the others. */
+function presentedActiveTabIds(
+  layout: WorkbenchPanelState["layout"],
+  activeTabIdsByLeaf: Readonly<Record<string, string | null>>,
+): string[] {
+  const leafIds = layout.maximizedLeafId
+    ? [layout.maximizedLeafId]
+    : listWorkbenchPanelLeaves(layout).map((leaf) => leaf.id);
+  return leafIds.flatMap((leafId) => activeTabIdsByLeaf[leafId] ?? []);
+}
+
 export function collectMountedBrowserTabIds(
   session: WorkbenchSessionPanelProjection,
   model: SessionPanelRenderModel,
-  mountedPanels: Readonly<Record<PanelId, boolean>>,
+  panelMounted: boolean,
 ): ReadonlySet<string> {
+  if (!panelMounted) return new Set();
   const browserTabIds = new Set(model.browserRetentionTabs.map((tab) => tab.id));
-  const mountedBrowserTabIds = new Set<string>();
-
-  for (const panelId of ["right", "bottom"] as const) {
-    if (!mountedPanels[panelId]) continue;
-    const layout = session.panels[panelId].layout;
-    const leafIds = layout.maximizedLeafId
-      ? [layout.maximizedLeafId]
-      : listWorkbenchPanelLeaves(layout).map((leaf) => leaf.id);
-    for (const leafId of leafIds) {
-      const tabId = model.activeTabIdsByPanelLeaf[panelId][leafId];
-      if (tabId && browserTabIds.has(tabId)) {
-        mountedBrowserTabIds.add(tabId);
-      }
-    }
-  }
-
-  return mountedBrowserTabIds;
+  return new Set(
+    presentedActiveTabIds(session.panel.layout, model.activeTabIdsByLeaf).filter((tabId) =>
+      browserTabIds.has(tabId),
+    ),
+  );
 }
 
 export function collectPanelPresentedPageIds(
@@ -403,31 +334,13 @@ export function collectPanelPresentedPageIds(
   model: SessionPanelRenderModel,
 ): ReadonlySet<string> {
   const pageIds = new Set<string>();
-  const collectPanelVisiblePageStagePages = (panelId: PanelId, panelOpen: boolean) => {
-    if (!panelOpen) return;
-
-    const layout = session.panels[panelId].layout;
-    const leafIds = layout.maximizedLeafId
-      ? [layout.maximizedLeafId]
-      : listWorkbenchPanelLeaves(layout).map((leaf) => leaf.id);
-
-    for (const leafId of leafIds) {
-      const activeTabId = model.activeTabIdsByPanelLeaf[panelId][leafId] ?? null;
-      const activeTab = activeTabId
-        ? (model.renderableTabsByPanelLeaf[panelId][leafId]?.find(
-            (tab) => tab.id === activeTabId,
-          ) ?? null)
-        : null;
-      if (!activeTab || isTransientPanelTab(activeTab)) continue;
-      if (isProjectSessionFilesPreviewTab(activeTab)) continue;
-
-      const pageRef = readPageStagePanelTabPageRef(activeTab);
-      if (!pageRef) continue;
-      pageIds.add(pageRef.pageId);
-    }
-  };
-
-  collectPanelVisiblePageStagePages("right", model.sidePanelOpen);
-  collectPanelVisiblePageStagePages("bottom", model.bottomPanelOpen);
+  if (!model.sidePanelOpen) return pageIds;
+  const presented = new Set(presentedActiveTabIds(session.panel.layout, model.activeTabIdsByLeaf));
+  for (const tab of Object.values(model.renderableTabsByLeaf).flat()) {
+    if (!presented.has(tab.id) || isTransientPanelTab(tab)) continue;
+    if (isProjectSessionFilesPreviewTab(tab)) continue;
+    const pageRef = readPageStagePanelTabPageRef(tab);
+    if (pageRef) pageIds.add(pageRef.pageId);
+  }
   return pageIds;
 }

@@ -17,7 +17,6 @@ let invokeCalls: unknown[][] = [];
 let openFileTabCalls: {
   path: string;
   title: string;
-  panelId: WorkspaceFilesTab["panelId"];
   mode: "preview" | "durable";
 }[] = [];
 
@@ -696,7 +695,6 @@ function makeFilesTab(selectedPath?: string): WorkspaceFilesTab {
     sessionId: activeSession.id,
     projectId: project.id,
     browserTabId: null,
-    panelId: "right",
     kind: "files",
     title: selectedPath ? (selectedPath.split("/").at(-1) ?? "Files") : "Files",
     order: 0,

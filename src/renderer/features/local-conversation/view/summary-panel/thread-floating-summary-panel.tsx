@@ -1449,15 +1449,11 @@ export function ThreadSummaryPanelSurface({
   const onToggleComputerUsePip = actions?.onToggleSummaryComputerUsePip;
   const handleOpenAuxiliaryRow = useCallback(
     (
-      row: Pick<ThreadSummaryPanelAuxiliaryRow, "id" | "panelId" | "leafId">,
+      row: Pick<ThreadSummaryPanelAuxiliaryRow, "id">,
       open: ThreadStageActions["onOpenSummarySideChatRow"],
     ) => {
       if (!open) return;
-      void open({
-        rowId: row.id,
-        panelId: row.panelId ?? null,
-        leafId: row.leafId ?? null,
-      });
+      void open({ rowId: row.id });
     },
     [],
   );
@@ -1466,8 +1462,6 @@ export function ThreadSummaryPanelSurface({
       void actions?.onOpenSummaryBrowserRow?.({
         browserTabId: row.browserTabId,
         rowId: row.id,
-        ...(row.panelId ? { panelId: row.panelId } : {}),
-        leafId: row.leafId ?? null,
       });
     },
     [actions],

@@ -43,7 +43,6 @@ Scene normalizes that tree into a permanently open, full-width surface stack:
   moved, or split away;
 - ordinary surfaces keep the existing tab, split, preview, close, and runtime
   policies;
-- the bottom panel remains independent;
 - Project chrome is rendered in the root tab header and names the Project
   without inventing a `Home` route or label.
 

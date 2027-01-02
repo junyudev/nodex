@@ -37,7 +37,6 @@ describe("Browser Use presentation model", () => {
 
     expect(input).toMatchObject({
       sessionId: "session-1",
-      panelId: "right",
       targetLeafId: "leaf-right",
       kind: "browser",
       browserTabId: "browser-use:one",
@@ -58,7 +57,6 @@ describe("Browser Use presentation model", () => {
         id: "workbench-browser",
         sessionId: "session-1",
         projectId: "project-1",
-        panelId: "bottom",
         title: "Example",
         order: 0,
         stateKey: 0,

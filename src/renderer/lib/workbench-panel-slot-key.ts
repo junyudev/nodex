@@ -1,32 +1,23 @@
-import type { PanelId } from "@/lib/types";
 import { makeWorkbenchSceneKey } from "../../shared/workbench-scene";
 
 export function makeWorkbenchSessionPanelOwnerKey(sessionId: string): string {
   return makeWorkbenchSceneKey({ kind: "session", sessionId });
 }
 
-export function makeWorkbenchPanelSlotKey(
-  panelOwnerKey: string,
-  panelId: PanelId,
-  leafId?: string | null,
-): string {
-  return leafId ? `${panelOwnerKey}:${panelId}:${leafId}` : `${panelOwnerKey}:${panelId}`;
+/** Identifies one group of a Scene's panel, or the panel itself when no group is named. */
+export function makeWorkbenchPanelSlotKey(panelOwnerKey: string, leafId?: string | null): string {
+  return leafId ? `${panelOwnerKey}:${leafId}` : panelOwnerKey;
 }
 
 export function makeWorkbenchSessionPanelSlotKey(
   sessionId: string,
-  panelId: PanelId,
   leafId?: string | null,
 ): string {
-  return makeWorkbenchPanelSlotKey(makeWorkbenchSessionPanelOwnerKey(sessionId), panelId, leafId);
+  return makeWorkbenchPanelSlotKey(makeWorkbenchSessionPanelOwnerKey(sessionId), leafId);
 }
 
-export function resolveWorkbenchPanelSlotLeafId(
-  key: string,
-  sessionId: string,
-  panelId: PanelId,
-): string | null {
-  const leafPrefix = `${makeWorkbenchSessionPanelOwnerKey(sessionId)}:${panelId}:`;
+export function resolveWorkbenchPanelSlotLeafId(key: string, sessionId: string): string | null {
+  const leafPrefix = `${makeWorkbenchSessionPanelOwnerKey(sessionId)}:`;
   if (!key.startsWith(leafPrefix)) return null;
   return key.slice(leafPrefix.length) || null;
 }

@@ -839,7 +839,6 @@ describe("CodexTurnPresentation", () => {
         const { scope, presentation } = yield* setup;
         const selected = {
           tabId: "preview-page",
-          panelId: "right" as const,
           groupId: "group-a",
           protected: false,
           persisted: false,
@@ -889,7 +888,6 @@ describe("CodexTurnPresentation", () => {
           ...testSubmitPresentation,
           selectedTabs: Array.from({ length: count }, (_, index) => ({
             tabId: `plan-${index}`,
-            panelId: "right" as const,
             groupId: `group-${index}`,
             protected: false,
             persisted: false,

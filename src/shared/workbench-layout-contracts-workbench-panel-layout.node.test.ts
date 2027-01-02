@@ -16,6 +16,7 @@ import {
   type WorkbenchSessionViewIdentityFactory,
   type WorkbenchSessionViewSnapshot,
   type WorkbenchSessionViewTab,
+  WORKBENCH_SESSION_VIEW_VERSION,
 } from "./workbench-session-view";
 import {
   activateWorkbenchPanelLeaf,
@@ -623,7 +624,7 @@ describe("workbench session view", () => {
     test.each(["left", "right"] as const)(
       "preserves %s placement through patches, schema, normalization and window cloning",
       (side) => {
-        const source = patchWorkbenchSessionViewPanel(materializedView(), "right", {
+        const source = patchWorkbenchSessionViewPanel(materializedView(), {
           side,
           collapsed: true,
         });
@@ -634,12 +635,12 @@ describe("workbench session view", () => {
           { sessionViewsBySessionId: { "session-1": normalized } },
           identityFactory("side-clone"),
         ).sessionViewsBySessionId["session-1"]!;
-        expect(normalized.panels.right).toMatchObject({
+        expect(normalized.panel).toMatchObject({
           side,
           collapsed: true,
           size: { fullWidth: true },
         });
-        expect(cloned.panels.right).toMatchObject({
+        expect(cloned.panel).toMatchObject({
           side,
           collapsed: true,
           size: { fullWidth: true },
@@ -648,26 +649,6 @@ describe("workbench session view", () => {
       },
     );
 
-    test("drops side and width from bottom panels during normalization and patching", () => {
-      const source = materializedView();
-      const parsed = WorkbenchSessionViewSnapshotSchema.parse({
-        ...source,
-        panels: {
-          ...source.panels,
-          bottom: {
-            ...source.panels.bottom,
-            side: "left",
-            size: { widthPx: 600, fullWidth: true },
-          },
-        },
-      });
-      const normalized = normalizeWorkbenchSessionView(parsed);
-      const patched = patchWorkbenchSessionViewPanel(normalized, "bottom", { side: "right" });
-      expect(normalized.panels.bottom).not.toHaveProperty("side");
-      expect(normalized.panels.bottom.size).toEqual({ heightPx: 280 });
-      expect(patched.panels.bottom).not.toHaveProperty("side");
-    });
-
     test("migrates the v1 view envelope to the current envelope", () => {
       const current = materializedView();
       const migrated = WorkbenchSessionViewSnapshotSchema.parse({
@@ -675,7 +656,7 @@ describe("workbench session view", () => {
         version: 1,
       });
 
-      expect(migrated.version).toBe(4);
+      expect(migrated.version).toBe(WORKBENCH_SESSION_VIEW_VERSION);
       expect(migrated.sessionId).toBe(current.sessionId);
       expect(migrated.tabsById).toEqual(current.tabsById);
     });
@@ -699,11 +680,11 @@ describe("workbench session view", () => {
           },
         },
       };
-      const beforePanel = structuredClone(legacy.panels);
+      const beforePanel = structuredClone(legacy.panel);
 
       const migrated = WorkbenchSessionViewSnapshotSchema.parse(legacy);
 
-      expect(migrated.version).toBe(4);
+      expect(migrated.version).toBe(WORKBENCH_SESSION_VIEW_VERSION);
       expect(migrated.tabsById[tabId]).toEqual({
         ...legacy.tabsById[tabId],
         kind: "canvas_stage",
@@ -714,7 +695,7 @@ describe("workbench session view", () => {
           titleSnapshot: "Project canvas",
         },
       });
-      expect(migrated.panels).toEqual(beforePanel);
+      expect(migrated.panel).toEqual(beforePanel);
       expect(WorkbenchSessionViewSnapshotSchema.parse(migrated)).toEqual(migrated);
     });
 
@@ -737,7 +718,7 @@ describe("workbench session view", () => {
 
       const migrated = WorkbenchSessionViewSnapshotSchema.parse(legacy);
 
-      expect(migrated.version).toBe(4);
+      expect(migrated.version).toBe(WORKBENCH_SESSION_VIEW_VERSION);
       expect(migrated.tabsById[tabId]?.config).not.toHaveProperty("view");
       expect(WorkbenchSessionViewSnapshotSchema.parse(migrated)).toEqual(migrated);
     });
@@ -745,7 +726,6 @@ describe("workbench session view", () => {
     test("accepts exact Canvas Stage identity and rejects document authority leakage", () => {
       const current = materializedView();
       const valid = createWorkbenchSessionViewTab(current, {
-        panelId: "right",
         tab: {
           id: "canvas-tab",
           kind: "canvas_stage",
@@ -779,7 +759,7 @@ describe("workbench session view", () => {
       ).toThrow();
     });
 
-    test("materializes one initial Database view as a local right-panel tab", () => {
+    test("materializes one initial Database view as a local panel tab", () => {
       const view = materializedView();
       const tab = Object.values(view.tabsById)[0];
 
@@ -790,34 +770,38 @@ describe("workbench session view", () => {
           databaseViewId: "view-1",
         },
       });
-      expect(view.panels.right.collapsed).toBe(false);
-      expect(view.panels.right.size.fullWidth).toBe(true);
-      expect(view.panels.bottom.collapsed).toBe(true);
+      expect(view.panel.collapsed).toBe(false);
+      expect(view.panel.size.fullWidth).toBe(true);
     });
 
-    test("normalization retains the first cross-panel occurrence and repairs unplaced tabs", () => {
+    test("normalization keeps one occurrence of a tab and places unplaced ones", () => {
       const base = createWorkbenchSessionViewTab(materializedView(), {
-        panelId: "bottom",
         tab: pageTab("page-tab", "page-1"),
+      });
+      const databaseTabId = Object.keys(base.tabsById)[0]!;
+      const leaf = (id: string) => ({
+        type: "leaf" as const,
+        id,
+        tabIds: [databaseTabId, "page-tab"],
+        activeTabId: "page-tab",
+        mruTabIds: ["page-tab"],
       });
       const duplicate = {
         ...base,
-        panels: {
-          ...base.panels,
-          bottom: {
-            ...base.panels.bottom,
-            layout: {
-              ...base.panels.bottom.layout,
-              root: {
-                type: "leaf" as const,
-                id: "bottom-leaf",
-                tabIds: ["page-tab", Object.keys(base.tabsById)[0]!],
-                activeTabId: "page-tab",
-                mruTabIds: ["page-tab"],
-              },
-              activeLeafId: "bottom-leaf",
-              mruLeafIds: ["bottom-leaf"],
+        panel: {
+          ...base.panel,
+          layout: {
+            ...base.panel.layout,
+            root: {
+              type: "split" as const,
+              id: "branch",
+              direction: "horizontal" as const,
+              ratio: 0.5,
+              first: leaf("first"),
+              second: leaf("second"),
             },
+            activeLeafId: "first",
+            mruLeafIds: ["first"],
           },
         },
         tabsById: {
@@ -826,13 +810,11 @@ describe("workbench session view", () => {
         },
       };
 
-      const normalized = normalizeWorkbenchSessionView(duplicate);
-      const rightIds = JSON.stringify(normalized.panels.right.layout);
-      const bottomIds = JSON.stringify(normalized.panels.bottom.layout);
+      const tabIds = flattenWorkbenchPanelTabIds(
+        normalizeWorkbenchSessionView(duplicate).panel.layout,
+      );
 
-      expect(rightIds).toContain(Object.keys(base.tabsById)[0]!);
-      expect(bottomIds).not.toContain(Object.keys(base.tabsById)[0]!);
-      expect(rightIds).toContain("unplaced");
+      expect(tabIds.toSorted()).toEqual([databaseTabId, "page-tab", "unplaced"].toSorted());
     });
 
     test("supports local create, activate, reorder, split, move, resize, and remove", () => {
@@ -840,43 +822,41 @@ describe("workbench session view", () => {
       let view = materializedView();
       const dbTabId = Object.keys(view.tabsById)[0]!;
       view = createWorkbenchSessionViewTab(view, {
-        panelId: "right",
         tab: pageTab("page-1", "page-1"),
       });
       view = createWorkbenchSessionViewTab(view, {
-        panelId: "right",
         tab: pageTab("page-2", "page-2"),
       });
-      const rightLeafId = view.panels.right.layout.activeLeafId;
+      const rightLeafId = view.panel.layout.activeLeafId;
       view = reorderWorkbenchSessionViewTabs(view, {
-        panelId: "right",
         leafId: rightLeafId,
         orderedTabIds: ["page-2", dbTabId, "page-1"],
       });
-      view = activateWorkbenchSessionViewTab(view, "right", rightLeafId, "page-2");
+      view = activateWorkbenchSessionViewTab(view, rightLeafId, "page-2");
       view = splitWorkbenchSessionViewLeaf(view, {
-        panelId: "right",
         leafId: rightLeafId,
         side: "right",
         tabId: "page-2",
         identityFactory: ids,
       });
-      const branch = view.panels.right.layout.root;
+      const branch = view.panel.layout.root;
       expect(branch.type).toBe("split");
       if (branch.type !== "split") throw new Error("Expected split");
       view = resizeWorkbenchSessionViewBranch(view, {
-        panelId: "right",
         branchId: branch.id,
         ratio: 0.7,
       });
-      expect(view.panels.right.layout.root).toMatchObject({ ratio: 0.7 });
+      expect(view.panel.layout.root).toMatchObject({ ratio: 0.7 });
       view = moveWorkbenchSessionViewTab(view, {
         tabId: "page-1",
-        targetPanelId: "bottom",
+        targetLeafId: branch.second.id,
       });
       view = removeWorkbenchSessionViewTab(view, dbTabId);
 
-      expect(JSON.stringify(view.panels.bottom.layout)).toContain("page-1");
+      expect(
+        listWorkbenchPanelLeaves(view.panel.layout).find(({ id }) => id === branch.second.id)
+          ?.tabIds,
+      ).toContain("page-1");
       expect(view.tabsById[dbTabId]).toBeUndefined();
       expect(WorkbenchSessionViewSnapshotSchema.parse(view)).toEqual(view);
     });
@@ -885,43 +865,29 @@ describe("workbench session view", () => {
       let view = materializedView();
       const existingRightTabId = Object.keys(view.tabsById)[0]!;
       view = maximizeWorkbenchSessionViewLeaf(view, {
-        panelId: "right",
-        leafId: view.panels.right.layout.activeLeafId,
+        leafId: view.panel.layout.activeLeafId,
       });
       view = createWorkbenchSessionViewTab(view, {
-        panelId: "bottom",
-        tab: pageTab("bottom-tab", "bottom-page"),
-      });
-      view = createWorkbenchSessionViewTab(view, {
-        panelId: "right",
         presentation: "background",
         tab: pageTab("right-tail", "right-tail-page"),
       });
       view = {
         ...view,
-        panels: {
-          ...view.panels,
-          right: {
-            ...view.panels.right,
-            collapsed: true,
-          },
-        },
+        panel: { ...view.panel, collapsed: true },
       };
-      const beforeRightLayout = structuredClone(view.panels.right.layout);
+      const beforeRightLayout = structuredClone(view.panel.layout);
 
       const created = createWorkbenchSessionViewTab(view, {
-        panelId: "right",
         presentation: "background",
         targetIndex: 1,
         tab: pageTab("background-tab", "background-page"),
       });
 
-      expect(created.panels.right.collapsed).toBe(true);
-      expect(created.lastFocusedPanelId).toBe("bottom");
-      expect(created.panels.right.layout.activeLeafId).toBe(beforeRightLayout.activeLeafId);
-      expect(created.panels.right.layout.mruLeafIds).toEqual(beforeRightLayout.mruLeafIds);
-      expect(created.panels.right.layout.maximizedLeafId).toBe(beforeRightLayout.maximizedLeafId);
-      const activeLeaf = created.panels.right.layout.root;
+      expect(created.panel.collapsed).toBe(true);
+      expect(created.panel.layout.activeLeafId).toBe(beforeRightLayout.activeLeafId);
+      expect(created.panel.layout.mruLeafIds).toEqual(beforeRightLayout.mruLeafIds);
+      expect(created.panel.layout.maximizedLeafId).toBe(beforeRightLayout.maximizedLeafId);
+      const activeLeaf = created.panel.layout.root;
       expect(activeLeaf.type).toBe("leaf");
       if (activeLeaf.type !== "leaf") throw new Error("Expected right root leaf");
       expect(activeLeaf.activeTabId).toBe(existingRightTabId);
@@ -932,7 +898,6 @@ describe("workbench session view", () => {
     test("clones local identities while retaining resource targets and Terminal resources", () => {
       let source = materializedView();
       source = createWorkbenchSessionViewTab(source, {
-        panelId: "right",
         tab: {
           id: "browser-tab",
           kind: "browser",
@@ -952,7 +917,6 @@ describe("workbench session view", () => {
         },
       });
       source = createWorkbenchSessionViewTab(source, {
-        panelId: "bottom",
         tab: {
           id: "terminal-tab",
           kind: "terminal",
@@ -995,7 +959,6 @@ describe("workbench session view", () => {
       const beforeB = JSON.stringify(windowB);
       const viewA = windowA.sessionViewsBySessionId["session-1"]!;
       const changedA = createWorkbenchSessionViewTab(viewA, {
-        panelId: "bottom",
         tab: pageTab("a:page", "shared-page"),
       });
 
@@ -1038,7 +1001,7 @@ describe("workbench session view", () => {
         logicalPath: null,
       },
     };
-    const view = createWorkbenchSessionViewTab(materializedView(), { panelId: "bottom", tab });
+    const view = createWorkbenchSessionViewTab(materializedView(), { tab });
     expect(
       normalizeWorkbenchSessionView(
         WorkbenchSessionViewSnapshotSchema.parse(JSON.parse(JSON.stringify(view))),

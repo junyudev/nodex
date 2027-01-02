@@ -1,5 +1,4 @@
 import { inboxScopeKey, type InboxScope } from "../../shared/inbox";
-import type { PanelId } from "../../shared/types";
 import { sameWorkbenchLocation, type WorkbenchLocation } from "../../shared/workbench-layout";
 import { makeWorkbenchSceneKey, type WorkbenchSceneOwner } from "../../shared/workbench-scene";
 import { hasPlaceInLayout, placeInLayout } from "./browser-page-place";
@@ -104,6 +103,11 @@ export function canReceiveWorkbenchFocus(element: HTMLElement | null): element i
       '[inert], [data-base-ui-inert], [hidden], [aria-hidden="true"], [data-floating-composer-minimized="true"], [data-browser-sidebar-webview-visible="false"]',
     ),
   );
+}
+
+/** A menu or dialog only borrows the keyboard, so no field in it is a place to return to. */
+export function isInWorkbenchOverlay(element: HTMLElement): boolean {
+  return element.closest(OVERLAY) !== null;
 }
 
 export function readWorkbenchFocusedElement(doc: Document = document): HTMLElement | null {
@@ -271,10 +275,9 @@ export function returnWorkbenchFocus(
 
 export const panelTabFocusTarget = (
   ownerKey: string,
-  panelId: PanelId,
   leafId: string,
   tabId: string,
-): WorkbenchFocusTarget => ({ kind: "panel", ownerKey, row: `${panelId}:${leafId}`, tabId });
+): WorkbenchFocusTarget => ({ kind: "panel", ownerKey, row: leafId, tabId });
 
 export interface WorkbenchFocusAttempt {
   readonly origin: HTMLElement | null;
@@ -309,11 +312,11 @@ const sceneSelector = (owner: WorkbenchSceneOwner) =>
 const findVisible = (root: ParentNode, selector: string) =>
   Array.from(root.querySelectorAll<HTMLElement>(selector)).find(canReceiveWorkbenchFocus) ?? null;
 
-export function workbenchPanelContainsFocus(panelId: PanelId, active: HTMLElement | null): boolean {
+export function workbenchPanelContainsFocus(active: HTMLElement | null): boolean {
   return Boolean(
     active &&
     placeInLayout(active).closest(
-      `[data-app-shell-focus-area="${panelId}-panel"], [data-panel-tab-row^="${panelId}:"]`,
+      '[data-app-shell-focus-area="right-panel"], [data-panel-tab-row]',
     ),
   );
 }

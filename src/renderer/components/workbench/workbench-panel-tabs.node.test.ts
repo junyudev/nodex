@@ -112,34 +112,28 @@ describe("panel tab drag and drop helpers", () => {
   test("classifies tab-row drops as reorder or move and body edges as split", () => {
     const source = buildPanelTabDragData({
       sessionId: "session-1",
-      panelId: "right",
       leafId: "leaf-a",
       tabId: "tab-1",
-      placement: ["right", "bottom"],
     });
     const reorder = resolvePanelTabDropCommit(source, {
       kind: "tab-row",
-      panelId: "right",
       leafId: "leaf-a",
       targetIndex: 2,
       markerLeft: 120,
     });
     const move = resolvePanelTabDropCommit(source, {
       kind: "tab-row",
-      panelId: "right",
       leafId: "leaf-b",
       targetIndex: 0,
       markerLeft: 4,
     });
     const split = resolvePanelTabDropCommit(source, {
       kind: "body",
-      panelId: "bottom",
       leafId: "leaf-c",
       zone: "right",
     });
     const sameBody = resolvePanelTabDropCommit(source, {
       kind: "body",
-      panelId: "right",
       leafId: "leaf-a",
       zone: "center",
     });
@@ -153,52 +147,25 @@ describe("panel tab drag and drop helpers", () => {
     expect(sameBody).toBe(null);
   });
 
-  test("offers a dragged tab only to groups in the panels its placement allows", () => {
-    const sideChat = buildPanelTabDragData({
+  test("offers a dragged tab only to groups of its own Scene", () => {
+    const source = buildPanelTabDragData({
       sessionId: "session-1",
-      panelId: "right",
       leafId: "leaf-a",
-      tabId: "sidechat-session:child",
-      placement: ["right", "bottom"],
-    });
-    const plan = buildPanelTabDragData({
-      sessionId: "session-1",
-      panelId: "right",
-      leafId: "leaf-a",
-      tabId: "plan",
-      placement: ["right"],
+      tabId: "tab-1",
     });
 
-    expect(
-      canPanelGroupAcceptTabDrag(sideChat, { sessionId: "session-1", panelId: "bottom" }),
-    ).toBe(true);
-    expect(canPanelGroupAcceptTabDrag(plan, { sessionId: "session-1", panelId: "right" })).toBe(
-      true,
-    );
-    expect(canPanelGroupAcceptTabDrag(plan, { sessionId: "session-1", panelId: "bottom" })).toBe(
-      false,
-    );
-    expect(canPanelGroupAcceptTabDrag(sideChat, { sessionId: "session-2", panelId: "right" })).toBe(
-      false,
-    );
-    expect(
-      canPanelGroupAcceptTabDrag(
-        { ...sideChat, placement: "right" },
-        { sessionId: "session-1", panelId: "right" },
-      ),
-    ).toBe(false);
+    expect(canPanelGroupAcceptTabDrag(source, { sessionId: "session-1" })).toBe(true);
+    expect(canPanelGroupAcceptTabDrag(source, { sessionId: "session-2" })).toBe(false);
   });
 
   test("splits a tab's own group only away from the tabs it leaves behind", () => {
     const source = buildPanelTabDragData({
       sessionId: "session-1",
-      panelId: "right",
       leafId: "leaf-a",
       tabId: "tab-1",
-      placement: ["right", "bottom"],
     });
     const group = (leafId: string, tabCount: number) =>
-      buildPanelGroupBodyDropData({ sessionId: "session-1", panelId: "right", leafId, tabCount });
+      buildPanelGroupBodyDropData({ sessionId: "session-1", leafId, tabCount });
 
     expect(
       resolvePanelGroupBodyDropZoneForSource({ source, target: group("leaf-a", 2), zone: "right" }),

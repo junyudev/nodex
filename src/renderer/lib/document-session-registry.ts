@@ -240,12 +240,12 @@ export class EditorSurfaceLease {
     BSchema extends BlockSchema,
     ISchema extends InlineContentSchema,
     SSchema extends StyleSchema,
-  >(editor: BlockNoteEditor<BSchema, ISchema, SSchema>): boolean {
+  >(editor: BlockNoteEditor<BSchema, ISchema, SSchema>, mayFocus: () => boolean): boolean {
     if (this.disposed || editor !== this.editor || !this.selectionBookmark) {
       return false;
     }
     const restored = restoreCollaborativeSelection(editor, this.selectionBookmark);
-    if (this.shouldRestoreEditorFocus) editor.focus();
+    if (this.shouldRestoreEditorFocus && mayFocus()) editor.focus();
     return restored;
   }
 

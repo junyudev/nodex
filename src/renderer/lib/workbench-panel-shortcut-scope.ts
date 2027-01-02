@@ -1,9 +1,7 @@
-import type { PanelId } from "@/lib/types";
 import type { BrowserSidebarTabIdentity } from "../../shared/browser-sidebar";
 import { findBrowserPagePlace, placeInLayout } from "./browser-page-place";
 
-const PANEL_FOCUS_AREA_SELECTOR =
-  '[data-app-shell-focus-area="right-panel"], [data-app-shell-focus-area="bottom-panel"]';
+const PANEL_FOCUS_AREA_SELECTOR = '[data-app-shell-focus-area="right-panel"]';
 const PANEL_GROUP_LEAF_SELECTOR = "[data-panel-group-leaf-id]";
 
 interface ShortcutTargetLike {
@@ -13,7 +11,6 @@ interface ShortcutTargetLike {
 }
 
 export interface PanelTabCycleScope {
-  panelId: PanelId;
   leafId: string;
 }
 
@@ -49,16 +46,12 @@ export function resolveFocusedPanelTabCycleScope(
   if (!(target as ShortcutTargetLike | null)?.closest) return null;
 
   const element = placeInLayout(target as Element);
-  const focusArea = element.closest(PANEL_FOCUS_AREA_SELECTOR);
-  const focusAreaId = focusArea?.getAttribute("data-app-shell-focus-area");
-  const panelId =
-    focusAreaId === "right-panel" ? "right" : focusAreaId === "bottom-panel" ? "bottom" : null;
-  if (!panelId) return null;
+  if (!element.closest(PANEL_FOCUS_AREA_SELECTOR)) return null;
 
   const leafId =
     element.closest(PANEL_GROUP_LEAF_SELECTOR)?.getAttribute("data-panel-group-leaf-id") ?? null;
   if (!leafId) return null;
-  return { panelId, leafId };
+  return { leafId };
 }
 
 export function isDocumentLevelShortcutTarget(target: EventTarget | null): boolean {
@@ -95,11 +88,7 @@ export function focusBrowserAddressBar(
     addresses.find((input) => input === target || focusedLeaf?.contains(input)) ??
     addresses.find((input) => {
       const scope = resolveFocusedPanelTabCycleScope(input);
-      return (
-        scope !== null &&
-        scope.panelId === rememberedScope?.panelId &&
-        scope.leafId === rememberedScope.leafId
-      );
+      return scope !== null && scope.leafId === rememberedScope?.leafId;
     }) ??
     addresses.find((input) => input.closest('[data-panel-group-leaf-active="true"]')) ??
     (addresses.length === 1 ? addresses[0] : undefined);

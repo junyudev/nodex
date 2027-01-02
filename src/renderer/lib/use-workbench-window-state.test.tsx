@@ -57,7 +57,6 @@ function openChatWithPage(owner: WorkbenchWindowOwner) {
   owner.selectSession({ id: "session-1", projectId: null });
   owner.setScene(chat, (scene) =>
     createWorkbenchSceneSurface(scene ?? materializeInitialWorkbenchScene(chat), {
-      panelId: "right",
       surface: {
         id: "tab",
         kind: "browser",
@@ -154,7 +153,6 @@ describe("Workbench synchronous Window owner", () => {
       owner.selectLibrary();
       owner.setFocusedPanelGroup({
         ownerKey: "library",
-        panelId: "right",
         leafId: "library:right",
       });
       owner.setScene(
@@ -171,7 +169,6 @@ describe("Workbench synchronous Window owner", () => {
       owner.selectProject("project");
       owner.setFocusedPanelGroup({
         ownerKey: "project:project",
-        panelId: "bottom",
         leafId: "project:bottom",
       });
       owner.navigateBack();
@@ -193,7 +190,7 @@ describe("Workbench synchronous Window owner", () => {
     await act(async () => {
       // Rebuilding the same place, panel focus and background Scene updates are not a move.
       owner.selectSession({ id: "draft", projectId: null });
-      owner.setFocusedPanelGroup({ ownerKey: "session:draft", panelId: "right", leafId: "leaf" });
+      owner.setFocusedPanelGroup({ ownerKey: "session:draft", leafId: "leaf" });
       owner.setScene(
         { kind: "project", projectId: "background" },
         materializeInitialWorkbenchScene({ kind: "project", projectId: "background" }),
@@ -371,7 +368,7 @@ describe("Workbench synchronous Window owner", () => {
         field: "panelCollapsedOverrides",
         update: { "session-a:right": true },
       });
-      owner.setFocusedPanelGroup({ ownerKey: "library", panelId: "right", leafId: "leaf-a" });
+      owner.setFocusedPanelGroup({ ownerKey: "library", leafId: "leaf-a" });
       const beforeConflict = owner.read();
       expect(beforeConflict.presentationRevision).toBe(3);
       expect(() =>
@@ -426,7 +423,6 @@ describe("Workbench synchronous Window owner", () => {
             sideChat: true,
             id: "side-a",
             sessionId: "session-a",
-            panelId: "right",
             leafId: "leaf-a",
             parentThreadId: "thread-a",
             parentNavigationPath: "/",
@@ -440,7 +436,6 @@ describe("Workbench synchronous Window owner", () => {
       expect(
         panels.selectRenderableTab({
           sessionId: "session-a",
-          panelId: "right",
           leafId: "leaf-a",
           tabId: "side-a",
           durableTabIds: new Set(),
@@ -448,13 +443,12 @@ describe("Workbench synchronous Window owner", () => {
       ).toBe(true);
       expect(
         window.owner.read().ephemeralPanels.sideChatActiveTabByPanel[
-          makeWorkbenchSessionPanelSlotKey("session-a", "right", "leaf-a")
+          makeWorkbenchSessionPanelSlotKey("session-a", "leaf-a")
         ],
       ).toBe("side-a");
       expect(
         panels.removeEphemeralTab({
           sessionId: "session-a",
-          panelId: "right",
           leafId: "leaf-a",
           tabId: "side-a",
         })?.id,

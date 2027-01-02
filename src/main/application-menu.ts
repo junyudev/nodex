@@ -9,7 +9,7 @@ import {
   type CommandKeymapState,
 } from "../shared/command-keybindings";
 import {
-  TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+  TOGGLE_TERMINAL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
   TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandInvocation,
@@ -18,7 +18,7 @@ import type { WindowZoomCommand } from "./window-navigation-chrome";
 import { getMainIntl, defineMessages } from "./i18n/main-intl";
 
 export const NEW_WINDOW_MENU_ITEM_ID = "file.newWindow";
-export const TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID = "view.toggleBottomPanel";
+export const TOGGLE_TERMINAL_MENU_ITEM_ID = "view.toggleTerminal";
 export const TOGGLE_SIDE_PANEL_MENU_ITEM_ID = "view.toggleSidePanel";
 export const TOGGLE_FULL_VIEW_MENU_ITEM_ID = "view.toggleFullView";
 export const INSTALL_CLI_MENU_ITEM_ID = "app.installCli";
@@ -210,19 +210,19 @@ export function buildWorkbenchViewMenu({
         }),
       ),
       commandItem(
-        TOGGLE_BOTTOM_PANEL_MENU_ITEM_ID,
-        TOGGLE_BOTTOM_PANEL_COMMAND_ID,
-        getMainIntl().formatMessage({
-          id: "main.appMenu.view.toggleBottomPanel",
-          defaultMessage: "Toggle Bottom Panel",
-        }),
-      ),
-      commandItem(
         TOGGLE_FULL_VIEW_MENU_ITEM_ID,
         TOGGLE_FULL_VIEW_COMMAND_ID,
         getMainIntl().formatMessage({
           id: "main.appMenu.view.toggleFullView",
           defaultMessage: "Toggle Full View",
+        }),
+      ),
+      commandItem(
+        TOGGLE_TERMINAL_MENU_ITEM_ID,
+        TOGGLE_TERMINAL_COMMAND_ID,
+        getMainIntl().formatMessage({
+          id: "main.appMenu.view.toggleTerminal",
+          defaultMessage: "Toggle Terminal",
         }),
       ),
       { type: "separator" },

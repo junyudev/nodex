@@ -88,7 +88,7 @@ function seededScene(
   surfaces: readonly WorkbenchSurfaceDescriptor[],
 ) {
   return surfaces.reduce(
-    (scene, surface) => createWorkbenchSceneSurface(scene, { panelId: "right", surface }),
+    (scene, surface) => createWorkbenchSceneSurface(scene, { surface }),
     materializeInitialWorkbenchScene(sceneOwner),
   );
 }
@@ -131,43 +131,37 @@ describe("shared Workbench Scene executor", () => {
     async (side) => {
       const scene = seededScene({ kind: "session", sessionId: "session-a" }, [page("a")]);
       const subject = fixture(scene);
-      const receipt = await subject.execute({ kind: "set_panel_state", panelId: "right", side });
+      const receipt = await subject.execute({ kind: "set_panel_state", side });
       expect(receipt).toMatchObject({ applied: true, persisted: true, error: null });
       const stored = subject.owner.read().windowState.scenesByOwnerKey["session:session-a"]!;
-      expect(stored.panels.right.side).toBe(side);
-      const observedPanel = subject.observe().panels.find((panel) => panel.panelId === "right");
-      expect(WorkbenchObservedPanelSchema.parse(observedPanel).side).toBe(side);
+      expect(stored.panel.side).toBe(side);
+      expect(WorkbenchObservedPanelSchema.parse(subject.observe().panel).side).toBe(side);
       expect(WorkbenchSceneSnapshotSchema.parse(stored)).toEqual(stored);
     },
   );
 
   test.each([
-    { owner: { kind: "session", sessionId: "session-a" }, panelId: "bottom" },
-    { owner: { kind: "project", projectId: "project-a" }, panelId: "right" },
-    { owner: { kind: "inbox" }, panelId: "right" },
-    { owner: { kind: "library" }, panelId: "right" },
-  ] as const)(
-    "rejects side on $owner.kind $panelId without changing the Scene",
-    async ({ owner, panelId }) => {
-      const subject = fixture(materializeInitialWorkbenchScene(owner));
-      const before = subject.owner.read().windowState;
-      const receipt = await subject.execute({ kind: "set_panel_state", panelId, side: "left" });
-      expect(receipt).toMatchObject({
-        applied: false,
-        persisted: false,
-        error: "invalid_placement",
-      });
-      expect(subject.owner.read().windowState).toBe(before);
-      expect(subject.commit).not.toHaveBeenCalled();
-    },
-  );
+    { owner: { kind: "project", projectId: "project-a" } },
+    { owner: { kind: "inbox" } },
+    { owner: { kind: "library" } },
+  ] as const)("rejects side on $owner.kind without changing the Scene", async ({ owner }) => {
+    const subject = fixture(materializeInitialWorkbenchScene(owner));
+    const before = subject.owner.read().windowState;
+    const receipt = await subject.execute({ kind: "set_panel_state", side: "left" });
+    expect(receipt).toMatchObject({
+      applied: false,
+      persisted: false,
+      error: "invalid_placement",
+    });
+    expect(subject.owner.read().windowState).toBe(before);
+    expect(subject.commit).not.toHaveBeenCalled();
+  });
 
   test.each([false, true])(
     "closing the final content tab preserves fullWidth=%s",
     async (fullWidth) => {
       const scene = patchWorkbenchScenePanel(
         seededScene({ kind: "session", sessionId: "session-a" }, [page("last")]),
-        "right",
         { collapsed: false, size: { fullWidth } },
       );
       const subject = fixture(scene);
@@ -179,7 +173,7 @@ describe("shared Workbench Scene executor", () => {
       });
       const stored = subject.owner.read().windowState.scenesByOwnerKey["session:session-a"]!;
       expect(stored.panelSurfacesById).toEqual({});
-      expect(stored.panels.right).toMatchObject({ collapsed: true, size: { fullWidth } });
+      expect(stored.panel).toMatchObject({ collapsed: true, size: { fullWidth } });
       expect(subject.observe().tabs.find((tab) => tab.protected)).toMatchObject({ visible: true });
     },
   );
@@ -189,15 +183,13 @@ describe("shared Workbench Scene executor", () => {
     async (fullWidth) => {
       const scene = patchWorkbenchScenePanel(
         seededScene({ kind: "session", sessionId: "session-a" }, [page("target")]),
-        "right",
         { collapsed: true },
       );
       const subject = fixture(scene);
-      const groupId = scene.panels.right.layout.activeLeafId;
-      const slot = makeWorkbenchPanelSlotKey("session:session-a", "right", groupId);
+      const groupId = scene.panel.layout.activeLeafId;
+      const slot = makeWorkbenchPanelSlotKey("session:session-a", groupId);
       const preview = makePreviewWorkspaceFileTab(
         makeTestWorkbenchSession({ id: "session-a", projectId: "project-a" }),
-        "right",
         {
           path: "/workspace/draft.ts",
           title: "Draft",
@@ -214,7 +206,6 @@ describe("shared Workbench Scene executor", () => {
       const requestedScene = () =>
         patchWorkbenchScenePanel(
           subject.owner.read().windowState.scenesByOwnerKey["session:session-a"]!,
-          "right",
           { collapsed: false, size: { fullWidth } },
         );
       const before = subject.owner.read();
@@ -237,11 +228,11 @@ describe("shared Workbench Scene executor", () => {
       const release = subject.owner.subscribe(() => {
         const current = subject.owner.read().windowState.scenesByOwnerKey["session:session-a"]!;
         publications.push({
-          fullWidth: current.panels.right.size.fullWidth === true,
-          collapsed: current.panels.right.collapsed,
+          fullWidth: current.panel.size.fullWidth === true,
+          collapsed: current.panel.collapsed,
           selected:
-            current.panels.right.layout.root.type === "leaf"
-              ? current.panels.right.layout.root.activeTabId
+            current.panel.layout.root.type === "leaf"
+              ? current.panel.layout.root.activeTabId
               : null,
         });
       });
@@ -266,7 +257,6 @@ describe("shared Workbench Scene executor", () => {
     const subject = fixture(seededScene({ kind: "session", sessionId: "session" }, []));
     const opened = await subject.execute({
       kind: "open_surface",
-      panelId: "bottom",
       surface: {
         kind: "terminal",
         titleSnapshot: "Terminal",
@@ -294,7 +284,6 @@ describe("shared Workbench Scene executor", () => {
       expectedPresentationRevision: subject.owner.read().presentationRevision,
       command: {
         kind: "open_surface",
-        panelId: "right",
         surface: {
           kind: "files",
           titleSnapshot: "app.ts",
@@ -396,7 +385,6 @@ describe("shared Workbench Scene executor", () => {
     const subject = fixture(seededScene({ kind: "session", sessionId: "session" }, []));
     const input = subject.envelope({
       kind: "open_surface",
-      panelId: "right",
       surface: { kind: "browser", titleSnapshot: "Browser", config: { browserTabId: "browser" } },
       reveal: { kind: "file", line: 1 },
     });
@@ -448,11 +436,10 @@ describe("shared Workbench Scene executor", () => {
     const execute = (command: WorkbenchCommand, options?: Parameters<typeof executor.execute>[2]) =>
       executor.execute(subject.envelope(command), undefined, options);
     await execute({ kind: "activate_tab", tabId: "parent" });
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     await execute(
       {
         kind: "open_tab",
-        panelId: "right",
         groupId,
         surface: {
           kind: "browser",
@@ -510,8 +497,7 @@ describe("shared Workbench Scene executor", () => {
       const subject = fixture(scene);
       const result = await subject.execute({
         kind: "open_tab",
-        panelId: "right",
-        groupId: scene.panels.right.layout.activeLeafId,
+        groupId: scene.panel.layout.activeLeafId,
         surface,
       });
       expect(result).toMatchObject({ applied: true });
@@ -535,15 +521,11 @@ describe("shared Workbench Scene executor", () => {
     const before = subject.owner.read().windowState.location;
     const command = subject.execute({
       kind: "reorder_tabs",
-      panelId: "right",
-      groupId: scene.panels.right.layout.activeLeafId,
+      groupId: scene.panel.layout.activeLeafId,
       tabIds: ["b", "a"],
     });
     expect(subject.owner.read().windowState.location).toBe(before);
-    expect(subject.observe().groups.find((group) => group.panelId === "right")?.tabIds).toEqual([
-      "b",
-      "a",
-    ]);
+    expect(subject.observe().groups.map((group) => group.tabIds)).toEqual([["b", "a"]]);
     const captured = subject.commit.mock.calls[0]![0];
     subject.owner.selectProject("another-project");
     acknowledgement.resolve({ ...captured, sessionId: "window-a", layoutRevision: 31 });
@@ -607,8 +589,8 @@ describe("shared Workbench Scene executor", () => {
   test("closes an existing preview without pinning it or claiming a durable tab change", async () => {
     const scene = materializeInitialWorkbenchScene({ kind: "project", projectId: "project-a" });
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
-    const slot = makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(scene.owner), "right", groupId);
+    const groupId = scene.panel.layout.activeLeafId;
+    const slot = makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(scene.owner), groupId);
     subject.owner.dispatchEphemeral({
       type: "update",
       field: "previewSurfacesByPanel",
@@ -635,18 +617,17 @@ describe("shared Workbench Scene executor", () => {
       browser("b"),
     ]);
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const primaryId = scene.primary!.id;
     for (const command of [
       { kind: "close_tab", tabId: primaryId },
       {
         kind: "move_tab",
         tabId: primaryId,
-        panelId: "bottom",
-        groupId: scene.panels.bottom.layout.activeLeafId,
+        groupId: scene.panel.layout.activeLeafId,
         index: 0,
       },
-      { kind: "reorder_tabs", panelId: "right", groupId, tabIds: ["a", primaryId, "b"] },
+      { kind: "reorder_tabs", groupId, tabIds: ["a", primaryId, "b"] },
     ] satisfies WorkbenchCommand[])
       expect(await subject.execute(command)).toMatchObject({
         applied: false,
@@ -657,15 +638,15 @@ describe("shared Workbench Scene executor", () => {
       [primaryId, "a", "a"],
       [primaryId, "a", "unknown"],
     ]) {
-      expect(
-        await subject.execute({ kind: "reorder_tabs", panelId: "right", groupId, tabIds }),
-      ).toMatchObject({ applied: false, error: "invalid_order" });
+      expect(await subject.execute({ kind: "reorder_tabs", groupId, tabIds })).toMatchObject({
+        applied: false,
+        error: "invalid_order",
+      });
     }
     expect(subject.commit).not.toHaveBeenCalled();
     expect(
       await subject.execute({
         kind: "reorder_tabs",
-        panelId: "right",
         groupId,
         tabIds: [primaryId, "b", "a"],
       }),
@@ -679,7 +660,7 @@ describe("shared Workbench Scene executor", () => {
       browser("b"),
     ]);
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     subject.owner.dispatchEphemeral({
       type: "update",
       field: "sideChatTabsBySession",
@@ -689,7 +670,6 @@ describe("shared Workbench Scene executor", () => {
             sideChat: true,
             id: "side-chat",
             sessionId: "session-a",
-            panelId: "right",
             leafId: groupId,
             parentThreadId: "parent",
             parentNavigationPath: "session:session-a",
@@ -704,7 +684,6 @@ describe("shared Workbench Scene executor", () => {
     expect(
       await subject.execute({
         kind: "reorder_tabs",
-        panelId: "right",
         groupId,
         tabIds: ["side-chat", "b", "a"],
       }),
@@ -727,10 +706,9 @@ describe("shared Workbench Scene executor", () => {
     const scene = seededScene({ kind: "library" }, [page("a"), page("b")]);
     const subject = fixture(scene);
     const initialLocation = subject.owner.read().windowState.location;
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const open: WorkbenchCommand = {
       kind: "open_tab",
-      panelId: "right",
       groupId,
       surface: {
         kind: "page_stage",
@@ -743,7 +721,6 @@ describe("shared Workbench Scene executor", () => {
     expect((await subject.execute(open)).tabId).toBe(opened.tabId);
     const split = await subject.execute({
       kind: "split_group",
-      panelId: "right",
       groupId,
       side: "right",
       tabId: "b",
@@ -755,7 +732,6 @@ describe("shared Workbench Scene executor", () => {
     expect(
       await subject.execute({
         kind: "move_tab",
-        panelId: "right",
         groupId: split.groupId!,
         tabId: "a",
         index: 1,
@@ -766,28 +742,28 @@ describe("shared Workbench Scene executor", () => {
     ).toEqual(["b", "a"]);
     await subject.execute({
       kind: "set_panel_state",
-      panelId: "right",
       maximizedGroupId: split.groupId!,
       size: { widthPx: 840 },
       collapsed: false,
     });
-    expect(subject.observe().panels[0]).toMatchObject({
+    expect(subject.observe().panel).toMatchObject({
       maximizedGroupId: split.groupId,
       size: { widthPx: 840 },
       collapsed: false,
     });
-    expect(
-      await subject.execute({ kind: "merge_group", panelId: "right", groupId: split.groupId! }),
-    ).toMatchObject({ applied: true, error: null });
-    expect(subject.observe().groups.filter((group) => group.panelId === "right")).toHaveLength(1);
+    expect(await subject.execute({ kind: "merge_group", groupId: split.groupId! })).toMatchObject({
+      applied: true,
+      error: null,
+    });
+    expect(subject.observe().groups).toHaveLength(1);
     expect(subject.owner.read().windowState.location).toBe(initialLocation);
   });
 
   test("keeps a preview's identity when an explicit open makes it durable", async () => {
     const scene = materializeInitialWorkbenchScene({ kind: "library" });
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
-    const slot = makeWorkbenchPanelSlotKey("library", "right", groupId);
+    const groupId = scene.panel.layout.activeLeafId;
+    const slot = makeWorkbenchPanelSlotKey("library", groupId);
     subject.owner.dispatchEphemeral({
       type: "update",
       field: "previewSurfacesByPanel",
@@ -795,7 +771,6 @@ describe("shared Workbench Scene executor", () => {
     });
     const opened = await subject.execute({
       kind: "open_tab",
-      panelId: "right",
       groupId,
       surface: {
         kind: "page_stage",
@@ -808,45 +783,6 @@ describe("shared Workbench Scene executor", () => {
       { tabId: "preview", preview: false, persisted: true },
     ]);
     expect(subject.lifecycle.close).not.toHaveBeenCalled();
-  });
-
-  test("rejects auxiliary placement outside its supported panel without changing its owner slot", async () => {
-    const scene = materializeInitialWorkbenchScene({ kind: "session", sessionId: "session-a" });
-    const subject = fixture(scene);
-    subject.owner.dispatchEphemeral({
-      type: "update",
-      field: "processOutputTabsBySession",
-      update: {
-        "session-a": [
-          {
-            processOutputPanel: true,
-            id: "output",
-            sessionId: "session-a",
-            projectId: null,
-            panelId: "right",
-            title: "Process",
-            stateKey: 0,
-            threadId: "thread-a",
-            turnId: null,
-            itemId: "item-a",
-            command: "echo hi",
-            cwd: null,
-            terminalSessionId: null,
-          },
-        ],
-      },
-    });
-    expect(
-      await subject.execute({
-        kind: "move_tab",
-        tabId: "output",
-        panelId: "bottom",
-        groupId: scene.panels.bottom.layout.activeLeafId,
-        index: 0,
-      }),
-    ).toMatchObject({ applied: false, error: "invalid_placement" });
-    expect(subject.commit).not.toHaveBeenCalled();
-    expect(subject.observe().tabs.find((tab) => tab.tabId === "output")?.panelId).toBe("right");
   });
 });
 
@@ -863,7 +799,6 @@ describe("dragging renderer-only Session tabs", () => {
             sideChat: true,
             id: "side-chat",
             sessionId: "session-a",
-            panelId: "right",
             leafId,
             parentThreadId: "parent",
             parentNavigationPath: "session:session-a",
@@ -877,122 +812,82 @@ describe("dragging renderer-only Session tabs", () => {
     });
     return subject;
   }
-  const groupsOf = (subject: ReturnType<typeof fixture>, panelId: "right" | "bottom") =>
-    subject
-      .observe()
-      .groups.filter((group) => group.panelId === panelId)
-      .map((group) => group.tabIds);
+  const groupsOf = (subject: ReturnType<typeof fixture>) =>
+    subject.observe().groups.map((group) => group.tabIds);
 
   test("drops a tab on a group edge to split it into a new group", async () => {
     const scene = seededScene(sessionOwner, [browser("a"), browser("b")]);
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const result = await subject.execute({
       kind: "move_tab",
       tabId: "b",
-      panelId: "right",
       groupId,
       index: 0,
       splitSide: "right",
     });
     expect(result).toMatchObject({ applied: true, error: null, tabId: "b" });
     expect(result.groupId).not.toBe(groupId);
-    expect(groupsOf(subject, "right")).toEqual([["a"], ["b"]]);
+    expect(groupsOf(subject)).toEqual([["a"], ["b"]]);
   });
 
-  test("moves a side chat between groups and panels, closing a group it leaves empty", async () => {
+  test("moves a side chat between groups, closing a group it leaves empty", async () => {
     const scene = seededScene(sessionOwner, [browser("a"), browser("b")]);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const subject = withSideChat(scene, groupId);
 
     const split = await subject.execute({
       kind: "move_tab",
       tabId: "side-chat",
-      panelId: "right",
       groupId,
       index: 0,
       splitSide: "down",
     });
     expect(split).toMatchObject({ applied: true, error: null });
-    expect(groupsOf(subject, "right")).toEqual([["a", "b"], ["side-chat"]]);
+    expect(groupsOf(subject)).toEqual([["a", "b"], ["side-chat"]]);
     expect(
       subject.observe().groups.find((group) => group.groupId === split.groupId)?.selectedTabId,
     ).toBe("side-chat");
 
-    const bottomGroupId = scene.panels.bottom.layout.activeLeafId;
     expect(
-      await subject.execute({
-        kind: "move_tab",
-        tabId: "side-chat",
-        panelId: "bottom",
-        groupId: bottomGroupId,
-        index: 0,
-      }),
+      await subject.execute({ kind: "move_tab", tabId: "side-chat", groupId, index: 0 }),
     ).toMatchObject({ applied: true, error: null });
-    expect(groupsOf(subject, "right")).toEqual([["a", "b"]]);
-    expect(groupsOf(subject, "bottom")).toEqual([["side-chat"]]);
-    expect(subject.observe().panels.find((panel) => panel.panelId === "bottom")).toMatchObject({
-      collapsed: false,
-    });
+    expect(groupsOf(subject)).toEqual([["side-chat", "a", "b"]]);
   });
 
   test("keeps a group that presents only a side chat when durable tabs leave or close", async () => {
     const scene = seededScene(sessionOwner, [browser("a"), browser("b"), browser("c")]);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const subject = withSideChat(scene, groupId);
     const split = await subject.execute({
       kind: "split_group",
-      panelId: "right",
       groupId,
       side: "right",
       tabId: "side-chat",
     });
-    expect(groupsOf(subject, "right")).toEqual([["a", "b", "c"], ["side-chat"]]);
+    expect(groupsOf(subject)).toEqual([["a", "b", "c"], ["side-chat"]]);
 
-    await subject.execute({
+    const below = await subject.execute({
       kind: "move_tab",
       tabId: "a",
-      panelId: "bottom",
-      groupId: scene.panels.bottom.layout.activeLeafId,
+      groupId: split.groupId!,
       index: 0,
+      splitSide: "down",
     });
     await subject.execute({ kind: "close_tab", tabId: "b" });
-    expect(groupsOf(subject, "right")).toEqual([["c"], ["side-chat"]]);
-    expect(subject.observe().groups.some((group) => group.groupId === split.groupId)).toBe(true);
-  });
-
-  test("keeps another panel's side-chat group when a durable tab closes", async () => {
-    const scene = seededScene(sessionOwner, [browser("a"), browser("b")]);
-    const subject = withSideChat(scene, scene.panels.right.layout.activeLeafId);
-    const bottomGroupId = scene.panels.bottom.layout.activeLeafId;
-    await subject.execute({
-      kind: "move_tab",
-      tabId: "b",
-      panelId: "bottom",
-      groupId: bottomGroupId,
-      index: 0,
-    });
-    await subject.execute({
-      kind: "move_tab",
-      tabId: "side-chat",
-      panelId: "bottom",
-      groupId: bottomGroupId,
-      index: 0,
-      splitSide: "right",
-    });
-    expect(groupsOf(subject, "bottom")).toEqual([["b"], ["side-chat"]]);
+    expect(groupsOf(subject)).toEqual([["c"], ["side-chat"], ["a"]]);
     await subject.execute({ kind: "close_tab", tabId: "a" });
-    expect(groupsOf(subject, "bottom")).toEqual([["b"], ["side-chat"]]);
+    expect(groupsOf(subject)).toEqual([["c"], ["side-chat"]]);
+    expect(subject.observe().groups.map((group) => group.groupId)).not.toContain(below.groupId);
   });
 
   test("shows a durable tab moved into a group whose side chat is selected", async () => {
     const scene = seededScene(sessionOwner, [browser("a"), browser("b")]);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const subject = withSideChat(scene, groupId);
     const split = await subject.execute({
       kind: "move_tab",
       tabId: "side-chat",
-      panelId: "right",
       groupId,
       index: 0,
       splitSide: "right",
@@ -1003,7 +898,6 @@ describe("dragging renderer-only Session tabs", () => {
     await subject.execute({
       kind: "move_tab",
       tabId: "a",
-      panelId: "right",
       groupId: split.groupId!,
       index: 1,
     });
@@ -1015,28 +909,28 @@ describe("dragging renderer-only Session tabs", () => {
   test("refuses to split a group's only tab beside itself", async () => {
     const scene = seededScene(sessionOwner, [browser("a")]);
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     expect(
       await subject.execute({
         kind: "move_tab",
         tabId: "a",
-        panelId: "right",
         groupId,
         index: 0,
         splitSide: "left",
       }),
     ).toMatchObject({ applied: false, error: "invalid_placement" });
-    expect(groupsOf(subject, "right")).toEqual([["a"]]);
+    expect(groupsOf(subject)).toEqual([["a"]]);
   });
 
   test("splits off an empty group when no tab is named", async () => {
     const scene = seededScene(sessionOwner, [browser("a")]);
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
-    expect(
-      await subject.execute({ kind: "split_group", panelId: "right", groupId, side: "down" }),
-    ).toMatchObject({ applied: true, error: null });
-    expect(groupsOf(subject, "right")).toEqual([["a"], []]);
+    const groupId = scene.panel.layout.activeLeafId;
+    expect(await subject.execute({ kind: "split_group", groupId, side: "down" })).toMatchObject({
+      applied: true,
+      error: null,
+    });
+    expect(groupsOf(subject)).toEqual([["a"], []]);
   });
 });
 
@@ -1075,8 +969,7 @@ describe("generation-local Workbench operation receipts", () => {
     const revoked = ledger.execute(
       subject.envelope({
         kind: "open_tab",
-        panelId: "right",
-        groupId: subject.observe().panels[0]!.activeGroupId,
+        groupId: subject.observe().panel!.activeGroupId,
         surface: {
           kind: "page_stage",
           titleSnapshot: "B",
@@ -1110,13 +1003,13 @@ describe("generation-local Workbench operation receipts", () => {
     expect(
       WorkbenchCommandEnvelopeSchema.safeParse({
         ...base,
-        command: { kind: "open_tab", panelId: "right", groupId: "leaf", surface: { ...page("a") } },
+        command: { kind: "open_tab", groupId: "leaf", surface: { ...page("a") } },
       }).success,
     ).toBe(false);
     expect(
       WorkbenchCommandEnvelopeSchema.safeParse({
         ...base,
-        command: { kind: "set_panel_state", panelId: "right", arbitraryProperty: true },
+        command: { kind: "set_panel_state", arbitraryProperty: true },
       }).success,
     ).toBe(false);
   });
@@ -1130,9 +1023,9 @@ describe("resource-preserving preview promotion", () => {
       id: "session-a",
       projectId: "project-a",
     });
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const path = `/workspace/${"nested-directory/".repeat(30)}设计说明.ts`;
-    const preview = makePreviewWorkspaceFileTab(session, "right", {
+    const preview = makePreviewWorkspaceFileTab(session, {
       path,
       title: "设计说明.ts",
       cwd: "/workspace",
@@ -1140,7 +1033,7 @@ describe("resource-preserving preview promotion", () => {
       leafId: groupId,
       state: { pendingReveal: { line: 17 } },
     });
-    const slot = makeWorkbenchPanelSlotKey("session:session-a", "right", groupId);
+    const slot = makeWorkbenchPanelSlotKey("session:session-a", groupId);
     subject.owner.dispatchEphemeral({
       type: "update",
       field: "previewTabsByPanel",
@@ -1148,16 +1041,15 @@ describe("resource-preserving preview promotion", () => {
     });
     const opened = await subject.execute({
       kind: "open_tab",
-      panelId: "right",
       groupId,
       surface: { kind: "files", titleSnapshot: preview.title, config: preview.config },
     });
     expect(opened).toMatchObject({ tabId: preview.id, persisted: true, error: null });
+    const beside = await subject.execute({ kind: "split_group", groupId, side: "down" });
     const moved = await subject.execute({
       kind: "move_tab",
       tabId: preview.id,
-      panelId: "bottom",
-      groupId: scene.panels.bottom.layout.activeLeafId,
+      groupId: beside.groupId!,
       index: 0,
     });
     expect(moved).toMatchObject({ tabId: preview.id, persisted: true, error: null });
@@ -1173,8 +1065,7 @@ describe("resource-preserving preview promotion", () => {
     // Focusing the same file elsewhere cannot duplicate or rename the original resource.
     const reopened = await subject.execute({
       kind: "open_tab",
-      panelId: "right",
-      groupId,
+      groupId: subject.observe().panel.activeGroupId!,
       surface: {
         kind: "files",
         titleSnapshot: preview.title,
@@ -1193,7 +1084,7 @@ describe("resource-preserving preview promotion", () => {
     const subject = fixture(scene);
     const session = makeTestWorkbenchSession({ id: "session-a" });
     const draft = makeWorkbenchTabProjectionDraft(session, "browser")!;
-    const original = makePreviewWorkbenchTabProjection(session, "right", draft);
+    const original = makePreviewWorkbenchTabProjection(session, draft);
     if (original.kind !== "browser") throw new Error("Expected Browser preview");
     const preview = {
       ...original,
@@ -1201,15 +1092,14 @@ describe("resource-preserving preview promotion", () => {
       state: { scroll: 71 },
       config: { ...original.config, url: "https://example.test", faviconUrl: "large-icon" },
     };
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     subject.owner.dispatchEphemeral({
       type: "update",
       field: "previewTabsByPanel",
-      update: { [makeWorkbenchPanelSlotKey("session:session-a", "right", groupId)]: preview },
+      update: { [makeWorkbenchPanelSlotKey("session:session-a", groupId)]: preview },
     });
     const opened = await subject.execute({
       kind: "open_tab",
-      panelId: "right",
       groupId,
       surface: {
         kind: "browser",
@@ -1238,16 +1128,15 @@ describe("resource-preserving preview promotion", () => {
   test("retains a failed promotion as a live preview and permits retry", async () => {
     const scene = materializeInitialWorkbenchScene({ kind: "library" });
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
+    const groupId = scene.panel.layout.activeLeafId;
     const preview = { ...page("preview"), state: { selection: "pending" } };
     subject.owner.dispatchEphemeral({
       type: "update",
       field: "previewSurfacesByPanel",
-      update: { [makeWorkbenchPanelSlotKey("library", "right", groupId)]: preview },
+      update: { [makeWorkbenchPanelSlotKey("library", groupId)]: preview },
     });
     const command: WorkbenchCommand = {
       kind: "open_tab",
-      panelId: "right",
       groupId,
       surface: {
         kind: "page_stage",
@@ -1281,8 +1170,8 @@ test.each([false, true])(
     const source = page("source");
     const scene = seededScene(sceneOwner, preview ? [page("sibling")] : [source, page("sibling")]);
     const subject = fixture(scene);
-    const groupId = scene.panels.right.layout.activeLeafId;
-    const slot = makeWorkbenchPanelSlotKey("library", "right", groupId);
+    const groupId = scene.panel.layout.activeLeafId;
+    const slot = makeWorkbenchPanelSlotKey("library", groupId);
     if (preview) {
       subject.owner.dispatchEphemeral({
         type: "update",
@@ -1297,7 +1186,6 @@ test.each([false, true])(
     }
     const receipt = await subject.execute({
       kind: "open_tab",
-      panelId: "right",
       groupId,
       surface: {
         kind: "page_file",
@@ -1329,11 +1217,10 @@ test.each([false, true])(
 test("Page Files honor an explicit source tab ahead of the default parent-Page placement", async () => {
   const scene = seededScene({ kind: "library" }, [page("parent"), page("source"), page("sibling")]);
   const subject = fixture(scene);
-  const groupId = scene.panels.right.layout.activeLeafId;
+  const groupId = scene.panel.layout.activeLeafId;
   const receipt = await subject.executor.execute(
     subject.envelope({
       kind: "open_tab",
-      panelId: "right",
       groupId,
       surface: {
         kind: "page_file",

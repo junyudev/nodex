@@ -98,7 +98,7 @@ describe("useWorkbenchCommandIngress", () => {
       handlers.previous?.();
       handlers.close?.();
       handlers.command?.({
-        commandId: "toggleBottomPanel",
+        commandId: "toggleTerminal",
         source: "menu",
       });
       handlers.command?.({ commandId: "toggleFullView", source: "menu" });
@@ -109,7 +109,7 @@ describe("useWorkbenchCommandIngress", () => {
     expect(port.toggleSidebar).toHaveBeenCalledWith("menu");
     expect(port.cyclePanelTab).toHaveBeenCalledWith("previous");
     expect(port.closePanelTab).toHaveBeenCalledOnce();
-    expect(port.execute).toHaveBeenCalledWith({ commandId: "toggleBottomPanel", source: "menu" });
+    expect(port.execute).toHaveBeenCalledWith({ commandId: "toggleTerminal", source: "menu" });
     expect(port.execute).toHaveBeenCalledWith({ commandId: "toggleFullView", source: "menu" });
     expect(port.execute).toHaveBeenCalledTimes(2);
   });

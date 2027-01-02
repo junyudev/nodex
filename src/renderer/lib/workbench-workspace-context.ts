@@ -65,6 +65,15 @@ export function sessionPanelOwner(
   } as const;
 }
 
+/** The same description of a Project's own Scene. */
+export function projectPanelOwner(project: Project) {
+  return {
+    kind: "project",
+    projectId: project.id,
+    projectWorkspaceRoot: projectWorkspaceRootOrNull(project),
+  } as const;
+}
+
 export function resolveSessionTerminalCwd(
   session: WorkbenchSessionRenderProjection,
   tab: WorkbenchTabProjection,

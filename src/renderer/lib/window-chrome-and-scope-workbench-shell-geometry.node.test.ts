@@ -123,7 +123,6 @@ describe("workbench view content", () => {
       state: null,
     } satisfies WorkbenchSurfaceDescriptor;
     const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(sceneOwner), {
-      panelId: "right",
       surface: board,
     });
     const store = createMaitaiStore();

@@ -54,7 +54,6 @@ import {
 } from "@/lib/workbench-panel-projection";
 import { makeWorkbenchSessionPanelSlotKey } from "@/lib/workbench-panel-slot-key";
 import {
-  getPanelTabPlacement,
   isAutomationPanelTab,
   isBackgroundAgentPanelTab,
   isImageEditorPanelTab,
@@ -70,7 +69,7 @@ import {
   type ProjectSessionRenderableTab,
 } from "@/lib/workbench-panel-tab-model";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
-import type { Automation, PanelId, Project, WorkbenchTabProjection } from "@/lib/types";
+import type { Automation, Project, WorkbenchTabProjection } from "@/lib/types";
 import {
   makeBrowserSidebarTabKey,
   type BrowserSidebarTabSnapshot,
@@ -165,13 +164,10 @@ type PanelCommands = Pick<
   "createBrowserTabToRight" | "reloadBrowserTab"
 >;
 
-export type PanelGroupTabsByPanel = Record<
-  PanelId,
-  {
-    itemsByLeafId: Record<string, AppShellTabItem[]>;
-    activeTabIdsByLeafId: Record<string, string | null>;
-  }
->;
+export interface PanelGroupTabs {
+  readonly itemsByLeafId: Record<string, AppShellTabItem[]>;
+  readonly activeTabIdsByLeafId: Record<string, string | null>;
+}
 
 interface WorkbenchPanelProjectionInput {
   readonly activeRenderSession: ProjectSession | null;
@@ -184,7 +180,7 @@ interface WorkbenchPanelProjectionInput {
   readonly currentLibraryId: string | null;
   readonly panelTabPresentationRegistry: PanelTabPresentationRegistry;
   readonly panelTabPresentationControllerKeysRef: MutableRefObject<Set<string>>;
-  readonly panelGroupTabsRef: MutableRefObject<PanelGroupTabsByPanel>;
+  readonly panelGroupTabsRef: MutableRefObject<PanelGroupTabs>;
   readonly terminalSessionVersion: number;
   readonly browserTabSnapshotByKey: ReadonlyMap<string, BrowserSidebarTabSnapshot>;
   readonly lifecycle: PanelLifecycle;
@@ -442,10 +438,8 @@ export function useWorkbenchPanelProjection({
   const locatedTabs = useMemo(
     () =>
       activeSessionPanelModel
-        ? (["right", "bottom"] as const).flatMap((panelId) =>
-            Object.values(activeSessionPanelModel.renderableTabsByPanelLeaf[panelId]).flatMap(
-              (tabs) => tabs.flatMap((tab) => (isTransientPanelTab(tab) ? [] : [tab])),
-            ),
+        ? Object.values(activeSessionPanelModel.renderableTabsByLeaf).flatMap((tabs) =>
+            tabs.flatMap((tab) => (isTransientPanelTab(tab) ? [] : [tab])),
           )
         : [],
     [activeSessionPanelModel],
@@ -455,7 +449,7 @@ export function useWorkbenchPanelProjection({
   const buildPanelGroupTabsForSession = (
     session: ProjectSession,
     model: SessionPanelRenderModel,
-  ): PanelGroupTabsByPanel => {
+  ): PanelGroupTabs => {
     const makeItem = (tab: ProjectSessionRenderableTab): AppShellTabItem => {
       const transientPanelTab = isTransientPanelTab(tab);
       const durableImageEditorTab = !transientPanelTab && tab.kind === "image_editor";
@@ -580,7 +574,7 @@ export function useWorkbenchPanelProjection({
             ? undefined
             : tab.preview,
         pinBehavior: isImageEditorPanelTab(tab) ? tab.pinBehavior : undefined,
-        placement: getPanelTabPlacement(tab),
+        movable: isPanelTabClosable(tab),
         contextMenuItems:
           githubChrome?.contextMenuItems ??
           (browserChrome && !transientPanelTab && tab.kind === "browser"
@@ -737,7 +731,7 @@ export function useWorkbenchPanelProjection({
                   title={tab.title}
                   updateInput={tab.updateInput}
                   onClose={() => {
-                    void closeEphemeralPanelTab(tab.panelId, tab.id);
+                    void closeEphemeralPanelTab(tab.id);
                   }}
                   onOpenInAutomations={(automationId) => {
                     onOpenAutomations(buildAutomationsPath({ automationId }));
@@ -802,7 +796,7 @@ export function useWorkbenchPanelProjection({
                       view: state.view,
                     })
                   ) {
-                    void updateActivePanel("right", {
+                    void updateActivePanel({
                       size: {
                         ...model.rightPanel.size,
                         fullWidth: true,
@@ -862,7 +856,7 @@ export function useWorkbenchPanelProjection({
                       view: state.view,
                     })
                   ) {
-                    void updateActivePanel("right", {
+                    void updateActivePanel({
                       size: {
                         ...model.rightPanel.size,
                         fullWidth: true,
@@ -965,10 +959,7 @@ export function useWorkbenchPanelProjection({
             return (
               <WorkbenchAgentsSurface
                 scope={tab.config}
-                active={
-                  panelContext.active &&
-                  (tab.panelId === "right" ? model.sidePanelOpen : model.bottomPanelOpen)
-                }
+                active={panelContext.active && model.sidePanelOpen}
                 onScopeChange={(config) => onUpdateSessionViewTab(tab.id, { config })}
                 onOpenChat={({ sessionId }) => onOpenAgentsChat(sessionId)}
                 onOpenThread={openAttachedThreadSession}
@@ -1020,7 +1011,7 @@ export function useWorkbenchPanelProjection({
               presentedPageIds={presentedPageIds}
               onOpenCanvasStage={openCanvasStage}
               onOpenPageFile={openPageFileTab}
-              onPinPreviewTab={(panelId, tabId) => void pinPreviewTab(panelId, tabId)}
+              onPinPreviewTab={(tabId) => void pinPreviewTab(tabId)}
               onOpenPageTab={openPageTab}
               onOpenPageInNewChat={openPageInNewChat}
               onOpenRelatedChat={openLinkedChat}
@@ -1033,8 +1024,8 @@ export function useWorkbenchPanelProjection({
               onRefreshSessions={onRefreshSessions}
               onCloseTab={closeTab}
               onUpdateTab={onUpdateSessionViewTab}
-              onCreateTerminalTab={async (panelId, leafId) => {
-                await createManualTab("terminal", panelId, leafId);
+              onCreateTerminalTab={async (leafId) => {
+                await createManualTab("terminal", leafId);
               }}
               onActivateReviewTab={activateReviewTab}
               onOpenThread={async (threadId) => {
@@ -1042,57 +1033,43 @@ export function useWorkbenchPanelProjection({
               }}
               onOpenPageStageHistoryModal={onOpenPageStageHistoryModal}
               isMountedPanelTab={panelContext.active}
-              isActivePanelTab={
-                panelContext.active &&
-                (tab.panelId === "right" ? model.sidePanelOpen : model.bottomPanelOpen)
-              }
+              isActivePanelTab={panelContext.active && model.sidePanelOpen}
             />
           );
         },
       };
     };
 
-    const buildPanelTabs = (panelId: PanelId) => {
-      const panel = session.panels[panelId];
-      const leaves = listWorkbenchPanelLeaves(panel.layout);
-      const itemsByLeafId: Record<string, AppShellTabItem[]> = {};
-      const activeTabIdsByLeafId: Record<string, string | null> = {};
+    const leaves = listWorkbenchPanelLeaves(session.panel.layout);
+    const itemsByLeafId: Record<string, AppShellTabItem[]> = {};
+    const activeTabIdsByLeafId: Record<string, string | null> = {};
 
-      for (const leaf of leaves) {
-        const renderableTabs = model.renderableTabsByPanelLeaf[panelId][leaf.id] ?? [];
-        const items = renderableTabs.map(makeItem);
-        const presentations = panelTabPresentationRegistry.reconcile(
-          makeWorkbenchSessionPanelSlotKey(session.id, panelId, leaf.id),
-          items.map((item) => ({
-            id: item.id,
-            preview: item.preview === true,
-          })),
-        );
-        const presentationIdByTabId = new Map(
-          presentations.map((presentation) => [presentation.id, presentation.presentationId]),
-        );
-        itemsByLeafId[leaf.id] = items.map((item) => ({
-          ...item,
-          presentationId: presentationIdByTabId.get(item.id),
-        }));
-        activeTabIdsByLeafId[leaf.id] = model.activeTabIdsByPanelLeaf[panelId][leaf.id] ?? null;
-      }
+    for (const leaf of leaves) {
+      const renderableTabs = model.renderableTabsByLeaf[leaf.id] ?? [];
+      const items = renderableTabs.map(makeItem);
+      const presentations = panelTabPresentationRegistry.reconcile(
+        makeWorkbenchSessionPanelSlotKey(session.id, leaf.id),
+        items.map((item) => ({
+          id: item.id,
+          preview: item.preview === true,
+        })),
+      );
+      const presentationIdByTabId = new Map(
+        presentations.map((presentation) => [presentation.id, presentation.presentationId]),
+      );
+      itemsByLeafId[leaf.id] = items.map((item) => ({
+        ...item,
+        presentationId: presentationIdByTabId.get(item.id),
+      }));
+      activeTabIdsByLeafId[leaf.id] = model.activeTabIdsByLeaf[leaf.id] ?? null;
+    }
 
-      return { itemsByLeafId, activeTabIdsByLeafId };
-    };
-
-    return {
-      right: buildPanelTabs("right"),
-      bottom: buildPanelTabs("bottom"),
-    };
+    return { itemsByLeafId, activeTabIdsByLeafId };
   };
 
-  const panelGroupTabs: PanelGroupTabsByPanel = (() => {
+  const panelGroupTabs: PanelGroupTabs = (() => {
     if (!activeRenderSession || !activeSessionPanelModel) {
-      return {
-        right: { itemsByLeafId: {}, activeTabIdsByLeafId: {} },
-        bottom: { itemsByLeafId: {}, activeTabIdsByLeafId: {} },
-      };
+      return { itemsByLeafId: {}, activeTabIdsByLeafId: {} };
     }
     return buildPanelGroupTabsForSession(activeRenderSession, activeSessionPanelModel);
   })();
@@ -1104,12 +1081,8 @@ export function useWorkbenchPanelProjection({
   useEffect(() => {
     const nextControllerKeys = new Set<string>();
     if (activeRenderSession) {
-      for (const panelId of ["right", "bottom"] as const) {
-        for (const leafId of Object.keys(panelGroupTabs[panelId].itemsByLeafId)) {
-          nextControllerKeys.add(
-            makeWorkbenchSessionPanelSlotKey(activeRenderSession.id, panelId, leafId),
-          );
-        }
+      for (const leafId of Object.keys(panelGroupTabs.itemsByLeafId)) {
+        nextControllerKeys.add(makeWorkbenchSessionPanelSlotKey(activeRenderSession.id, leafId));
       }
     }
     for (const controllerKey of panelTabPresentationControllerKeysRef.current) {

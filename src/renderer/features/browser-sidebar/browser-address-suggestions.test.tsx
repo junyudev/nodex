@@ -50,7 +50,6 @@ const tab: Extract<WorkbenchTabProjection, { kind: "browser" }> & { preview: tru
   browserTabId: "new-tab",
   sessionId: "session",
   projectId: "project",
-  panelId: "right",
   kind: "browser",
   title: "New tab",
   order: 0,

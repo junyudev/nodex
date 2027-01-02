@@ -36,15 +36,13 @@ function record(
 
 function catalogWithPanelSurfaces(
   owner: WorkbenchSceneOwner,
-  panelId: "right" | "bottom",
   surfaces: readonly { id: string; kind: string; config: unknown; state?: unknown }[],
 ) {
   const session = record();
   const scene = materializeInitialWorkbenchScene(owner);
-  const panel = scene.panels[panelId];
   const panelLayout = surfaces.reduce(
     (layout, tab) => moveWorkbenchPanelTab(layout, { tabId: tab.id }),
-    panel.layout,
+    scene.panel.layout,
   );
   return {
     version: 3,
@@ -57,7 +55,7 @@ function catalogWithPanelSurfaces(
           scenesByOwnerKey: {
             [makeWorkbenchSceneKey(owner)]: {
               ...scene,
-              panels: { ...scene.panels, [panelId]: { ...panel, layout: panelLayout } },
+              panel: { ...scene.panel, layout: panelLayout },
               panelSurfacesById: Object.fromEntries(
                 surfaces.map((tab) => [
                   tab.id,
@@ -76,23 +74,18 @@ const agentsTab = { id: "agents-tab", kind: "agents", config: { projectId: null 
 
 describe("WindowSession schemas", () => {
   test.each([
-    { owner: { kind: "inbox" }, panelId: "right", projectId: null },
-    { owner: { kind: "project", projectId: "alpha" }, panelId: "right", projectId: "beta" },
-    { owner: { kind: "session", sessionId: "chat" }, panelId: "right", projectId: "alpha" },
-    { owner: { kind: "session", sessionId: "chat" }, panelId: "bottom", projectId: null },
-  ] as const)(
-    "restores Agents in the $owner.kind $panelId panel",
-    ({ owner, panelId, projectId }) => {
-      const tab = { ...agentsTab, config: { projectId } };
-      const parsed = WindowSessionCatalogSchema.parse(
-        catalogWithPanelSurfaces(owner, panelId, [tab]),
-      );
-      expect(
-        parsed.sessions[0]?.layout.scenesByOwnerKey[makeWorkbenchSceneKey(owner)]
-          ?.panelSurfacesById[tab.id],
-      ).toMatchObject(tab);
-    },
-  );
+    { owner: { kind: "inbox" }, projectId: null },
+    { owner: { kind: "project", projectId: "alpha" }, projectId: "beta" },
+    { owner: { kind: "session", sessionId: "chat" }, projectId: "alpha" },
+  ] as const)("restores Agents in the $owner.kind Scene", ({ owner, projectId }) => {
+    const tab = { ...agentsTab, config: { projectId } };
+    const parsed = WindowSessionCatalogSchema.parse(catalogWithPanelSurfaces(owner, [tab]));
+    expect(
+      parsed.sessions[0]?.layout.scenesByOwnerKey[makeWorkbenchSceneKey(owner)]?.panelSurfacesById[
+        tab.id
+      ],
+    ).toMatchObject(tab);
+  });
 
   test.each([
     {},
@@ -104,19 +97,16 @@ describe("WindowSession schemas", () => {
       legacyScope: "all",
     },
   ])("rejects an invalid Agents config %j", (config) => {
-    const catalog = catalogWithPanelSurfaces({ kind: "inbox" }, "right", [
-      { ...agentsTab, config },
-    ]);
+    const catalog = catalogWithPanelSurfaces({ kind: "inbox" }, [{ ...agentsTab, config }]);
     expect(WindowSessionCatalogSchema.safeParse(catalog).success).toBe(false);
   });
 
   test("rejects a misspelled surface kind, a duplicate, and disallowed Agents placement", () => {
     const project = { kind: "project", projectId: "alpha" } as const;
     for (const catalog of [
-      catalogWithPanelSurfaces({ kind: "inbox" }, "right", [{ ...agentsTab, kind: "agent" }]),
-      catalogWithPanelSurfaces(project, "right", [agentsTab, { ...agentsTab, id: "duplicate" }]),
-      catalogWithPanelSurfaces(project, "bottom", [agentsTab]),
-      catalogWithPanelSurfaces({ kind: "library" }, "right", [agentsTab]),
+      catalogWithPanelSurfaces({ kind: "inbox" }, [{ ...agentsTab, kind: "agent" }]),
+      catalogWithPanelSurfaces(project, [agentsTab, { ...agentsTab, id: "duplicate" }]),
+      catalogWithPanelSurfaces({ kind: "library" }, [agentsTab]),
     ]) {
       expect(WindowSessionCatalogSchema.safeParse(catalog).success).toBe(false);
     }
@@ -137,9 +127,7 @@ describe("WindowSession schemas", () => {
       },
       state: { view: "files" },
     };
-    const parsed = WindowSessionCatalogSchema.parse(
-      catalogWithPanelSurfaces(owner, "right", [tab]),
-    );
+    const parsed = WindowSessionCatalogSchema.parse(catalogWithPanelSurfaces(owner, [tab]));
     const restored = WindowSessionCatalogSchema.parse(JSON.parse(JSON.stringify(parsed)));
     expect(
       restored.sessions[0]?.layout.scenesByOwnerKey[makeWorkbenchSceneKey(owner)]

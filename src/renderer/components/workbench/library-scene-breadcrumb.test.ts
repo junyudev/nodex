@@ -27,28 +27,19 @@ describe("activeLibrarySceneSurface", () => {
   test("falls back to the visible right panel after the focused bottom leaf empties", () => {
     const initial = materializeInitialWorkbenchScene({ kind: "library" });
     const withRight = createWorkbenchSceneSurface(initial, {
-      panelId: "right",
       surface: pageSurface("right-page"),
     });
     const withBottom = patchWorkbenchScenePanel(
       createWorkbenchSceneSurface(withRight, {
-        panelId: "bottom",
         surface: pageSurface("bottom-page"),
       }),
-      "bottom",
       { collapsed: false },
     );
-    const bottomLeaf = listWorkbenchPanelLeaves(withBottom.panels.bottom.layout)[0];
+    const bottomLeaf = listWorkbenchPanelLeaves(withBottom.panel.layout)[0];
     if (!bottomLeaf) throw new Error("Expected a bottom leaf");
-    const focusedBottom = activateWorkbenchSceneSurface(
-      withBottom,
-      "bottom",
-      bottomLeaf.id,
-      "bottom-page",
-    );
+    const focusedBottom = activateWorkbenchSceneSurface(withBottom, bottomLeaf.id, "bottom-page");
     const withoutBottom = {
       ...removeWorkbenchSceneSurface(focusedBottom, "bottom-page"),
-      lastFocusedPanelId: "bottom" as const,
     };
 
     expect(activeLibrarySceneSurface(withoutBottom)?.id).toBe("right-page");

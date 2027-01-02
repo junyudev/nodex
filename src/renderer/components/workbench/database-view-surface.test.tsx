@@ -524,7 +524,6 @@ describe("DatabaseViewSurface", () => {
       state: null,
     } satisfies WorkbenchSurfaceDescriptor;
     const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(sceneOwner), {
-      panelId: "right",
       surface: boardSurface,
     });
     const owner = getWorkbenchWindowOwner(createScopeHandle(getMaitaiRootView(store)), {
@@ -1621,7 +1620,6 @@ function BoardWithPagePreview() {
         id: "board",
         sessionId: "session",
         projectId: "project-1",
-        panelId: "right",
         title: "Board",
         order: 0,
         stateKey: 0,
@@ -1651,7 +1649,6 @@ function BoardWithPagePreview() {
   return (
     <PanelGroupTree
       sessionId="session"
-      panelId="right"
       layout={layout}
       tabItemsByLeafId={{
         main: [

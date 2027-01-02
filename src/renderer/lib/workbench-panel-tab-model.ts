@@ -10,7 +10,6 @@ import type {
   AutomationCreateInput,
   AutomationUpdateInput,
   CodexSelectedSubagentHydrateResult,
-  PanelId,
   WorkbenchTabProjection,
   CodexPromptInput,
 } from "@/lib/types";
@@ -46,7 +45,6 @@ export interface SideChatPanelTab {
   sideChat: true;
   id: string;
   sessionId: string;
-  panelId: PanelId;
   leafId?: string;
   parentThreadId: string;
   parentNavigationPath: string;
@@ -84,7 +82,6 @@ export interface McpAppPanelTab {
   id: string;
   sessionId: string;
   projectId: string;
-  panelId: PanelId;
   leafId?: string;
   title: string;
   stateKey: number;
@@ -96,7 +93,6 @@ export interface PlanPanelTab {
   id: "plan";
   sessionId: string;
   projectId: string;
-  panelId: "right";
   leafId?: string;
   title: "Plan";
   stateKey: number;
@@ -114,7 +110,6 @@ export interface AutomationPanelTab {
   id: string;
   sessionId: string;
   projectId: string | null;
-  panelId: "right";
   leafId?: string;
   title: string;
   stateKey: number;
@@ -129,7 +124,6 @@ export interface BackgroundAgentPanelTab {
   id: string;
   sessionId: string;
   projectId: string | null;
-  panelId: "right";
   leafId?: string;
   threadId: string;
   title: string;
@@ -151,7 +145,6 @@ export interface SubagentsPanelTab {
   id: string;
   sessionId: string;
   projectId: string | null;
-  panelId: "right";
   leafId?: string;
   rootThreadId: string;
   selectedThreadId: string | null;
@@ -247,7 +240,6 @@ export interface ProcessOutputPanelTab {
   id: string;
   sessionId: string;
   projectId: string | null;
-  panelId: "right";
   leafId?: string;
   threadId: string;
   turnId: string | null;
@@ -265,7 +257,6 @@ export interface ImageEditorPanelTab {
   sessionId: string;
   projectId: string | null;
   threadId: string | null;
-  panelId: "right";
   leafId?: string;
   title: string;
   tooltip: string;
@@ -302,24 +293,6 @@ export function isSideChatPanelTab(tab: ProjectSessionRenderableTab): tab is Sid
 
 export function isPanelTabClosable(tab: ProjectSessionRenderableTab): boolean {
   return !isSideChatPanelTab(tab) || tab.status !== "loading";
-}
-
-export const EVERY_PANEL: readonly PanelId[] = ["right", "bottom"];
-const RIGHT_PANEL: readonly PanelId[] = ["right"];
-const NO_PANEL: readonly PanelId[] = [];
-
-/**
- * The panels a tab may be dragged, moved, or split into; none keeps it in place. Placement does
- * not depend on persistence or preview state: durable surfaces, previews, and conversations (side
- * chats, MCP apps) go to either panel, tools that present a right-panel surface stay in the right
- * panel, and a side chat that cannot close yet cannot move either.
- */
-export function getPanelTabPlacement(tab: ProjectSessionRenderableTab): readonly PanelId[] {
-  if (!isPanelTabClosable(tab)) return NO_PANEL;
-  if (!isTransientPanelTab(tab) || isSideChatPanelTab(tab) || isMcpAppPanelTab(tab)) {
-    return EVERY_PANEL;
-  }
-  return RIGHT_PANEL;
 }
 
 export function isMcpAppPanelTab(tab: ProjectSessionRenderableTab): tab is McpAppPanelTab {

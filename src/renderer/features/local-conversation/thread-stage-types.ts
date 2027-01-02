@@ -54,7 +54,6 @@ import type {
   AutomationCreateInput,
   AutomationUpdateInput,
   GitReviewSource,
-  PanelId,
   ProtocolAppInfo,
   WorktreeEnvironmentConfigRecord,
 } from "../../lib/types";
@@ -138,8 +137,6 @@ export interface ThreadSummaryPanelAuxiliaryRow {
   title: string;
   /** The side chat's own status, as its tab shows it. */
   status: SidebarRowLiveStatus | null;
-  panelId?: PanelId;
-  leafId?: string | null;
 }
 
 export interface ThreadSummaryPanelBrowserRow {
@@ -152,15 +149,11 @@ export interface ThreadSummaryPanelBrowserRow {
   faviconUrl: string | null;
   isAgentWorking: boolean;
   isMaterialized: boolean;
-  panelId?: PanelId;
-  leafId?: string | null;
 }
 
 export interface ThreadSummaryPanelBrowserRowOpenInput {
   browserTabId: string;
   rowId: string;
-  panelId?: PanelId;
-  leafId?: string | null;
 }
 
 /** One heartbeat that continues the chat. */
@@ -808,9 +801,6 @@ export type ThreadStageHostActions = Pick<
 
 export interface ThreadSummaryPanelAuxiliaryRowOpenInput {
   rowId: string;
-  /** Null for a side chat whose tab is closed; opening it reopens the tab. */
-  panelId: PanelId | null;
-  leafId?: string | null;
 }
 
 export type ThreadOpenSideChatInput =
