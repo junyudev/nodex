@@ -19,7 +19,20 @@ export interface SessionPluginsRequest {
   /** The Session's Project, or null for a chat without a Project. */
   readonly projectId: string | null;
   readonly backend: SessionPluginBackend;
+  /** When set, the Session gets no other plugins than these. */
+  readonly onlyPluginIds?: readonly string[];
 }
+
+/**
+ * The plugins a chat is limited to by the system prompt it started with. A prompt without Mods
+ * keeps the Mod that brought it, whose skills and tools its words can rely on.
+ */
+export const systemPromptPluginIds = (
+  prompt:
+    | { readonly mods: boolean; readonly mod?: { readonly id: string } | undefined }
+    | undefined,
+): Pick<SessionPluginsRequest, "onlyPluginIds"> =>
+  !prompt || prompt.mods ? {} : { onlyPluginIds: prompt.mod ? [prompt.mod.id] : [] };
 
 export interface SessionPluginSkill {
   readonly pluginId: string;

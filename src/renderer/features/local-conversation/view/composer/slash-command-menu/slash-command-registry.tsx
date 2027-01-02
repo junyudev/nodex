@@ -52,10 +52,8 @@ import {
 } from "./slash-command-skills";
 import { hasPlanMode, resolveNextComposerPlanMode } from "../composer-plan-mode";
 import { composerSystemPromptChoice, systemPromptChoiceHint } from "../composer-system-prompt";
-import {
-  systemPromptReceives,
-  systemPromptTitle,
-} from "@/features/instructions/system-prompt-presentation";
+import { systemPromptReceives } from "@/features/instructions/system-prompt-presentation";
+import { SystemPromptIcon } from "@/features/instructions/view/system-prompt-icon";
 import type { CodexSpeed } from "../../../../../../shared/codex-service-tier";
 
 /** This desktop's MCP servers, read once their submenu opens. */
@@ -777,8 +775,8 @@ function buildProjectSubmenu(
 }
 
 /**
- * What a new chat is told from its first message on. Each of the person's prompts also answers a
- * search for its own name, so a known one takes one step.
+ * What a new chat is told from its first message on. Each prompt also answers a search for its own
+ * name, so a known one takes one step.
  */
 function buildSystemPromptCommands(
   model: ThreadFooterModel,
@@ -817,13 +815,15 @@ function buildSystemPromptCommands(
           sections: [
             {
               id: "prompts",
-              items: prompts.map((prompt) => ({
-                id: prompt.id,
-                title: systemPromptTitle(prompt, intl),
-                description: systemPromptReceives(prompt, intl),
-                current: prompt.id === selected?.id,
+              items: prompts.map((option) => ({
+                id: option.id,
+                title: option.prompt.name,
+                description: systemPromptReceives(option.prompt, intl),
+                searchAliases: option.prompt.mod ? [option.prompt.mod.name] : undefined,
+                icon: <SystemPromptIcon option={option} className={iconClassName} />,
+                current: option.id === selected?.id,
                 disabled: unavailableReason !== null,
-                run: () => choice.choose(prompt.id),
+                run: () => choice.choose(option.id),
               })),
             },
             { id: "unavailable", items: [], emptyState: unavailableReason },
@@ -864,9 +864,9 @@ function buildSystemPromptCommands(
         },
       },
     },
-    ...prompts.map((prompt): ComposerSlashCommand => ({
-      id: `${SYSTEM_PROMPT_SLASH_COMMAND_ID}:${prompt.id}`,
-      title: systemPromptTitle(prompt, intl),
+    ...prompts.map((option): ComposerSlashCommand => ({
+      id: `${SYSTEM_PROMPT_SLASH_COMMAND_ID}:${option.id}`,
+      title: option.prompt.name,
       titleSearchOnly: true,
       description:
         unavailableReason ??
@@ -875,11 +875,11 @@ function buildSystemPromptCommands(
             id: "systemPrompts.foundByName",
             defaultMessage: "System prompt · {receives}",
           },
-          { receives: systemPromptReceives(prompt, intl) },
+          { receives: systemPromptReceives(option.prompt, intl) },
         ),
-      icon,
+      icon: <SystemPromptIcon option={option} className={iconClassName} />,
       isEnabled: unavailableReason === null,
-      action: { kind: "run", run: () => choice.choose(prompt.id) },
+      action: { kind: "run", run: () => choice.choose(option.id) },
     })),
   ];
 }

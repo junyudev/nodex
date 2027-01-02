@@ -59,6 +59,19 @@ export function useModCommands(projectId: string | null, enabled: boolean) {
   );
 }
 
+/** The system prompts the Mods that are on for a Project bring. Their files are on this computer. */
+export const modSystemPromptsQueryOptions = (projectId: string | null) =>
+  queryOptions({
+    queryKey: [...contributionsKey(), "system-prompts", projectId],
+    staleTime: 30_000,
+    queryFn: async () => {
+      if (isRemoteSpace()) return [];
+      const result = await invokeRendererQuery("agent-plugins:mod-system-prompts", projectId);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    },
+  });
+
 export const runPluginModCommand = (input: ModCommandInvocation) =>
   invokePlainCommand(runModCommand, input);
 

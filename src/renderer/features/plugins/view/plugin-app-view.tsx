@@ -15,7 +15,7 @@ import { useReadPluginAppFollowUp } from "@/features/local-conversation/view/plu
 import { ModUiView } from "@/features/mods/ui/mod-ui-view";
 import { useIntl } from "@/lib/i18n";
 import { McpAppRpcError } from "@/lib/mcp-app/mcp-app-host-dispatcher";
-import { localizePluginApp } from "@/lib/mod-localization";
+import { localizePluginApp } from "../../../../shared/mods/localize";
 import { useResourceLocation } from "@/lib/resource-location-queries";
 import { cn } from "@/lib/utils";
 import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";

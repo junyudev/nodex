@@ -37,7 +37,9 @@ import { executeHostCommand } from "../../host/HostCommands";
 import { HostInvocation } from "../../host/HostInvocation";
 import { InboxApplicationError } from "../../host/inbox-application/InboxApplication";
 import type { IpcApi } from "../../shared/ipc-api";
-import { live } from "./RemoteHostIpc";
+import { newSystemPrompt } from "../../shared/system-prompts";
+import { ApplicationSettings } from "../settings/ApplicationSettings";
+import { live as liveRemoteHostIpc } from "./RemoteHostIpc";
 import { live as liveRemoteInboxIpc } from "./RemoteInboxIpc";
 import { makeSpaceIpcCollector } from "./SpaceIpcCollector";
 import type { components } from "@nodex/core-protocol";
@@ -59,6 +61,14 @@ import {
 } from "./SpaceConnectionStorage";
 
 describe("RemoteHostIpc", () => {
+  const translator = { ...newSystemPrompt(), name: "Translator", text: "Translate what I send." };
+  const live = liveRemoteHostIpc.pipe(
+    Layer.provide(
+      Layer.succeed(ApplicationSettings, {
+        snapshot: () => Effect.succeed({ agentRuntime: { systemPrompts: [translator] } }),
+      } as unknown as ApplicationSettings["Service"]),
+    ),
+  );
   const basis = [{ pageId: "page:idea", contentHash: "a".repeat(64) }];
   const changed = new CoreModuleResponseError({
     code: "conflict",
@@ -725,6 +735,7 @@ describe("RemoteHostIpc", () => {
                 modelSelection: { instanceId: "codex", model: "gpt-6-luna" },
                 interactionMode: "default",
                 runtimeMode: "full-access",
+                systemPromptId: translator.id,
                 runInTarget: "localProject",
                 runInEnvironmentPath: "/Users/bob/.codex/environment.toml",
                 message: {
@@ -737,7 +748,8 @@ describe("RemoteHostIpc", () => {
           );
           expect(launched).toEqual({ sessionId: "draft", threadId: "thread", projectId: null });
           // The host chooses where it runs and with what permissions; this computer's picture is the
-          // Member's own Library File and nothing that presents the turn here crosses to it.
+          // Member's own Library File and nothing that presents the turn here crosses to it. The
+          // host gets the words of the Member's system prompt, never where they are kept.
           expect(calls).toEqual([
             {
               operation: "session_start",
@@ -749,6 +761,13 @@ describe("RemoteHostIpc", () => {
                 title: "Summarize the plan",
                 modelSelection: { instanceId: "codex", model: "gpt-6-luna" },
                 interactionMode: "default",
+                systemPrompt: {
+                  name: "Translator",
+                  text: "Translate what I send.",
+                  nodex: true,
+                  mods: true,
+                  instructions: true,
+                },
                 runInTarget: "localProject",
                 message: {
                   messageId: "message",

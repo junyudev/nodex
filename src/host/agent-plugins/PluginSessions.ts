@@ -34,6 +34,12 @@ const replyCatalogWait = { maxWait: "5 seconds" } as const;
 // A Codex thread needs current out-of-scope overrides; answer within the Runtime's 30 s deadline.
 const codexCatalogWait = { maxWait: "20 seconds", freshOnly: true } as const;
 
+/** Whether a Session gets this plugin: in scope for its Project, and not ruled out by its chat. */
+const delivers =
+  ({ projectId, onlyPluginIds }: SessionPluginsRequest) =>
+  ({ id, scope }: CatalogPlugin) =>
+    includesProject(scope, projectId) && (onlyPluginIds?.includes(id) ?? true);
+
 type Attachment = { projectId: string | null } & (
   | { revision: null }
   | { revision: string; scope: Scope.Closeable; renewAt: bigint }
@@ -169,7 +175,7 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
     { revision, entries }: PluginCatalogSnapshot,
     base: SessionPlugins,
   ) {
-    const eligible = entries.filter(({ scope }) => includesProject(scope, request.projectId));
+    const eligible = entries.filter(delivers(request));
     // Package copies are shared by Sessions with the same delivery;
     // MCP servers are leased per Session. A component that cannot be prepared is left out.
     const projection = yield* acquireProjection(
@@ -273,17 +279,18 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
     pluginIds: [],
     codexDisabledPluginIds: [],
   });
-  // Codex loads plugins natively; its thread only needs the current out-of-scope overrides.
-  const codexOverrides = Effect.fnUntraced(function* (projectId: string | null) {
-    const snapshot = yield* input.catalog.read(projectId, codexCatalogWait);
+  // Codex loads plugins natively; its thread only needs the ones it does not get.
+  const codexOverrides = Effect.fnUntraced(function* (request: SessionPluginsRequest) {
+    const snapshot = yield* input.catalog.read(request.projectId, codexCatalogWait);
     if (!snapshot)
       return yield* new PluginSessionPreparationError(
         "Could not read the installed plugins for this Session.",
       );
+    const delivered = delivers(request);
     return {
       ...emptyPlugins(snapshot.revision),
       codexDisabledPluginIds: snapshot.entries
-        .filter(({ scope }) => !includesProject(scope, projectId))
+        .filter((plugin) => !delivered(plugin))
         .map(({ id }) => id),
     };
   });
@@ -294,7 +301,9 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
       Effect.gen(function* () {
         const { backend, projectId } = request;
         yield* release(id);
-        if (backend === "codex") return yield* codexOverrides(projectId);
+        if (backend === "codex") return yield* codexOverrides(request);
+        // Nothing to prepare, and nothing a later change to the installed plugins can add.
+        if (request.onlyPluginIds?.length === 0) return null;
         const snapshot = yield* input.catalog.read(projectId, replyCatalogWait);
         if (!snapshot) {
           attachments.set(id, { projectId, revision: null });

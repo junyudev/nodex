@@ -41,6 +41,7 @@ export {
   requestAccess,
   saveFile,
   sendMessage,
+  startChat,
   toast,
 } from "./nodex";
 export type { ModUiIcon, ModUiOption, ModUiTone } from "../../../src/shared/mods/ui/elements";

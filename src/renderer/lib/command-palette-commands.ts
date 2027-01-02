@@ -1,6 +1,6 @@
 import type { ModCommandEntry } from "../../shared/agent-plugins/ipc";
 import { getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
-import { localizeModContribution, resolveModLocalization } from "./mod-localization";
+import { localizeModContribution, resolveModLocalization } from "../../shared/mods/localize";
 import { isRemoteSpace } from "./renderer-space";
 import type { CommandKeymapState } from "../../shared/command-keybindings";
 import {

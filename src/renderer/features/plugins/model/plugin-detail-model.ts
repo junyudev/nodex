@@ -1,5 +1,5 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
-import { resolveModLocalization } from "@/lib/mod-localization";
+import { resolveModLocalization } from "../../../../shared/mods/localize";
 import { formatCodexMcpVisualSourceName } from "../../../../shared/codex-mcp-tool-call";
 import type { PluginDetailView, PluginRow } from "../plugin-management";
 

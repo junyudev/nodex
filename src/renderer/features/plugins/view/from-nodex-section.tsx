@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 
 import { PlusLgIcon } from "@/components/shared/icons/customize-action-icons";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
-import { resolveModLocalization } from "@/lib/mod-localization";
+import { resolveModLocalization } from "../../../../shared/mods/localize";
 import type { AvailableNodexMod } from "../../../../shared/codex-plugin-management";
 import type { CustomizeNavigation } from "../customize-navigation";
 import { useAvailableNodexMods, type PluginContext } from "../plugin-management";

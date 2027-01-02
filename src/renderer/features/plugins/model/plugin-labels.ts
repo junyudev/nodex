@@ -1,5 +1,5 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
-import { resolveModLocalization } from "@/lib/mod-localization";
+import { resolveModLocalization } from "../../../../shared/mods/localize";
 import type { PluginRow } from "../plugin-management";
 
 /** The name people see: the manifest's display name, else the plugin's name. */

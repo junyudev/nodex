@@ -70,8 +70,8 @@ be created keeps the dialog open with the reason.
 ## System prompt
 
 New Chat shows no control for the [system prompt](agent-instructions-behavior.md#system-prompts).
-The Composer's `+` and `/` menus offer the person's own, and the one they choose shows in its footer
-until the first message.
+The Composer's `+` and `/` menus offer the person's own and their Mods', and the one they choose shows
+in its footer until the first message.
 
 ## Execution context
 

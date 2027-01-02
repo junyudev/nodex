@@ -1,3 +1,4 @@
+import { systemPromptPluginIds } from "../../../../../src/shared/agent-plugins/session-plugins.ts";
 import { makeCodexDesktopToolAttachments } from "../../../../../src/shared/desktop-tool-attachment.ts";
 import {
   extractCodexAppServerVersion,
@@ -2209,7 +2210,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }).pipe(Effect.as(undefined)),
           ),
         );
-  const disabledPlugins = (threadId: ThreadId | null, sourceThreadId?: ThreadId) =>
+  const disabledPlugins = (
+    threadId: ThreadId | null,
+    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+    sourceThreadId?: ThreadId,
+  ) =>
     threadId === null || !executionHost.openPlugins
       ? Effect.succeed([])
       : executionHost
@@ -2218,6 +2223,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             projectId: null,
             backend: "codex",
             ...(sourceThreadId ? { sourceThreadId } : {}),
+            ...systemPromptPluginIds(policy?.systemPrompt),
           })
           .pipe(
             Effect.map(({ plugins }) => plugins?.codexDisabledPluginIds ?? []),
@@ -2234,7 +2240,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     Effect.all([
       readMcpSession(threadId),
       readHostThreadConfig(threadId, options.runtimePolicy),
-      disabledPlugins(threadId, sourceThreadId),
+      disabledPlugins(threadId, options.runtimePolicy, sourceThreadId),
     ]).pipe(
       Effect.map(([mcpSession, hostConfig, disabled]) =>
         codexThreadRuntimeParams({

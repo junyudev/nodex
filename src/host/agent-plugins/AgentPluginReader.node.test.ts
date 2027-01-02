@@ -12,6 +12,8 @@ import {
   NODEX_PLUGIN_NAMESPACE,
   type AgentPluginReadResult,
 } from "../../shared/agent-plugins/types";
+import type { ModSystemPrompt } from "../../shared/mods/manifest";
+import { MOD_NEW_CHAT_RESULT, readModNewChat } from "../../shared/mods/new-chat";
 import { makeAgentPluginReader } from "./AgentPluginReader";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -99,12 +101,62 @@ describe("AgentPluginReader", () => {
           mod: {
             version: 1,
             views: [{ tool: "page_outline", in: ["rail", "page", { files: [".outline"] }] }],
-            commands: [{ tool: "count_words", context: ["page"] }],
+            commands: [
+              { tool: "count_words", context: ["page"] },
+              { tool: "edit_page", context: ["page"] },
+            ],
+            systemPrompts: [
+              {
+                id: "editor",
+                text: expect.stringMatching(/^You are an editor\.[\s\S]*ask\.$/u),
+                nodex: true,
+                mods: false,
+                instructions: false,
+              },
+            ],
             themes: [{ accent: { light: "#34654b", dark: "#7dc79a" } }],
           },
           diagnostics: [],
         });
       }),
+  );
+
+  it.effect("leaves out a system prompt whose words it can't use, and names its file", () =>
+    workspace((root) =>
+      Effect.gen(function* () {
+        const prompt = (id: string, file?: string) => ({
+          id,
+          title: id,
+          ...(file ? { file } : { nodex: false }),
+        });
+        yield* Effect.promise(async () => {
+          await put(root, "plugin.json", manifest);
+          await put(root, "app.jyu.nodex/mod.json", {
+            version: 1,
+            systemPrompts: [
+              prompt("reviewer", "./prompts/reviewer.md"),
+              prompt("agent-only"),
+              prompt("missing", "./prompts/missing.md"),
+              prompt("blank", "./prompts/blank.md"),
+              prompt("long", "./prompts/long.md"),
+              prompt("linked", "./prompts/linked.md"),
+            ],
+          });
+          await put(root, "prompts/reviewer.md", "\nReview the change.\n\n");
+          await put(root, "prompts/blank.md", " \n");
+          await put(root, "prompts/long.md", "x".repeat(64_001));
+          await symlink("/etc/hosts", join(root, "prompts/linked.md"));
+        });
+        const pkg = loaded(yield* read(root));
+        expect(pkg.mod?.systemPrompts).toMatchObject([
+          { id: "reviewer", text: "Review the change." },
+          { id: "agent-only", text: null, nodex: false },
+        ]);
+        expect(new Set(pkg.diagnostics.map(({ path }) => path))).toEqual(
+          new Set(["missing", "blank", "long", "linked"].map((name) => `prompts/${name}.md`)),
+        );
+      }),
+    ),
   );
 
   it.effect("loads Codex metadata, skills, HTTP auth, hosted apps and inert hooks", () =>
@@ -886,6 +938,20 @@ it("serves the Page Tools outline and command over MCP stdio", async () => {
     expect(result).toMatchObject({
       content: [{ type: "text", text: "8 words, 2 headings" }],
       _meta: { "app.jyu.nodex/open": "outline" },
+    });
+    const edit = await client.callTool({ name: "edit_page", arguments: { context: { page } } });
+    expect(
+      readModNewChat(
+        "page-tools@nodex-mods",
+        { systemPrompts: [{ id: "editor" } as ModSystemPrompt] },
+        edit._meta?.[MOD_NEW_CHAT_RESULT],
+      ),
+    ).toMatchObject({
+      status: "read",
+      chat: {
+        systemPromptId: "page-tools@nodex-mods/editor",
+        message: expect.stringContaining("[Field guide](nodex://pages/page-1)"),
+      },
     });
   } finally {
     await client.close();

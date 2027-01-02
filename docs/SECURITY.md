@@ -891,6 +891,11 @@ provides attribution, and removing it drops Agent authorship.
   Main checks a Page's current Space location before providing its Markdown to a view. Command
   leases authorize the exact declared tool and pass only its declared, in-scope context. Agent
   leases omit command tools from discovery and reject direct calls to them.
+- A Mod's system prompt is text the person can read in full before installing the Mod, and reaches a
+  chat only by being chosen for it. Windows name a system prompt by id; Main reads its words for the
+  chat's Project and records them with the launch. A Mod's command or view can open a draft that names
+  one of that Mod's own prompts and can never send it. A system prompt grants nothing: permissions,
+  approvals and sandboxing do not read it.
 - Native menu paste reads are Main-owned, bounded, materialized observations of
   one pasteboard generation; a generation change rejects the whole read. Keyboard
   paste uses only its captured event data and Files, with existing File-object

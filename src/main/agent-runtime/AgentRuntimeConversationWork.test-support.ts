@@ -38,6 +38,7 @@ import { layer as callbacks, ScopedCallbackRuntime } from "../app/ScopedCallback
 import { CoreModules } from "../core-runtime/CoreModules";
 import { ProjectRuntimeLifecycleRuntime } from "../host-runtime/ProjectRuntimeLifecycleRuntime";
 import { live as agentRuntimeIpc } from "../ipc/handlers/AgentRuntimeIpc";
+import { SystemPrompts } from "../system-prompts/SystemPrompts";
 import { ElectronIpc } from "../platform/electron/ElectronIpc";
 import { makeTestElectronIpc } from "../platform/electron/ElectronIpc.test-support";
 import { acquireAgentRuntimeProcess } from "../platform/node/AgentRuntimeProcess";
@@ -233,6 +234,7 @@ export const conversationWorkHarness = Effect.fn("test.conversationWorkHarness")
             all: () => [],
           } as never),
           mainConfigTestLayer(),
+          Layer.succeed(SystemPrompts, {} as never),
           Layer.succeed(ScopedCallbackRuntime, callbackRuntime),
         ),
       ),

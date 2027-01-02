@@ -1377,6 +1377,11 @@ it.effect("keeps every system prompt's words, and reads past one it can't", () =
       }),
     );
     assert.deepEqual(yield* reopened(), systemPrompts);
+
+    // One written before Mods were a choice of their own had them.
+    const { mods: _mods, ...earlier } = systemPrompts[0]!;
+    writeFileSync(settingsPath, stringifyToml({ server: { system_prompts: [earlier] } }));
+    assert.deepEqual(yield* reopened(), [{ ...earlier, mods: true }]);
   }),
 );
 

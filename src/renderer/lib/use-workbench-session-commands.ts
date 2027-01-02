@@ -1031,13 +1031,19 @@ export function useWorkbenchSessionCommands({
       selectSession(session);
       setSettingsPath(null);
       setAutomationsPath(null);
+      const { prompt } = input;
+      const text: Omit<CodexComposerIntent, "focusNonce"> = input.keepsText
+        ? {
+            prompt: "",
+            attachmentMode: "append",
+            ...(prompt && {
+              promptInput: { text: prompt, documentItems: [{ type: "text", text: prompt }] },
+            }),
+          }
+        : { prompt, ...(prompt.length === 0 ? { clearText: true } : {}) };
       composerDraftIntents.set(
         { kind: "session", sessionId: session.id },
-        {
-          prompt: input.prompt,
-          ...(input.prompt.length === 0 ? { clearText: true } : {}),
-          focusNonce: Date.now(),
-        },
+        { ...text, focusNonce: Date.now() },
       );
       if (options?.revealComposer)
         panelControllerRef.current.durable.patchPanel(session, "right", {

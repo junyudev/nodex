@@ -47,6 +47,7 @@ test("a mistake, or a part from a newer Nodex, costs only itself", () => {
     views: [view("outline", ["rail", { files: [".outline"] }])],
     commands: [command("count", ["page"])],
     themes: [],
+    systemPrompts: [],
     skippedCommandTools: [
       { server: "notes", tool: "broken" },
       { server: "notes", tool: "recount" },
@@ -103,6 +104,7 @@ test("each Nodex tool, view source and translated string is read on its own", ()
     views: [{ id: "help", title: "Help", resource: "./help.html", in: ["rail"] }],
     commands: [],
     themes: [],
+    systemPrompts: [],
     localizations: { "zh-CN": { displayName: "笔记", views: { help: "帮助", torn: "残缺" } } },
   });
   // A title for a view Nodex left out is not a second mistake.
@@ -138,6 +140,34 @@ test("a view names exactly one source", () => {
       manifest: { views: [] },
       issues: [{ field: `views.0.${field}`, message: expect.stringContaining(message) }],
     });
+});
+
+test("a system prompt is a Markdown file of the package or leaves something out", () => {
+  const prompt = { id: "reviewer", title: "Code reviewer" };
+  const everything = { nodex: true, mods: true, instructions: true };
+  const { manifest, issues } = read({
+    version: 1,
+    systemPrompts: [
+      { ...prompt, file: "./prompts/reviewer.md", mods: false },
+      { ...prompt, id: "agent-only", nodex: false },
+      { ...prompt, id: "standard" },
+      { ...prompt, id: "outside", file: "../reviewer.md" },
+      { ...prompt, id: "script", file: "./reviewer.js" },
+      { ...prompt, id: "inline", text: "Review the change." },
+    ],
+  });
+  expect(manifest.systemPrompts).toMatchObject([
+    { ...prompt, file: "./prompts/reviewer.md", ...everything, mods: false },
+    { ...prompt, id: "agent-only", ...everything, nodex: false },
+  ]);
+  expect(issues.map(({ kind, field }) => `${kind} ${field}`)).toEqual([
+    "skipped systemPrompts.2.file",
+    "skipped systemPrompts.3.file",
+    "skipped systemPrompts.4.file",
+    "unknown systemPrompts.5.text",
+    // Without the words it meant to bring, it is the standard one.
+    "skipped systemPrompts.5.file",
+  ]);
 });
 
 test("only a native view opens in the sidebar", () => {

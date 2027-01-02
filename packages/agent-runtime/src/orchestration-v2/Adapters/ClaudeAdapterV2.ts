@@ -1,5 +1,6 @@
 import {
   SESSION_SKILLS_PLUGIN_NAME,
+  systemPromptPluginIds,
   type SessionPlugins,
 } from "../../../../../src/shared/agent-plugins/session-plugins.ts";
 import { decideClaudeNativePluginOverrides } from "./ClaudePluginConfig.ts";
@@ -11051,8 +11052,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.provideService(Path.Path, path),
           );
           const { systemPrompt } = turnInput.runtimePolicy;
-          const pluginProjectId =
-            systemPrompt?.nodex === false ? undefined : turnInput.pluginProjectId;
+          const { pluginProjectId } = turnInput;
           const pluginDecision = claudePluginQueryDecision(
             existing && { key: existing.pluginKey },
             existing ? yield* existing.pluginRevision : null,
@@ -11166,6 +11166,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     threadId: turnInput.threadId,
                     projectId: pluginProjectId,
                     backend: "claude",
+                    ...systemPromptPluginIds(systemPrompt),
                   })
                   .pipe(
                     Scope.provide(pluginScope),

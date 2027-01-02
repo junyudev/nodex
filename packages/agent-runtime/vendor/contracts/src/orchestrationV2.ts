@@ -433,8 +433,12 @@ export const OrchestrationV2SystemPrompt = Schema.Struct({
   text: Schema.NullOr(Schema.String),
   /** Whether the chat has Nodex's tools and the guidance for using them. */
   nodex: Schema.Boolean,
+  /** Whether the chat has the skills and tools of the person's Mods. */
+  mods: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Whether the chat reads the person's instructions and files such as CLAUDE.md and AGENTS.md. */
   instructions: Schema.Boolean,
+  /** The Mod that brought it. The chat has that Mod's skills and tools even without `mods`. */
+  mod: Schema.optional(Schema.Struct({ id: TrimmedNonEmptyString, name: TrimmedNonEmptyString })),
 });
 export type OrchestrationV2SystemPrompt = typeof OrchestrationV2SystemPrompt.Type;
 

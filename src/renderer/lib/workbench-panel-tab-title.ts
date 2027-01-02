@@ -6,7 +6,7 @@ import {
 } from "../../shared/browser-url";
 import type { WorkbenchSurfaceDescriptor } from "../../shared/workbench-scene";
 import type { WorkbenchSurfaceReference } from "../../shared/nodex-app-tools/workbench";
-import { localizePluginApp } from "./mod-localization";
+import { localizePluginApp } from "../../shared/mods/localize";
 import { presentPageTitle } from "./page-title-projection-store";
 import { presentSessionTitle } from "./session-title-presentation";
 import type { WorkbenchTabProjection } from "./types";

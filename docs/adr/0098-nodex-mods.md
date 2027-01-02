@@ -78,6 +78,8 @@ all when its views are pages in its package. It adds:
 - **Commands**: command palette entries that call a tool on the Mod's server with the context
   they declare (the current Page, chat or Project), only when the person runs them. These tools
   are for Nodex only and are hidden from Agents.
+- **System prompts** the person can start a chat with
+  ([ADR 0101](0101-mods-offer-system-prompts-people-choose-them.md)).
 - **Themes**: accent colors for light and dark appearances.
 
 The manifest is read part by part, because it is a public format that will grow. A part with a

@@ -112,6 +112,15 @@ export type AgentRuntimeHostLaunchField =
   | "resources"
   | "sender";
 
+/**
+ * A launch as a window asks for it. It names a system prompt, and Main adds the words, so a send
+ * that waits or crosses to a Space's host holds what the person chose when they sent it.
+ */
+export type AgentRuntimeLaunchRequest = Omit<
+  AgentRuntimeLaunch,
+  AgentRuntimeHostLaunchField | "systemPrompt"
+> & { readonly systemPromptId?: string };
+
 const AGENT_EXECUTION_THREAD_PREFIX = "nodex:thread:";
 
 /** Agent execution names a chat's root Thread itself; native Codex Threads are UUIDs. */
@@ -587,7 +596,7 @@ export interface AgentRuntimeIpcApi {
     result: void;
   };
   "agent-runtime:session:launch": {
-    args: [input: AgentRuntimeLaunch];
+    args: [input: AgentRuntimeLaunchRequest];
     result: AgentRuntimeLaunchResult;
   };
   "agent-runtime:session:read": {

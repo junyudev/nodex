@@ -210,6 +210,16 @@ it("checks out a GitHub repository for review, with what it adds to Nodex", asyn
             },
           ],
           commands: [],
+          systemPrompts: [
+            {
+              id: "editor",
+              title: "Notes editor",
+              text: "You tidy notes.",
+              nodex: false,
+              mods: false,
+              instructions: false,
+            },
+          ],
           themes: [],
           localizations: {
             "zh-CN": {
@@ -240,6 +250,9 @@ it("checks out a GitHub repository for review, with what it adds to Nodex", asyn
   });
   expect(await screen.findByText("Notes board")).toBeTruthy();
   expect(screen.getByText("Rail · Beside Pages")).toBeTruthy();
+  // A system prompt's words can be read in full before the Mod is installed.
+  fireEvent.click(screen.getByText("Notes editor"));
+  expect(screen.getByText("You tidy notes.")).toBeTruthy();
 
   await act(() => activateAppLocale("zh-CN"));
   expect(screen.getByText("笔记")).toBeTruthy();

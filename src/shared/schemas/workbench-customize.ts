@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SystemPromptIdSchema } from "../system-prompt-limits";
 import {
   WorkbenchAbsoluteFilePathSchema,
   WorkbenchFileHostIdSchema,
@@ -29,7 +30,7 @@ export type WorkbenchInstructionSurfaceConfig = z.infer<
 
 /** One of the person's system prompts. They belong to the Profile too. */
 export const WorkbenchSystemPromptSurfaceConfigSchema = z.strictObject({
-  systemPromptId: z.string().min(1).max(128),
+  systemPromptId: SystemPromptIdSchema,
 });
 export type WorkbenchSystemPromptSurfaceConfig = z.infer<
   typeof WorkbenchSystemPromptSurfaceConfigSchema
@@ -52,7 +53,7 @@ export const WorkbenchAgentInstructionsSurfaceConfigSchema = z.strictObject({
   /** The provider instance shown; null shows the first Agent that can run. */
   agentId: z.string().min(1).max(256).nullable(),
   /** The system prompt the chat would start with; absent for a standard chat. */
-  systemPromptId: z.string().min(1).max(128).optional(),
+  systemPromptId: SystemPromptIdSchema.optional(),
 });
 export type WorkbenchAgentInstructionsSurfaceConfig = z.infer<
   typeof WorkbenchAgentInstructionsSurfaceConfigSchema

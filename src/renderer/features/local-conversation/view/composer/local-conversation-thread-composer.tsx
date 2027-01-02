@@ -668,6 +668,8 @@ function mergePersistedMentionPrompt(prompt: string, mentionPrompt: string): str
 function appendPersistedPromptDocument(prompt: string, documentPrompt: string): string {
   if (!documentPrompt) return prompt;
   if (!prompt) return documentPrompt;
+  // Adding the same thing again, such as by running a command twice, changes nothing.
+  if (prompt.trimEnd().endsWith(documentPrompt.trim())) return prompt;
   if (/^\s/u.test(documentPrompt)) return `${prompt}${documentPrompt}`;
   // Multi-line content is a block of its own; inline mentions continue the sentence.
   if (documentPrompt.includes("\n")) return `${prompt.trimEnd()}\n\n${documentPrompt}`;
@@ -851,7 +853,7 @@ function PlanModeChip({ onRemove }: { onRemove: () => void }) {
   });
   return (
     <ComposerModeChip
-      icon={ComposerPlanModeIcon}
+      icon={<ComposerPlanModeIcon className="icon-xs" />}
       label={label}
       ariaLabel={label}
       tooltip={<PlanModeTooltipContent />}
@@ -865,7 +867,7 @@ function GoalModeChip({ onRemove }: { onRemove: () => void }) {
   const intl = useIntl();
   return (
     <ComposerModeChip
-      icon={GoalTargetIcon}
+      icon={<GoalTargetIcon className="icon-xs" />}
       label={getThreadGoalMessage("composer.goalModeIndicator", intl)}
       ariaLabel={getThreadGoalMessage("composer.goalModeIndicator.clear", intl)}
       tooltip={
@@ -4616,7 +4618,7 @@ function HydratedThreadComposer({
       {hasFooterGoalChip ? <GoalModeChip onRemove={clearFooterGoal} /> : null}
       {chosenSystemPrompt ? (
         <ComposerSystemPromptChip
-          prompt={chosenSystemPrompt}
+          option={chosenSystemPrompt}
           disabled={busyAction !== null}
           onRemove={() => {
             systemPromptChoice?.choose(null);

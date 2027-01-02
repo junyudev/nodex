@@ -18,6 +18,22 @@
       "server": "page-tools",
       "tool": "count_words",
       "context": ["page"]
+    },
+    {
+      "id": "edit-page",
+      "title": "Edit this Page in a new chat",
+      "server": "page-tools",
+      "tool": "edit_page",
+      "context": ["page"]
+    }
+  ],
+  "systemPrompts": [
+    {
+      "id": "editor",
+      "title": "Page editor",
+      "file": "./prompts/editor.md",
+      "mods": false,
+      "instructions": false
     }
   ],
   "themes": [

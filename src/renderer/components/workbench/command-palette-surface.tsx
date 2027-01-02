@@ -272,7 +272,9 @@ function resolveSelectableIndex(
 function CommandGlyph({ id, className }: { id: string; className: string }) {
   if (id.startsWith("skill:")) return <SkillCubeIcon className={className} />;
   if (id.startsWith("instruction_file:")) return <FileIcon className={className} />;
-  if (id.startsWith("instruction:")) return <InstructionsIcon className={className} />;
+  if (id.startsWith("instruction:") || id.startsWith("system_prompt:")) {
+    return <InstructionsIcon className={className} />;
+  }
   if (id === "captureToInbox") return <InboxIcon className={className} />;
   if (isSpaceSwitchCommandId(id)) return <WorkbenchSpaceIcon className={className} />;
   if (id === "newPage") return <NewPageIcon className={className} />;

@@ -1,5 +1,5 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
-import { localizePluginApp } from "@/lib/mod-localization";
+import { localizePluginApp } from "../../shared/mods/localize";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import type { WorkbenchLocation } from "../../shared/workbench-layout";
 import type { CodexRendererOs } from "./codex-window-runtime";

@@ -5,7 +5,7 @@ import {
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
 import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
-import { localizePluginApp } from "@/lib/mod-localization";
+import { localizePluginApp } from "../../../shared/mods/localize";
 import { usePluginAppEntries } from "@/lib/plugin-app-adapter";
 import { selectPluginAppEntries } from "../../../shared/agent-plugins/app-entrypoints";
 import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";

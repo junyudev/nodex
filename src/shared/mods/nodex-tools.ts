@@ -22,6 +22,8 @@ export const MOD_VIEW_METHODS = {
   setAccess: "app.jyu.nodex/access/set",
   /** `{ message, tone? }` → `{}`. One line that goes away; a view shows one at a time. */
   showToast: "app.jyu.nodex/toast/show",
+  /** `{ systemPrompt?, message? }` → `{}`. Opens a new chat that the person then sends. */
+  startChat: "app.jyu.nodex/chats/new",
 } as const;
 
 export const MOD_TOAST_TONES = ["info", "success", "warning", "danger"] as const;

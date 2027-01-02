@@ -90,6 +90,7 @@ type QueryEndpointPolicy =
   | "agent-plugins:app-entries"
   | "agent-plugins:mod-commands"
   | "agent-plugins:mod-themes"
+  | "agent-plugins:mod-system-prompts"
   | "mcp-app:data:capabilities"
   | "codex:plugins:hooks"
   | "codex:plugins:public-home"

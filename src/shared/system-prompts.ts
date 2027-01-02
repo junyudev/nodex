@@ -1,15 +1,23 @@
 import { z } from "zod";
+import type { PluginAppPresentation } from "./agent-plugins/app-binding";
+import { defineMessages, type MessageIntl } from "./i18n/messages";
+import { localizeModContribution, resolveModLocalization } from "./mods/localize";
+import type { ModSystemPrompt } from "./mods/manifest";
+import type { ModLocalizations } from "./mods/mod-localizations";
+import {
+  SYSTEM_PROMPT_NAME_MAX_LENGTH,
+  SYSTEM_PROMPT_TEXT_MAX_LENGTH,
+} from "./system-prompt-limits";
 import { createUuidV7 } from "./uuid-v7.ts";
 
-/** Room for the longest main prompts Agents ship with, several times over. */
-export const SYSTEM_PROMPT_TEXT_MAX_LENGTH = 64_000;
-export const SYSTEM_PROMPT_NAME_MAX_LENGTH = 120;
 export const SYSTEM_PROMPTS_MAX_COUNT = 32;
 
 const text = z.string().max(SYSTEM_PROMPT_TEXT_MAX_LENGTH);
 const receives = {
   /** Whether a chat has Nodex's tools and the guidance for using them. */
   nodex: z.boolean(),
+  /** Whether a chat has the skills and tools of the person's Mods. */
+  mods: z.boolean(),
   /** Whether a chat reads Your instructions and files such as CLAUDE.md and AGENTS.md. */
   instructions: z.boolean(),
 };
@@ -40,8 +48,39 @@ export const ChatSystemPromptSchema = z.strictObject({
   /** Replaces the Agent's own main prompt; null keeps the Agent's. */
   text: text.nullable(),
   ...receives,
+  /** The Mod that brought it. The chat has that Mod's skills and tools even without `mods`. */
+  mod: z.strictObject({ id: z.string().min(1).max(512), name: z.string().min(1) }).optional(),
 });
 export type ChatSystemPrompt = z.infer<typeof ChatSystemPromptSchema>;
+
+/** How the Mod that brings a system prompt is shown, and where its page is. */
+export type SystemPromptMod = Pick<PluginAppPresentation, "logoUrl" | "logoDarkUrl" | "target">;
+
+/** One a Mod brings, as Main lists it for a Project. */
+export interface ModSystemPromptEntry extends ModSystemPrompt {
+  readonly pluginId: string;
+  readonly pluginName: string;
+  readonly localizations?: ModLocalizations;
+  readonly presentation: SystemPromptMod;
+}
+
+/** A system prompt a chat can start with: the person's own, or one a Mod brings. */
+export interface SystemPromptOption {
+  /** What a draft, a launch or an Agent names it by. */
+  readonly id: string;
+  /** The copy a chat started with it keeps. */
+  readonly prompt: ChatSystemPrompt;
+  /** The Mod that brings it; absent for the person's own. */
+  readonly from?: SystemPromptMod;
+}
+
+const UNTITLED = defineMessages({
+  name: { id: "systemPrompts.untitled", defaultMessage: "Untitled system prompt" },
+});
+
+/** A system prompt's name, as the person reads it in their own language. */
+export const systemPromptTitle = ({ name }: { readonly name: string }, intl: MessageIntl): string =>
+  name.trim() || intl.formatMessage(UNTITLED.name);
 
 /** A new one is the person's own words in place of the Agent's; the rest stays until turned off. */
 export function newSystemPrompt(): SavedSystemPrompt {
@@ -51,6 +90,7 @@ export function newSystemPrompt(): SavedSystemPrompt {
     main: "yours",
     text: "",
     nodex: true,
+    mods: true,
     instructions: true,
   };
 }
@@ -68,10 +108,63 @@ export function isSystemPromptBlank(prompt: SavedSystemPrompt): boolean {
   return prompt.name.trim() === "" && !isSystemPromptReady(prompt);
 }
 
-/** The copy a chat starts with, under the name the person reads it by. */
-export function chatSystemPrompt(
-  { main, text, nodex, instructions }: SavedSystemPrompt,
-  name: string,
-): ChatSystemPrompt {
-  return { name, text: main === "yours" ? text : null, nodex, instructions };
+function savedOption(saved: SavedSystemPrompt, intl: MessageIntl): SystemPromptOption {
+  const { id, main, text, nodex, mods, instructions } = saved;
+  return {
+    id,
+    prompt: {
+      name: systemPromptTitle(saved, intl),
+      text: main === "yours" ? text : null,
+      nodex,
+      mods,
+      instructions,
+    },
+  };
 }
+
+/** What a Mod's system prompt is named by. A saved one is named by its UUID, so the two never meet. */
+export const modSystemPromptId = (pluginId: string, id: string) => `${pluginId}/${id}`;
+export const isModSystemPromptId = (id: string) => id.includes("/");
+
+function modOption(entry: ModSystemPromptEntry, intl: MessageIntl): SystemPromptOption {
+  const { pluginId, pluginName, localizations, presentation } = entry;
+  const { id, text, nodex, mods, instructions } = entry;
+  return {
+    id: modSystemPromptId(pluginId, id),
+    prompt: {
+      name: localizeModContribution(localizations, intl.locale, "systemPrompts", entry),
+      text,
+      nodex,
+      mods,
+      instructions,
+      mod: {
+        id: pluginId,
+        name:
+          resolveModLocalization(localizations, intl.locale, ({ displayName }) => displayName) ??
+          pluginName,
+      },
+    },
+    from: presentation,
+  };
+}
+
+/** Every system prompt a chat can start with now: the person's in their order, then the Mods'. */
+export const systemPromptOptions = (
+  saved: readonly SavedSystemPrompt[],
+  fromMods: readonly ModSystemPromptEntry[],
+  intl: MessageIntl,
+): readonly SystemPromptOption[] => [
+  ...saved.filter(isSystemPromptReady).map((prompt) => savedOption(prompt, intl)),
+  ...fromMods.map((entry) => modOption(entry, intl)),
+];
+
+/** The person's own copy of a system prompt, to edit as they like. */
+export const ownSystemPrompt = ({ prompt }: SystemPromptOption): SavedSystemPrompt => ({
+  ...newSystemPrompt(),
+  name: prompt.name,
+  main: prompt.text === null ? "agent" : "yours",
+  text: prompt.text ?? "",
+  nodex: prompt.nodex,
+  mods: prompt.mods,
+  instructions: prompt.instructions,
+});

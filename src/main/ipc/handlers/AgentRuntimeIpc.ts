@@ -28,6 +28,7 @@ import {
   safeBroadcastToWindows,
   safeSendToWebContents,
 } from "../../ipc-safe-send";
+import { resolveLaunch, SystemPrompts } from "../../system-prompts/SystemPrompts";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import {
   isTrustedAppRendererIpcSender,
@@ -77,6 +78,7 @@ export const live = Layer.effectDiscard(
     const ledger = yield* AgentRuntimeWorkLedger;
     const readers = yield* ReaderGrants.make;
     const outbox = yield* AgentMessageOutbox;
+    const prompts = yield* SystemPrompts;
     const watchers = new Map<
       string,
       { readonly sender: IpcMainInvokeEvent["sender"]; readonly scope: Scope.Closeable }
@@ -230,7 +232,9 @@ export const live = Layer.effectDiscard(
       ),
     );
     yield* ipc.handlePlainCommand("agent-runtime:session:launch", (event, value) =>
-      handle(event, Inputs.AgentRuntimeLaunchSchema, value, outbox.launch),
+      handle(event, Inputs.AgentRuntimeLaunchRequestSchema, value, (request) =>
+        resolveLaunch(prompts)(request).pipe(Effect.flatMap(outbox.launch)),
+      ),
     );
     yield* ipc.handleQuery("agent-runtime:session:read", (event, value) =>
       handle(event, Inputs.AgentRuntimeTargetSchema, value, application.read),

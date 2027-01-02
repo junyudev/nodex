@@ -8,14 +8,20 @@ import { WarningCircleIcon } from "@/components/shared/icons/plugin-detail-icons
 import { NodexSwitch } from "@/components/ui/button";
 import { CardTile } from "@/components/ui/card-tile";
 import { DetailSection } from "@/components/ui/detail-page";
+import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { localizeModContribution } from "@/lib/mod-localization";
+import { InstructionsIcon } from "@/components/shared/icons";
+import { systemPromptReceives } from "@/features/instructions/system-prompt-presentation";
+import { modSystemPromptId } from "../../../../shared/system-prompts";
+import type { CustomizeNavigation } from "../customize-navigation";
+import { localizeModContribution } from "../../../../shared/mods/localize";
 import { defineMessage, useIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import { sidebarModSectionId, type SidebarModSectionId } from "@/lib/sidebar-section-prefs";
 import { useHiddenSidebarModSections } from "@/lib/use-workbench-profile-preferences";
 import type {
   ModCommandContext,
   ModManifest,
+  ModSystemPrompt,
   ModTheme,
   ModView,
   ModViewPlacement,
@@ -50,6 +56,10 @@ function modViewDetail(view: ModView, intl: IntlShape) {
         { placements },
       );
 }
+
+/** What a chat started with one of the Mod's system prompts receives. */
+const modPromptReceives = (prompt: ModSystemPrompt, modName: string, intl: IntlShape) =>
+  systemPromptReceives({ ...prompt, mod: { name: modName } }, intl);
 
 /** Where a view opens, as a person reads it: "Rail · Beside Pages · .csv files". */
 export function modPlacementsLabel(placements: readonly ModViewPlacement[], intl: IntlShape) {
@@ -210,23 +220,30 @@ function HomeSectionSwitch({ sectionId }: { readonly sectionId: SidebarModSectio
 }
 
 /**
- * "Adds to Nodex": the views, commands and themes a Mod contributes, with where each appears.
- * Shown on a Mod's page before what it gives Agents.
+ * "Adds to Nodex": the views, commands, system prompts and themes a Mod contributes, with where
+ * each appears. Shown on a Mod's page before what it gives Agents.
  */
 export function ModContributionsSection({
   mod,
+  name,
   diagnostics,
   runningId,
+  navigation,
 }: {
   readonly mod: ModManifest | null | undefined;
+  /** What the person calls the Mod. */
+  readonly name: string;
   readonly diagnostics?: ModDiagnostics | null;
-  /** The plugin's id while it is installed and on, so its parts are there to show or hide. */
+  /** The plugin's id while it is installed and on, so its parts are there to show, hide or use. */
   readonly runningId?: string;
+  readonly navigation: Pick<CustomizeNavigation, "openItem" | "onStartChat">;
 }) {
   const intl = useIntl();
   const localizations = mod?.localizations;
   const messages = diagnostics?.messages ?? [];
-  const count = mod ? mod.views.length + mod.commands.length + mod.themes.length : 0;
+  const count = mod
+    ? mod.views.length + mod.commands.length + mod.systemPrompts.length + mod.themes.length
+    : 0;
   const access = mod?.nodex ?? [];
   if (count === 0 && messages.length === 0 && access.length === 0) return null;
   return (
@@ -266,6 +283,52 @@ export function ModContributionsSection({
             descriptionClassName="text-xs leading-4"
           />
         ))}
+        {mod?.systemPrompts.map((prompt) => {
+          const systemPromptId = runningId && modSystemPromptId(runningId, prompt.id);
+          const title = localizeModContribution(
+            localizations,
+            intl.locale,
+            "systemPrompts",
+            prompt,
+          );
+          return (
+            <CardTile
+              key={`system-prompt:${prompt.id}`}
+              iconContainerVariant="outline"
+              icon={rowIcon(<InstructionsIcon className="icon-sm" />)}
+              title={title}
+              description={intl.formatMessage(
+                {
+                  id: "systemPrompts.foundByName",
+                  defaultMessage: "System prompt · {receives}",
+                },
+                { receives: modPromptReceives(prompt, name, intl) },
+              )}
+              descriptionClassName="text-xs leading-4"
+              onClick={
+                systemPromptId
+                  ? () => navigation.openItem({ kind: "system_prompt", systemPromptId }, { title })
+                  : undefined
+              }
+              actions={
+                systemPromptId ? (
+                  <ToolbarButton
+                    color="outline"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      navigation.onStartChat("", { systemPromptId });
+                    }}
+                  >
+                    {intl.formatMessage({
+                      id: "systemPrompts.startChat",
+                      defaultMessage: "New chat",
+                    })}
+                  </ToolbarButton>
+                ) : undefined
+              }
+            />
+          );
+        })}
         {mod?.themes.map((theme) => (
           <CardTile
             key={`theme:${theme.id}`}
@@ -288,13 +351,13 @@ export function ModContributionsSection({
           })}
           inset={false}
         >
-          {access.map((name) => (
+          {access.map((tool) => (
             <CardTile
-              key={`nodex:${name}`}
+              key={`nodex:${tool}`}
               iconContainerVariant="outline"
               icon={rowIcon(<ShieldCheckmark16Glyph className="icon-sm" />)}
-              title={intl.formatMessage(NODEX_TOOL_ACCESS[name].title)}
-              description={intl.formatMessage(NODEX_TOOL_ACCESS[name].detail)}
+              title={intl.formatMessage(NODEX_TOOL_ACCESS[tool].title)}
+              description={intl.formatMessage(NODEX_TOOL_ACCESS[tool].detail)}
               descriptionClassName="text-xs leading-4"
             />
           ))}
@@ -304,8 +367,22 @@ export function ModContributionsSection({
   );
 }
 
-/** One line per contribution for the install review: "Outline — Rail · Beside Pages". */
-export function modContributionLines(mod: ModManifest | null | undefined, intl: IntlShape) {
+/** One contribution in the install review: "Outline — Rail · Beside Pages". */
+interface ModContributionLine {
+  readonly key: string;
+  readonly title: string;
+  readonly detail: string;
+  readonly swatch?: ModTheme;
+  /** A system prompt's words, which the person can read before they answer. */
+  readonly text?: string | null;
+}
+
+/** One line per contribution for the install review. */
+export function modContributionLines(
+  mod: ModManifest | null | undefined,
+  name: string,
+  intl: IntlShape,
+): readonly ModContributionLine[] {
   if (!mod) return [];
   const { localizations } = mod;
   return [
@@ -313,19 +390,22 @@ export function modContributionLines(mod: ModManifest | null | undefined, intl: 
       key: `view:${view.id}`,
       title: localizeModContribution(localizations, intl.locale, "views", view),
       detail: modViewDetail(view, intl),
-      swatch: null,
     })),
-    ...(mod.nodex ?? []).map((name) => ({
-      key: `nodex:${name}`,
-      title: intl.formatMessage(NODEX_TOOL_ACCESS[name].title),
-      detail: intl.formatMessage(NODEX_TOOL_ACCESS[name].detail),
-      swatch: null,
+    ...(mod.nodex ?? []).map((tool) => ({
+      key: `nodex:${tool}`,
+      title: intl.formatMessage(NODEX_TOOL_ACCESS[tool].title),
+      detail: intl.formatMessage(NODEX_TOOL_ACCESS[tool].detail),
     })),
     ...mod.commands.map((command) => ({
       key: `command:${command.id}`,
       title: localizeModContribution(localizations, intl.locale, "commands", command),
       detail: modCommandContextLabel(command.context, intl),
-      swatch: null,
+    })),
+    ...mod.systemPrompts.map((prompt) => ({
+      key: `system-prompt:${prompt.id}`,
+      title: localizeModContribution(localizations, intl.locale, "systemPrompts", prompt),
+      detail: modPromptReceives(prompt, name, intl),
+      text: prompt.text,
     })),
     ...mod.themes.map((theme) => ({
       key: `theme:${theme.id}`,

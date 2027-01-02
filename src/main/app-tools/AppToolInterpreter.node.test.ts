@@ -6,6 +6,7 @@ import { WaitObserver } from "../../host/waits/WaitObserver";
 import { InboxApplication } from "../../host/inbox-application/InboxApplication";
 import { NodexEntryNotifications } from "../../host/NotificationIntents";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
+import { SystemPrompts } from "../system-prompts/SystemPrompts";
 import { WorkApplication } from "../../host/work-application/WorkApplication";
 import { CodexThreadReadState } from "../codex-application/CodexThreadReadState";
 import { CodexMainConversationInterrupt } from "../codex-application/CodexMainConversationInterrupt";
@@ -48,7 +49,7 @@ import {
 } from "./AppToolInvocationInbox";
 import { make } from "./AppToolInterpreter";
 import { ModAuthoring, type ModAuthoringEntry } from "../mods/ModAuthoring";
-import { modManifestFixture } from "../../shared/mods/manifest.testkit";
+import { parseModManifest } from "../../shared/mods/manifest";
 import { modId, type ModDiagnostics } from "../../shared/mods/registry";
 import { modsTool } from "../../shared/nodex-app-tools/mod-schema";
 import { resolve } from "node:path";
@@ -148,6 +149,7 @@ describe("AppToolInterpreter", () => {
         Effect.provideService(CodexThreadHandoffRuntime, {} as never),
         Effect.provideService(ProjectSessionCommands, {} as never),
         Effect.provideService(SessionObservation, {} as never),
+        Effect.provideService(SystemPrompts, {} as never),
       )
       .pipe(
         Effect.provideService(SessionWaiter, {} as never),
@@ -241,10 +243,15 @@ describe("AppToolInterpreter", () => {
       const block = guide.content[0];
       const example = block?.type === "text" && /```json\n([\s\S]*?)\n```/u.exec(block.text)?.[1];
       if (!example) throw new Error("The guide is missing its example manifest.");
-      expect(modManifestFixture(JSON.parse(example))).toMatchObject({
-        views: [{ id: "today" }, { id: "outline" }, { id: "help" }],
-        commands: [{}],
-        themes: [{}],
+      expect(parseModManifest(JSON.parse(example))).toMatchObject({
+        status: "read",
+        manifest: {
+          views: [{ id: "today" }, { id: "outline" }, { id: "help" }],
+          commands: [{}],
+          systemPrompts: [{ id: "editor", instructions: false }],
+          themes: [{}],
+        },
+        issues: [],
       });
     }),
   );
@@ -296,6 +303,7 @@ describe("AppToolInterpreter", () => {
             version: 1,
             views: [],
             commands: [],
+            systemPrompts: [],
             themes: [{ id: "fern", title: "Fern", accent: { light: "#34654b" } }],
           },
           skills: [

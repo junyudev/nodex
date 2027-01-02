@@ -59,6 +59,10 @@ function saveQueue(client: QueryClient): InstructionSaveQueue {
   return queue;
 }
 
+/** Waits for what the person just wrote to reach Main, which reads it for the chats it starts. */
+export const agentGuidanceSaved = (client: QueryClient): Promise<void> =>
+  queues.get(client)?.settled() ?? Promise.resolve();
+
 /** A list the person keeps in order, and every edit to it, saved as soon as it is made. */
 export interface GuidanceList<Item extends { readonly id: string }> {
   readonly items: readonly Item[];

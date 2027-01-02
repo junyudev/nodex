@@ -3,7 +3,7 @@ import type { AgentIntelligenceModelChoice } from "@/components/shared/agent-run
 import type { CodexComposerSkill } from "@/lib/types";
 import { buildComposerActions } from "@/test/composer-actions-fixture";
 import { render } from "@/test/dom";
-import type { SavedSystemPrompt } from "../../../../../../shared/system-prompts";
+import type { SystemPromptOption } from "../../../../../../shared/system-prompts";
 import type {
   ConversationProviderPresentation,
   SystemPromptChoice,
@@ -353,13 +353,20 @@ describe("buildComposerSlashCommands", () => {
   });
 
   test("offers system prompts only while the chat can still take one", async () => {
-    const prompt: SavedSystemPrompt = {
+    const receives = { nodex: false, mods: false, instructions: false };
+    const prompt: SystemPromptOption = {
       id: "plain",
-      name: "Plain translator",
-      main: "yours",
-      text: "Translate what I send.",
-      nodex: false,
-      instructions: false,
+      prompt: { name: "Plain translator", text: "Translate what I send.", ...receives },
+    };
+    const fromMod: SystemPromptOption = {
+      id: "reviews@nodex-mods/reviewer",
+      prompt: {
+        name: "Code reviewer",
+        text: "Review the change.",
+        ...receives,
+        mod: { id: "reviews@nodex-mods", name: "Review Kit" },
+      },
+      from: {},
     };
     const systemPrompts = (
       choice: Partial<SystemPromptChoice>,
@@ -395,6 +402,16 @@ describe("buildComposerSlashCommands", () => {
 
     expect(choosable(systemPrompts({}))).toEqual(["plain", "new"]);
     expect(choosable(systemPrompts({ selected: prompt }))).toEqual(["plain", "standard", "new"]);
+
+    // A Mod's prompt is one more choice, found by its own name or the Mod's.
+    const choose = vi.fn();
+    const withMods = systemPrompts({ prompts: [prompt, fromMod], choose });
+    const found = selectableComposerSlashSubmenuItems(
+      filterComposerSlashSubmenu(getSubmenu(withMods, "system-prompt"), "review kit"),
+    );
+    expect(found.map(({ id }) => id)).toEqual([fromMod.id]);
+    await runCommand(getCommand(withMods, `system-prompt:${fromMod.id}`));
+    expect(choose).toHaveBeenCalledExactlyOnceWith(fromMod.id);
 
     // With none to choose from, the command itself starts the first.
     const onOpenSystemPrompt = vi.fn();

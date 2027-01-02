@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { localizePluginApp } from "./mod-localization";
+import { localizePluginApp } from "./localize";
 import type { PluginAppPresentation } from "../../shared/agent-plugins/app-binding";
 
 test("resolves Mod labels by exact tag, primary language, then default", () => {

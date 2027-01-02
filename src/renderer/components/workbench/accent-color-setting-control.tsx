@@ -1,6 +1,6 @@
 import { presentAccentPresetLabel } from "./accent-color-presentation";
 import { settingsMessages } from "./workbench-settings-search-catalog";
-import { localizeModContribution, resolveModLocalization } from "@/lib/mod-localization";
+import { localizeModContribution, resolveModLocalization } from "../../../shared/mods/localize";
 import { useIntl } from "@/lib/i18n";
 import { useState } from "react";
 import { HexColorPicker } from "react-colorful";
