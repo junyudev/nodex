@@ -12,6 +12,7 @@ import {
 const INITIAL: AgentGuidance = {
   instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
   systemPrompts: [],
+  projectSystemPrompts: {},
 };
 
 function deferred<T>() {

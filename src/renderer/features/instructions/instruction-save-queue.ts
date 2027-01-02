@@ -1,7 +1,10 @@
 import type { AgentRuntimeSettings } from "../../../shared/agent-runtime-settings";
 
-/** What the person writes for their Agents: instructions for every chat, and system prompts. */
-export type AgentGuidance = Pick<AgentRuntimeSettings, "instructions" | "systemPrompts">;
+/** What the person writes for their Agents, and which system prompt each Project's chats start on. */
+export type AgentGuidance = Pick<
+  AgentRuntimeSettings,
+  "instructions" | "systemPrompts" | "projectSystemPrompts"
+>;
 
 /** One edit, written as what it does to whatever the person's guidance is at the time. */
 export type GuidanceChange = (current: AgentGuidance) => AgentGuidance;

@@ -9,4 +9,5 @@ Start a chat with your own system prompt. Write one in **Customize > Instruction
 prompt**, then choose it in a new chat from the **+** menu or by typing `/` and its name. It can
 stand in for the Agent’s built-in prompt, and it decides whether the chat also gets Nodex’s tools and
 guidance, your Mods, and your instructions and files such as `CLAUDE.md` and `AGENTS.md`. Mods can
-bring system prompts too. A chat keeps the prompt it started with. Works with Claude Code and Codex.
+bring system prompts too, and **Edit project** can start every new chat in a project with one. A chat
+keeps the prompt it started with. Works with Claude Code and Codex.

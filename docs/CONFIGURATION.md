@@ -484,6 +484,7 @@ The `[server]` table currently owns these product setting families:
 - `continue_after_usage_limits` for whether a reply stopped by a subscription usage limit continues once the limit resets (default true), controlled by Settings → Chats;
 - `snooze_options` for the times snooze menus offer, up to six of `90m`, `3h`, `2d`, `today 18:00`, `tomorrow 9:00` or a weekday such as `monday 9:00`, controlled by `Edit options` in `Snooze until…` and Settings → Chats;
 - `agent_instructions` and `system_prompts` for the person's [instructions and system prompts](product-specs/agent-instructions-behavior.md), controlled by Customize → Instructions;
+- `project_system_prompts` for the system prompt the person starts each Project's chats with, by Project id, controlled by Edit project;
 - `writing_model` for the selected Agent instance and model used to write chat titles, commit messages and pull request descriptions, controlled by Settings → General;
 - automatic backup enablement, interval, count retention, and automatic-snapshot byte budget;
 - deleted-content history retention compatibility setting;

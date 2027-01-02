@@ -331,6 +331,7 @@ it.effect("validates and persists settings with the owning window authority", ()
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       systemPrompts: [],
+      projectSystemPrompts: {},
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -348,6 +349,7 @@ it.effect("validates and persists settings with the owning window authority", ()
         writingModel: null,
         instructions,
         systemPrompts: [],
+        projectSystemPrompts: {},
         subagentsMayDelegate: true,
         continueAfterUsageLimits: true,
       },

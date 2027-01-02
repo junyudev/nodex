@@ -3,8 +3,10 @@ import { agentGuidanceSaved } from "@/features/instructions/use-agent-guidance";
 import { getIntl, useIntl } from "@/lib/i18n";
 import {
   isModSystemPromptId,
+  startingSystemPrompt,
   systemPromptOptions,
   type ModSystemPromptEntry,
+  type StartingSystemPrompt,
   type SystemPromptOption,
 } from "../../shared/system-prompts";
 import { agentRuntimeSettingsQueryOptions } from "./agent-runtime-settings";
@@ -22,6 +24,8 @@ export function useSystemPromptOptions(
   readonly ready: boolean;
   /** Whether the ones Mods bring are still being read, and why they couldn't be. */
   readonly fromMods: { readonly pending: boolean; readonly error: string | null };
+  /** What the person starts this Project's chats with, if not the standard one. */
+  readonly projectDefaultId: string | undefined;
 } {
   const intl = useIntl();
   const { data: settings } = useQuery({ ...agentRuntimeSettingsQueryOptions(), enabled });
@@ -32,24 +36,36 @@ export function useSystemPromptOptions(
       : [],
     ready: settings !== undefined,
     fromMods: { pending: mods.isPending, error: mods.error?.message ?? null },
+    projectDefaultId: projectId === null ? undefined : settings?.projectSystemPrompts[projectId],
   };
 }
 
 /**
- * The system prompt chosen for a chat about to start, as its composer shows it: the person's last
- * edits are saved first, and the ones Mods bring are read when one of them is named. A choice that
- * is no longer there counts as none.
+ * What a chat about to start will start on, as its composer shows it: the person's last edits are
+ * saved first, and the ones Mods bring are read only when the answer can be one of them.
  */
-export async function readChosenSystemPrompt(
+export async function readStartingSystemPrompt(
   client: QueryClient,
   projectId: string | null,
-  chosenId: string | undefined,
-): Promise<SystemPromptOption | undefined> {
-  if (chosenId === undefined) return undefined;
+  chosenId: string | null | undefined,
+): Promise<StartingSystemPrompt | null> {
+  if (chosenId === null) return null;
   await agentGuidanceSaved(client);
-  const { systemPrompts } = await client.ensureQueryData(agentRuntimeSettingsQueryOptions());
-  const fromMods = isModSystemPromptId(chosenId)
-    ? await client.ensureQueryData(modSystemPromptsQueryOptions(projectId))
-    : NO_MOD_PROMPTS;
-  return systemPromptOptions(systemPrompts, fromMods, getIntl()).find(({ id }) => id === chosenId);
+  const { systemPrompts, projectSystemPrompts } = await client.ensureQueryData(
+    agentRuntimeSettingsQueryOptions(),
+  );
+  const projectDefaultId = projectId === null ? undefined : projectSystemPrompts[projectId];
+  const startingWith = (fromMods: readonly ModSystemPromptEntry[]) =>
+    startingSystemPrompt(
+      systemPromptOptions(systemPrompts, fromMods, getIntl()),
+      chosenId,
+      projectDefaultId,
+    );
+  const own = startingWith(NO_MOD_PROMPTS);
+  const namesMods = [chosenId, projectDefaultId].some(
+    (id) => id !== undefined && isModSystemPromptId(id),
+  );
+  return own?.chosen || !namesMods
+    ? own
+    : startingWith(await client.ensureQueryData(modSystemPromptsQueryOptions(projectId)));
 }

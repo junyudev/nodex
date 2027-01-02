@@ -28,10 +28,11 @@ const settingsKey = agentRuntimeSettingsQueryOptions().queryKey;
 /** One save queue per Query client, shared by every page that edits what Agents are told. */
 const queues = new WeakMap<QueryClient, InstructionSaveQueue>();
 
-const guidanceOf = ({ instructions, systemPrompts }: AgentRuntimeSettings): AgentGuidance => ({
+const guidanceOf = ({
   instructions,
   systemPrompts,
-});
+  projectSystemPrompts,
+}: AgentRuntimeSettings): AgentGuidance => ({ instructions, systemPrompts, projectSystemPrompts });
 
 function saveQueue(client: QueryClient): InstructionSaveQueue {
   let queue = queues.get(client);
@@ -138,6 +139,34 @@ export function useSystemPrompts(): GuidanceList<SavedSystemPrompt> {
       return next === current.systemPrompts ? current : { ...current, systemPrompts: [...next] };
     }),
   );
+}
+
+function withProjectSystemPrompt(
+  current: Readonly<Record<string, string>>,
+  projectId: string,
+  systemPromptId: string | null,
+): Record<string, string> {
+  const { [projectId]: _previous, ...others } = current;
+  return systemPromptId === null ? others : { ...others, [projectId]: systemPromptId };
+}
+
+/** The system prompt the person starts a Project's chats with. */
+export function useProjectSystemPrompt(projectId: string) {
+  const client = useQueryClient();
+  const { data } = useQuery(agentRuntimeSettingsQueryOptions());
+  return {
+    /** Null is the standard one. */
+    systemPromptId: data?.projectSystemPrompts[projectId] ?? null,
+    choose: (systemPromptId: string | null) =>
+      saveQueue(client).apply((current) => ({
+        ...current,
+        projectSystemPrompts: withProjectSystemPrompt(
+          current.projectSystemPrompts,
+          projectId,
+          systemPromptId,
+        ),
+      })),
+  };
 }
 
 /** The one to write next: the one the person left blank, or a new one at the end of their list. */

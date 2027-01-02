@@ -71,7 +71,8 @@ be created keeps the dialog open with the reason.
 
 New Chat shows no control for the [system prompt](agent-instructions-behavior.md#system-prompts).
 The Composer's `+` and `/` menus offer the person's own and their Mods', and the one they choose shows
-in its footer until the first message.
+in its footer until the first message. Where the person chose one for the Project's chats, a new chat
+there shows it from the start, and a click removes it.
 
 ## Execution context
 

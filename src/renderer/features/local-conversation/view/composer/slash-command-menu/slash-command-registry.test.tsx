@@ -386,6 +386,7 @@ describe("buildComposerSlashCommands", () => {
             systemPromptChoice: {
               prompts: [prompt],
               selected: null,
+              fromProject: false,
               unavailableReason: null,
               choose: vi.fn(),
               create: () => "new-prompt",

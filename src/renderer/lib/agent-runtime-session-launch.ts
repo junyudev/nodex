@@ -3,7 +3,7 @@ import type {
   AgentRuntimeLaunchRequest,
   AgentRuntimeLaunchResult,
 } from "../../shared/agent-runtime-api";
-import type { SystemPromptOption } from "../../shared/system-prompts";
+import { startsOn, type StartingSystemPrompt } from "../../shared/system-prompts";
 import type { CodexPromptInput } from "../../shared/types";
 import type { HandOverOutgoingMessage } from "../features/conversation-launch/outgoing-message-owner";
 import { createUuidV7 } from "../../shared/uuid-v7";
@@ -39,7 +39,7 @@ export async function launchAgentRuntimeSession(
     readonly newChatDefaults?: Omit<AgentRuntimeNewChatDefaults, "attended">;
     readonly modelSelection?: AgentRuntimeLaunchRequest["modelSelection"];
     readonly interactionMode?: AgentRuntimeLaunchRequest["interactionMode"];
-    readonly systemPrompt?: SystemPromptOption;
+    readonly systemPrompt?: StartingSystemPrompt | null;
     readonly runInTarget?: AgentRuntimeLaunchRequest["runInTarget"];
     readonly runInEnvironmentPath?: AgentRuntimeLaunchRequest["runInEnvironmentPath"];
     readonly worktreeStartingState?: AgentRuntimeLaunchRequest["worktreeStartingState"];
@@ -59,7 +59,7 @@ export async function launchAgentRuntimeSession(
     providers,
     input.modelSelection ??
       defaultAgentRuntimeModelSelection(
-        input.systemPrompt
+        input.systemPrompt?.chosen
           ? providers.filter(({ replacesSystemPrompt }) => replacesSystemPrompt)
           : providers,
         input.newChatDefaults,
@@ -90,7 +90,7 @@ export async function launchAgentRuntimeSession(
     presentationTicket: input.presentationTicket,
     modelSelection: selection,
     interactionMode: input.interactionMode ?? "default",
-    systemPromptId: input.systemPrompt?.id,
+    systemPromptId: startsOn(input.systemPrompt ?? null, provider)?.id,
     runInTarget: input.runInTarget ?? "localProject",
     runInEnvironmentPath: input.runInEnvironmentPath,
     worktreeStartingState: input.worktreeStartingState,

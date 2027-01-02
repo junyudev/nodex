@@ -146,12 +146,20 @@ The chosen prompt shows by name in the Composer's footer, after Plan and Goal, a
 the chat receives on hover. Like them it is there only while it is on, and a click removes it. Where
 the Composer is too narrow for the name, its icon stays.
 
+**For a Project.** **System prompt for new chats** in Edit project, shown once there is one to choose,
+names what the person's new chats in that Project start with. Such a chat shows it in the Composer's
+footer from the start, where a click removes it for that chat and the menus choose another. It gives
+way to an Agent that can't use a system prompt, where one chosen for the chat itself is refused. It
+also applies when the person starts a chat from a Page or an Automation's result. It is the person's
+own setting on this computer: other members of a team Space don't get it, and neither a Mod nor an
+Agent can set it.
+
 **New system prompt…** opens one to write beside the chat, or in Customize from a Project's docked
 Composer, and chooses it for the chat, which has it from its first words on. A prompt the person
 left blank is offered again instead of adding another, here and under **Add**.
 
 The choice belongs to that unstarted chat: it survives a change of Project, a restart and other
-windows, and the next new chat starts with the standard prompt again. A prompt deleted, emptied or no
+windows, and the next new chat starts as the Project's chats do. A prompt deleted, emptied or no
 longer brought by a Mod before the chat starts leaves the Composer. A message sent before the
 Composer learns of it is refused with the reason, and never starts a chat on other words than it
 showed.
@@ -184,7 +192,8 @@ chat the person started, change the standard prompt or send a message.
 - Turning the Mod off, removing it or updating it changes the lists. A chat that has started keeps its
   words. It loses that Mod's skills and tools with the Mod, like any other chat.
 
-System prompts are stored in the Profile's `[[server.system_prompts]]` array of tables.
+System prompts are stored in the Profile's `[[server.system_prompts]]` array of tables, and what the
+person starts each Project's chats with in `[server.project_system_prompts]`.
 
 ## Boundaries
 

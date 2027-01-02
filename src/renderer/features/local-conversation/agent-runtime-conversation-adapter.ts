@@ -160,8 +160,9 @@ import { threadWorkspaceAvailabilityQuery } from "@/lib/managed-worktree-runtime
 import { queryKeys } from "@/lib/query-keys";
 import type { ThreadWorkspaceAvailability } from "../../../shared/types";
 import { spaceQueryKey } from "@/lib/renderer-space";
-import { readChosenSystemPrompt, useSystemPromptOptions } from "@/lib/system-prompt-options";
+import { readStartingSystemPrompt, useSystemPromptOptions } from "@/lib/system-prompt-options";
 import { systemPromptToWrite, useSystemPrompts } from "@/features/instructions/use-agent-guidance";
+import { startingSystemPrompt, startsOn } from "../../../shared/system-prompts";
 import { subscribeComposerSkillInvalidation } from "@/lib/skill-inventory-adapter";
 import { refreshWorkBuddyCatalog, subscribeAgentCatalogRefresh } from "@/lib/agent-catalog-refresh";
 import { agentTeammate } from "@/lib/agent-team";
@@ -1514,12 +1515,21 @@ export function useAgentRuntimeConversationAdapter(input: {
   const unstartedKey = agentRuntimeChoiceKey.unstarted(input.sessionId);
   const systemPrompts = useSystemPrompts();
   const systemPromptOptions = useSystemPromptOptions(input.modelProjectId, target === null);
-  const chosenSystemPrompt =
-    (target === null &&
-      systemPromptOptions.options.find(({ id }) => id === choices[unstartedKey]?.systemPromptId)) ||
-    null;
+  const startingPrompt =
+    target === null
+      ? startingSystemPrompt(
+          systemPromptOptions.options,
+          choices[unstartedKey]?.systemPromptId,
+          systemPromptOptions.projectDefaultId,
+        )
+      : null;
+  const chosenSystemPrompt = startingPrompt?.chosen ? startingPrompt.option.prompt : null;
   const chooseSystemPrompt = (systemPromptId: string | null) =>
-    void writeChoice(unstartedKey, { systemPromptId: systemPromptId ?? undefined });
+    void writeChoice(unstartedKey, {
+      // Only a Project that starts its chats with another one needs the standard one chosen.
+      systemPromptId:
+        systemPromptId ?? (systemPromptOptions.projectDefaultId === undefined ? undefined : null),
+    });
   const acquired = useMemo(
     () =>
       targetSessionId && targetThreadId
@@ -1820,7 +1830,7 @@ export function useAgentRuntimeConversationAdapter(input: {
             defaultMessage:
               "Can’t use the system prompt “{name}”. Remove it from this chat to use this model.",
           },
-          { name: chosenSystemPrompt.prompt.name },
+          { name: chosenSystemPrompt.name },
         )
       : null;
   };
@@ -2316,11 +2326,14 @@ export function useAgentRuntimeConversationAdapter(input: {
                 request.prompt,
                 request.promptInput,
               );
-              const systemPrompt = await readChosenSystemPrompt(
-                queryClient,
-                request.projectId,
-                choices[unstartedKey]?.systemPromptId,
-              );
+              const systemPromptId = startsOn(
+                await readStartingSystemPrompt(
+                  queryClient,
+                  request.projectId,
+                  choices[unstartedKey]?.systemPromptId,
+                ),
+                resolved.provider,
+              )?.id;
               const result = await handOver({ sessionId }, () =>
                 agentRuntimeRuntime.launch({
                   sessionId,
@@ -2333,7 +2346,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                   interactionMode:
                     resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,
                   runtimeMode: draft.runtimeMode,
-                  systemPromptId: systemPrompt?.id,
+                  systemPromptId,
                   runInTarget:
                     request.runInTarget === "newWorktree" ? "newWorktree" : "localProject",
                   runInEnvironmentPath: request.runInEnvironmentPath,
@@ -3109,7 +3122,8 @@ export function useAgentRuntimeConversationAdapter(input: {
       target === null && systemPromptOptions.ready
         ? {
             prompts: systemPromptOptions.options,
-            selected: chosenSystemPrompt,
+            selected: startsOn(startingPrompt, provider),
+            fromProject: startingPrompt?.chosen === false,
             unavailableReason:
               provider && !provider.replacesSystemPrompt
                 ? intl.formatMessage(

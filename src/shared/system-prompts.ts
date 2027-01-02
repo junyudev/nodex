@@ -158,6 +158,41 @@ export const systemPromptOptions = (
   ...fromMods.map((entry) => modOption(entry, intl)),
 ];
 
+/** The system prompt a new chat is set to start on. */
+export interface StartingSystemPrompt {
+  readonly option: SystemPromptOption;
+  /** Chosen for this chat, rather than what the person starts the Project's chats with. */
+  readonly chosen: boolean;
+}
+
+/**
+ * What a new chat starts on: the one chosen for it, or else what the person starts the Project's
+ * chats with. Null chooses the standard one; a choice that is no longer there counts as none.
+ */
+export function startingSystemPrompt(
+  options: readonly SystemPromptOption[],
+  chosenId: string | null | undefined,
+  projectDefaultId: string | undefined,
+): StartingSystemPrompt | null {
+  if (chosenId === null) return null;
+  const find = (id: string | undefined) =>
+    id === undefined ? undefined : options.find((option) => option.id === id);
+  const chosen = find(chosenId);
+  if (chosen) return { option: chosen, chosen: true };
+  const option = find(projectDefaultId);
+  return option ? { option, chosen: false } : null;
+}
+
+/**
+ * Whether a chat with this Agent starts on it. One chosen for the chat always counts, so an Agent
+ * that can't use it is refused; a Project's gives way to the Agent instead.
+ */
+export const startsOn = (
+  starting: StartingSystemPrompt | null,
+  agent: { readonly replacesSystemPrompt?: boolean | undefined } | undefined,
+): SystemPromptOption | null =>
+  starting && (starting.chosen || !agent || agent.replacesSystemPrompt) ? starting.option : null;
+
 /** The person's own copy of a system prompt, to edit as they like. */
 export const ownSystemPrompt = ({ prompt }: SystemPromptOption): SavedSystemPrompt => ({
   ...newSystemPrompt(),

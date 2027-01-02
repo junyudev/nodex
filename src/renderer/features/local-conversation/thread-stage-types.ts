@@ -373,6 +373,8 @@ export interface SystemPromptChoice {
   readonly prompts: readonly SystemPromptOption[];
   /** The one the chat starts with, or null for the standard one. */
   readonly selected: SystemPromptOption | null;
+  /** Whether the chat has it because the person starts the Project's chats with it. */
+  readonly fromProject: boolean;
   /** Why the selected Agent takes only the standard one, or null when it takes them all. */
   readonly unavailableReason: string | null;
   readonly choose: (systemPromptId: string | null) => void;
