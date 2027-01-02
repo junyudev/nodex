@@ -25,7 +25,7 @@ import { toast } from "@/components/ui/toast";
 import { writeTextToClipboardStrict } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import {
-  CONVERSATION_HEADER_CONTROL_CLASS,
+  TITLEBAR_CONTROL_CLASS,
   TOOLBAR_BUTTON_BASE_CLASS,
   TOOLBAR_BUTTON_GHOST_CLASS,
 } from "@/lib/workbench-toolbar-control-styles";
@@ -144,7 +144,7 @@ function ThreadStageHeaderComponent({ model, actions, provider }: ThreadStageHea
               : cn(
                   TOOLBAR_BUTTON_BASE_CLASS,
                   TOOLBAR_BUTTON_GHOST_CLASS,
-                  CONVERSATION_HEADER_CONTROL_CLASS,
+                  TITLEBAR_CONTROL_CLASS,
                   "shrink-0",
                 )
           }

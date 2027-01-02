@@ -20,7 +20,7 @@ always as a dismissible popover at the side chat's edge that also closes when
 another tab is chosen. It never moves the side chat's execution, which follows
 its source, and the Computer Use picture-in-picture rests only beside the root
 Chat's summary. While the summary is closed and the Chat has live
-background tasks, the action carries a small dot in its icon's color and its
+background tasks, the action carries a small dot in the full foreground and its
 name counts them, such as `Toggle summary · 2 background tasks`. Live Waits do
 not mark it: nothing runs while a chat waits, and the chat's sidebar row and
 last turn already say what it waits for. Pinned mode persists its open preference; the responsive

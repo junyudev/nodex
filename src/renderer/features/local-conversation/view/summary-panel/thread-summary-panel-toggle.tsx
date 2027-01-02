@@ -5,7 +5,7 @@ import { NodexTooltip } from "@/components/ui/tooltip";
 import { ViewerButton } from "@/components/ui/viewer-header";
 import { cn } from "@/lib/utils";
 import {
-  CONVERSATION_HEADER_CONTROL_CLASS,
+  TITLEBAR_CONTROL_CLASS,
   TOOLBAR_BUTTON_GHOST_CLASS,
   TOOLBAR_BUTTON_SECONDARY_CLASS,
 } from "@/lib/workbench-toolbar-control-styles";
@@ -72,14 +72,12 @@ export const ThreadSummaryPanelToggleButton = forwardRef<
   const density = useContext(ThreadSummaryToggleDensityContext);
   const glyph = (
     <span className="relative inline-flex">
-      <PinnedSummaryIcon
-        className={density === "toolbar" ? "shrink-0 overflow-visible" : "icon-xs shrink-0"}
-      />
+      <PinnedSummaryIcon className="icon-xs shrink-0 overflow-visible" />
       {backgroundCount > 0 && !pressed ? (
         <span
           aria-hidden="true"
           data-thread-summary-background-indicator=""
-          className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-current"
+          className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-(--color-text)"
         />
       ) : null}
     </span>
@@ -112,7 +110,7 @@ export const ThreadSummaryPanelToggleButton = forwardRef<
         SUMMARY_TOGGLE_SIZE_CLASS[density],
         pressed ? TOOLBAR_BUTTON_SECONDARY_CLASS : TOOLBAR_BUTTON_GHOST_CLASS,
         "data-[state=open]:bg-(--color-background-secondary-ghost-hover)",
-        CONVERSATION_HEADER_CONTROL_CLASS,
+        TITLEBAR_CONTROL_CLASS,
         className,
       )}
     >

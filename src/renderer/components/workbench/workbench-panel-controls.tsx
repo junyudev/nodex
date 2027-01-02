@@ -18,6 +18,7 @@ import {
 } from "@/lib/workbench-panel-actions";
 import {
   PANEL_TOOL_KEYCAP_CLASS,
+  TITLEBAR_CONTROL_CLASS,
   TOOLBAR_BUTTON_BASE_CLASS,
   TOOLBAR_BUTTON_GHOST_CLASS,
   TOOLBAR_BUTTON_SECONDARY_CLASS,
@@ -264,7 +265,11 @@ export function WindowNavigationToolbarButton({
     <NodexTooltip delayOpen tooltipContent={label} shortcutLabel={shortcutLabel} side="bottom">
       <button
         type="button"
-        className={`${TOOLBAR_BUTTON_BASE_CLASS} ${TOOLBAR_BUTTON_GHOST_CLASS}`}
+        className={cn(
+          TOOLBAR_BUTTON_BASE_CLASS,
+          TOOLBAR_BUTTON_GHOST_CLASS,
+          TITLEBAR_CONTROL_CLASS,
+        )}
         aria-label={label}
         disabled={disabled}
         onClick={onClick}

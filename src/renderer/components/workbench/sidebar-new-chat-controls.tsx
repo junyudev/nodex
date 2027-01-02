@@ -11,14 +11,17 @@ import {
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { ShortcutKeycaps } from "@/components/ui/shortcut-keycaps";
 import { cn } from "@/lib/utils";
+import {
+  TITLEBAR_CONTROL_CLASS,
+  TOOLBAR_BUTTON_BASE_CLASS,
+  TOOLBAR_BUTTON_GHOST_CLASS,
+} from "@/lib/workbench-toolbar-control-styles";
 import { SidebarStatusIndicator, SidebarTrailingCount } from "./sidebar-status-indicator";
 import { WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS } from "./workbench-sidebar-frame";
 
 export const SIDEBAR_NEW_CHAT_ROW_CLASS = `relative h-[var(--height-token-nav-row)] px-row-x py-row-y cursor-interaction shrink-0 items-center overflow-hidden rounded-lg text-left text-sm ${WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS} disabled:cursor-not-allowed disabled:opacity-50 gap-2 flex w-full hover:bg-token-list-hover-background group`;
 export const SIDEBAR_PROJECT_NEW_CHAT_BUTTON_CLASS =
   "border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full electron:rounded-md text-token-muted-foreground enabled:hover:bg-transparent aria-expanded:bg-transparent hover:text-token-foreground border-transparent electron:p-1 flex items-center justify-center p-0.5 h-6 w-6 rounded-md !p-1";
-export const SIDEBAR_COLLAPSED_CHROME_BUTTON_CLASS =
-  "border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-lg h-token-button-composer px-2 py-0 text-base leading-[18px] aspect-square justify-center !px-0 text-token-text-tertiary enabled:hover:bg-token-list-hover-background aria-expanded:bg-token-list-hover-background border-transparent";
 /** Its scroll padding keeps a row brought into view, by focus or by choice, clear of the edge fades. */
 export const SIDEBAR_SCROLL_AREA_CLASS =
   "sidebar-scroll-fade-mask relative isolate flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto scroll-pt-5 scroll-pb-10 pt-1 [contain:layout_paint]";
@@ -342,12 +345,16 @@ export function SidebarCompactNewChatButton({
     <NodexTooltip delayOpen tooltipContent={label} side={tooltipSide}>
       <button
         type="button"
-        className={SIDEBAR_COLLAPSED_CHROME_BUTTON_CLASS}
+        className={cn(
+          TOOLBAR_BUTTON_BASE_CLASS,
+          TOOLBAR_BUTTON_GHOST_CLASS,
+          TITLEBAR_CONTROL_CLASS,
+        )}
         aria-label={label}
         disabled={disabled}
         onClick={onClick}
       >
-        <TitlebarNewChatIcon className="icon-sm" />
+        <TitlebarNewChatIcon className="icon-xs" />
       </button>
     </NodexTooltip>
   );

@@ -18,7 +18,11 @@ import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { requestInboxEntryOpen } from "../../lib/inbox-entry-navigation";
 import { readInboxEntry } from "../../lib/inbox-runtime";
 import { WorkbenchWorkspaceFrame } from "./workbench-workspace-frame";
-import { CONVERSATION_HEADER_CONTROL_CLASS } from "@/lib/workbench-toolbar-control-styles";
+import {
+  TITLEBAR_CONTROL_CLASS,
+  TOOLBAR_BUTTON_BASE_CLASS,
+  TOOLBAR_BUTTON_GHOST_CLASS,
+} from "@/lib/workbench-toolbar-control-styles";
 import type { CSSProperties } from "react";
 import { NodexApplicationMenubar } from "@/components/ui/application-menubar";
 import { WORKBENCH_APPLICATION_MENU_HEIGHT_PX } from "../../../shared/workbench-window-chrome";
@@ -481,10 +485,7 @@ import {
   SidebarHiddenIcon,
   SidebarVisibleIcon,
 } from "@/components/shared/icons";
-import {
-  SIDEBAR_COLLAPSED_CHROME_BUTTON_CLASS,
-  SidebarCompactNewChatButton,
-} from "./sidebar-new-chat-controls";
+import { SidebarCompactNewChatButton } from "./sidebar-new-chat-controls";
 import { useCodexAccountActions } from "@/lib/use-codex-account-actions";
 import { useProjectDestinationStages } from "@/lib/use-project-destination-stages";
 import {
@@ -4968,7 +4969,11 @@ export function WorkbenchRuntime({
         }}
         onPointerLeave={() => setSidebarClickInFlight(false)}
         aria-label={sidebarCollapseControlLabel}
-        className={SIDEBAR_COLLAPSED_CHROME_BUTTON_CLASS}
+        className={cn(
+          TOOLBAR_BUTTON_BASE_CLASS,
+          TOOLBAR_BUTTON_GHOST_CLASS,
+          TITLEBAR_CONTROL_CLASS,
+        )}
         style={{ viewTransitionName: "sidebar-trigger" }}
       >
         {sidebarLogicalCollapsed ? (
@@ -5140,7 +5145,7 @@ export function WorkbenchRuntime({
             }),
           )}
           pressed={bottomPanelOpen}
-          className={CONVERSATION_HEADER_CONTROL_CLASS}
+          className={TITLEBAR_CONTROL_CLASS}
           onClick={() =>
             executeWorkbenchCommand({
               commandId: TOGGLE_BOTTOM_PANEL_COMMAND_ID,
@@ -5149,9 +5154,9 @@ export function WorkbenchRuntime({
           }
         >
           {bottomPanelOpen ? (
-            <PanelBottomVisibleIcon className="icon-sm" />
+            <PanelBottomVisibleIcon className="icon-xs" />
           ) : (
-            <PanelBottomHiddenIcon className="icon-sm" />
+            <PanelBottomHiddenIcon className="icon-xs" />
           )}
         </ToolbarIconButton>
       </HeaderAction>
