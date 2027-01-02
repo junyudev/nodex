@@ -4,6 +4,7 @@ import {
   type PluginAppBinding,
 } from "../../../../shared/agent-plugins/app-binding";
 import type { AgentPluginResult, PluginAppLaunch } from "../../../../shared/agent-plugins/ipc";
+import type { ModNewChat } from "../../../../shared/mods/new-chat";
 import { MOD_TOAST_TONES, MOD_VIEW_METHODS } from "../../../../shared/mods/nodex-tools";
 import { modNameFromId } from "../../../../shared/mods/registry";
 import {
@@ -20,7 +21,8 @@ import { openLink as openLinkOutside } from "@/lib/link-opening";
 import type { McpAppFollowUpMessage } from "@/lib/mcp-app/mcp-app-follow-up";
 import { McpAppRpcError } from "@/lib/mcp-app/mcp-app-host-dispatcher";
 import { McpAppRuntime, type PluginAppRuntimeConfig } from "@/lib/mcp-app/mcp-app-runtime";
-import { localizePluginApp } from "@/lib/mod-localization";
+import { localizePluginApp } from "../../../../shared/mods/localize";
+import { useOpenModNewChat } from "@/lib/mod-new-chat";
 import { useGuestNodexReferenceOpener } from "@/lib/nodex-reference-router";
 import { pluginAppAdapter } from "@/lib/plugin-app-adapter";
 import { rendererSpaceId } from "@/lib/renderer-space";
@@ -88,9 +90,10 @@ export function usePluginAppSession({
   );
   const openWebLink = useLinkOpening()?.openLink ?? openLinkOutside;
   const accessQuestion = useAgentHistoryAccessQuestion();
-  const outside = useRef({ openWebLink, logo, ask: accessQuestion.ask });
+  const openNewChat = useOpenModNewChat();
+  const outside = useRef({ openWebLink, openNewChat, logo, ask: accessQuestion.ask });
   useEffect(() => {
-    outside.current = { openWebLink, logo, ask: accessQuestion.ask };
+    outside.current = { openWebLink, openNewChat, logo, ask: accessQuestion.ask };
   });
 
   useEffect(() => {
@@ -193,7 +196,14 @@ export function usePluginAppSession({
             if (onUi(method, params)) return {};
             if (modId && method === MOD_VIEW_METHODS.showToast)
               return showToast(viewId, outside.current.logo, params);
+            if (method === MOD_VIEW_METHODS.startChat) requireAction();
             const result = await pluginAppAdapter.request(viewId, method, params);
+            if (method === MOD_VIEW_METHODS.startChat) {
+              const { openNewChat } = outside.current;
+              if (retired || !openNewChat) throw inactive();
+              await openNewChat(binding.projectId, result as ModNewChat);
+              return {};
+            }
             if (method !== MOD_VIEW_METHODS.setAccess) return result;
             // Main said this Mod may ask; Nodex asks the person and makes the change itself.
             const { granted } = params as { readonly granted: boolean };

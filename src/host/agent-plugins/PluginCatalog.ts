@@ -188,6 +188,13 @@ export interface CatalogPlugin {
   readonly package: AgentPluginPackage | null;
 }
 
+/** What a plugin's contributions are shown with: its name, and its strings in other languages. */
+export const pluginLabels = ({ id, presentation, package: pkg }: CatalogPlugin) => ({
+  pluginName:
+    presentation?.pluginName ?? (pkg?.presentation?.displayName || pkg?.identity.name || id),
+  ...(pkg?.mod?.localizations && { localizations: pkg.mod.localizations }),
+});
+
 export interface PluginCatalogSnapshot {
   readonly entries: readonly CatalogPlugin[];
   readonly revision: string;

@@ -6554,6 +6554,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect("sends one nested plugin setting to start, fork and cold resume", () => {
+    const requested: ExecutionHost.OpenSessionPluginsRequest[] = [];
     return Effect.gen(function* () {
       const nativeThreadId = "native-plugin-scope";
       const preamble = codexReplayPreamble({
@@ -6626,7 +6627,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         sourceProviderThread: harness.providerThread,
         targetThreadId: ThreadId.make("fork-target"),
       });
-      yield* harness.runtime.resumeThread({ providerThread: harness.providerThread });
+      yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: null,
+          systemPrompt: { name: "Mine", text: null, nodex: true, mods: false, instructions: true },
+        },
+      });
+      // A chat whose own system prompt leaves Mods out asks for none of them.
+      assert.deepEqual(
+        requested.map(({ onlyPluginIds }) => onlyPluginIds),
+        [undefined, undefined, []],
+      );
     }).pipe(
       Effect.provideService(ExecutionHost.ExecutionHost, {
         prepareTurn: () => Effect.succeed({}),
@@ -6637,18 +6651,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               "mcp_servers.node_repl": { enabled: true },
             },
           }),
-        openPlugins: () =>
-          Effect.succeed({
-            revision: Effect.succeed("revision"),
-            plugins: {
-              revision: "revision",
-              skillsRoot: null,
-              skills: [],
-              claudePlugins: [],
-              mcpServers: [],
-              pluginIds: [],
-              codexDisabledPluginIds: ["example.local@market"],
-            },
+        openPlugins: (request) =>
+          Effect.sync(() => {
+            requested.push(request);
+            return {
+              revision: Effect.succeed("revision"),
+              plugins: {
+                revision: "revision",
+                skillsRoot: null,
+                skills: [],
+                claudePlugins: [],
+                mcpServers: [],
+                pluginIds: [],
+                codexDisabledPluginIds: ["example.local@market"],
+              },
+            };
           }),
       }),
       Effect.provide(

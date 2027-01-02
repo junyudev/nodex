@@ -273,6 +273,14 @@ it.effect(
           "Read the revised gauge.",
         );
       });
+      // A chat's own system prompt can keep one Mod, or none, out of those in scope.
+      const only = { ...claude, onlyPluginIds: [portable.id] };
+      expect((yield* sessions.open("only", only))?.pluginIds).toEqual([portable.id]);
+      expect(
+        (yield* sessions.open("only-codex", { ...only, backend: "codex" }))?.codexDisabledPluginIds,
+      ).toEqual([id]);
+      expect(yield* sessions.open("none", { ...claude, onlyPluginIds: [] })).toBeNull();
+      expect(yield* sessions.revision("none")).toBeNull();
       const projectless = yield* sessions.open("projectless", { ...claude, projectId: null });
       expect(projectless?.skillsRoot).toBeNull();
       expect(projectless?.claudePlugins).toEqual([

@@ -42,6 +42,16 @@ export async function sendMessage(text: string): Promise<void> {
   await request("ui/message", { role: "user", content: [{ type: "text", text }] });
 }
 
+/**
+ * Opens a new chat with one of the Mod's own system prompts chosen, a message written, or both.
+ * The person sends it.
+ */
+export async function startChat(
+  chat: { readonly systemPrompt?: string; readonly message?: string } = {},
+): Promise<void> {
+  await request(MOD_VIEW_METHODS.startChat, chat);
+}
+
 export async function copyText(text: string): Promise<void> {
   await request(MOD_VIEW_METHODS.writeClipboard, { text });
 }

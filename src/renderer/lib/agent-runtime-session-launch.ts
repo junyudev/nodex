@@ -1,5 +1,9 @@
 import { firstMessageChatTitle } from "../../shared/session-title";
-import type { AgentRuntimeLaunchResult, AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
+import type {
+  AgentRuntimeLaunchRequest,
+  AgentRuntimeLaunchResult,
+} from "../../shared/agent-runtime-api";
+import type { SystemPromptOption } from "../../shared/system-prompts";
 import type { CodexPromptInput } from "../../shared/types";
 import type { HandOverOutgoingMessage } from "../features/conversation-launch/outgoing-message-owner";
 import { createUuidV7 } from "../../shared/uuid-v7";
@@ -29,18 +33,18 @@ export async function launchAgentRuntimeSession(
     readonly prompt: string;
     readonly promptInput?: CodexPromptInput;
     readonly initialPageIds?: readonly string[];
-    readonly workPage?: AgentRuntimeLaunch["workPage"];
+    readonly workPage?: AgentRuntimeLaunchRequest["workPage"];
     readonly title?: string;
     /** No picker shows these launches, so they never count as attended. */
     readonly newChatDefaults?: Omit<AgentRuntimeNewChatDefaults, "attended">;
-    readonly modelSelection?: AgentRuntimeLaunch["modelSelection"];
-    readonly interactionMode?: AgentRuntimeLaunch["interactionMode"];
-    readonly systemPrompt?: AgentRuntimeLaunch["systemPrompt"];
-    readonly runInTarget?: AgentRuntimeLaunch["runInTarget"];
-    readonly runInEnvironmentPath?: AgentRuntimeLaunch["runInEnvironmentPath"];
-    readonly worktreeStartingState?: AgentRuntimeLaunch["worktreeStartingState"];
-    readonly presentationTicket?: AgentRuntimeLaunch["presentationTicket"];
-    readonly launchIdentity?: Pick<AgentRuntimeLaunch, "launchId" | "acceptedAt"> & {
+    readonly modelSelection?: AgentRuntimeLaunchRequest["modelSelection"];
+    readonly interactionMode?: AgentRuntimeLaunchRequest["interactionMode"];
+    readonly systemPrompt?: SystemPromptOption;
+    readonly runInTarget?: AgentRuntimeLaunchRequest["runInTarget"];
+    readonly runInEnvironmentPath?: AgentRuntimeLaunchRequest["runInEnvironmentPath"];
+    readonly worktreeStartingState?: AgentRuntimeLaunchRequest["worktreeStartingState"];
+    readonly presentationTicket?: AgentRuntimeLaunchRequest["presentationTicket"];
+    readonly launchIdentity?: Pick<AgentRuntimeLaunchRequest, "launchId" | "acceptedAt"> & {
       readonly messageId: string;
     };
     /** Hands over a launch whose first message stands in the chat, so it can still be taken back. */
@@ -75,7 +79,7 @@ export async function launchAgentRuntimeSession(
     messageId: createUuidV7(),
     acceptedAt: Date.now(),
   };
-  const launch: AgentRuntimeLaunch = {
+  const launch: AgentRuntimeLaunchRequest = {
     sessionId: input.sessionId,
     projectId: input.projectId,
     launchId: identity.launchId,
@@ -86,7 +90,7 @@ export async function launchAgentRuntimeSession(
     presentationTicket: input.presentationTicket,
     modelSelection: selection,
     interactionMode: input.interactionMode ?? "default",
-    systemPrompt: input.systemPrompt,
+    systemPromptId: input.systemPrompt?.id,
     runInTarget: input.runInTarget ?? "localProject",
     runInEnvironmentPath: input.runInEnvironmentPath,
     worktreeStartingState: input.worktreeStartingState,

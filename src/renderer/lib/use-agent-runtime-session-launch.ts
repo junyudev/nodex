@@ -15,7 +15,7 @@ import {
 } from "./maitai";
 import { useCodexServiceTierSettings } from "./use-codex-service-tier-settings";
 import { launchAgentRuntimeSession } from "./agent-runtime-session-launch";
-import { readChatSystemPrompt } from "./chat-system-prompt";
+import { readChosenSystemPrompt } from "./system-prompt-options";
 
 /** Page and Automations launches read the same hydrated choices as the chat Composer. */
 export function useAgentRuntimeSessionLaunch() {
@@ -65,12 +65,11 @@ export function useAgentRuntimeSessionLaunch() {
         ...input,
         modelSelection: input.modelSelection ?? modelSelection ?? undefined,
         interactionMode: input.interactionMode ?? draft?.interactionMode,
-        systemPrompt:
-          input.systemPrompt ??
-          (await readChatSystemPrompt(
-            queryClient,
-            choices[agentRuntimeChoiceKey.unstarted(input.sessionId)]?.systemPromptId,
-          )),
+        systemPrompt: await readChosenSystemPrompt(
+          queryClient,
+          input.projectId,
+          choices[agentRuntimeChoiceKey.unstarted(input.sessionId)]?.systemPromptId,
+        ),
         newChatDefaults: input.newChatDefaults ?? {
           remembered: newChatChoice,
           codexServiceTier: serviceTierSettings.serviceTier,

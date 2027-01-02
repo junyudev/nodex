@@ -29,6 +29,7 @@ import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { toElectronIpcRendererError } from "../../platform/electron/electron-ipc-error";
 import { makeTestElectronIpc } from "../../platform/electron/ElectronIpc.test-support";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
+import { SystemPrompts } from "../../system-prompts/SystemPrompts";
 import { live } from "./AgentRuntimeIpc";
 import { AcpAgents } from "../../acp-agents/AcpAgents";
 import { live as acpIpc } from "./AcpAgentsIpc";
@@ -217,6 +218,7 @@ describe("AgentRuntimeIpc", () => {
               all: () => [],
             } as never),
             testLayer(),
+            Layer.succeed(SystemPrompts, {} as never),
             Layer.succeed(ScopedCallbackRuntime, callbackRuntime),
           ),
         ),

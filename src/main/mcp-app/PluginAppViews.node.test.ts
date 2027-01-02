@@ -336,6 +336,7 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
       const manifest = {
         version: 1,
         views: [{ id: "usage", title: "Usage", resource: "./usage.html", in: ["page"] }],
+        systemPrompts: [{ id: "plain", title: "Plain", nodex: false }],
       };
       yield* Effect.promise(async () => {
         await mkdir(manifestDirectory, { recursive: true });
@@ -453,6 +454,15 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
       expect(yield* Effect.flip(request("tools/call", { name: "anything" }))).toMatchObject({
         code: "unsupported",
       });
+      expect(
+        yield* request(MOD_VIEW_METHODS.startChat, { systemPrompt: "plain", message: " Tidy up " }),
+      ).toEqual({ systemPromptId: `${pluginId}/plain`, message: "Tidy up" });
+      // A Mod can choose its own system prompts only, never the person's or another Mod's.
+      expect(
+        yield* Effect.flip(
+          request(MOD_VIEW_METHODS.startChat, { systemPrompt: "other@nodex-mods/plain" }),
+        ),
+      ).toMatchObject({ code: "invalid_input" });
       // Main lets a Mod that declares usage history ask; the window asks the person.
       expect(
         yield* request(MOD_VIEW_METHODS.setAccess, { access: "agent-history", granted: true }),

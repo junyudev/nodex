@@ -1,4 +1,4 @@
-import { resolveModLocalization } from "@/lib/mod-localization";
+import { resolveModLocalization } from "../../../../shared/mods/localize";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -12,7 +12,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ActivitySpinnerIcon } from "@/components/shared/icons";
+import { ActivitySpinnerIcon, ChevronRightIcon } from "@/components/shared/icons";
+import { GuidanceText } from "@/features/instructions/view/guidance-text";
 import {
   NodexDialog,
   NodexDialogAction,
@@ -121,24 +122,44 @@ export function ReviewBody({
     preview.description;
   const byline = [preview.version, preview.developer].filter(Boolean).join(" · ");
   const { agents, codexOnly } = describeAgentSupport(preview.agentSupport, undefined, intl);
-  const contributions = modContributionLines(preview.mod, intl);
+  const contributions = modContributionLines(preview.mod, title, intl);
   const runsCode = preview.mcpServers.length > 0 || preview.hookCount > 0;
   const lines = (kind: string) => contributions.filter(({ key }) => key.startsWith(kind + ":"));
-  const contributionRow = (kind: "view" | "command" | "theme" | "nodex", label: string) =>
+  const contributionRow = (
+    kind: "view" | "command" | "system-prompt" | "theme" | "nodex",
+    label: string,
+  ) =>
     lines(kind).length === 0 ? null : (
       <ReviewRow label={label}>
         <ul className="flex flex-col gap-1">
-          {lines(kind).map(({ key, title: name, detail, swatch }) => (
-            <li key={key} className="flex min-w-0 items-center gap-2">
-              {swatch ? <ModThemeSwatch theme={swatch} size="sm" /> : null}
+          {lines(kind).map(({ key, title: name, detail, swatch, text }) => {
+            const line = (
               <span className="min-w-0">
                 <span className="text-token-foreground">{name}</span>{" "}
                 {detail ? (
                   <span className="text-token-description-foreground">{detail}</span>
                 ) : null}
               </span>
-            </li>
-          ))}
+            );
+            return text ? (
+              <li key={key} className="min-w-0">
+                <details className="group">
+                  <summary className="flex cursor-interaction list-none items-start gap-1 select-none">
+                    {line}
+                    <ChevronRightIcon className="icon-2xs mt-1 shrink-0 text-token-description-foreground group-open:rotate-90" />
+                  </summary>
+                  <GuidanceText className="my-1.5 max-h-60 overflow-y-auto overscroll-contain">
+                    {text}
+                  </GuidanceText>
+                </details>
+              </li>
+            ) : (
+              <li key={key} className="flex min-w-0 items-center gap-2">
+                {swatch ? <ModThemeSwatch theme={swatch} size="sm" /> : null}
+                {line}
+              </li>
+            );
+          })}
         </ul>
       </ReviewRow>
     );
@@ -184,6 +205,13 @@ export function ReviewBody({
         {contributionRow(
           "command",
           intl.formatMessage({ id: "mods.review.commands", defaultMessage: "Commands" }),
+        )}
+        {contributionRow(
+          "system-prompt",
+          intl.formatMessage({
+            id: "mods.review.systemPrompts",
+            defaultMessage: "System prompts",
+          }),
         )}
         {contributionRow(
           "theme",

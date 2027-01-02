@@ -17,6 +17,7 @@ import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { DEFAULT_MODEL_LABEL } from "@/lib/default-model-presentation";
 import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
+import { useSystemPromptOptions } from "@/lib/system-prompt-options";
 import { cn } from "@/lib/utils";
 import {
   newHandOffInstruction,
@@ -28,7 +29,7 @@ import type {
   InstructionFileEntry,
   InstructionFilesContext,
 } from "../../../../shared/instruction-files";
-import { isSystemPromptReady, type SavedSystemPrompt } from "../../../../shared/system-prompts";
+import { isSystemPromptReady, systemPromptTitle } from "../../../../shared/system-prompts";
 import {
   isActiveCustomizeItem,
   type CustomizeNavigation,
@@ -51,7 +52,7 @@ import {
 } from "../instruction-presentation";
 import { deliveryFor, skipReasonLabel } from "../instruction-delivery-presentation";
 import { fileName, useInstructionFiles } from "../instruction-files";
-import { systemPromptSummary, systemPromptTitle } from "../system-prompt-presentation";
+import { systemPromptReceives, systemPromptSummary } from "../system-prompt-presentation";
 import { systemPromptToWrite, useAgentInstructions, useSystemPrompts } from "../use-agent-guidance";
 import {
   InstructionFileLinks,
@@ -61,6 +62,7 @@ import {
   setAsideFor,
 } from "./instruction-file-rows";
 import { InstructionGlyph } from "./instruction-glyph";
+import { SystemPromptIcon } from "./system-prompt-icon";
 
 const ROW_CLASS =
   "group relative flex h-9 items-center gap-3 rounded-(--radius-token-row) px-(--padding-row-x) hover:bg-token-foreground/5";
@@ -387,6 +389,9 @@ export function InstructionsPage({
   const intl = useIntl();
   const model = useAgentInstructions();
   const systemPrompts = useSystemPrompts();
+  const fromMods = useSystemPromptOptions(context.projectId).options.filter(
+    ({ prompt }) => prompt.mod,
+  );
   const providers = useCurrentAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
   const files = useInstructionFiles(context);
@@ -411,11 +416,10 @@ export function InstructionsPage({
       { kind: "instruction", instructionId: instruction.id },
       { title: instructionTitle(instruction, providers, intl), mode },
     );
-  const openSystemPrompt = (prompt: SavedSystemPrompt, mode?: "durable") =>
-    navigation.openItem(
-      { kind: "system_prompt", systemPromptId: prompt.id },
-      { title: systemPromptTitle(prompt, intl), mode },
-    );
+  const openSystemPrompt = (id: string, title: string, mode?: "durable") =>
+    navigation.openItem({ kind: "system_prompt", systemPromptId: id }, { title, mode });
+  const isSystemPromptOpen = (systemPromptId: string) =>
+    isActiveCustomizeItem(navigation, { kind: "system_prompt", systemPromptId });
   const agentItem = (agent: InstructionTargetAgent | null) =>
     ({ kind: "agent_instructions", agentId: agent?.instanceId ?? null }) as const;
   const openAgent = (agent: InstructionTargetAgent | null) =>
@@ -445,7 +449,8 @@ export function InstructionsPage({
               openInstruction(instruction, "durable");
             }}
             onAddSystemPrompt={() => {
-              openSystemPrompt(systemPromptToWrite(systemPrompts), "durable");
+              const prompt = systemPromptToWrite(systemPrompts);
+              openSystemPrompt(prompt.id, systemPromptTitle(prompt, intl), "durable");
             }}
           />
         </>
@@ -537,7 +542,7 @@ export function InstructionsPage({
           </div>
         </PageSection>
 
-        {systemPrompts.items.length > 0 ? (
+        {systemPrompts.items.length + fromMods.length > 0 ? (
           <PageSection
             title={intl.formatMessage({
               id: "instructions.section.systemPrompts",
@@ -552,11 +557,18 @@ export function InstructionsPage({
                   label={systemPromptTitle(prompt, intl)}
                   detail={systemPromptSummary(prompt, intl)}
                   muted={!isSystemPromptReady(prompt)}
-                  selected={isActiveCustomizeItem(navigation, {
-                    kind: "system_prompt",
-                    systemPromptId: prompt.id,
-                  })}
-                  onOpen={() => openSystemPrompt(prompt)}
+                  selected={isSystemPromptOpen(prompt.id)}
+                  onOpen={() => openSystemPrompt(prompt.id, systemPromptTitle(prompt, intl))}
+                />
+              ))}
+              {fromMods.map((option) => (
+                <ListRow
+                  key={option.id}
+                  icon={<SystemPromptIcon option={option} className="icon-xs" />}
+                  label={option.prompt.name}
+                  detail={systemPromptReceives(option.prompt, intl)}
+                  selected={isSystemPromptOpen(option.id)}
+                  onOpen={() => openSystemPrompt(option.id, option.prompt.name)}
                 />
               ))}
             </div>

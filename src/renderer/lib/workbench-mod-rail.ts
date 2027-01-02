@@ -4,7 +4,7 @@ import {
 } from "../../shared/agent-plugins/app-entrypoints";
 import { pluginAppBindingKey, type PluginAppBinding } from "../../shared/agent-plugins/app-binding";
 import { useAppLocale } from "./i18n";
-import { localizePluginApp } from "./mod-localization";
+import { localizePluginApp } from "../../shared/mods/localize";
 import { usePluginAppEntries } from "./plugin-app-adapter";
 import { sidebarModSectionId, type SidebarModSectionId } from "./sidebar-section-prefs";
 

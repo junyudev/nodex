@@ -57,8 +57,10 @@ and brokered MCP leases; Codex consumes the registry as a marketplace and stays 
 Codex-native plugins. The Agent Runtime resolves both through the Session plugin contract. A
 Mod's commands run on its own brokered MCP server, and its views render through the MCP App host.
 A native view runs in the same guest without being shown: it sends a description that Main compiled
-the source for and the renderer checks and draws. See [ADR 0098](adr/0098-nodex-mods.md) and
-[ADR 0100](adr/0100-mods-describe-views-nodex-draws-them.md).
+the source for and the renderer checks and draws. Main owns the system prompts a chat can start with,
+the person's and the ones Mods bring; a launch names one and is recorded with its words. See
+[ADR 0098](adr/0098-nodex-mods.md), [ADR 0100](adr/0100-mods-describe-views-nodex-draws-them.md) and
+[ADR 0101](adr/0101-mods-offer-system-prompts-people-choose-them.md).
 
 The Main-owned Workspace Dependency Runtime exposes verified host document dependencies.
 Its Node Adapter validates the packaged distribution; it owns no Project content or user

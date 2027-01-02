@@ -359,6 +359,7 @@ import {
 import { skillTryPrompt } from "@/features/plugins/model/skill-model";
 import { ModDevelopReviews } from "@/features/plugins/view/mod-develop-reviews";
 import { FileReferenceRouterProvider } from "@/lib/file-reference-router";
+import { ModNewChatContext, type OpenModNewChat } from "@/lib/mod-new-chat";
 import { ShowPagesInChatContext } from "@/lib/page-chat-actions";
 import {
   openWorkbenchWindow,
@@ -3828,6 +3829,7 @@ export function WorkbenchRuntime({
       void startNewChatWithPrompt({
         projectId: customizeLocation?.projectId ?? activeProjectId,
         prompt,
+        keepsText: prompt === "",
         ...options,
       }),
     onOpenSettings: (target) =>
@@ -3850,7 +3852,12 @@ export function WorkbenchRuntime({
             ...customizeNavigation,
             projectId: context.projectId,
             onStartChat: (prompt, options) =>
-              void startNewChatWithPrompt({ projectId: context.projectId, prompt, ...options }),
+              void startNewChatWithPrompt({
+                projectId: context.projectId,
+                prompt,
+                keepsText: prompt === "",
+                ...options,
+              }),
             openItem: (item, options) =>
               void presentCustomizeItem(item, options, { owner: sceneOwner, context }),
           }
@@ -3929,6 +3936,11 @@ export function WorkbenchRuntime({
   );
   const startImportTidyChat = (prompt: string) =>
     void startNewChatWithPrompt({ projectId: activeProjectId, prompt });
+  const openModNewChat = useCallback<OpenModNewChat>(
+    (projectId, { message, systemPromptId }) =>
+      startNewChatWithPrompt({ projectId, prompt: message, systemPromptId, keepsText: true }),
+    [startNewChatWithPrompt],
+  );
   const openSettingsThreadSessionById = useCallback<SettingsOpenThread>(
     async (threadId, context) => {
       const opened = await openAttachedThreadSessionById(threadId, context);
@@ -7655,9 +7667,11 @@ export function WorkbenchRuntime({
                   >
                     <LinkOpeningProvider router={linkRouter}>
                       <CustomizeItemOpenerContext value={openCustomizeItem}>
-                        <ShowPagesInChatContext value={sessionCommands.showPagesInChat}>
-                          {workbench}
-                        </ShowPagesInChatContext>
+                        <ModNewChatContext value={openModNewChat}>
+                          <ShowPagesInChatContext value={sessionCommands.showPagesInChat}>
+                            {workbench}
+                          </ShowPagesInChatContext>
+                        </ModNewChatContext>
                       </CustomizeItemOpenerContext>
                     </LinkOpeningProvider>
                   </GitHubSettingsNavigationProvider>

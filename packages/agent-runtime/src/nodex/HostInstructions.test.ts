@@ -121,6 +121,7 @@ const OWN_PROMPT = {
   name: "Translator",
   text: "You translate what you are given.",
   nodex: false,
+  mods: false,
   instructions: false,
 };
 

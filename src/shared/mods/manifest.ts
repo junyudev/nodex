@@ -6,6 +6,7 @@ import {
   modDescription,
   modLanguageTag,
   modTitle as title,
+  type ModContributionKind,
   type ModLocalization,
   type ModLocalizations,
 } from "./mod-localizations";
@@ -116,6 +117,28 @@ const modTheme = z.strictObject({
   accent: z.strictObject({ light: hexColor, dark: hexColor.optional() }),
 });
 
+/**
+ * A system prompt the person can start a chat with. Its words are a file in the package, so the
+ * whole of it can be read before the Mod is installed. Each switch leaves something out.
+ */
+const modSystemPrompt = z
+  .strictObject({
+    id: contributionId,
+    title,
+    /** Replaces the Agent's own main prompt. Without it, the chat keeps the Agent's. */
+    file: packagePath.regex(/\.md$/i, "Use a Markdown file.").optional(),
+    /** Whether the chat has Nodex's tools and the guidance for using them. */
+    nodex: z.boolean().default(true),
+    /** Whether the chat has other Mods' skills and tools. It always has this Mod's. */
+    mods: z.boolean().default(true),
+    /** Whether the chat reads the person's instructions and files such as AGENTS.md. */
+    instructions: z.boolean().default(true),
+  })
+  .refine(
+    ({ file, nodex, mods, instructions }) => file !== undefined || !(nodex && mods && instructions),
+    { path: ["file"], message: "Name a Markdown file, or this is the standard system prompt." },
+  );
+
 export type ModViewPlacement = z.infer<typeof modViewSurface> | z.infer<typeof modViewFiles>;
 type Placed<View> = View extends unknown
   ? Omit<View, "in"> & { readonly in: readonly ModViewPlacement[] }
@@ -124,6 +147,11 @@ export type ModView = Placed<z.infer<typeof modView>>;
 export type ModCommandContext = z.infer<typeof modCommandContext>;
 export type ModCommand = z.infer<typeof modCommand>;
 export type ModTheme = z.infer<typeof modTheme>;
+export type DeclaredModSystemPrompt = z.infer<typeof modSystemPrompt>;
+/** A system prompt with the words its file holds, or null where it keeps the Agent's own. */
+export type ModSystemPrompt = Omit<DeclaredModSystemPrompt, "file"> & {
+  readonly text: string | null;
+};
 export type { ModLocalization, ModLocalizations };
 
 /** What Nodex uses of a `mod.json`. Parts it could not read are left out. */
@@ -140,9 +168,15 @@ export interface ModManifest {
   readonly views: readonly ModView[];
   readonly commands: readonly ModCommand[];
   readonly themes: readonly ModTheme[];
+  readonly systemPrompts: readonly ModSystemPrompt[];
   readonly localizations?: ModLocalizations;
   /** Tools of commands Nodex skipped. They stay hidden from Agents like every command's tool. */
   readonly skippedCommandTools?: readonly { readonly server: string; readonly tool: string }[];
+}
+
+/** The `mod.json` alone. Its system prompts still name the files that hold their words. */
+export interface DeclaredModManifest extends Omit<ModManifest, "systemPrompts"> {
+  readonly systemPrompts: readonly DeclaredModSystemPrompt[];
 }
 
 export interface ModManifestIssue {
@@ -159,7 +193,7 @@ export interface ModManifestIssue {
 export type ModManifestParse =
   | {
       readonly status: "read";
-      readonly manifest: ModManifest;
+      readonly manifest: DeclaredModManifest;
       readonly issues: readonly ModManifestIssue[];
     }
   /** The file is no manifest this Nodex can use, so it adds nothing. */
@@ -207,10 +241,18 @@ function readPart<T>(
 
 const UNKNOWN_PART = "This version of Nodex does not know this part.";
 
+/** What one entry of each list is called in a message to the Mod's author. */
+const ENTRY_NAMES: Readonly<Record<ModContributionKind, string>> = {
+  views: "view",
+  commands: "command",
+  themes: "theme",
+  systemPrompts: "system prompt",
+};
+
 /** Reads a contribution list entry by entry. Of several entries with one id, the first counts. */
 function readEntries<T extends { readonly id: string }>(
   manifest: Readonly<Record<string, unknown>>,
-  kind: "views" | "commands" | "themes",
+  kind: ModContributionKind,
   limit: number,
   read: (value: unknown, field: string) => T | undefined,
   report: Report,
@@ -221,14 +263,15 @@ function readEntries<T extends { readonly id: string }>(
     report("skipped", kind, "Expected a list.");
     return [];
   }
-  if (value.length > limit) report("skipped", kind, `Nodex reads the first ${limit} ${kind}.`);
+  if (value.length > limit)
+    report("skipped", kind, `Nodex reads the first ${limit} ${ENTRY_NAMES[kind]}s.`);
   const entries = new Map<string, T>();
   value.slice(0, limit).forEach((item: unknown, index) => {
     const field = `${kind}.${index}`;
     const entry = read(item, field);
     if (!entry) return;
     if (entries.has(entry.id))
-      report("skipped", `${field}.id`, `Another ${kind.slice(0, -1)} uses "${entry.id}".`);
+      report("skipped", `${field}.id`, `Another ${ENTRY_NAMES[kind]} uses "${entry.id}".`);
     else entries.set(entry.id, entry);
   });
   return [...entries.values()];
@@ -319,7 +362,7 @@ function readLocalizations(
         const read: Record<string, string> = {};
         for (const [id, translated] of Object.entries(titles)) {
           const item = `${field}.${kind}.${id}`;
-          if (!declared.has(id)) report("skipped", item, `No ${kind.slice(0, -1)} uses "${id}".`);
+          if (!declared.has(id)) report("skipped", item, `No ${ENTRY_NAMES[kind]} uses "${id}".`);
           else {
             const text = readPart(title, translated, item, report);
             if (text !== undefined) read[id] = text;
@@ -387,6 +430,13 @@ export function parseModManifest(value: unknown): ModManifestParse {
     (item, field) => readPart(modTheme, item, field, report),
     report,
   );
+  const systemPrompts = readEntries(
+    value,
+    "systemPrompts",
+    16,
+    (item, field) => readPart(modSystemPrompt, item, field, report),
+    report,
+  );
   const localizations = readLocalizations(value, report);
   for (const key of Object.keys(value))
     if (!MANIFEST_PARTS.has(key)) report("unknown", key, UNKNOWN_PART);
@@ -401,6 +451,7 @@ export function parseModManifest(value: unknown): ModManifestParse {
       views,
       commands,
       themes,
+      systemPrompts,
       ...(localizations === undefined ? {} : { localizations }),
       ...(skippedCommandTools.length ? { skippedCommandTools } : {}),
     },
@@ -417,11 +468,14 @@ const MANIFEST_PARTS: ReadonlySet<string> = new Set([
   "views",
   "commands",
   "themes",
+  "systemPrompts",
   "localizations",
 ] satisfies readonly (keyof ModManifest)[]);
 
 /** Tools Nodex calls for itself. Agents never see them. */
-export function modHostOnlyTools(manifest: ModManifest): ReadonlySet<string> {
+export function modHostOnlyTools(
+  manifest: Pick<ModManifest, "commands" | "skippedCommandTools">,
+): ReadonlySet<string> {
   return new Set(
     [...manifest.commands, ...(manifest.skippedCommandTools ?? [])].map(
       ({ server, tool }) => `${server}\u0000${tool}`,
@@ -430,7 +484,7 @@ export function modHostOnlyTools(manifest: ModManifest): ReadonlySet<string> {
 }
 
 export const isModHostOnlyTool = (
-  manifest: ModManifest | null | undefined,
+  manifest: Parameters<typeof modHostOnlyTools>[0] | null | undefined,
   server: string,
   tool: string,
 ) =>
@@ -440,4 +494,4 @@ export const isModHostOnlyTool = (
 
 /** Whether the Mod changes Nodex itself, as opposed to only giving Agents skills and tools. */
 export const modExtendsNodex = (manifest: ModManifest | null | undefined) =>
-  !!manifest && manifest.views.length + manifest.commands.length + manifest.themes.length > 0;
+  !!manifest && MOD_LOCALIZED_KINDS.some((kind) => manifest[kind].length > 0);

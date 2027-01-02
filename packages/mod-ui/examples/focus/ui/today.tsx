@@ -14,6 +14,7 @@ import {
   Stack,
   Stat,
   Text,
+  startChat,
 } from "@nodex/mod-ui";
 import { clock, useFocus, useNow } from "./tasks";
 import { useWords } from "./words";
@@ -53,6 +54,14 @@ export default function Today({ surface }: { surface: string }) {
                 )}
                 {!compact && (
                   <Menu label={words.more}>
+                    <MenuItem
+                      icon="chat"
+                      onClick={() =>
+                        void startChat({ systemPrompt: "partner", message: task.title })
+                      }
+                    >
+                      {words.chat}
+                    </MenuItem>
                     <MenuItem icon="trash" danger onClick={() => focus.remove(task.id)}>
                       {words.remove}
                     </MenuItem>

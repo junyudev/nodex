@@ -4,7 +4,7 @@ import type {
   AgentRuntimeControlInput,
   AgentRuntimeInspection,
   AgentRuntimeOverviewInput,
-  AgentRuntimeLaunch,
+  AgentRuntimeLaunchRequest,
   AgentRuntimeLaunchResult,
   AgentRuntimeSessionTarget,
   AgentRuntimeMessageInput,
@@ -317,7 +317,7 @@ export function subscribeAgentRuntimeMessageChanges(
 
 export interface AgentRuntimeRendererTransport {
   readonly restart: (input: { readonly generation: string }) => Promise<void>;
-  readonly launch: (input: AgentRuntimeLaunch) => Promise<AgentRuntimeLaunchResult>;
+  readonly launch: (input: AgentRuntimeLaunchRequest) => Promise<AgentRuntimeLaunchResult>;
   readonly prewarm: (input: AgentRuntimePrewarmInput) => Promise<void>;
   readonly read: (
     target: AgentRuntimeSessionTarget,

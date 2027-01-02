@@ -142,9 +142,9 @@ See [Moving a Chat](codex-managed-worktree-lifecycle-behavior.md#moving-a-chat).
 
 ## System prompt
 
-System prompt appears only in a Chat that started with one of the person's own
-[system prompts](agent-instructions-behavior.md#system-prompts). Its row names the prompt, and
-activating it opens the exact words the Chat keeps and what else it receives, read only.
+System prompt appears only in a Chat that started with a
+[system prompt](agent-instructions-behavior.md#system-prompts) of the person's own or a Mod's. Its row
+names the prompt, and activating it opens the exact words the Chat keeps and what else it receives, read only.
 
 ## Folder
 

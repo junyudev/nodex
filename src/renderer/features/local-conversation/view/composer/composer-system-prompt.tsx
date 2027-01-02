@@ -1,9 +1,7 @@
-import { InstructionsIcon } from "@/components/shared/icons";
-import {
-  systemPromptReceives,
-  systemPromptTitle,
-} from "@/features/instructions/system-prompt-presentation";
+import { systemPromptReceives } from "@/features/instructions/system-prompt-presentation";
+import { SystemPromptIcon } from "@/features/instructions/view/system-prompt-icon";
 import { useIntl, type IntlShape } from "@/lib/i18n";
+import type { SystemPromptOption } from "../../../../../shared/system-prompts";
 import type { SystemPromptChoice, ThreadFooterModel } from "../../thread-stage-types";
 import { ComposerModeChip } from "./composer-mode-chip";
 
@@ -21,7 +19,7 @@ export function systemPromptChoiceHint(
   { prompts, selected }: SystemPromptChoice,
   intl: Pick<IntlShape, "formatMessage">,
 ): string {
-  if (selected) return systemPromptTitle(selected, intl);
+  if (selected) return selected.prompt.name;
   return prompts.length > 0
     ? intl.formatMessage({
         id: "systemPrompts.chooseForChat",
@@ -33,32 +31,32 @@ export function systemPromptChoiceHint(
       });
 }
 
-/** The person's system prompt the chat will start with; removing it leaves the standard one. */
+/** The system prompt the chat will start with; removing it leaves the standard one. */
 export function ComposerSystemPromptChip({
-  prompt,
+  option,
   disabled,
   onRemove,
 }: {
-  readonly prompt: NonNullable<SystemPromptChoice["selected"]>;
+  readonly option: SystemPromptOption;
   readonly disabled: boolean;
   readonly onRemove: () => void;
 }) {
   const intl = useIntl();
-  const title = systemPromptTitle(prompt, intl);
+  const { prompt } = option;
   return (
     <ComposerModeChip
-      icon={InstructionsIcon}
-      label={title}
+      icon={<SystemPromptIcon option={option} className="icon-xs" />}
+      label={prompt.name}
       ariaLabel={intl.formatMessage(
         {
           id: "systemPrompts.removeFromChat",
           defaultMessage: "Remove system prompt {name}",
         },
-        { name: title },
+        { name: prompt.name },
       )}
       tooltip={
         <span className="flex flex-col">
-          <span>{title}</span>
+          <span>{prompt.name}</span>
           <span className="text-token-description-foreground">
             {systemPromptReceives(prompt, intl)}
           </span>

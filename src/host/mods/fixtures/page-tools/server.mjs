@@ -35,14 +35,22 @@ const outlineTool = {
   _meta: { ui: { resourceUri: uri } },
 };
 
+const pageCommandInput = {
+  type: "object",
+  properties: { context: { type: "object", properties: { page } } },
+  required: ["context"],
+};
+
 const countTool = {
   name: "count_words",
   description: "Count words and headings in the Page.",
-  inputSchema: {
-    type: "object",
-    properties: { context: { type: "object", properties: { page } } },
-    required: ["context"],
-  },
+  inputSchema: pageCommandInput,
+};
+
+const editTool = {
+  name: "edit_page",
+  description: "Open a new chat with the Page editor about the Page.",
+  inputSchema: pageCommandInput,
 };
 
 /** Recognize Markdown headings and skip examples inside fenced code. */
@@ -79,6 +87,21 @@ function countWords(args) {
   return {
     content: textContent(`${words} ${words === 1 ? "word" : "words"}, ${headings} ${headings === 1 ? "heading" : "headings"}`),
     _meta: { "app.jyu.nodex/open": "outline" },
+  };
+}
+
+/** Opens a new chat on the Mod's own system prompt. The person reads the message and sends it. */
+function editPage(args) {
+  const subject = args.context?.page;
+  if (!subject) return { content: textContent("Open a Page to edit it.") };
+  return {
+    content: [],
+    _meta: {
+      "app.jyu.nodex/new-chat": {
+        systemPrompt: "editor",
+        message: `Read [${subject.title}](nodex://pages/${subject.id}) and suggest what to change first.`,
+      },
+    },
   };
 }
 
@@ -224,7 +247,7 @@ function handle(method, params) {
         capabilities: { tools: {}, resources: {} },
       };
     case "tools/list":
-      return { tools: [outlineTool, countTool] };
+      return { tools: [outlineTool, countTool, editTool] };
     case "tools/call": {
       const args = params.arguments ?? {};
       if (params.name === outlineTool.name) {
@@ -237,6 +260,7 @@ function handle(method, params) {
         };
       }
       if (params.name === countTool.name) return countWords(args);
+      if (params.name === editTool.name) return editPage(args);
       return undefined;
     }
     case "resources/list":

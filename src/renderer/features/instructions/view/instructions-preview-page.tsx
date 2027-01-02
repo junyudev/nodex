@@ -11,6 +11,7 @@ import { SearchablePageLayout } from "@/components/ui/searchable-page-layout";
 import { PageEmptyState, PageSection } from "@/components/ui/section-header";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
+import { useSystemPromptOptions } from "@/lib/system-prompt-options";
 import { cn } from "@/lib/utils";
 import {
   describeInstructionTarget,
@@ -21,11 +22,12 @@ import type { InstructionFilesContext } from "../../../../shared/instruction-fil
 import type { CustomizeItemHost } from "../../plugins/customize-navigation";
 import { instructionTargetAgents } from "../instruction-catalog";
 import { fileName, useInstructionFiles } from "../instruction-files";
-import { useAgentInstructions, useSystemPrompts } from "../use-agent-guidance";
+import { useAgentInstructions } from "../use-agent-guidance";
 import { agentInstructionsTitle } from "../instruction-presentation";
-import { standardSystemPromptTitle, systemPromptTitle } from "../system-prompt-presentation";
+import { MODS_TITLE } from "../system-prompt-presentation";
 import { GuidanceText } from "./guidance-text";
 import { alwaysReadFiles, readsFile } from "./instruction-file-rows";
+import { SystemPromptPicker } from "./system-prompt-picker";
 import { codexAgent } from "../../../../shared/agents/codex";
 
 /**
@@ -108,11 +110,11 @@ export function InstructionsPreviewPage({
   const intl = useIntl();
   const { navigation, onTitleChange } = host;
   const model = useAgentInstructions();
-  const systemPrompts = useSystemPrompts();
+  const { options: systemPrompts } = useSystemPromptOptions(context.projectId);
   const providers = useCurrentAgentRuntimeProviders().data ?? [];
-  const systemPrompt = systemPrompts.items.find(({ id }) => id === systemPromptId) ?? null;
-  // Only the Agents a chat could start with: a system prompt of the person's needs one that
-  // accepts it.
+  const option = systemPrompts.find(({ id }) => id === systemPromptId);
+  const systemPrompt = option?.prompt;
+  // Only the Agents a chat could start with: a chosen system prompt needs one that accepts it.
   const agents = instructionTargetAgents(
     systemPrompt ? providers.filter(({ replacesSystemPrompt }) => replacesSystemPrompt) : providers,
   );
@@ -158,13 +160,29 @@ export function InstructionsPreviewPage({
     defaultMessage: "Left out by this system prompt",
   });
   const retarget = (next: { agentId?: string; systemPromptId?: string | undefined }) => {
-    const target = { agentId: agent.instanceId, systemPromptId: systemPrompt?.id, ...next };
+    const target = { agentId: agent.instanceId, systemPromptId: option?.id, ...next };
     const chosen = providers.find(({ instanceId }) => instanceId === target.agentId);
     host.onRetarget(
       { kind: "agent_instructions", ...target },
       { title: agentInstructionsTitle(chosen ? instructionAgentLabel(chosen) : null, intl) },
     );
   };
+  const mod = systemPrompt?.mod;
+  let modsNote = leftOut;
+  if (systemPrompt?.mods ?? true)
+    modsNote = intl.formatMessage({
+      id: "instructions.preview.mods",
+      defaultMessage: "It can use the skills and tools of the Mods you have on.",
+    });
+  else if (mod)
+    modsNote = intl.formatMessage(
+      {
+        id: "instructions.preview.onlyMod",
+        defaultMessage:
+          "It can use the skills and tools of {mod}. This system prompt leaves out the other Mods.",
+      },
+      { mod: mod.name },
+    );
   const yoursTitle = intl.formatMessage({
     id: "instructions.section.yours",
     defaultMessage: "Your instructions",
@@ -239,20 +257,12 @@ export function InstructionsPreviewPage({
         })}
         headerAction={
           <>
-            {systemPrompts.items.length > 0 ? (
-              <NodexOptionPicker
-                search="none"
-                align="end"
-                value={systemPrompt?.id ?? ""}
-                options={[
-                  { value: "", label: standardSystemPromptTitle(intl) },
-                  ...systemPrompts.items.map((prompt) => ({
-                    value: prompt.id,
-                    label: systemPromptTitle(prompt, intl),
-                  })),
-                ]}
-                onValueChange={(next) => retarget({ systemPromptId: next || undefined })}
-                triggerButton={
+            {systemPrompts.length > 0 ? (
+              <SystemPromptPicker
+                value={option?.id ?? null}
+                options={systemPrompts}
+                onValueChange={(next) => retarget({ systemPromptId: next ?? undefined })}
+                trigger={(name) => (
                   <ToolbarButton
                     color="ghost"
                     aria-label={intl.formatMessage({
@@ -260,14 +270,10 @@ export function InstructionsPreviewPage({
                       defaultMessage: "System prompt",
                     })}
                   >
-                    <span className="max-w-40 truncate">
-                      {systemPrompt
-                        ? systemPromptTitle(systemPrompt, intl)
-                        : standardSystemPromptTitle(intl)}
-                    </span>
+                    <span className="max-w-40 truncate">{name}</span>
                     <ChevronDownMdIcon />
                   </ToolbarButton>
-                }
+                )}
               />
             ) : null}
             <NodexOptionPicker
@@ -296,16 +302,20 @@ export function InstructionsPreviewPage({
           </>
         }
       >
-        {systemPrompt?.main === "yours" ? (
+        {typeof systemPrompt?.text === "string" ? (
           <Layer
             title={mainTitle}
             note={intl.formatMessage(
               {
-                id: "instructions.preview.mainYours",
+                id: "instructions.preview.mainReplaced",
                 defaultMessage:
-                  "Yours, in place of {agent}’s own. {agent} adds its environment, permissions and tools itself.",
+                  "{from, select, mod {From {mod}} other {Yours}}, in place of {agent}’s own. {agent} adds its environment, permissions and tools itself.",
               },
-              { agent: agent.label },
+              {
+                agent: agent.label,
+                from: systemPrompt.mod ? "mod" : "yours",
+                mod: systemPrompt.mod?.name,
+              },
             )}
             text={systemPrompt.text}
             initiallyOpen
@@ -354,6 +364,9 @@ export function InstructionsPreviewPage({
             <SectionNote>{leftOut}</SectionNote>
           </PageSection>
         )}
+        <PageSection title={intl.formatMessage(MODS_TITLE)}>
+          <SectionNote>{modsNote}</SectionNote>
+        </PageSection>
         {personal ? (
           <Layer
             title={yoursTitle}

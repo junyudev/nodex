@@ -26,7 +26,7 @@ export interface AgentRuntimeComposerChoice {
   readonly selection?: AgentModelSelection;
   readonly interactionMode?: "default" | "plan";
   readonly runtimeMode?: RuntimeMode;
-  /** One of the person's system prompts, read when the chat starts. */
+  /** The system prompt to start the chat on, read when it starts. */
   readonly systemPromptId?: string;
 }
 export type AgentRuntimeComposerChoices = Readonly<Record<string, AgentRuntimeComposerChoice>>;

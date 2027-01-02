@@ -27,6 +27,7 @@ import type { ModPageContext, PluginAppLaunchInput } from "../../shared/agent-pl
 import {
   includesProject,
   pluginInstallation,
+  pluginLabels,
   type CatalogPlugin,
 } from "../../host/agent-plugins/PluginCatalog";
 import type {
@@ -51,6 +52,7 @@ import { localFileWatchHost } from "../file-watch-host";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { WorkspaceFileQueries } from "../host-runtime/WorkspaceFileQueries";
 import { isModHostOnlyTool, type ModManifest } from "../../shared/mods/manifest";
+import { MOD_NEW_CHAT_RESULT, readModNewChat } from "../../shared/mods/new-chat";
 import { isModNodexTool, MOD_VIEW_METHODS } from "../../shared/mods/nodex-tools";
 import { modNameFromId } from "../../shared/mods/registry";
 import type { ModDiagnosticMessage } from "../../shared/mods/registry";
@@ -171,18 +173,11 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
   const superviseWatch = yield* FiberMap.runtime(watches)();
   const getCatalog = (projectId: string | null) =>
     catalog(projectId).pipe(Effect.mapError(() => unavailable));
-  const pluginName = (plugin: CatalogPlugin) =>
-    plugin.presentation?.pluginName ??
-    (plugin.package?.presentation?.displayName || plugin.package?.identity.name || plugin.id);
   const sourceFor = ({ id, root, package: pkg }: CatalogPlugin) =>
     root && pkg ? pluginInstallation(home, id, root, pkg) : null;
-  const labelMetadata = (plugin: CatalogPlugin) => {
-    const localizations = plugin.package?.mod?.localizations;
-    return { pluginName: pluginName(plugin), ...(localizations && { localizations }) };
-  };
   const appPresentation = (plugin: CatalogPlugin, entryTitle: string, modViewId?: string) => ({
     ...plugin.presentation,
-    ...labelMetadata(plugin),
+    ...pluginLabels(plugin),
     entryTitle,
     ...(modViewId && { modViewId }),
   });
@@ -508,7 +503,7 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
             id,
             title,
             pluginId: plugin.id,
-            ...labelMetadata(plugin),
+            ...pluginLabels(plugin),
             logoUrl: plugin.presentation?.logoUrl ?? null,
             glyphUrl: plugin.presentation?.glyphUrl ?? null,
           }));
@@ -523,7 +518,7 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
         return (plugin.package?.mod?.themes ?? []).map((theme) => ({
           ...theme,
           pluginId: plugin.id,
-          ...labelMetadata(plugin),
+          ...pluginLabels(plugin),
         }));
       }),
     ),
@@ -620,6 +615,13 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
           ...commandUnavailable,
           message: text || commandUnavailable.message,
         });
+      const requested = result._meta?.[MOD_NEW_CHAT_RESULT];
+      if (requested !== undefined) {
+        const read = readModNewChat(pluginId, mod, requested);
+        return read.status === "read"
+          ? { text, newChat: read.chat }
+          : yield* Effect.fail({ ...commandUnavailable, message: read.message });
+      }
       const open = result._meta?.[`${NODEX_PLUGIN_NAMESPACE}/open`];
       const view = mod.views.find(({ id }) => id === open);
       if (!view) return { text };
@@ -725,6 +727,14 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
           message: 'Agent history access is for Mods that declare "get_usage_history".',
         });
       return {};
+    }
+    if (method === MOD_VIEW_METHODS.startChat) {
+      // The window opens what Main read, so a view can only name its own Mod's system prompts.
+      if (view.mod === undefined) return yield* Effect.fail(unsupported);
+      const read = readModNewChat(view.binding.pluginId, view.mod, params);
+      if (read.status === "rejected")
+        return yield* Effect.fail({ code: "invalid_input", message: read.message });
+      return read.chat;
     }
     if (method === MOD_VIEW_METHODS.callNodexTool || method === "tools/call") {
       if (view.mod === undefined) return yield* Effect.fail(unsupported);

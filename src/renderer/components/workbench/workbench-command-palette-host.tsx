@@ -1,18 +1,21 @@
 import type { WorkbenchModRailNavigation } from "@/lib/workbench-mod-rail";
 import type { PluginAppDestination } from "../../../shared/agent-plugins/app-binding";
-import type { ModCommandInvocation } from "../../../shared/agent-plugins/ipc";
+import type { ModCommandInvocation, ModCommandResult } from "../../../shared/agent-plugins/ipc";
 import { resourceLocationProjectId } from "../../../shared/resource-locations";
 import { useResourceLocation } from "@/lib/resource-location-queries";
-import { resolveModLocalization } from "@/lib/mod-localization";
+import { resolveModLocalization } from "../../../shared/mods/localize";
+import { useOpenModNewChat } from "@/lib/mod-new-chat";
 import { runPluginModCommand, useModCommands } from "@/lib/plugin-app-adapter";
 import { useLibraryImportLauncher } from "@/features/library-import/library-import-launcher";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { displaySkillDirectory, inventorySkills } from "@/features/skills/skill-presentation";
 import {
+  systemPromptReceives,
   systemPromptSummary,
-  systemPromptTitle,
 } from "@/features/instructions/system-prompt-presentation";
 import { useAgentInstructions, useSystemPrompts } from "@/features/instructions/use-agent-guidance";
+import { useSystemPromptOptions } from "@/lib/system-prompt-options";
+import { systemPromptTitle } from "../../../shared/system-prompts";
 import { fileName, useInstructionFiles } from "@/features/instructions/instruction-files";
 import {
   instructionTitle,
@@ -222,6 +225,11 @@ export function WorkbenchCommandPaletteHost({
       ? resourceLocationProjectId(pageLocation.segments)
       : modContext.projectId;
   const modCommands = useModCommands(projectId, open && !findingPage);
+  const openModNewChat = useOpenModNewChat();
+  const openModDestination = async ({ view, newChat }: ModCommandResult) => {
+    if (view) await openModView(view);
+    if (newChat) await openModNewChat?.(projectId, newChat);
+  };
   const executeMod = async (id: string) => {
     const command = modCommands.find((entry) => modCommandPaletteId(entry) === id);
     if (!command) return;
@@ -243,7 +251,7 @@ export function WorkbenchCommandPaletteHost({
         return;
       }
       if (result.value.text.trim()) toast.info(result.value.text);
-      if (result.value.view) await openModView(result.value.view);
+      await openModDestination(result.value);
     } catch {
       toast.danger(commandModName(), {
         description: getIntl().formatMessage({
@@ -599,6 +607,7 @@ function LocalCommandPalette({
   const providers = useAgentRuntimeProviders().data ?? [];
   const instructions = useAgentInstructions();
   const systemPrompts = useSystemPrompts();
+  const { options: promptOptions } = useSystemPromptOptions(customizeContext.projectId, props.open);
   const localHost = customizeContext.hostId === "local";
   const skills = useSkillInventory(customizeContext, props.open && localHost);
   const files = useInstructionFiles(customizeContext, props.open && localHost);
@@ -616,6 +625,15 @@ function LocalCommandPalette({
           title: systemPromptTitle(prompt, intl),
           description: systemPromptSummary(prompt, intl),
         })),
+        ...promptOptions
+          .filter(({ prompt }) => prompt.mod)
+          .map(({ id, prompt, from }): CustomizePaletteResult => ({
+            item: { kind: "system_prompt", systemPromptId: id },
+            title: prompt.name,
+            subtitle: prompt.mod?.name,
+            description: systemPromptReceives(prompt, intl),
+            iconUrl: from?.logoUrl ?? undefined,
+          })),
         ...(localHost && files.data?.status === "ok"
           ? files.data.value.files.map((file): CustomizePaletteResult => ({
               item: { kind: "instruction_file", fileId: file.id, path: file.path },

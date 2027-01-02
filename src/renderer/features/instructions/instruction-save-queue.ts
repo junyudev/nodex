@@ -24,6 +24,8 @@ export interface InstructionSaveQueue {
    * yet, or when a save covering the change failed.
    */
   readonly apply: (change: GuidanceChange) => Promise<boolean>;
+  /** Resolves once no change is left to save. */
+  readonly settled: () => Promise<void>;
 }
 
 const replay = (base: AgentGuidance, changes: readonly GuidanceChange[]) =>
@@ -74,6 +76,9 @@ export function createInstructionSaveQueue(port: InstructionSavePort): Instructi
       port.show(next);
       pending.push(change);
       return schedule();
+    },
+    async settled() {
+      await running;
     },
   };
 }

@@ -52,6 +52,7 @@ import { PluginWorksWith } from "./plugin-works-with";
 import { SkillInstructions } from "./skill-preview-modal";
 import { isCodexOnlyServer } from "../model/plugin-agent-support";
 import { ModContributionsSection } from "./mod-contributions";
+import { pluginDisplayName } from "../model/plugin-labels";
 import { modExtendsNodex } from "../../../../shared/mods/manifest";
 
 export type PluginApp = PluginDetailView["apps"][number];
@@ -932,11 +933,14 @@ export function PluginIncludes({
   readonly onConnectApp: (app: PluginApp) => void;
   readonly onRetryDetail: () => void;
 }) {
+  const { locale } = useIntl();
   const sections = [
     modExtendsNodex(view.mod) || view.modDiagnostics?.messages.length ? (
       <ModContributionsSection
         key="nodex"
         mod={view.mod}
+        name={pluginDisplayName(view, locale)}
+        navigation={navigation}
         diagnostics={view.modDiagnostics}
         runningId={view.summary.installed && view.summary.enabled ? view.summary.id : undefined}
       />

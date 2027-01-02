@@ -127,6 +127,8 @@ export const makeModPreviewRun = Effect.fnUntraced(function* ({
         return ask("saveFile", params, { status: "saved" });
       case "ui/open-link":
         return sent > 0 ? ask("openLink", params) : refuse(MOD_UI_NEEDS_ACTION);
+      case MOD_VIEW_METHODS.startChat:
+        return sent > 0 ? ask("startChat", params) : refuse(MOD_UI_NEEDS_ACTION);
       case "ui/message":
         if (surface !== "chat") return refuse("sendMessage needs a view beside a chat.");
         return sent > 0

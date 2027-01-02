@@ -69,7 +69,7 @@ import type { CodexExecutionProfile } from "../../../shared/codex-execution-prof
 import type { ComposerIntelligenceSelection } from "./view/composer/composer-intelligence-types";
 import type { CommandShortcutPresentation } from "../../../shared/command-keybindings";
 import type { LocalConversationAttachmentState } from "./conversation-attachment-state";
-import type { ChatSystemPrompt, SavedSystemPrompt } from "../../../shared/system-prompts";
+import type { ChatSystemPrompt, SystemPromptOption } from "../../../shared/system-prompts";
 
 /** How ensuring a Project's default draft treats the window. */
 export interface EnsureDefaultDraftOptions {
@@ -369,10 +369,10 @@ export type StoppableBackgroundTasks = ConversationBackgroundTasks &
 
 /** The system prompts an unstarted chat can start with. */
 export interface SystemPromptChoice {
-  /** The person's that are ready to use, in their order. */
-  readonly prompts: readonly SavedSystemPrompt[];
+  /** The person's that are ready to use, in their order, then the ones their Mods bring. */
+  readonly prompts: readonly SystemPromptOption[];
   /** The one the chat starts with, or null for the standard one. */
-  readonly selected: SavedSystemPrompt | null;
+  readonly selected: SystemPromptOption | null;
   /** Why the selected Agent takes only the standard one, or null when it takes them all. */
   readonly unavailableReason: string | null;
   readonly choose: (systemPromptId: string | null) => void;
@@ -605,7 +605,9 @@ export interface ThreadStageActions {
   onStartNewChatWithPrompt?: (input: {
     projectId: string | null;
     prompt: string;
-    /** Starts the chat with one of the person's system prompts chosen. */
+    /** Adds the prompt to what the person already typed there, instead of taking its place. */
+    keepsText?: boolean;
+    /** Starts the chat with this system prompt chosen. */
     systemPromptId?: string;
     isSourceCurrent?: () => boolean;
   }) => Promise<void>;

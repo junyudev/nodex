@@ -132,6 +132,8 @@ const replySchema = z.discriminatedUnion("success", [
     }),
   }),
 ]);
+type PluginsOpenRequest = Extract<AgentHostRequest, { operation: "plugins.open" }>["request"];
+
 const hostIdentitySchema = z.object({
   runtimeId: z.string().min(1),
   runtimeGeneration: z.string().min(1),
@@ -193,12 +195,14 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
     operation: z.literal("plugins.open"),
     identity: hostIdentitySchema,
     attachmentId: z.uuid(),
+    // Decoding drops a field it does not know, so each one the Runtime can send is named here.
     request: z.object({
       threadId: z.string().min(1),
       projectId: z.string().min(1).nullable(),
       backend: z.enum(["codex", "claude", "acp", "opencode", "antigravity"]),
+      onlyPluginIds: z.array(z.string().min(1)).optional(),
       sourceThreadId: z.string().min(1).optional(),
-    }),
+    } satisfies Record<keyof PluginsOpenRequest, z.ZodType>),
   }),
   z.object({
     type: z.literal("host.request"),

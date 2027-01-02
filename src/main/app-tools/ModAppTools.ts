@@ -16,12 +16,22 @@ import type { AppToolInvocation } from "./AppToolInvocationInbox";
 import { parseAppToolArguments, toolFailure, toolSuccess } from "./app-tool-result";
 
 function summarize({ record, package: pkg }: ModAuthoringEntry) {
+  const mod = pkg?.mod;
   return {
     id: record.id,
     name: record.name,
     sourceKind: record.source.kind,
     enabled: record.enabled,
-    contributions: pkg?.mod ?? null,
+    // A system prompt's words are in its file, and can be far longer than the rest.
+    contributions: mod
+      ? {
+          ...mod,
+          systemPrompts: mod.systemPrompts.map(({ text, ...prompt }) => ({
+            ...prompt,
+            characters: text?.length ?? null,
+          })),
+        }
+      : null,
   };
 }
 

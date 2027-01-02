@@ -1874,7 +1874,10 @@ function readStoredEntries<Entry extends { readonly id: string }>(
 function readStoredSystemPrompts(stored: unknown): SavedSystemPrompt[] {
   if (!Array.isArray(stored)) return [];
   return readStoredEntries(stored as unknown[], SYSTEM_PROMPTS_MAX_COUNT, (entry) =>
-    SavedSystemPromptSchema.safeParse(entry),
+    // One written before Mods were a choice of their own had them.
+    SavedSystemPromptSchema.safeParse(
+      typeof entry === "object" && entry !== null ? { mods: true, ...entry } : entry,
+    ),
   );
 }
 

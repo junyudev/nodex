@@ -160,10 +160,8 @@ import { threadWorkspaceAvailabilityQuery } from "@/lib/managed-worktree-runtime
 import { queryKeys } from "@/lib/query-keys";
 import type { ThreadWorkspaceAvailability } from "../../../shared/types";
 import { spaceQueryKey } from "@/lib/renderer-space";
-import { readChatSystemPrompt } from "@/lib/chat-system-prompt";
-import { systemPromptTitle } from "@/features/instructions/system-prompt-presentation";
+import { readChosenSystemPrompt, useSystemPromptOptions } from "@/lib/system-prompt-options";
 import { systemPromptToWrite, useSystemPrompts } from "@/features/instructions/use-agent-guidance";
-import { isSystemPromptReady } from "../../../shared/system-prompts";
 import { subscribeComposerSkillInvalidation } from "@/lib/skill-inventory-adapter";
 import { refreshWorkBuddyCatalog, subscribeAgentCatalogRefresh } from "@/lib/agent-catalog-refresh";
 import { agentTeammate } from "@/lib/agent-team";
@@ -1515,10 +1513,10 @@ export function useAgentRuntimeConversationAdapter(input: {
       : null;
   const unstartedKey = agentRuntimeChoiceKey.unstarted(input.sessionId);
   const systemPrompts = useSystemPrompts();
-  const readySystemPrompts = systemPrompts.items.filter(isSystemPromptReady);
+  const systemPromptOptions = useSystemPromptOptions(input.modelProjectId, target === null);
   const chosenSystemPrompt =
     (target === null &&
-      readySystemPrompts.find(({ id }) => id === choices[unstartedKey]?.systemPromptId)) ||
+      systemPromptOptions.options.find(({ id }) => id === choices[unstartedKey]?.systemPromptId)) ||
     null;
   const chooseSystemPrompt = (systemPromptId: string | null) =>
     void writeChoice(unstartedKey, { systemPromptId: systemPromptId ?? undefined });
@@ -1822,7 +1820,7 @@ export function useAgentRuntimeConversationAdapter(input: {
             defaultMessage:
               "Can’t use the system prompt “{name}”. Remove it from this chat to use this model.",
           },
-          { name: systemPromptTitle(chosenSystemPrompt, formatter) },
+          { name: chosenSystemPrompt.prompt.name },
         )
       : null;
   };
@@ -2318,8 +2316,9 @@ export function useAgentRuntimeConversationAdapter(input: {
                 request.prompt,
                 request.promptInput,
               );
-              const systemPrompt = await readChatSystemPrompt(
+              const systemPrompt = await readChosenSystemPrompt(
                 queryClient,
+                request.projectId,
                 choices[unstartedKey]?.systemPromptId,
               );
               const result = await handOver({ sessionId }, () =>
@@ -2334,7 +2333,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                   interactionMode:
                     resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,
                   runtimeMode: draft.runtimeMode,
-                  systemPrompt,
+                  systemPromptId: systemPrompt?.id,
                   runInTarget:
                     request.runInTarget === "newWorktree" ? "newWorktree" : "localProject",
                   runInEnvironmentPath: request.runInEnvironmentPath,
@@ -3107,9 +3106,9 @@ export function useAgentRuntimeConversationAdapter(input: {
     notice: composerNotice,
     systemPrompt: observed?.systemPrompt ?? null,
     systemPromptChoice:
-      target === null && systemPrompts.ready
+      target === null && systemPromptOptions.ready
         ? {
-            prompts: readySystemPrompts,
+            prompts: systemPromptOptions.options,
             selected: chosenSystemPrompt,
             unavailableReason:
               provider && !provider.replacesSystemPrompt

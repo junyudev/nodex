@@ -39,6 +39,7 @@ import {
 } from "../browser-application/BrowserApplication";
 import { BrowserProfileHelperPlatform } from "../browser/browser-profile-helper-client";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
+import { live as systemPromptsLive, SystemPrompts } from "../system-prompts/SystemPrompts";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import { ChatGptDesktop, live as chatGptDesktopLive } from "../codex-application/ChatGptDesktop";
 import { CodexAppServerCapabilities } from "../codex-runtime/CodexAppServerCapabilities";
@@ -432,6 +433,7 @@ export const live: Layer.Layer<
   | ModDevelopReviews
   | ModAuthoring
   | PluginCatalogSource
+  | SystemPrompts
   | SkillFileMutationLane
   | PluginService
   | CodexWorkspaceRouting
@@ -485,5 +487,5 @@ export const live: Layer.Layer<
   desktopTools,
   attachments,
   externalSuggestions,
-  pluginCatalog,
+  systemPromptsLive.pipe(Layer.provideMerge(pluginCatalog)),
 );

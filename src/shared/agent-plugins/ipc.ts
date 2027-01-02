@@ -3,6 +3,8 @@ import type { PluginAppCatalogEntry } from "./app-entrypoints";
 import type { ModPageContext, PluginAppLaunchInput } from "./launch-input";
 import type { PluginAppBinding, PluginAppDestination } from "./app-binding";
 import type { ModLocalizations, ModTheme } from "../mods/manifest";
+import type { ModNewChat } from "../mods/new-chat";
+import type { ModSystemPromptEntry } from "../system-prompts";
 
 export interface ModCommandEntry {
   readonly pluginId: string;
@@ -33,6 +35,7 @@ export interface ModCommandContextInput {
 export interface ModCommandResult {
   readonly text: string;
   readonly view?: PluginAppDestination;
+  readonly newChat?: ModNewChat;
 }
 
 export interface ModThemeEntry extends ModTheme {
@@ -83,6 +86,10 @@ export interface PluginAppIpcApi {
   "agent-plugins:mod-themes": {
     args: [];
     result: AgentPluginResult<readonly ModThemeEntry[]>;
+  };
+  "agent-plugins:mod-system-prompts": {
+    args: [projectId: string | null];
+    result: AgentPluginResult<readonly ModSystemPromptEntry[]>;
   };
   "agent-plugins:app-entries": {
     args: [projectId: string | null];

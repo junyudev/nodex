@@ -218,7 +218,8 @@ it.effect("keeps a chat with its own system prompt off Agents that would ignore 
         .pipe(Effect.result);
     assert.equal((yield* plan())._tag, "Success");
     assert.equal(
-      (yield* plan({ name: "Mine", text: "Mine", nodex: true, instructions: true }))._tag,
+      (yield* plan({ name: "Mine", text: "Mine", nodex: true, mods: true, instructions: true }))
+        ._tag,
       "Failure",
     );
   }).pipe(

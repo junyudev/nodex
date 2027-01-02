@@ -38,6 +38,7 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
       "description": "查看页面大纲和字数。",
       "views": { "outline": "页面大纲" },
       "commands": { "count-words": "统计字数" },
+      "systemPrompts": { "editor": "页面编辑" },
       "themes": { "fern": "蕨绿" }
     }
   },
@@ -71,6 +72,14 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
       "context": ["page"]
     }
   ],
+  "systemPrompts": [
+    {
+      "id": "editor",
+      "title": "Page editor",
+      "file": "./prompts/editor.md",
+      "instructions": false
+    }
+  ],
   "themes": [
     {
       "id": "fern",
@@ -87,7 +96,7 @@ SVG or PNG. Provide an optional \`glyph\` as a single-color SVG package path.
 Nodex tints the glyph for the rail, palette and menus.
 
 Use optional \`localizations\` to provide a Mod name, a description, and titles
-for declared view, command and theme IDs. Tags are BCP 47 language tags such as
+for declared view, command, system prompt and theme IDs. Tags are BCP 47 language tags such as
 \`zh-CN\`. Each field is optional. Nodex looks for a value in the exact display
 language tag, then the bare language (such as \`zh\`), then the first declared tag
 with the same primary language that provides the value. Matches ignore case.
@@ -96,8 +105,8 @@ Missing translations use the package's default description, name or title.
 Each contribution needs a title and an id of up to 63 lowercase letters,
 digits or hyphens, starting with a letter or digit. Ids must be unique within
 their kind. Titles are at most 80 characters. The manifest accepts up to 16
-\`views\`, 32 \`commands\` and 8 \`themes\`, and each array may be omitted. A
-view's \`in\` names at least one placement:
+\`views\`, 32 \`commands\`, 16 \`systemPrompts\` and 8 \`themes\`, and each array
+may be omitted. A view's \`in\` names at least one placement:
 
 - \`rail\`: an icon in the Workbench rail.
 - \`chat\`: beside a chat. It is one of the tools in a new tab there, which the
@@ -204,12 +213,15 @@ It runs while the section is open.
 - \`sendMessage(text)\`: sends a message as the person to the chat the view is
   beside. It goes out at once, or waits its turn while the Agent works, and
   rejects when the chat cannot take it.
+- \`startChat({ systemPrompt?, message? })\`: opens a new chat with one of the
+  Mod's own [system prompts](#system-prompts) chosen, a message written, or both.
+  The person reads it and sends it.
 - \`toast(message, { tone? })\`, \`copyText(text)\`,
   \`saveFile({ name, text? | dataUrl?, mimeType? })\`,
   \`requestAccess("agent-history")\`, and \`openLink(href)\`.
 
-\`sendMessage\` and \`openLink\` work only right after the person did something
-in the view.
+\`sendMessage\`, \`startChat\` and \`openLink\` work only right after the person did
+something in the view.
 
 Mistakes appear in the Mod's diagnostics with the file and line. An open view
 starts again by itself when its package changes; only \`useStored\` values stay.
@@ -268,6 +280,8 @@ Mod review. Omit tools the views do not use.
   dialog and returns \`{ status: "saved" | "cancelled" }\`.
 - \`app.jyu.nodex/access/set\` takes \`{ access: "agent-history", granted }\`
   and returns \`{ access }\` after Nodex asks the person.
+- \`app.jyu.nodex/chats/new\` takes \`{ systemPrompt?, message? }\`, opens a new
+  chat for the person to send, and returns \`{}\`.
 - \`app.jyu.nodex/toast/show\` takes \`{ message, tone? }\` and shows one
   short line that goes away. \`tone\` is \`info\`, \`success\`, \`warning\` or \`danger\`.
 - A server-backed view can use \`tools/call\` for tools on its own server.
@@ -316,6 +330,34 @@ this Mod, put its id in the result metadata, for example
 \`"_meta": { "app.jyu.nodex/open": "outline" }\`. Nodex keeps command tools
 out of the Agent's tool list.
 
+To open a new chat instead, return
+\`"_meta": { "app.jyu.nodex/new-chat": { "systemPrompt": "editor", "message": "Read [Field notes](nodex://pages/PAGE_ID) and suggest what to change first." } }\`.
+Both fields are optional. \`systemPrompt\` is the id of one of the Mod's own. The
+message stands in the chat's composer, after anything the person typed there, and
+only they can send it. A Markdown link to a Page appears as the Page.
+
+### System prompts
+
+A system prompt is what a chat's Agent is told about who it is and how to work.
+Give the Mod one when its work needs another kind of Agent, such as an editor, a
+tutor or a reviewer. For knowledge that any chat can use when it comes up, write a
+skill instead.
+
+- \`file\` is a Markdown file of up to 64,000 characters. It stands in place of the
+  Agent's own main prompt, so say who the Agent is, what it does and how. Leave
+  \`file\` out to keep the Agent's own.
+- \`nodex\`, \`mods\` and \`instructions\` are \`true\` unless you turn them off.
+  \`nodex\` is Nodex's tools and guidance, \`mods\` the skills and tools of the
+  person's other Mods, and \`instructions\` the person's own instructions and files
+  such as \`AGENTS.md\`. The chat always has this Mod's own skills and tools, so the
+  prompt can rely on them. Turn something off only when it gets in the way.
+
+The person can read all of it before they install the Mod. They choose it for a new
+chat, or a command or view of the Mod opens one with it chosen. It cannot change any
+other chat, and there is no way to send the first message for them. A chat keeps the
+words it started with, so an edit reaches new chats only. Claude Code and Codex can
+start with one.
+
 ## Load and iterate
 
 1. Call \`mods\` with \`operation: "develop"\` and the absolute \`folder\` path.
@@ -328,10 +370,11 @@ out of the Agent's tool list.
    does not ask again, unless the Mod's name or folder changes.
    Use \`operation: "diagnostics"\` with the Mod id after each change, or
    call \`develop\` again to reload and inspect the package.
-4. Look at every \`ui\` view with \`operation: "preview"\`, as described below.
+4. Read the words of each system prompt once more as the Agent that receives them.
+5. Look at every \`ui\` view with \`operation: "preview"\`, as described below.
    Do not control the screen or the person's Nodex to see it. For an HTML view,
    open its file in a browser of your own.
-5. Tell the person where the Mod appears. When they like it, they can **Keep** it
+6. Tell the person where the Mod appears. When they like it, they can **Keep** it
    in Customize, which installs a copy, so the source folder may then move or go
    away. You can unload it with \`operation: "remove"\` and its id, which leaves
    the source folder on disk.
@@ -366,7 +409,7 @@ by default; \`onSubmit\` types the value and presses Enter.
 
 A preview starts with nothing stored, or with the \`stored\` values you give, and
 never touches the person's own. It calls the view's server for real. It writes
-down messages, toasts, copies, saved files and links instead of sending them, and
+down messages, new chats, toasts, copies, saved files and links instead of doing them, and
 \`callNodex\` fails in it, so it shows how the view looks when that happens.
 
 Look at the view empty, with real-looking content and with a lot of it, in each

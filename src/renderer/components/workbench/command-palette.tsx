@@ -66,6 +66,7 @@ export interface CustomizePaletteResult {
   readonly title: string;
   readonly subtitle?: string;
   readonly description?: string;
+  readonly iconUrl?: string;
 }
 
 interface CommandPaletteProps {
@@ -305,12 +306,13 @@ function CommandPaletteContents({
       : []),
     ...Array.from(
       customizeResultsById,
-      ([id, { item, title, subtitle, description }]): CommandPaletteCommand => ({
+      ([id, { item, title, subtitle, description, iconUrl }]): CommandPaletteCommand => ({
         kind: "command",
         id,
         title,
         subtitle: subtitle ?? "",
         description,
+        iconUrl,
         keywords:
           item.kind === "skill"
             ? ["skills"]

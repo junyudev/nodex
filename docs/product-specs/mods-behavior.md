@@ -94,7 +94,7 @@ instruction or instruction file opened from a chat opens beside that chat instea
   GitHub** (a repository URL with an optional branch or tag and folder inside it). Nodex copies
   the folder or checks out the repository, then shows what the copy contains before anything is
   installed: its name, version and developer; what it adds to Nodex (views and where they open,
-  commands, themes); what it gives Agents (skills, the command or address each MCP server runs,
+  commands, system prompts with their full text, themes); what it gives Agents (skills, the command or address each MCP server runs,
   hooks) and which Agents can use it; and that its servers run as code on this computer.
   Install installs exactly the reviewed copy; closing the dialog discards it. A folder that is
   not a Mod lists why. Installing a Mod whose name is already installed replaces it.
@@ -201,6 +201,7 @@ Agents.
   - copy an image or text;
   - save a file through the system save dialog;
   - show a short notification, which carries the Mod's icon;
+  - open a new chat with one of the Mod's own system prompts chosen, a message written, or both;
   - allow Agent history access, which Nodex confirms with the person in its own dialog
     ([usage history](usage-history-behavior.md#agent-history-access)).
 - **Commands** appear in the command palette under **Mods** as "<Command> · <Mod>", with the Mod's icon. Running one calls its
@@ -209,11 +210,21 @@ Agents.
   notification, and a command can open one of its Mod's views: beside the current Page or file
   when that view has such a placement, else beside the chat, else in the rail. Failures and
   timeouts name the Mod. A command's tool is for Nodex only; Agents never see it.
+- **New chats.** In place of a view, a command can open a new chat with one of the Mod's own system
+  prompts chosen, a message written, or both; a view can ask for the same. The chat is a draft in the
+  Project the command or view belongs to. The message follows anything the person already typed
+  there, and only the person sends it.
+- **System prompts** are choices for starting a chat with Claude Code or Codex
+  ([System prompts from Mods](agent-instructions-behavior.md#system-prompts-from-mods)). Each is a
+  title, a Markdown file in the package that stands in for the Agent's main prompt, or none to keep
+  the Agent's own, and switches that leave out Nodex's tools and guidance, other Mods, or the
+  person's instructions. The Mod's page lists them with **New chat**. One whose file is missing,
+  empty, too long or outside the package is left out and reported.
 - **Themes** add accent colors to Settings › Appearance, under the Mod's name. A chosen Mod
   theme follows the Mod's updates and returns to the default accent when the Mod is removed. The
   accent belongs to the whole app, so a Mod limited to chosen Projects offers no themes.
 - **Languages.** `localizations` translates a Mod's name, description and the titles of its views,
-  commands and themes, keyed by language tag. Nodex shows the strings for its display language,
+  commands, system prompts and themes, keyed by language tag. Nodex shows the strings for its display language,
   trying the exact tag, then the bare language, then the first tag with the same language, then
   the default strings. Every place that shows them follows a change of display language. A
   string with a mistake, or one for a contribution the Mod does not declare, is left out and
@@ -233,8 +244,8 @@ screen and has no network.
 - A view's own actions stand at the end of the line its title or tabs are on, or at the top right
   without one. In a Home section they join the section's heading.
 - A link shows its address on hover and opens only when the person chooses it.
-- A view sends a message to its chat, or asks to open an address, only right after the person did
-  something in it. Opening a view or a timer in it never does either.
+- A view sends a message to its chat, opens a new chat, or asks to open an address, only right after
+  the person did something in it. Opening a view or a timer in it never does.
 - When a view cannot start, it says so with the file, line and message, and offers **Retry** and
   **Open in Mods**. Something Nodex cannot use, such as an unknown icon, is left out and the rest
   of the view works. For a Developing Mod both appear on the Mod's page and reach the Agent.
@@ -285,7 +296,7 @@ screen:
 - The Agent can give sample stored values, a sample Page or file, and steps to take, such as typing
   in a field or choosing a button. A step that is not possible stops the preview and says what is.
 - It starts with nothing stored and keeps nothing. The Mod's own server runs as it does in the open
-  view. Messages, toasts, copies, saved files and links are listed instead of done, the person's
+  view. Messages, new chats, toasts, copies, saved files and links are listed instead of done, the person's
   Nodex data is refused, and a request for more access is answered as declined.
 - An installed or bundled Mod cannot be previewed.
 

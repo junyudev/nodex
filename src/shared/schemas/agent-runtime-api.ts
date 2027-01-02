@@ -6,12 +6,14 @@ import { AGENT_RUNTIME_ATTACHMENT_VARIANTS } from "../agent-runtime-attachments"
 import { AgentRuntimeInteractionModeSchema, AgentRuntimeModeSchema } from "./agent-runtime-mode";
 import { AudioInputSchema } from "./audio-input";
 import { PastedTextInfoSchema } from "./pasted-text";
+import { SystemPromptIdSchema } from "../system-prompt-limits";
 import { ChatSystemPromptSchema } from "../system-prompts";
 import { z } from "zod";
 import { RUNTIME_WORK_ID_PATTERN } from "../diagnostics/runtime-work";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@nodex/agent-runtime/contracts";
 import type {
   AgentRuntimeHostLaunchField,
+  AgentRuntimeLaunchRequest,
   AgentRuntimeLaunch,
   AgentRuntimeMessage,
 } from "../agent-runtime-api";
@@ -130,6 +132,7 @@ export const AgentRuntimeMessageSchema = z
       .optional(),
   })
   .strict() as z.ZodType<AgentRuntimeMessage>;
+/** A launch as Main keeps it until its chat has it, with the words of its system prompt. */
 export const AgentRuntimeLaunchSchema = z
   .object({
     launchId: id,
@@ -154,7 +157,7 @@ export const AgentRuntimeLaunchSchema = z
   })
   .strict() satisfies z.ZodType<RendererAgentRuntimeLaunch>;
 
-/** Every launch field a window or a remote client may author; Main-only fields are excluded. */
+/** Every field of a launch that began in a window or a remote client. */
 type RendererAgentRuntimeLaunch = Omit<AgentRuntimeLaunch, AgentRuntimeHostLaunchField>;
 type LaunchFieldMismatch =
   | Exclude<keyof RendererAgentRuntimeLaunch, keyof z.infer<typeof AgentRuntimeLaunchSchema>>
@@ -164,6 +167,9 @@ type LaunchFieldMismatch =
 const launchSchemaMatchesRendererFields: [LaunchFieldMismatch] extends [never] ? true : false =
   true;
 void launchSchemaMatchesRendererFields;
+export const AgentRuntimeLaunchRequestSchema = AgentRuntimeLaunchSchema.omit({ systemPrompt: true })
+  .extend({ systemPromptId: SystemPromptIdSchema.optional() })
+  .strict() satisfies z.ZodType<AgentRuntimeLaunchRequest>;
 export const AgentRuntimePrewarmInputSchema = AgentRuntimeTargetSchema.extend({
   modelSelection: AgentRuntimeModelSelectionSchema.optional(),
   interactionMode: AgentRuntimeInteractionModeSchema.optional(),

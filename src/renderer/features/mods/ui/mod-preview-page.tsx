@@ -7,7 +7,7 @@ import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { activateAppLocale } from "@/lib/app-locale";
 import { applyCodexDocumentTheme } from "@/lib/codex-theme-variant";
 import { createMaitaiStore, MaitaiProvider } from "@/lib/maitai";
-import { localizeModContribution } from "@/lib/mod-localization";
+import { localizeModContribution } from "../../../../shared/mods/localize";
 import { createNodexQueryClient } from "@/lib/query-client";
 import { readAccentColorPreferences, resolveAccentColorPreference } from "@/lib/theme-preferences";
 import { ModUiStore } from "./mod-ui-store";

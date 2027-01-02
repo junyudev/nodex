@@ -27,6 +27,7 @@ import { WorkspaceFileQueries } from "../../host-runtime/WorkspaceFileQueries";
 import { safeBroadcastToWindows, safeSendToWebContents } from "../../ipc-safe-send";
 import { DatabaseNotifierRuntime } from "../../host-runtime/DatabaseNotifierRuntime";
 import { makePluginAppViews } from "../../mcp-app/PluginAppViews";
+import { SystemPrompts } from "../../system-prompts/SystemPrompts";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
@@ -71,6 +72,7 @@ export const live = Layer.effectDiscard(
     const catalog = yield* PluginCatalogSource;
     const broker = yield* PluginMcpBroker;
     const mods = yield* ModRegistry;
+    const prompts = yield* SystemPrompts;
     const config = yield* MainConfig;
     const windows = yield* WindowRuntime;
     const files = yield* WorkspaceFileQueries;
@@ -214,6 +216,18 @@ export const live = Layer.effectDiscard(
     );
     yield* ipc.handleQuery("agent-plugins:mod-themes", (event) =>
       outcome(authorize(event).pipe(Effect.andThen(views.listThemes))),
+    );
+    yield* ipc.handleQuery("agent-plugins:mod-system-prompts", (event, raw) =>
+      outcome(
+        Effect.gen(function* () {
+          const owner = yield* authorize(event);
+          const projectId = yield* decode(projectIdSchema, raw);
+          yield* projectFor(owner.spaceId, projectId);
+          return yield* prompts
+            .fromMods(projectId)
+            .pipe(Effect.mapError(({ message }) => ({ code: unavailable.code, message })));
+        }),
+      ),
     );
     yield* ipc.handlePlainCommand("agent-plugins:mod-command-run", (event, raw) =>
       outcome(

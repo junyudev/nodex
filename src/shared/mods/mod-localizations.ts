@@ -15,7 +15,8 @@ export const modLanguageTag = z
   .regex(/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u, "Use a language tag such as zh-CN.");
 
 /** Contributions whose titles can be translated, by id. */
-export const MOD_LOCALIZED_KINDS = ["views", "commands", "themes"] as const;
+export const MOD_LOCALIZED_KINDS = ["views", "commands", "themes", "systemPrompts"] as const;
+export type ModContributionKind = (typeof MOD_LOCALIZED_KINDS)[number];
 
 const modLocalization = z.strictObject({
   displayName: modTitle.optional(),
@@ -23,6 +24,7 @@ const modLocalization = z.strictObject({
   views: z.record(modContributionId, modTitle).optional(),
   commands: z.record(modContributionId, modTitle).optional(),
   themes: z.record(modContributionId, modTitle).optional(),
+  systemPrompts: z.record(modContributionId, modTitle).optional(),
 });
 
 export const modLocalizations = z.record(modLanguageTag, modLocalization);

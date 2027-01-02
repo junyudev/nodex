@@ -19,10 +19,11 @@ import { ThreadSummaryPanelSection } from "./thread-summary-panel-section";
 
 /** The words a chat started with, which later edits to the saved prompt never change. */
 function ChatSystemPromptDialog({
-  systemPrompt: { name, text, nodex, instructions },
+  systemPrompt,
   onClose,
 }: ModalCloseProps & { readonly systemPrompt: ChatSystemPrompt }) {
   const intl = useIntl();
+  const { name, text } = systemPrompt;
   return (
     <NodexDialog
       open
@@ -40,12 +41,7 @@ function ChatSystemPromptDialog({
                   id: "systemPrompts.chat.description",
                   defaultMessage: "{receives}. This chat keeps the system prompt it started with.",
                 },
-                {
-                  receives: systemPromptReceives(
-                    { main: text === null ? "agent" : "yours", nodex, instructions },
-                    intl,
-                  ),
-                },
+                { receives: systemPromptReceives(systemPrompt, intl) },
               )}
             </NodexDialogDescription>
           </NodexDialogHeader>
@@ -62,7 +58,7 @@ function ChatSystemPromptDialog({
   );
 }
 
-/** Names the person's system prompt a chat runs on, and opens its words. */
+/** Names the system prompt a chat was started on, and opens its words. */
 export function ThreadSummarySystemPromptSection({
   title,
   systemPrompt,

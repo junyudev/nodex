@@ -4,7 +4,7 @@ import {
   type PluginAppCatalogEntry,
 } from "../../shared/agent-plugins/app-entrypoints";
 import type { WorkbenchRendererObservation } from "../../shared/nodex-app-tools/workbench";
-import { localizePluginApp } from "./mod-localization";
+import { localizePluginApp } from "../../shared/mods/localize";
 import type { PanelNewTabAction, PanelNewTabActionKind } from "./workbench-panel-actions";
 
 /** A view that a Mod or plugin offers beside a chat. */

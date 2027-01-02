@@ -1,5 +1,5 @@
-import type { PluginAppPresentation } from "../../shared/agent-plugins/app-binding";
-import type { ModLocalization, ModLocalizations } from "../../shared/mods/manifest";
+import type { PluginAppPresentation } from "../agent-plugins/app-binding";
+import type { ModContributionKind, ModLocalization, ModLocalizations } from "./mod-localizations";
 
 /**
  * Resolve one field from the exact tag, the bare language, or the first declared
@@ -33,7 +33,7 @@ export function resolveModLocalization(
 export function localizeModContribution(
   localizations: ModLocalizations | null | undefined,
   locale: string,
-  kind: "views" | "commands" | "themes",
+  kind: ModContributionKind,
   { id, title }: { readonly id: string; readonly title: string },
 ): string {
   const translated = resolveModLocalization(localizations, locale, (entry) => {

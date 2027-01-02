@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { COMPOSER_FOOTER_MODE_CHIP_CLASS_NAME } from "@/components/composer/composer-footer-controls";
 import { ClearIcon } from "@/components/shared/icons";
 import { cn } from "@/lib/utils";
@@ -9,7 +9,7 @@ import { NodexTooltip } from "./local-conversation-thread-composer-deps";
  * it is on: pointing at it shows that a click turns it off.
  */
 export function ComposerModeChip({
-  icon: Icon,
+  icon,
   label,
   ariaLabel,
   tooltip,
@@ -18,7 +18,7 @@ export function ComposerModeChip({
   labelClassName,
   onRemove,
 }: {
-  readonly icon: ComponentType<{ className?: string }>;
+  readonly icon: ReactNode;
   readonly label: string;
   readonly ariaLabel: string;
   readonly tooltip: ReactNode;
@@ -43,7 +43,7 @@ export function ComposerModeChip({
         className={cn(COMPOSER_FOOTER_MODE_CHIP_CLASS_NAME, className)}
         onClick={onRemove}
       >
-        <Icon className="icon-xs shrink-0 group-enabled:group-hover:hidden" />
+        <span className="flex shrink-0 group-enabled:group-hover:hidden">{icon}</span>
         <ClearIcon className="icon-xs hidden shrink-0 group-enabled:group-hover:block" />
         <span className={labelClassName}>{label}</span>
       </button>

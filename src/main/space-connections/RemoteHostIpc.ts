@@ -22,9 +22,11 @@ import {
 } from "../../host/work-application/execution-holds";
 import {
   AgentRuntimeAttachmentSchema,
-  AgentRuntimeLaunchSchema,
+  AgentRuntimeLaunchRequestSchema,
   type HostedChatAttachmentChunk,
 } from "../../shared/schemas/agent-runtime-api";
+import { ApplicationSettings } from "../settings/ApplicationSettings";
+import { resolveHostedLaunch } from "../system-prompts/SystemPrompts";
 import { makeHostedChatInput } from "./hosted-chat-input";
 import { readHostedChatAttachment } from "./hosted-chat-attachment";
 import { makeRemoteHostCall, RemoteHostError } from "./remote-host-call";
@@ -35,6 +37,7 @@ export const live = Layer.effectDiscard(
     const ipc = yield* ElectronIpc;
     const access = yield* CoreSessionAccess;
     const core = yield* CoreModules;
+    const settings = yield* ApplicationSettings;
     const hostedInput = yield* makeHostedChatInput;
     const callHost = yield* makeRemoteHostCall;
     const call = <K extends keyof IpcApi>(
@@ -171,7 +174,8 @@ export const live = Layer.effectDiscard(
     // A Member starts a new chat on the host, which makes them its owner; their own unstarted
     // draft keeps its identity.
     yield* ipc.handlePlainCommand("agent-runtime:session:launch", (_, input) =>
-      hosted(() => AgentRuntimeLaunchSchema.parse(input)).pipe(
+      hosted(() => AgentRuntimeLaunchRequestSchema.parse(input)).pipe(
+        Effect.flatMap(resolveHostedLaunch(settings)),
         Effect.flatMap(hostedInput.start),
         Effect.flatMap((start) => call<"agent-runtime:session:launch">("session_start", start)),
       ),
