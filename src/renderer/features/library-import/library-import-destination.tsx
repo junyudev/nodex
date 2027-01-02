@@ -1,15 +1,8 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { useState } from "react";
+import { PagePicker } from "@/components/library/page-picker";
 import { ChevronDownIcon, PageIcon, SettingsImportIcon } from "@/components/shared/icons";
-import {
-  NodexDestinationPicker,
-  NodexDestinationPickerOption,
-  NodexDestinationPickerSection,
-  NodexDestinationPickerStatus,
-  useDestinationPickerLoading,
-} from "@/components/ui/destination-picker";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import { useIntl } from "@/lib/i18n";
-import { useInteractivePageSearch } from "@/lib/interactive-page-search";
 import { presentSpaceTopLevel } from "@/lib/resource-location-presentation";
 import type { LibraryImportDestination } from "../../../shared/library-import";
 
@@ -24,13 +17,6 @@ export const LIBRARY_ROOT_DESTINATION: LibraryImportDestinationChoice = {
   title: null,
 };
 
-interface DestinationRow {
-  readonly id: string;
-  readonly choice: LibraryImportDestinationChoice;
-  readonly label: string;
-  readonly detail: string | null;
-}
-
 /** The footer control that says, and changes, where an import lands. */
 export function LibraryImportDestinationButton({
   value,
@@ -43,6 +29,10 @@ export function LibraryImportDestinationButton({
 }) {
   const intl = useIntl();
   const [open, setOpen] = useState(false);
+  const select = (choice: LibraryImportDestinationChoice) => {
+    onChange(choice);
+    setOpen(false);
+  };
   const label =
     value.destination.kind === "library"
       ? presentSpaceTopLevel(intl)
@@ -71,140 +61,27 @@ export function LibraryImportDestinationButton({
         </button>
       </NodexPopoverTrigger>
       <NodexPopoverContent side="top" align="start" className="p-0">
-        <LibraryImportDestinationPicker
-          onSelect={(choice) => {
-            onChange(choice);
-            setOpen(false);
+        <PagePicker
+          ariaLabel={intl.formatMessage({
+            id: "libraryImport.destination.label",
+            defaultMessage: "Import into",
+          })}
+          alternative={{
+            section: intl.formatMessage({
+              id: "libraryImport.destination.space",
+              defaultMessage: "Space",
+            }),
+            label: presentSpaceTopLevel(intl),
+            detail: intl.formatMessage({
+              id: "libraryImport.destination.topLevel",
+              defaultMessage: "Top level",
+            }),
+            icon: <SettingsImportIcon className="icon-xs" />,
+            onSelect: () => select(LIBRARY_ROOT_DESTINATION),
           }}
+          onSelect={({ pageId, title }) => select({ destination: { kind: "page", pageId }, title })}
         />
       </NodexPopoverContent>
     </NodexPopover>
-  );
-}
-
-function LibraryImportDestinationPicker({
-  onSelect,
-}: {
-  readonly onSelect: (choice: LibraryImportDestinationChoice) => void;
-}) {
-  const intl = useIntl();
-  const listboxId = useId();
-  const inputId = useId();
-  const [query, setQuery] = useState("");
-  const [focusedId, setFocusedId] = useState<string | null>(null);
-  const searching = query.trim().length > 0;
-  const search = useInteractivePageSearch({ query, enabled: searching, limit: 20 });
-  const loading = useDestinationPickerLoading(search.initialPending, searching);
-  const rootRow: DestinationRow = {
-    id: "library",
-    choice: LIBRARY_ROOT_DESTINATION,
-    label: presentSpaceTopLevel(intl),
-    detail: intl.formatMessage({
-      id: "libraryImport.destination.topLevel",
-      defaultMessage: "Top level",
-    }),
-  };
-  const pageRows: DestinationRow[] = searching
-    ? search.rows.map((page) => ({
-        id: `page:${page.pageId}`,
-        choice: { destination: { kind: "page", pageId: page.pageId }, title: page.title },
-        label:
-          page.title.trim() ||
-          intl.formatMessage({
-            id: "libraryImport.destination.untitled",
-            defaultMessage: "Untitled",
-          }),
-        detail: page.locationLabel || null,
-      }))
-    : [];
-  const rows = searching ? pageRows : [rootRow];
-  const focused = rows.find((row) => row.id === focusedId) ?? rows[0] ?? null;
-  const optionId = (row: DestinationRow) =>
-    `${listboxId}-${row.id.replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`;
-  const move = (direction: 1 | -1) => {
-    if (rows.length === 0) return;
-    const index = focused ? rows.indexOf(focused) : -1;
-    setFocusedId(rows[(index + direction + rows.length) % rows.length]!.id);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      move(event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "Enter" && focused) {
-      event.preventDefault();
-      onSelect(focused.choice);
-    }
-  };
-  return (
-    <NodexDestinationPicker
-      autoFocus
-      ariaLabel={intl.formatMessage({
-        id: "libraryImport.destination.label",
-        defaultMessage: "Import into",
-      })}
-      placeholder={intl.formatMessage({
-        id: "libraryImport.destination.placeholder",
-        defaultMessage: "Search pages",
-      })}
-      query={query}
-      inputId={inputId}
-      listboxId={listboxId}
-      activeDescendantId={focused ? optionId(focused) : undefined}
-      busy={loading}
-      onQueryChange={(next) => {
-        setQuery(next);
-        setFocusedId(null);
-      }}
-      onKeyDown={onKeyDown}
-    >
-      <NodexDestinationPickerSection
-        label={
-          searching
-            ? intl.formatMessage({ id: "libraryImport.destination.pages", defaultMessage: "Pages" })
-            : intl.formatMessage({ id: "libraryImport.destination.space", defaultMessage: "Space" })
-        }
-      >
-        {rows.map((row) => (
-          <NodexDestinationPickerOption
-            key={row.id}
-            id={optionId(row)}
-            focused={row === focused}
-            disabled={false}
-            icon={
-              row.choice.destination.kind === "library" ? (
-                <SettingsImportIcon className="icon-xs" />
-              ) : (
-                <PageIcon className="icon-xs" />
-              )
-            }
-            onFocus={() => setFocusedId(row.id)}
-            onSelect={() => onSelect(row.choice)}
-          >
-            <span className="min-w-0 flex-1 truncate">{row.label}</span>
-            {row.detail ? (
-              <span className="min-w-0 max-w-[45%] shrink truncate text-sm text-token-description-foreground">
-                {row.detail}
-              </span>
-            ) : null}
-          </NodexDestinationPickerOption>
-        ))}
-        {searching && !loading && rows.length === 0 ? (
-          <NodexDestinationPickerStatus>
-            {intl.formatMessage({
-              id: "libraryImport.destination.noResults",
-              defaultMessage: "No pages found",
-            })}
-          </NodexDestinationPickerStatus>
-        ) : null}
-        {loading ? (
-          <NodexDestinationPickerStatus role="status">
-            {intl.formatMessage({
-              id: "libraryImport.destination.searching",
-              defaultMessage: "Searching…",
-            })}
-          </NodexDestinationPickerStatus>
-        ) : null}
-      </NodexDestinationPickerSection>
-    </NodexDestinationPicker>
   );
 }

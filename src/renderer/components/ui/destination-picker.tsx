@@ -90,8 +90,9 @@ export function NodexDestinationPicker({
           className="h-7 min-w-0 flex-1 rounded-[7px] bg-transparent px-1.5 py-[3px] text-base text-token-foreground outline-hidden placeholder:text-token-description-foreground focus:bg-token-foreground/5"
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={(event) => {
-            event.stopPropagation();
             onKeyDown(event);
+            // Keys belong to the picker, except an Escape it leaves to the surface around it.
+            if (event.key !== "Escape" || event.isDefaultPrevented()) event.stopPropagation();
           }}
         />
       </div>
