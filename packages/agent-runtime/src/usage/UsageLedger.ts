@@ -1,5 +1,4 @@
 import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";
@@ -10,8 +9,6 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -22,8 +19,8 @@ import {
   type AgentHistoryAccess,
   type UsageModelDay,
   type UsageOrigin,
-  type UsagePricingStatus,
   type UsageScanProgress,
+  type UsageSpeedDay,
   type UsageHistorySnapshot,
   type UsageSource,
 } from "../../../../src/shared/usage-history.ts";
@@ -36,16 +33,11 @@ import {
   type TranscriptPosition,
   type TranscriptReadResult,
 } from "./TranscriptReader.ts";
-import { parseRateTable, priceUsage, type RateTable } from "./UsagePricing.ts";
+import type { ModelRates } from "./ModelRates.ts";
+import { TIMEABLE_WRITING_MS } from "./ModelRequestLog.ts";
+import { priceUsage } from "./UsagePricing.ts";
 import type { TranscriptFormat, UsageProvider, UsageSpeed } from "./UsageRecord.ts";
 
-const RATES_URL =
-  "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
-/** The API host stays reachable on networks that block the raw content host. */
-const RATES_API_URL =
-  "https://api.github.com/repos/BerriAI/litellm/contents/model_prices_and_context_window.json?ref=main";
-const RATES_TTL_MS = 24 * 60 * 60 * 1000;
-const RATES_RETRY_MS = 10 * 60 * 1000;
 const RESCAN_AFTER_MS = 60 * 1000;
 const BACKGROUND_SCAN_INTERVAL = "1 hour";
 /** A turn this long was waiting on someone, and would inflate agent time and parallelism. */
@@ -168,17 +160,14 @@ export const mayRecompute = (sinceComputedMs: number, computeMs: number) =>
   sinceComputedMs >= Math.max(MIN_RECOMPUTE_INTERVAL_MS, computeMs * RECOMPUTE_INTERVAL_MULTIPLE);
 
 export interface UsageLedgerOptions {
-  readonly stateDir: string;
   readonly scope: Scope.Scope;
-  /** Tests stop the hourly pass and supply their own prices. */
+  readonly rates: ModelRates;
+  /** Tests stop the hourly pass. */
   readonly background?: boolean;
-  readonly rates?: RateTable;
 }
 
 export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedgerOptions) {
   const sql = yield* SqlClient.SqlClient;
-  const http = yield* HttpClient.HttpClient;
-  const ratesPath = NodePath.join(options.stateDir, "usage-model-rates.json");
 
   const idle: UsageScanProgress = {
     state: "idle",
@@ -193,20 +182,15 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   /** Two passes at once would report into one progress and ingest the same new lines twice. */
   const passLock = yield* Semaphore.make(1);
   const scanFiber = yield* Ref.make<Fiber.Fiber<void> | undefined>(undefined);
-  const revision = yield* Ref.make(0);
-  const bump = Ref.update(revision, (value) => value + 1);
-  const rates = yield* Ref.make<{
-    readonly table: RateTable;
-    readonly status: UsagePricingStatus;
-    readonly fetchedAtMs: number;
-    readonly attemptedAtMs: number;
-  }>({
-    table: options.rates ?? new Map(),
-    status: options.rates === undefined ? "unavailable" : "fresh",
-    fetchedAtMs: options.rates === undefined ? 0 : Number.POSITIVE_INFINITY,
-    attemptedAtMs: 0,
-  });
-
+  const { rates } = options;
+  const recorded = yield* Ref.make(0);
+  const bump = Ref.update(recorded, (value) => value + 1);
+  /** New usage and new prices both change the numbers. */
+  const revision = Effect.zipWith(
+    Ref.get(recorded),
+    rates.revision,
+    (usage, prices) => usage + prices,
+  );
   const readMeta = (key: string) =>
     sql<{ readonly value: string }>`SELECT value FROM usage_ledger_meta WHERE key = ${key}`.pipe(
       Effect.map((rows) => rows[0]?.value ?? null),
@@ -232,61 +216,6 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
       value === null ? [] : (JSON.parse(value) as readonly UsageSource[]),
     ),
   );
-
-  const loadRates = Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    const current = yield* Ref.get(rates);
-    if (now - current.fetchedAtMs < RATES_TTL_MS) return;
-    if (now - current.attemptedAtMs < RATES_RETRY_MS) return;
-    yield* Ref.update(rates, (value) => ({ ...value, attemptedAtMs: now }));
-
-    if (current.table.size === 0) {
-      const saved = yield* Effect.tryPromise(() => NodeFSP.readFile(ratesPath, "utf8")).pipe(
-        Effect.map(
-          (text) => JSON.parse(text) as { readonly fetchedAtMs: number; readonly rates: unknown },
-        ),
-        Effect.option,
-      );
-      if (saved._tag === "Some") {
-        const table = parseRateTable(saved.value.rates);
-        if (table.size > 0) {
-          yield* Ref.update(rates, (value) => ({
-            ...value,
-            table,
-            status: "cached" as const,
-            fetchedAtMs: saved.value.fetchedAtMs,
-          }));
-          yield* bump;
-          if (now - saved.value.fetchedAtMs < RATES_TTL_MS) return;
-        }
-      }
-    }
-
-    const fetchRates = (url: string, accept: string) =>
-      http.get(url, { headers: { accept } }).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.json),
-        Effect.timeout("15 seconds"),
-        Effect.option,
-      );
-    let document = yield* fetchRates(RATES_URL, "application/json");
-    if (document._tag === "None") {
-      document = yield* fetchRates(RATES_API_URL, "application/vnd.github.raw+json");
-    }
-    if (document._tag === "None") return;
-    const table = parseRateTable(document.value);
-    if (table.size === 0) return;
-    yield* Ref.update(rates, (value) => ({
-      ...value,
-      table,
-      status: "fresh" as const,
-      fetchedAtMs: now,
-    }));
-    yield* bump;
-    yield* Effect.tryPromise(() =>
-      NodeFSP.writeFile(ratesPath, JSON.stringify({ fetchedAtMs: now, rates: document.value })),
-    ).pipe(Effect.ignore);
-  });
 
   const listCandidates = Effect.fn("UsageLedger.listCandidates")(function* (
     sources: readonly UsageSource[],
@@ -614,7 +543,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
       WHERE ${nodexOnly} = 0 OR file.origin = 'nodex'
       GROUP BY file.provider, row.slot, row.model, row.speed
     `;
-    const { table, status } = yield* Ref.get(rates);
+    const { table, status } = yield* rates.current;
     const models = new Map<string, { -readonly [K in keyof UsageModelDay]: UsageModelDay[K] }>();
     const hours = new Map<string, number>();
     for (const row of requestRows) {
@@ -682,6 +611,46 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
       conversations.set(day, (conversations.get(day) ?? 0) + 1);
     }
 
+    const speedRows = yield* sql<{
+      readonly slot: number;
+      readonly model: string;
+      readonly speed: UsageSpeed;
+      readonly requests: number;
+      readonly output: number;
+      readonly writing: number;
+      readonly waiting: number;
+    }>`
+      SELECT completed_ms / ${usageSlotStartMs(1)} AS slot, model, speed, COUNT(*) AS requests,
+        SUM(output_tokens) AS output, SUM(completed_ms - first_output_ms) AS writing,
+        SUM(first_output_ms - started_ms) AS waiting
+      FROM orchestration_v2_model_requests
+      WHERE complete = 1 AND kind = 'request'
+        AND completed_ms - first_output_ms >= ${TIMEABLE_WRITING_MS}
+      GROUP BY slot, model, speed
+    `;
+    const speeds = new Map<string, { -readonly [K in keyof UsageSpeedDay]: UsageSpeedDay[K] }>();
+    for (const row of speedRows) {
+      const day = calendar.dayOf(usageSlotStartMs(row.slot));
+      const key = `${day}\u0000${row.model}\u0000${row.speed}`;
+      let entry = speeds.get(key);
+      if (entry === undefined) {
+        entry = {
+          day,
+          model: row.model,
+          tier: row.speed,
+          requests: 0,
+          outputTokens: 0,
+          writingMs: 0,
+          waitingMs: 0,
+        };
+        speeds.set(key, entry);
+      }
+      entry.requests += row.requests;
+      entry.outputTokens += row.output;
+      entry.writingMs += row.writing;
+      entry.waitingMs += row.waiting;
+    }
+
     const turnRows = yield* sql<{ readonly started_ms: number; readonly completed_ms: number }>`
       SELECT started_ms, completed_ms FROM usage_ledger_turns
     `;
@@ -692,6 +661,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
       models: ordered([...models].map(([key, value]) => [key, value] as const)).map(
         ([, value]) => value,
       ),
+      speeds: ordered(speeds).map(([, value]) => value),
       messages: ordered(messages),
       conversations: ordered(conversations),
       hours: ordered(hours).map(([key, tokens]) => {
@@ -707,6 +677,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
 
   const empty: Omit<UsageHistorySnapshot, "access" | "revision" | "scan" | "pricing"> = {
     models: [],
+    speeds: [],
     messages: [],
     conversations: [],
     hours: [],
@@ -735,7 +706,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   ) {
     const key = `${timeZone}\u0000${origin}`;
     const now = yield* Clock.currentTimeMillis;
-    const current = yield* Ref.get(revision);
+    const current = yield* revision;
     const held = usageCache.get(key);
     if (held !== undefined) {
       const unchanged = held.revision === current;
@@ -766,16 +737,16 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
         Effect.catchTag("HistoryAccessWithdrawn", () => Effect.void),
       );
       yield* ensureScan;
-      yield* loadRates.pipe(Effect.ignoreCause, Effect.forkIn(options.scope));
+      yield* rates.refresh.pipe(Effect.forkIn(options.scope));
     }
     const usage =
       access === "granted"
         ? yield* cachedUsage(input.timeZone, input.origin)
-        : { ...empty, pricing: (yield* Ref.get(rates)).status };
+        : { ...empty, pricing: (yield* rates.current).status };
     return {
       ...usage,
       access,
-      revision: yield* Ref.get(revision),
+      revision: yield* revision,
       scan: yield* Ref.get(progress),
     } satisfies UsageHistorySnapshot;
   });

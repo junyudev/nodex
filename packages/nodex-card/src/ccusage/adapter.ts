@@ -86,6 +86,7 @@ export function ccusageInsightsData(report: CcusageReport, timeZone: string): In
         priced: model.cost !== undefined,
       })),
     ),
+    speeds: null,
     sources: days.flatMap(({ period: day, agents }) =>
       agents.map((agent) => ({
         day,

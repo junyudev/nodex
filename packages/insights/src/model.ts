@@ -1,3 +1,4 @@
+import { modelSpeeds, type ModelSpeed } from "../../../src/shared/usage-history";
 import type { Day, InsightsData } from "./data";
 import { defineMessage, getIntl, type IntlShape, type MessageDescriptor } from "./i18n";
 import {
@@ -66,6 +67,8 @@ export interface InsightsModelRow {
   readonly share: number;
   readonly costUsd: number;
   readonly priced: boolean;
+  /** Most used tier first; empty when Nodex timed nothing on this model. */
+  readonly speeds: readonly ModelSpeed[];
 }
 
 export interface InsightsSeriesPoint {
@@ -284,6 +287,7 @@ export function projectInsights(
   const byDay = new Map<string, Mutable<InsightsDay>>();
   for (let day = firstDay; day <= lastDay; day = addDays(day, 1)) byDay.set(day, blank(day));
 
+  const speeds = modelSpeeds((data.speeds ?? []).filter((row) => inPeriod(row.day)));
   const models = new Map<string, Mutable<InsightsModelRow>>();
   let tokens = 0;
   let cachedTokens = 0;
@@ -316,6 +320,7 @@ export function projectInsights(
         share: 0,
         costUsd: 0,
         priced: row.priced,
+        speeds: speeds.get(row.model) ?? [],
       };
       models.set(row.model, model);
     }

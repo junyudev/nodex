@@ -75,6 +75,7 @@ describe("ccusage Insights data", () => {
           priced: false,
         },
       ],
+      speeds: null,
       sources: [{ day: "2026-04-21", source: "Kimi", tokens: 3500 }],
       conversations: null,
       messages: null,

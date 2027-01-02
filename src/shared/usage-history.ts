@@ -36,6 +36,39 @@ export interface UsageModelDay {
   readonly priced: boolean;
 }
 
+/** What timed requests took, as sums, so that any of them can be added together. */
+export interface TimedOutput {
+  readonly requests: number;
+  readonly outputTokens: number;
+  /** From each request's first output to its last. */
+  readonly writingMs: number;
+  /** From sending each request to its first output. */
+  readonly waitingMs: number;
+}
+
+/** How fast a model writes once a reply begins. */
+export interface OutputSpeed {
+  readonly tokensPerSecond: number;
+  /** The average wait for a reply to begin. */
+  readonly firstOutputMs: number;
+}
+
+/** Null when nothing was timed. */
+export const outputSpeed = (timed: TimedOutput): OutputSpeed | null =>
+  timed.writingMs > 0
+    ? {
+        tokensPerSecond: (timed.outputTokens * 1000) / timed.writingMs,
+        firstOutputMs: timed.waitingMs / timed.requests,
+      }
+    : null;
+
+/** How a day's timed requests ran on one model at one service tier. */
+export interface UsageSpeedDay extends TimedOutput {
+  readonly day: string;
+  readonly model: string;
+  readonly tier: "standard" | "fast" | "ultrafast";
+}
+
 export interface UsageAgentDay {
   readonly day: string;
   readonly turns: number;
@@ -61,6 +94,8 @@ export interface UsageHistorySnapshot extends AgentHistoryAccessState {
   readonly scan: UsageScanProgress;
   readonly pricing: UsagePricingStatus;
   readonly models: readonly UsageModelDay[];
+  /** Only requests Nodex ran itself: a transcript says what a request used, never how long it took. */
+  readonly speeds: readonly UsageSpeedDay[];
   readonly messages: readonly (readonly [day: string, count: number])[];
   readonly conversations: readonly (readonly [day: string, count: number])[];
   /** Sparse: a day and hour with no tokens is absent. */
@@ -79,6 +114,40 @@ export interface UsageHistoryLibrarySnapshot {
 
 export interface UsageHistoryResult extends UsageHistorySnapshot {
   readonly library: UsageHistoryLibrarySnapshot | null;
+}
+
+/** How fast a model ran at one service tier, over the requests Nodex timed. */
+export interface ModelSpeed extends OutputSpeed {
+  readonly tier: UsageSpeedDay["tier"];
+  readonly requests: number;
+}
+
+/** Each model's speed over these days, its most used tier first. */
+export function modelSpeeds(
+  days: readonly UsageSpeedDay[],
+): ReadonlyMap<string, readonly ModelSpeed[]> {
+  const tiers = new Map<string, { -readonly [K in keyof UsageSpeedDay]: UsageSpeedDay[K] }>();
+  for (const row of days) {
+    const key = `${row.model}\u0000${row.tier}`;
+    const sum = tiers.get(key);
+    if (sum === undefined) {
+      tiers.set(key, { ...row });
+      continue;
+    }
+    sum.requests += row.requests;
+    sum.outputTokens += row.outputTokens;
+    sum.writingMs += row.writingMs;
+    sum.waitingMs += row.waitingMs;
+  }
+  const speeds = new Map<string, ModelSpeed[]>();
+  for (const sum of [...tiers.values()].sort((a, b) => b.requests - a.requests)) {
+    const speed = outputSpeed(sum);
+    if (speed === null) continue;
+    const held = speeds.get(sum.model) ?? [];
+    held.push({ tier: sum.tier, requests: sum.requests, ...speed });
+    speeds.set(sum.model, held);
+  }
+  return speeds;
 }
 
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
