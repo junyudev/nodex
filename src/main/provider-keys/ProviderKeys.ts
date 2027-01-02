@@ -171,7 +171,12 @@ export function makeProviderKeys(
       const key = Redacted.make(input.apiKey);
       // A replacement credential can route the same public model name to different deployments.
       const manualModels = updated.models.map(
-        ({ requestEfforts: _cached, requestEffortsUnverified: _unverified, ...model }) => model,
+        ({
+          requestEfforts: _cached,
+          requestEffortsUnverified: _unverified,
+          webSearch: _searched,
+          ...model
+        }) => model,
       );
       const found = yield* discover(providerKeyTarget(current), key, manualModels);
       if (!found.ok) return found;
@@ -190,7 +195,13 @@ export function makeProviderKeys(
       if (Result.isFailure(key)) return storageFailure();
       const found = yield* discover(providerKeyTarget(current), key.success);
       if (!found.ok) return found;
-      return yield* save({ ...current, models: found.models });
+      // The same key's answer about web search stands until the model is asked again.
+      const searched = new Map(current.models.map((model) => [model.id, model.webSearch]));
+      const models = found.models.map((model) => {
+        const webSearch = searched.get(model.id);
+        return webSearch === undefined ? model : { ...model, webSearch };
+      });
+      return yield* save({ ...current, models });
     }),
     remove: (id: string) => commit({ removeId: id }),
   };

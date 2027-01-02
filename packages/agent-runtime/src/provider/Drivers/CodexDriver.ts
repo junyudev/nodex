@@ -121,7 +121,11 @@ const connectPlainToolEndpoint = Effect.fn("connectPlainToolEndpoint")(function*
   const environment = yield* mergeProviderInstanceEnvironment(instance.environment, {
     isolated: instance.config.isolated,
   });
-  const address = yield* openResponsesToolBridge({ baseUrl: endpoint.baseUrl, environment });
+  const address = yield* openResponsesToolBridge({
+    baseUrl: endpoint.baseUrl,
+    webSearchModels: endpoint.webSearchModels,
+    environment,
+  });
   // Codex reaches the bridge directly; the bridge goes through the environment's proxy.
   const bypass = [environment.NO_PROXY ?? environment.no_proxy, "127.0.0.1"]
     .filter(Boolean)

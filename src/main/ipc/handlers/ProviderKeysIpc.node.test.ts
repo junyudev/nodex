@@ -8,15 +8,28 @@ import type { IpcMainInvokeEvent } from "electron";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import { CONNECTION_MARKS } from "../../../shared/connection-marks";
-import type { ProviderKeyResult, ProviderKeySettings } from "../../../shared/provider-keys";
+import type { AgentRuntimeSessionActivityChange } from "../../../shared/agent-runtime-api";
+import {
+  providerKeyRuntimeInstanceId,
+  type ProviderKeyConnection,
+  type ProviderKeyResult,
+  type ProviderKeySettings,
+} from "../../../shared/provider-keys";
 import { AgentRuntimeProviderConfiguration } from "../../agent-runtime/AgentRuntimeProviderConfiguration";
+import {
+  AgentRuntimeSessionActivity,
+  inactive,
+} from "../../agent-runtime/AgentRuntimeSessionActivity";
 import { testLayer as mainConfigLayer, testLayer } from "../../app/MainConfig";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { makeTestElectronIpc } from "../../platform/electron/ElectronIpc.test-support";
 import type { probeGatewayEfforts } from "../../platform/node/ProviderKeyEffortProbe";
 import { providerKeyModelDiscovery } from "../../platform/node/ProviderKeyModelDiscovery";
+import type { probeWebSearch } from "../../platform/node/ProviderKeyWebSearchProbe";
 import { ApplicationSettings, make as makeSettings } from "../../settings/ApplicationSettings";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import { make } from "./ProviderKeysIpc";
@@ -42,82 +55,119 @@ describe("ProviderKeysIpc", () => {
     } as unknown as IpcMainInvokeEvent;
   }
 
+  const setup = Effect.fn(function* (saved?: ProviderKeyConnection) {
+    const root = yield* Effect.acquireRelease(
+      Effect.sync(() => mkdtempSync(join(tmpdir(), "nodex-provider-keys-"))),
+      (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+    );
+    const settingsPath = join(root, "config.toml");
+    const secretDir = join(root, "agent-secrets", "provider-keys");
+    const vault = new Map<string, string>();
+    let locked = false;
+    const settings = yield* makeSettings({
+      settingsPath,
+      hostHomeDirectory: root,
+      environment: {},
+      secretEncryption: {
+        isAvailable: () => !locked,
+        encryptString: (plaintext) => {
+          const ref = randomUUID();
+          vault.set(ref, plaintext);
+          return Buffer.from(ref);
+        },
+        decryptString: (ciphertext) => vault.get(ciphertext.toString())!,
+      },
+    });
+    const request = vi.fn<typeof fetch>();
+    const probe = vi.fn<typeof probeGatewayEfforts>(async () => undefined);
+    const probeSearch = vi.fn<typeof probeWebSearch>(async () => undefined);
+    const activity = yield* PubSub.unbounded<AgentRuntimeSessionActivityChange>();
+    if (saved)
+      yield* settings.update({
+        type: "update-provider-keys",
+        input: { connection: saved, key: Redacted.make("test-key-saved") },
+      });
+    const handlers = new Map<string, Handler>();
+    const calls: unknown[] = [];
+    const windows = [1, 2].map((id) => ({
+      id,
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: (...args: unknown[]) => {
+          calls.push([id, ...args]);
+        },
+      },
+    }));
+    const ipc = makeTestElectronIpc({
+      handle: (channel: string, handler: Handler) =>
+        Effect.acquireRelease(
+          Effect.sync(() => handlers.set(channel, handler)),
+          () => Effect.sync(() => handlers.delete(channel)),
+        ).pipe(Effect.asVoid),
+      on: () => Effect.void,
+    });
+    yield* Layer.build(
+      make(providerKeyModelDiscovery(request), probe, probeSearch).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            mainConfigLayer(),
+            Layer.succeed(ElectronIpc, ipc),
+            Layer.succeed(ApplicationSettings, settings),
+            Layer.succeed(AgentRuntimeSessionActivity, {
+              ...inactive,
+              activityChanges: Stream.fromPubSub(activity),
+            }),
+            Layer.succeed(AgentRuntimeProviderConfiguration, {
+              refresh: Effect.sync(() => {
+                calls.push("refresh");
+                return { applied: true, deferredInstanceIds: [] };
+              }),
+            }),
+            Layer.succeed(WindowRuntime, {
+              all: () => windows,
+            } as unknown as WindowRuntime["Service"]),
+          ),
+        ),
+      ),
+    );
+
+    const invoke = <A>(operation: string, ...args: unknown[]) =>
+      handlers.get(`provider-keys:${operation}`)!(event(), ...args) as Effect.Effect<A, unknown>;
+    const lock = (value: boolean) => {
+      locked = value;
+    };
+    return {
+      secretDir,
+      settingsPath,
+      lock,
+      settings,
+      request,
+      probe,
+      probeSearch,
+      activity,
+      handlers,
+      calls,
+      invoke,
+    };
+  });
+
   it.effect(
     "validates trusted commands and keeps key replacement, runtime refresh and window updates consistent",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const root = yield* Effect.acquireRelease(
-            Effect.sync(() => mkdtempSync(join(tmpdir(), "nodex-provider-keys-"))),
-            (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
-          );
-          const settingsPath = join(root, "config.toml");
-          const secretDir = join(root, "agent-secrets", "provider-keys");
-          const vault = new Map<string, string>();
-          let locked = false;
-          const settings = yield* makeSettings({
+          const {
+            secretDir,
             settingsPath,
-            hostHomeDirectory: root,
-            environment: {},
-            secretEncryption: {
-              isAvailable: () => !locked,
-              encryptString: (plaintext) => {
-                const ref = randomUUID();
-                vault.set(ref, plaintext);
-                return Buffer.from(ref);
-              },
-              decryptString: (ciphertext) => vault.get(ciphertext.toString())!,
-            },
-          });
-          const request = vi.fn<typeof fetch>();
-          const probe = vi.fn<typeof probeGatewayEfforts>(async () => undefined);
-          const handlers = new Map<string, Handler>();
-          const calls: unknown[] = [];
-          const windows = [1, 2].map((id) => ({
-            id,
-            isDestroyed: () => false,
-            webContents: {
-              isDestroyed: () => false,
-              send: (...args: unknown[]) => {
-                calls.push([id, ...args]);
-              },
-            },
-          }));
-          const ipc = makeTestElectronIpc({
-            handle: (channel: string, handler: Handler) =>
-              Effect.acquireRelease(
-                Effect.sync(() => handlers.set(channel, handler)),
-                () => Effect.sync(() => handlers.delete(channel)),
-              ).pipe(Effect.asVoid),
-            on: () => Effect.void,
-          });
-          yield* Layer.build(
-            make(providerKeyModelDiscovery(request), probe).pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  mainConfigLayer(),
-                  Layer.succeed(ElectronIpc, ipc),
-                  Layer.succeed(ApplicationSettings, settings),
-                  Layer.succeed(AgentRuntimeProviderConfiguration, {
-                    refresh: Effect.sync(() => {
-                      calls.push("refresh");
-                      return { applied: true, deferredInstanceIds: [] };
-                    }),
-                  }),
-                  Layer.succeed(WindowRuntime, {
-                    all: () => windows,
-                  } as unknown as WindowRuntime["Service"]),
-                ),
-              ),
-            ),
-          );
-
-          const invoke = <A>(operation: string, ...args: unknown[]) =>
-            handlers.get(`provider-keys:${operation}`)!(event(), ...args) as Effect.Effect<
-              A,
-              unknown
-            >;
-
+            lock,
+            settings,
+            request,
+            probe,
+            handlers,
+            calls,
+            invoke,
+          } = yield* setup();
           const target = {
             preset: "custom",
             baseUrl: "https://gateway.example/",
@@ -194,7 +244,7 @@ describe("ProviderKeysIpc", () => {
           assert.strictEqual(Redacted.value(yield* settings.providerKeySecret(id)), original);
           assert.deepEqual(calls, []);
 
-          locked = true;
+          lock(true);
           assert.include(yield* invoke<ProviderKeyResult>("refresh-models", { id }), {
             ok: false,
             reason: "storage",
@@ -206,7 +256,7 @@ describe("ProviderKeysIpc", () => {
           });
           assert.deepEqual(readdirSync(secretDir), [firstRef]);
           assert.deepEqual(calls, []);
-          locked = false;
+          lock(false);
 
           request.mockResolvedValueOnce(Response.json({ data: models }));
           const replaced = yield* invoke<ProviderKeyResult>("update", {
@@ -307,6 +357,99 @@ describe("ProviderKeysIpc", () => {
           assert.strictEqual(refreshes(), 1);
         }),
       ),
+  );
+
+  it.effect("has only the models a person uses search the web, and a new key starts over", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const saved: ProviderKeyConnection = {
+          id: "gateway",
+          preset: "custom",
+          agent: "codex",
+          endpoint: null,
+          baseUrl: "https://gateway.example/v1",
+          displayName: "Gateway",
+          mark: "weave",
+          enabled: true,
+          keyHint: "aved",
+          models: ["first", "second", "third", "fourth"].map((id) => ({ id })),
+        };
+        const fixture = yield* setup(saved);
+        const { probeSearch, request, invoke } = fixture;
+        const asked = () =>
+          probeSearch.mock.calls.splice(0).map(([{ model, key }]) => `${model} ${key.slice(9)}`);
+        const answersIn = ({ connections }: ProviderKeySettings) =>
+          Object.fromEntries(
+            connections[0]!.models.flatMap(({ id, webSearch }) =>
+              webSearch === undefined ? [] : [[id, webSearch]],
+            ),
+          );
+        const answers = Effect.map(invoke<ProviderKeySettings>("read"), answersIn);
+        // Every answer that changes something reaches the windows.
+        const settled = (expected: Readonly<Record<string, boolean>>) =>
+          Effect.promise(() =>
+            vi.waitFor(() => {
+              const [, , shown] = fixture.calls.at(-1) as [number, string, ProviderKeySettings];
+              assert.deepEqual(answersIn(shown), expected);
+            }),
+          );
+        const waitForQuestions = (count: number) =>
+          Effect.promise(() => vi.waitFor(() => assert.lengthOf(probeSearch.mock.calls, count)));
+        const run = (model: string, runId: string) =>
+          PubSub.publish(fixture.activity, {
+            type: "upsert",
+            sequence: 0,
+            activity: {
+              sessionId: "chat",
+              threadId: "chat",
+              status: "running",
+              activeRunId: runId,
+              pendingRequestCount: 0,
+              backgroundTasks: [],
+              providerInstanceId: providerKeyRuntimeInstanceId(saved),
+              model,
+              updatedAt: "",
+            },
+          });
+        const list = () =>
+          request.mockResolvedValueOnce(Response.json({ data: saved.models.toReversed() }));
+
+        // A connection saved without an answer gets one for the model new chats start on.
+        yield* waitForQuestions(1);
+        assert.deepEqual(asked(), ["first saved"]);
+        assert.deepEqual(yield* answers, {});
+
+        // Nothing conclusive came back, so each later chat asks again, but only so many times.
+        for (const runId of ["1", "1", "2", "3", "4"]) yield* run("first", runId);
+        yield* waitForQuestions(2);
+        assert.deepEqual(asked(), ["first saved", "first saved"]);
+
+        probeSearch.mockImplementation(async ({ model }) => model !== "second");
+        yield* run("second", "5");
+        yield* run("third", "6");
+        yield* settled({ second: false, third: true });
+        assert.deepEqual(asked(), ["second saved", "third saved"]);
+        yield* run("third", "7");
+
+        // Checking again asks about the same models; what is known stands until an answer differs.
+        probeSearch.mockImplementation(async ({ model }) =>
+          model === "third" ? undefined : model === "second",
+        );
+        list();
+        yield* invoke<ProviderKeyResult>("refresh-models", { id: saved.id });
+        yield* settled({ fourth: false, second: true, third: true });
+        yield* waitForQuestions(3);
+        assert.sameMembers(asked(), ["fourth saved", "third saved", "second saved"]);
+
+        // Another key can reach another service, so nothing learned with the old one is kept.
+        probeSearch.mockImplementation(async () => undefined);
+        list();
+        yield* invoke<ProviderKeyResult>("update", { id: saved.id, apiKey: "test-key-other" });
+        assert.deepEqual(yield* answers, {});
+        yield* waitForQuestions(1);
+        assert.deepEqual(asked(), ["fourth other"]);
+      }),
+    ),
   );
 });
 

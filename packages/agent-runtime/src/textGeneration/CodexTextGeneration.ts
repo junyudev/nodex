@@ -461,7 +461,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "--config",
           `model_reasoning_effort="${reasoningEffort}"`,
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
-          ...(webSearch ? ["--config", 'web_search="live"'] : []),
+          // Codex or its connection may search by default, which a provider can bill.
+          "--config",
+          `web_search="${webSearch ? "live" : "disabled"}"`,
           "--output-schema",
           schemaPath,
           "--output-last-message",

@@ -276,15 +276,15 @@ groups without an error, and Nodex declares each tool to the provider as a funct
 Services refuse a request with more than 128 functions, so Nodex's and Codex's own tools come first,
 and the MCP servers and plugins that no longer fit keep Codex's grouped form, which only some
 services read. Codex's own quick work runs on the connection's lightest model, and features that
-need OpenAI's service, such as web search, are off. On Apple silicon, enabling a Codex connection
-requests the Codex Component; a Claude Code connection, or access to Claude models with Nodex
-credits, requests the Claude Code Component in the background. A connection becomes ready when its
-Agent finishes installing. If the Component is off, the connection points to **Settings → General →
-Components**. A Claude Code connection points Claude Code's own model names, which it uses for
-subagents and quick work, at the connection's first model, and at its lightest one for quick work.
-Regular Claude connections use the person's own executable. API-key connections use their own
-provider credentials and configuration for conversations, checks and quick work. They inherit
-operating-system and toolchain environment variables from the execution host.
+need OpenAI's service are off. On Apple silicon, enabling a Codex connection requests the Codex
+Component; a Claude Code connection, or access to Claude models with Nodex credits, requests the
+Claude Code Component in the background. A connection becomes ready when its Agent finishes
+installing. If the Component is off, the connection points to **Settings → General → Components**. A
+Claude Code connection points Claude Code's own model names, which it uses for subagents and quick
+work, at the connection's first model, and at its lightest one for quick work. Regular Claude
+connections use the person's own executable. API-key connections use their own provider credentials
+and configuration for conversations, checks and quick work. They inherit operating-system and
+toolchain environment variables from the execution host.
 
 Connecting sends one model-list request with the key in the Agent's API: the provider's
 OpenAI-compatible list for Codex, falling back to the provider's documented list; the
@@ -296,6 +296,20 @@ takes the model IDs the person types. `Check again` reads the list again with th
 Editing a custom endpoint's models keeps what Nodex knows of each one that stays. An ID new to the
 connection is looked up in the provider's list, including models the connection leaves out, and is
 saved as typed when the provider doesn't list it or can't be reached.
+
+A Codex connection's models can search the web where the provider itself runs the Responses API's
+web search. Nodex finds out by having a model search once, because a service can accept the request
+and drop the tool without an error; only a completed search turns it on. The answer belongs to that
+model alone: a gateway can route its models to different services, and one that does not know the
+tool can refuse the whole request. The provider may bill a search, so Nodex asks in the background
+and only about models the person uses: the one new chats start on, when the connection is added or
+turned on and when Nodex starts, and any other when a chat first runs on it. Search then works from
+the chat's next turn. A model that did not search, refused the tool or gave no clear answer runs
+without web search, and searches another model made earlier in the chat are left out of what it
+receives. Nodex keeps a clear answer, and without one asks a model at most three times while it
+runs. `Check again` asks again about the models that have an answer, which stands until a new one
+replaces it; a new key starts over, since it can reach another service. Background work such as
+naming a chat searches only when its task calls for it.
 
 Where the provider reports it, Nodex reads what is left on the account behind the key with the
 saved key: the prepaid balance for DeepSeek and Kimi, and the five-hour and weekly windows of a

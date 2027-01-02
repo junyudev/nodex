@@ -47,8 +47,11 @@ export function managedCodexProvider<
     readonly providerId: string;
     readonly providerName: string;
     readonly baseUrl: string;
-    /** The service may know only plain function tools, so the Runtime translates Codex's others. */
-    readonly plainTools?: boolean;
+    /**
+     * The service may know only plain function tools, so the Runtime translates Codex's others. It
+     * offers Codex's web search, which the service itself runs, only to the models named here.
+     */
+    readonly plainTools?: { readonly webSearchModels: readonly string[] };
     readonly overrides?: readonly string[];
   },
 ) {
@@ -88,7 +91,9 @@ export function managedCodexProvider<
         .flatMap((value) => ["-c", shellQuote(value.replaceAll("'", "\\u0027"))])
         .join(" "),
       customModels: input.models,
-      ...(input.plainTools ? { plainToolEndpoint: { providerId, baseUrl } } : {}),
+      ...(input.plainTools
+        ? { plainToolEndpoint: { providerId, baseUrl, ...input.plainTools } }
+        : {}),
     },
   };
 }

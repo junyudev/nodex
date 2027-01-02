@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import type { ProviderKeyConnection } from "../../../shared/provider-keys";
 import { probeGatewayEfforts } from "./ProviderKeyEffortProbe";
+import { probeWebSearch } from "./ProviderKeyWebSearchProbe";
 import { providerKeyUsageReader } from "./ProviderKeyUsageReader";
 
 describe("ProviderKeyModelDiscovery", () => {
@@ -361,6 +362,62 @@ describe("Gateway effort discovery", () => {
     const request = messages(() => false);
     expect(await runMessages(request)).toBeUndefined();
     expect(request).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Gateway web search discovery", () => {
+  const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+  const item = (value: object) => event({ type: "response.output_item.done", item: value });
+  const message = item({ type: "message", status: "completed" });
+  const completed = event({ type: "response.completed", response: {} });
+  const stream = (...events: string[]) => new Response(events.join(""));
+  /** The requests a gateway received, and what Nodex concluded from its answers. */
+  const probe = async (answer: (tools: unknown) => Response) => {
+    const bodies: Record<string, unknown>[] = [];
+    const found = await probeWebSearch(
+      { baseUrl: "https://gateway.example/v1", model: "custom", key: "test-key" },
+      new AbortController().signal,
+      async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        return answer(body.tools);
+      },
+    );
+    return { found, bodies };
+  };
+
+  it("takes only a completed search as proof, asking as Codex does", async () => {
+    const searched = await probe(() =>
+      stream(item({ type: "web_search_call", status: "completed" }), message, completed),
+    );
+    expect(searched.found).toBe(true);
+    expect(searched.bodies).toMatchObject([
+      {
+        model: "custom",
+        tools: [{ type: "web_search", external_web_access: true }],
+        tool_choice: "auto",
+        stream: true,
+        store: false,
+      },
+    ]);
+    // A service that drops the tool still answers.
+    const dropped = await probe(() => stream(message, completed));
+    expect(dropped).toMatchObject({ found: false, bodies: [{}] });
+  });
+  it("blames the tool for a refusal only when the model answers without it", async () => {
+    const refusal = () => Response.json({ error: { message: "不支持的工具" } }, { status: 400 });
+    const unsupported = await probe((tools) => (tools ? refusal() : stream(message, completed)));
+    expect(unsupported.found).toBe(false);
+    expect(unsupported.bodies).toHaveLength(2);
+    expect((await probe(refusal)).found).toBeUndefined();
+  });
+  it.each([
+    ["a busy gateway", () => new Response(null, { status: 429 })],
+    ["a search that failed", () => stream(item({ type: "web_search_call", status: "failed" }))],
+    ["a stream cut short", () => stream(message)],
+    ["an answer that is not a stream", () => Response.json({ status: "completed" })],
+  ])("concludes nothing from %s", async (_case, answer) => {
+    expect(await probe(answer)).toMatchObject({ found: undefined, bodies: [{}] });
   });
 });
 

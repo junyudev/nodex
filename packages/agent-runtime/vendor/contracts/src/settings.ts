@@ -661,11 +661,13 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
     /**
      * The service behind the `model_providers` entry `providerId`, when it may know only plain
-     * function tools. The Runtime then points the entry at a bridge to `baseUrl`.
+     * function tools. The Runtime then points the entry at a bridge to `baseUrl`, which offers
+     * hosted web search only to `webSearchModels`.
      */
     plainToolEndpoint: Schema.optionalKey(Schema.Struct({
       providerId: TrimmedNonEmptyString,
       baseUrl: TrimmedNonEmptyString,
+      webSearchModels: Schema.Array(TrimmedNonEmptyString),
     })).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
   },
   {

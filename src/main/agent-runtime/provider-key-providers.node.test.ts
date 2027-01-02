@@ -129,7 +129,11 @@ it("starts saved DeepSeek connections with Flash and keeps Pro first", () => {
       isolated: true,
       homePath: home,
       binaryPath: "/bundled/codex",
-      plainToolEndpoint: { providerId: "key_connection", baseUrl: "https://api.deepseek.com" },
+      plainToolEndpoint: {
+        providerId: "key_connection",
+        baseUrl: "https://api.deepseek.com",
+        webSearchModels: [],
+      },
     },
   });
   if (provider?.driver !== "codex") throw new Error("Expected a Codex declaration");
@@ -260,6 +264,43 @@ it("offers no invented reasoning levels for an unknown model", () => {
   expect(JSON.parse(catalogWithDefault.contents).models[0]).toMatchObject({
     default_reasoning_level: "low",
     supported_reasoning_levels: [{ effort: "low" }],
+  });
+});
+
+it("turns on web search only for the models that searched", () => {
+  const connection: ProviderKeyConnection = {
+    id: "gateway",
+    preset: "custom",
+    agent: "codex",
+    endpoint: null,
+    baseUrl: "https://gateway.example/v1",
+    displayName: "Gateway",
+    mark: "weave",
+    enabled: true,
+    keyHint: "cret",
+    models: [{ id: "unasked" }, { id: "refused", webSearch: false }],
+  };
+  const declared = (models: ProviderKeyConnection["models"]) => {
+    const { providers } = providerKeyProviders({
+      home: "profile",
+      connections: [{ ...connection, models }],
+      keys: new Map([["gateway", Redacted.make("test-secret")]]),
+    });
+    const provider = providers["key_custom_gateway"];
+    if (provider?.driver !== "codex") throw new Error("Expected a Codex declaration");
+    const overrides = codexAppServerArgs(provider.config.launchArgs)
+      .slice(1)
+      .filter((arg) => arg !== "-c");
+    return { ...parse(overrides.join("\n")), ...provider.config.plainToolEndpoint };
+  };
+  expect(declared(connection.models)).toMatchObject({
+    web_search: "disabled",
+    webSearchModels: [],
+  });
+  expect(declared([...connection.models, { id: "searches", webSearch: true }])).toMatchObject({
+    web_search: "live",
+    features: { standalone_web_search: false },
+    webSearchModels: ["searches"],
   });
 });
 

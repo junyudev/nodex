@@ -96,9 +96,12 @@ async function readBody(request: NodeHttp.IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-function plainBody(body: Buffer): { readonly body: Buffer | string; readonly tools: PlainTools } {
+function plainBody(
+  body: Buffer,
+  webSearchModels: readonly string[],
+): { readonly body: Buffer | string; readonly tools: PlainTools } {
   try {
-    const { request, tools } = toPlainRequest(JSON.parse(body.toString("utf8")));
+    const { request, tools } = toPlainRequest(JSON.parse(body.toString("utf8")), webSearchModels);
     return { body: JSON.stringify(request), tools };
   } catch {
     return { body, tools: new Map() };
@@ -108,7 +111,11 @@ function plainBody(body: Buffer): { readonly body: Buffer | string; readonly too
 async function bridge(
   request: NodeHttp.IncomingMessage,
   response: NodeHttp.ServerResponse,
-  provider: { readonly url: URL; readonly route: () => Dispatcher },
+  provider: {
+    readonly url: URL;
+    readonly webSearchModels: readonly string[];
+    readonly route: () => Dispatcher;
+  },
 ): Promise<void> {
   // Codex is the only client; a web page has no business here.
   if (request.headers.origin !== undefined) {
@@ -118,7 +125,7 @@ async function bridge(
   // Codex hangs up to interrupt a turn, which must also stop the model.
   const interrupted = new AbortController();
   response.once("close", () => interrupted.abort());
-  const { body, tools } = plainBody(await readBody(request));
+  const { body, tools } = plainBody(await readBody(request), provider.webSearchModels);
   const answer = await send(`${provider.url.href.replace(/\/+$/u, "")}${request.url ?? ""}`, {
     method: (request.method ?? "GET") as Dispatcher.HttpMethod,
     headers: { ...forwarded(request.headers), "accept-encoding": "identity" },
@@ -135,12 +142,13 @@ async function bridge(
 
 /**
  * A loopback address that Codex uses in place of a model provider, for as long as the Scope lives.
- * It declares every Codex tool to the provider as a plain function and otherwise passes requests
- * and answers through. It holds no credential: each request brings Codex's own, and it only ever
- * goes to `baseUrl`.
+ * It declares every Codex tool to the provider as a plain function, leaves web search to
+ * `webSearchModels`, and otherwise passes requests and answers through. It holds no credential:
+ * each request brings Codex's own, and it only ever goes to `baseUrl`.
  */
 export const openResponsesToolBridge = Effect.fn("openResponsesToolBridge")(function* (input: {
   readonly baseUrl: string;
+  readonly webSearchModels: readonly string[];
   readonly environment: Environment;
 }) {
   const url = new URL(input.baseUrl);
@@ -151,7 +159,7 @@ export const openResponsesToolBridge = Effect.fn("openResponsesToolBridge")(func
       try: () =>
         new Promise<NodeHttp.Server>((resolve, reject) => {
           const server = NodeHttp.createServer({ keepAliveTimeout: 0 }, (request, response) => {
-            bridge(request, response, { url, route }).catch((cause: unknown) => {
+            bridge(request, response, { ...input, url, route }).catch((cause: unknown) => {
               // Cutting the stream short is what tells Codex to try again.
               if (response.headersSent || response.destroyed) return void response.destroy();
               const reason = cause instanceof Error ? cause.message : "The connection failed.";

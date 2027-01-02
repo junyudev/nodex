@@ -109,6 +109,7 @@ export function providerKeyProviders(
     );
     if (connection.agent === codexAgent.driver) {
       const catalog = providerKeyCodexCatalog(homePath, connection.preset, models);
+      const webSearchModels = models.flatMap(({ id, webSearch }) => (webSearch ? [id] : []));
       if (catalog && key)
         catalogs.push({ instanceId, path: catalog.path, contents: catalog.contents });
       return [
@@ -126,7 +127,7 @@ export function providerKeyProviders(
           providerId: "key_connection",
           providerName: displayName,
           baseUrl,
-          plainTools: true,
+          plainTools: { webSearchModels },
           overrides: catalog
             ? [
                 `model_catalog_json=${JSON.stringify(catalog.path)}`,
@@ -138,7 +139,10 @@ export function providerKeyProviders(
                 "features.guardianv3=false",
                 "features.memories=false",
                 "features.apps=false",
-                'web_search="disabled"',
+                // Codex rewrites "cached", an index only OpenAI has, to "live" under full access, so
+                // "live" alone sends the request that was checked in every permission mode.
+                `web_search="${webSearchModels.length ? "live" : "disabled"}"`,
+                // OpenAI's own search endpoint, which would replace the provider's search.
                 "features.standalone_web_search=false",
                 "analytics.enabled=false",
                 "feedback.enabled=false",

@@ -63,6 +63,12 @@ export interface ProviderKeyModel {
   readonly requestEfforts?: readonly string[];
   /** The gateway accepts any effort name, so `requestEfforts` are standard levels it never confirmed. */
   readonly requestEffortsUnverified?: boolean;
+  /**
+   * Whether the endpoint searched the web for this model when asked to. Absent until it answers.
+   * It is a model's own: a gateway can route each model to a service that searches or one that
+   * refuses the request.
+   */
+  readonly webSearch?: boolean;
   readonly defaultReasoningEffort?: string;
   /** The model reads images as well as text. */
   readonly images?: boolean;
@@ -309,6 +315,7 @@ export const ProviderKeyModelSchema = z
     reasoningEfforts: z.array(effort).max(12).readonly().optional(),
     requestEfforts: z.array(effort).max(12).readonly().optional(),
     requestEffortsUnverified: z.boolean().optional(),
+    webSearch: z.boolean().optional(),
     defaultReasoningEffort: effort.optional(),
     images: z.boolean().optional(),
   })

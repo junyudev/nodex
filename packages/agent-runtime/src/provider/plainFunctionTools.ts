@@ -80,12 +80,29 @@ function groupsOverLimit(tools: readonly unknown[]): ReadonlySet<string> {
   return over;
 }
 
-export function toPlainRequest(request: Json): {
+/** Codex's web search, which the service runs, and the record of each search in the conversation. */
+const isWebSearch = (entry: unknown) =>
+  isJson(entry) && (entry.type === "web_search" || entry.type === "web_search_call");
+
+/**
+ * Declares a request's grouped tools as functions. A model outside `webSearchModels` also gets no
+ * web search, nor the record of searches another model made earlier in the conversation, because a
+ * service that does not know them can refuse the whole request.
+ */
+export function toPlainRequest(
+  request: Json,
+  webSearchModels: readonly string[],
+): {
   readonly request: Json;
   readonly tools: PlainTools;
 } {
+  const searches = webSearchModels.some((model) => model === request.model);
+  const known = (entries: unknown): readonly unknown[] | undefined =>
+    Array.isArray(entries) ? entries.filter((entry) => searches || !isWebSearch(entry)) : undefined;
+  const declared = known(request.tools);
+  const input = known(request.input);
   const tools = new Map<string, NamespacedTool>();
-  const over = groupsOverLimit(Array.isArray(request.tools) ? request.tools : []);
+  const over = groupsOverLimit(declared ?? []);
   const declare = (tool: unknown): unknown[] => {
     if (!isToolGroup(tool) || over.has(tool.name)) return [tool];
     const namespace = tool.name;
@@ -109,8 +126,8 @@ export function toPlainRequest(request: Json): {
   return {
     request: {
       ...request,
-      ...(Array.isArray(request.tools) ? { tools: request.tools.flatMap(declare) } : {}),
-      ...(Array.isArray(request.input) ? { input: request.input.map(rename) } : {}),
+      ...(declared ? { tools: declared.flatMap(declare) } : {}),
+      ...(input ? { input: input.map(rename) } : {}),
     },
     tools,
   };

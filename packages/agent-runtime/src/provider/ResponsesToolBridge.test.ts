@@ -39,32 +39,35 @@ const longTool = {
 };
 
 it("declares grouped tools and earlier calls as plain functions", () => {
-  const { request, tools } = toPlainRequest({
-    model: "any",
-    tools: [
-      { type: "function", name: "exec_command" },
-      {
-        type: "namespace",
-        name: "mcp__nodex_app",
-        description: "Tools in the mcp__nodex_app namespace.",
-        tools: [fetchPage],
-      },
-      {
-        type: "namespace",
-        name: "mcp__node_repl",
-        description: "Read the Browser skill first.",
-        tools: [
-          { type: "function", name: "js", description: "Run code." },
-          { type: "function", name: "js_reset", description: "Start over." },
-        ],
-      },
-    ],
-    input: [
-      { type: "message", role: "user", content: "Hi" },
-      { type: "function_call", call_id: "1", namespace: "mcp__nodex_app", name: "fetch" },
-      { type: "function_call", call_id: "2", name: "exec_command" },
-    ],
-  });
+  const { request, tools } = toPlainRequest(
+    {
+      model: "any",
+      tools: [
+        { type: "function", name: "exec_command" },
+        {
+          type: "namespace",
+          name: "mcp__nodex_app",
+          description: "Tools in the mcp__nodex_app namespace.",
+          tools: [fetchPage],
+        },
+        {
+          type: "namespace",
+          name: "mcp__node_repl",
+          description: "Read the Browser skill first.",
+          tools: [
+            { type: "function", name: "js", description: "Run code." },
+            { type: "function", name: "js_reset", description: "Start over." },
+          ],
+        },
+      ],
+      input: [
+        { type: "message", role: "user", content: "Hi" },
+        { type: "function_call", call_id: "1", namespace: "mcp__nodex_app", name: "fetch" },
+        { type: "function_call", call_id: "2", name: "exec_command" },
+      ],
+    },
+    [],
+  );
   assert.deepEqual(request.tools, [
     { type: "function", name: "exec_command" },
     { ...fetchPage, name: "mcp__nodex_app__fetch" },
@@ -86,13 +89,32 @@ it("declares grouped tools and earlier calls as plain functions", () => {
   );
 });
 
+it("leaves web search, and the record of it, to the models that can search", () => {
+  const search = { type: "web_search", external_web_access: true };
+  const searched = { type: "web_search_call", status: "completed", action: { type: "search" } };
+  const question = { type: "message", role: "user", content: "Hi" };
+  const sent = (model: string) => {
+    const request = { model, tools: [fetchPage, search], input: [question, searched] };
+    return toPlainRequest(request, ["searches"]).request;
+  };
+  assert.deepEqual(sent("searches"), {
+    model: "searches",
+    tools: [fetchPage, search],
+    input: [question, searched],
+  });
+  assert.deepEqual(sent("other"), { model: "other", tools: [fetchPage], input: [question] });
+});
+
 it("keeps long tool names within what services accept, and recognizes them in a call", () => {
   const name = plainToolName(longTool);
   assert.match(name, /^[\w-]{64}$/u);
   assert.notEqual(name, plainToolName({ ...longTool, name: `${longTool.name}_later` }));
-  const { tools } = toPlainRequest({
-    tools: [{ type: "namespace", name: longTool.namespace, tools: [{ name: longTool.name }] }],
-  });
+  const { tools } = toPlainRequest(
+    {
+      tools: [{ type: "namespace", name: longTool.namespace, tools: [{ name: longTool.name }] }],
+    },
+    [],
+  );
   const restore = (item: object) =>
     JSON.parse(restoreToolCalls(`data: ${JSON.stringify({ item })}`, tools).slice(6)).item;
   const call = { type: "function_call", call_id: "1" };
@@ -112,13 +134,16 @@ it("stays within the functions services accept, with Nodex's and Codex's own too
     tools: Array.from({ length: size }, (_, index) => ({ type: "function", name: `t${index}` })),
   });
   const large = group("mcp__nodex-design", 40);
-  const { request, tools } = toPlainRequest({
-    tools: [large, group("mcp__nodex-notes", 20), group("mcp__nodex_app", 90), group("goals", 3)],
-    input: [
-      { type: "function_call", namespace: "mcp__nodex-design", name: "t1" },
-      { type: "function_call", namespace: "goals", name: "t1" },
-    ],
-  });
+  const { request, tools } = toPlainRequest(
+    {
+      tools: [large, group("mcp__nodex-notes", 20), group("mcp__nodex_app", 90), group("goals", 3)],
+      input: [
+        { type: "function_call", namespace: "mcp__nodex-design", name: "t1" },
+        { type: "function_call", namespace: "goals", name: "t1" },
+      ],
+    },
+    [],
+  );
   assert.equal(tools.size, 113);
   assert.deepEqual(
     (request.tools as (typeof large)[]).filter((tool) => tool.type === "namespace"),
@@ -158,7 +183,11 @@ it.live("carries a turn to a provider that knows only function tools", () =>
         response.write(Buffer.of(byte));
       response.end();
     });
-    const address = yield* openResponsesToolBridge({ baseUrl, environment: {} });
+    const address = yield* openResponsesToolBridge({
+      baseUrl,
+      webSearchModels: [],
+      environment: {},
+    });
     const answer = yield* Effect.promise(() =>
       post(address, {
         model: "any",
@@ -187,7 +216,11 @@ it.live("passes a refusal through and names a provider it cannot reach", () =>
     const { baseUrl, server } = yield* startProvider((_request, response) => {
       response.writeHead(429, { "retry-after": "7" }).end('{"error":{"message":"Slow down"}}');
     });
-    const address = yield* openResponsesToolBridge({ baseUrl, environment: {} });
+    const address = yield* openResponsesToolBridge({
+      baseUrl,
+      webSearchModels: [],
+      environment: {},
+    });
     const refused = yield* Effect.promise(() => post(address, {}));
     assert.equal(refused.status, 429);
     assert.equal(refused.headers.get("retry-after"), "7");
@@ -213,7 +246,11 @@ it.live("stops the model when Codex hangs up, and breaks off when the provider d
       if (answers === 1) response.once("close", () => stopped.resolve());
       else void answered.promise.then(() => response.destroy());
     });
-    const address = yield* openResponsesToolBridge({ baseUrl, environment: {} });
+    const address = yield* openResponsesToolBridge({
+      baseUrl,
+      webSearchModels: [],
+      environment: {},
+    });
     const interrupt = new AbortController();
     const answer = yield* Effect.promise(() => post(address, {}, interrupt.signal));
     assert.equal(answer.status, 200);

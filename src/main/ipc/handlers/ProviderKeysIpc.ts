@@ -15,6 +15,7 @@ import {
   ProviderKeyIdInputSchema,
   ProviderKeyUpdateInputSchema,
   type ProviderKeyConnection,
+  type ProviderKeyModel,
   type ProviderKeyResult,
   type ProviderKeySettings,
 } from "../../../shared/provider-keys";
@@ -25,13 +26,16 @@ import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
 import { probeGatewayEfforts } from "../../platform/node/ProviderKeyEffortProbe";
 import { providerKeyModelDiscovery } from "../../platform/node/ProviderKeyModelDiscovery";
+import { probeWebSearch } from "../../platform/node/ProviderKeyWebSearchProbe";
 import { makeProviderKeys } from "../../provider-keys/ProviderKeys";
+import { makeProviderKeyWebSearch } from "../../provider-keys/ProviderKeyWebSearch";
 import { ApplicationSettings } from "../../settings/ApplicationSettings";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 
 export const make = (
   discover = providerKeyModelDiscovery(),
-  probe: typeof probeGatewayEfforts = probeGatewayEfforts,
+  probeEfforts: typeof probeGatewayEfforts = probeGatewayEfforts,
+  probeSearch: typeof probeWebSearch = probeWebSearch,
 ) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -70,6 +74,26 @@ export const make = (
           ),
           Effect.andThen(broadcast(snapshot)),
         );
+      /** Saves what asking a connection showed about one of its models, unless either is gone. */
+      const record = (id: string, modelId: string, found: Partial<ProviderKeyModel>) =>
+        writes.withPermit(
+          Effect.gen(function* () {
+            const current = (yield* keys.read).connections.find((entry) => entry.id === id);
+            if (!current?.enabled) return;
+            const models = current.models.map((entry) =>
+              entry.id === modelId ? { ...entry, ...found } : entry,
+            );
+            const saved = yield* settings.update({
+              type: "update-provider-keys",
+              input: { connection: { ...current, models } },
+            });
+            yield* publish(saved.providerKeys);
+          }),
+        );
+      const webSearch = yield* makeProviderKeyWebSearch({
+        probe: probeSearch,
+        record: (id, modelId, found) => record(id, modelId, { webSearch: found }),
+      });
       const probes = yield* FiberMap.make<string>();
       const schedule = Effect.fn("ProviderKeys.scheduleEffortDiscovery")(function* (
         connection: ProviderKeyConnection,
@@ -95,50 +119,42 @@ export const make = (
             if (pass === retry) yield* Effect.sleep("30 seconds");
             for (const model of pass) {
               const found = yield* Effect.tryPromise((signal) =>
-                probe({ api, baseUrl, model: model.id, key }, signal),
+                probeEfforts({ api, baseUrl, model: model.id, key }, signal),
               ).pipe(Effect.catch(() => Effect.succeed(undefined)));
               if (found === undefined) {
                 if (pass !== retry) retry.push(model);
                 continue;
               }
               if (model.requestEfforts && !found.requestEfforts?.length) continue;
-              yield* writes.withPermit(
-                Effect.gen(function* () {
-                  const current = (yield* keys.read).connections.find((entry) => entry.id === id);
-                  if (!current?.enabled) return;
-                  const models = current.models.map((entry) =>
-                    entry.id === model.id ? { ...entry, ...found } : entry,
-                  );
-                  const saved = yield* settings.update({
-                    type: "update-provider-keys",
-                    input: { connection: { ...current, models } },
-                  });
-                  yield* publish(saved.providerKeys);
-                }),
-              );
+              yield* record(id, model.id, found);
             }
           }
         });
         yield* FiberMap.run(probes, id, discoverEfforts.pipe(Effect.ignore));
       });
-      const publishResult = (result: ProviderKeyResult) =>
+      const discoverModels = (
+        connections: readonly ProviderKeyConnection[],
+        options?: { readonly again: boolean },
+      ) =>
+        Effect.forEach(
+          connections,
+          (connection) =>
+            schedule(connection).pipe(Effect.andThen(webSearch.start(connection, options))),
+          { discard: true },
+        );
+      const publishResult = (result: ProviderKeyResult, options?: { readonly again: boolean }) =>
         result.ok
           ? publish(result.settings).pipe(
               Effect.andThen(
-                Effect.forEach(
-                  result.settings.connections.filter(
-                    (connection) => connection.id === result.connectionId,
-                  ),
-                  schedule,
-                  { discard: true },
+                discoverModels(
+                  result.settings.connections.filter(({ id }) => id === result.connectionId),
+                  options,
                 ),
               ),
             )
           : Effect.void;
       yield* keys.read.pipe(
-        Effect.flatMap((snapshot) =>
-          Effect.forEach(snapshot.connections, schedule, { discard: true }),
-        ),
+        Effect.flatMap(({ connections }) => discoverModels(connections)),
         Effect.ignore,
       );
 
@@ -149,7 +165,9 @@ export const make = (
         trusted(event).pipe(
           Effect.andThen(parse(ProviderKeyConnectInputSchema, input)),
           Effect.flatMap((parsed) =>
-            writes.withPermit(keys.connect(parsed).pipe(Effect.tap(publishResult))),
+            writes.withPermit(
+              keys.connect(parsed).pipe(Effect.tap((result) => publishResult(result))),
+            ),
           ),
         ),
       );
@@ -175,7 +193,11 @@ export const make = (
         trusted(event).pipe(
           Effect.andThen(parse(ProviderKeyIdInputSchema, input)),
           Effect.flatMap(({ id }) =>
-            writes.withPermit(keys.refreshModels(id).pipe(Effect.tap(publishResult))),
+            writes.withPermit(
+              keys
+                .refreshModels(id)
+                .pipe(Effect.tap((result) => publishResult(result, { again: true }))),
+            ),
           ),
         ),
       );
@@ -186,6 +208,7 @@ export const make = (
             writes.withPermit(
               keys.remove(id).pipe(
                 Effect.tap(() => FiberMap.remove(probes, id)),
+                Effect.tap(() => webSearch.stop(id)),
                 Effect.tap(publish),
               ),
             ),

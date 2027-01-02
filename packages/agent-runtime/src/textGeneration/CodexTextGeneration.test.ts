@@ -293,10 +293,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             "--ignore-user-config",
             "--config skills.include_instructions=false",
             "--config project_doc_max_bytes=0",
-            ...(webSearch ? ['--config web_search="live"'] : []),
+            `--config web_search="${webSearch ? "live" : "disabled"}"`,
           ],
           requireReasoningEffort: "xhigh",
-          ...(!webSearch ? { forbidArg: 'web_search="live"' } : {}),
         },
         (textGeneration) =>
           Effect.gen(function* () {
@@ -430,6 +429,7 @@ base_url = "https://unused.example.test/v1?key=fixture-unused-secret"
               shell_environment_policy: { exclude: ["NODEX_CODEX_UTILITY_SECRET_*"] },
               approval_policy: "never",
               model_reasoning_effort: "low",
+              web_search: "disabled",
             });
             expect(overrides.join("\n")).not.toContain("fixture-inline-token");
             expect(overrides.join("\n")).not.toContain("fixture-unused-secret");
