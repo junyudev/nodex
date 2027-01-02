@@ -389,6 +389,14 @@ export function createAgentRuntimeConversationRuntime(
                   stops.canManage || (ownerRunId !== null && stops.runIds.includes(ownerRunId))
               : undefined,
           ),
+          usage: {
+            read: (threadId, runId) =>
+              agentRuntimeRuntime.usage({
+                sessionId: target.sessionId,
+                threadId,
+                ...(runId === undefined ? {} : { runId }),
+              }),
+          },
         }
       : {}),
     ...(target && owner

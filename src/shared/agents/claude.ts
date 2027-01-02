@@ -217,6 +217,7 @@ export const claudeAgent = {
     inbox: { suggestionEffort: "medium" },
     nativeHistory: "claude",
     skills: "claude",
+    compactsFullContext: true,
     goals: { clear: "command" },
     nativeSkillPrompts: true,
     nativeApplicationTools: true,

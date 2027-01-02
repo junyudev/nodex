@@ -102,6 +102,7 @@ pub enum HostOperation {
     /// A range of one attachment a chat's transcript names, read under the Member's invocation.
     SessionAttachment,
     SessionOverview,
+    SessionUsage,
     SessionQueuedPreview,
     /// The latest reply of each chat the Member names and may read, as row text.
     SessionReplyPreviews,

@@ -269,6 +269,7 @@ describe("agent body collapse presentation", () => {
   test("extracts worked time as the sole collapse label source", () => {
     const workedFor: ThreadWorkedForBlockModel = {
       id: "worked-for",
+      threadId: "thread-1",
       turnId: "turn-1",
       createdAt: 2,
       updatedAt: 3,

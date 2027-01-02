@@ -104,6 +104,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handleQuery("agent-runtime:session:overview", (_, input) =>
       call<"agent-runtime:session:overview">("session_overview", input),
     );
+    yield* ipc.handleQuery("agent-runtime:session:usage", (_, input) =>
+      call<"agent-runtime:session:usage">("session_usage", input),
+    );
     yield* ipc.handleQuery("agent-runtime:session:reply-previews", (_, input) =>
       call<"agent-runtime:session:reply-previews">("session_reply_previews", input),
     );

@@ -662,6 +662,11 @@ export interface AgentRuntimeOperations
       readonly refusal: string | null;
     };
   };
+  /** What a conversation, or one Turn of it, used and where its time went, subagents included. */
+  readonly "thread.usage": {
+    readonly input: import("../../../../src/shared/agent-usage.ts").AgentUsageRead;
+    readonly output: import("../../../../src/shared/agent-usage.ts").AgentUsage;
+  };
   readonly "tasks.overview": {
     readonly input: {
       readonly threadId: string;

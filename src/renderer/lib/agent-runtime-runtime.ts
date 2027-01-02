@@ -4,6 +4,7 @@ import type {
   AgentRuntimeControlInput,
   AgentRuntimeInspection,
   AgentRuntimeOverviewInput,
+  AgentRuntimeUsageInput,
   AgentRuntimeLaunchRequest,
   AgentRuntimeLaunchResult,
   AgentRuntimeSessionTarget,
@@ -53,6 +54,7 @@ import type {
   SubscriptionUsageSnapshot,
   AgentRuntimeIpcApi,
 } from "../../shared/agent-runtime-api";
+import type { AgentUsage } from "../../shared/agent-usage";
 import { isRemoteSpace } from "./renderer-space";
 import { observeHostSession } from "./host-session-observation";
 import type {
@@ -333,6 +335,7 @@ export interface AgentRuntimeRendererTransport {
   readonly overview: (
     input: AgentRuntimeOverviewInput,
   ) => Promise<AgentRuntimeOperations["tasks.overview"]["output"]>;
+  readonly usage: (input: AgentRuntimeUsageInput) => Promise<AgentUsage>;
   readonly message: (
     input: AgentRuntimeMessageInput,
   ) => Promise<AgentRuntimeIpcApi["agent-runtime:session:message"]["result"]>;
@@ -512,6 +515,7 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   inspect: (input) => invokeRendererQuery("agent-runtime:session:inspect", input),
   identify: (threadId) => invokeRendererQuery("agent-runtime:thread:identity", { threadId }),
   overview: (input) => invokeRendererQuery("agent-runtime:session:overview", input),
+  usage: (input) => invokeRendererQuery("agent-runtime:session:usage", input),
   message: (input) => changingMessages(input.sessionId, invokePlainCommand(message, input)),
   queueMessage: (input) =>
     changingMessages(input.sessionId, invokePlainCommand(queueMessage, input)),

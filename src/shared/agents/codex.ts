@@ -77,6 +77,7 @@ export const codexAgent = {
     skills: "codex",
     predictions: "fork",
     desktopCatalogs: true,
+    compactsFullContext: true,
     goals: { pause: true, clear: "control" },
   },
 } as const satisfies AgentDefinition;

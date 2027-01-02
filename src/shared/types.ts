@@ -4753,6 +4753,13 @@ export interface CodexConversationSnapshot extends CodexThreadSummary {
     used: number;
     size: number;
     cost?: { amount: number; currency: string } | null;
+    /** What fills the context before the conversation does, where the Agent tells. */
+    overhead?: {
+      systemPrompt: number;
+      tools: number;
+      instructions: number;
+      skills: number;
+    };
   } | null;
   latestCollaborationMode?: CodexCollaborationModeState;
   latestThreadSettings?: CodexConversationThreadSettings | null;

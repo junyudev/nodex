@@ -907,6 +907,7 @@ export interface ThreadTurnFollowUpsBlockModel {
 
 export interface ThreadWorkedForBlockModel extends ThreadRenderKeyedBlockFields {
   id: string;
+  threadId: string;
   turnId: string | null;
   createdAt: number;
   updatedAt: number;

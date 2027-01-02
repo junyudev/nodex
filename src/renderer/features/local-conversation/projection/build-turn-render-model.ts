@@ -306,6 +306,7 @@ function buildWorkedForItem(
 
   return {
     id: `${turnKey}:worked-for`,
+    threadId: turn.threadId,
     turnId: turn.turnId,
     createdAt: startedAtMs,
     updatedAt: completedAtMs ?? startedAtMs,
@@ -381,6 +382,7 @@ export function buildTurnRenderModel(input: BuildTurnRenderModelInput): ThreadTu
       voiceWork.completedAtMs !== null
       ? {
           id: `${turnKey}:worked-for`,
+          threadId: input.turn.threadId,
           turnId: input.turn.turnId,
           createdAt: voiceWork.startedAtMs,
           updatedAt: voiceWork.completedAtMs,

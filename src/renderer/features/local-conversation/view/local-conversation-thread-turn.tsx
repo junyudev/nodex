@@ -34,6 +34,7 @@ import { resolveCodexThreadAgentBodyMotion } from "./shared/thread-motion";
 import { useWorkedForLabelText } from "./shared/use-worked-for-label";
 import { CodexShimmerText } from "./shared/codex-shimmer-text";
 import { StepImageStrip } from "./shared/step-images";
+import { TurnUsageHoverCard } from "./shared/usage-card";
 import { collectThreadBlockStepImages } from "../projection/agent-activity-group";
 import { ThreadBlockRenderer } from "./blocks/local-conversation-block-renderer";
 import { ThreadMcpAppsProvider } from "./shared/tools/mcp-apps-context";
@@ -135,6 +136,7 @@ function AgentBodyToggleRow({
   collapsedMessageCount,
   deniedActionCount,
   workedForLabel,
+  usageScope,
   stepsLabel,
   collapsed,
   stepImages,
@@ -143,6 +145,7 @@ function AgentBodyToggleRow({
   collapsedMessageCount: number;
   deniedActionCount: number;
   workedForLabel: string | null;
+  usageScope: { readonly threadId: string | undefined; readonly turnId: string | null };
   stepsLabel: string | null;
   collapsed: boolean;
   /** Pictures the folded work brought back, kept in view while it is folded. */
@@ -165,25 +168,27 @@ function AgentBodyToggleRow({
   return (
     <div className="flex flex-col">
       <div className="flex items-center gap-2 text-size-chat text-token-text-secondary">
-        <button
-          type="button"
-          className="text-size-chat inline-flex max-w-full items-center gap-1 rounded-md border border-transparent text-left focus-visible:ring-2 focus-visible:ring-token-focus-border focus-visible:outline-none"
-          aria-expanded={!collapsed}
-          data-agent-body-toggle="true"
-          onClick={() => onToggle(false)}
-        >
-          <span>
-            <span className="text-token-foreground/60">
-              {[workLabel, stepsLabel].filter((label) => label !== null).join(" · ")}
+        <TurnUsageHoverCard {...usageScope}>
+          <button
+            type="button"
+            className="text-size-chat inline-flex max-w-full items-center gap-1 rounded-md border border-transparent text-left focus-visible:ring-2 focus-visible:ring-token-focus-border focus-visible:outline-none"
+            aria-expanded={!collapsed}
+            data-agent-body-toggle="true"
+            onClick={() => onToggle(false)}
+          >
+            <span>
+              <span className="text-token-foreground/60">
+                {[workLabel, stepsLabel].filter((label) => label !== null).join(" · ")}
+              </span>
             </span>
-          </span>
-          <ChevronRightIcon
-            className={cn(
-              "icon-2xs text-token-foreground/40 transition-transform duration-basic",
-              collapsed ? "rotate-0" : "rotate-90",
-            )}
-          />
-        </button>
+            <ChevronRightIcon
+              className={cn(
+                "icon-2xs text-token-foreground/40 transition-transform duration-basic",
+                collapsed ? "rotate-0" : "rotate-90",
+              )}
+            />
+          </button>
+        </TurnUsageHoverCard>
         {collapsed ? <StepImageStrip images={stepImages} /> : null}
         {deniedActionCount > 0 ? (
           <NodexTooltip
@@ -609,6 +614,7 @@ function ThreadTurnBody({
                   collapsedMessageCount={turn.collapsedMessageCount}
                   deniedActionCount={turn.deniedActionCount}
                   workedForLabel={workedForLabel}
+                  usageScope={{ threadId: turn.turn?.threadId, turnId: turn.turnId }}
                   stepsLabel={stepsFold ? steps.foldedLabel : null}
                   collapsed={foldRowCollapsed}
                   stepImages={bodyUnits.flatMap(({ unit, persistent }) =>

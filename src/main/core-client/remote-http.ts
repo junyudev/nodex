@@ -255,6 +255,7 @@ export class RemoteHttpTransport extends LocalHttpTransport {
             "session_item",
             "session_attachment",
             "session_overview",
+            "session_usage",
             "activity",
             "connection",
             "providers",

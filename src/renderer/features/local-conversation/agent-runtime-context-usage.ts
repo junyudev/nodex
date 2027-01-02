@@ -35,7 +35,12 @@ export function projectAgentRuntimeContextUsage(
     );
   const usage = hasLaterRun ? provider.contextUsage : (report?.usage ?? provider.contextUsage);
   if (!usage) return null;
-  return { used: usage.usedTokens, size: usage.maxTokens ?? 0, cost: provider.contextUsage?.cost };
+  return {
+    used: usage.usedTokens,
+    size: usage.maxTokens ?? 0,
+    cost: provider.contextUsage?.cost,
+    ...(report?.overhead === undefined ? {} : { overhead: report.overhead }),
+  };
 }
 
 /** Keep one measured head plus current root execution metadata, independent of transcript bodies. */

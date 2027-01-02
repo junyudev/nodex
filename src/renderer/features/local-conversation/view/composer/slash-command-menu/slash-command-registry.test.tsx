@@ -75,6 +75,7 @@ function buildCommands(overrides: Partial<Parameters<typeof buildComposerSlashCo
     onMiniToggle: () => {},
     activateGoalMode: () => {},
     openFeedback: () => {},
+    openUsage: () => {},
     mcp: { statuses: undefined, loading: false, error: null },
     ...overrides,
   });
@@ -433,8 +434,9 @@ describe("buildComposerSlashCommands", () => {
     expect(systemPrompts({}, { model: buildModel() })).toEqual([]);
   });
 
-  test("routes native Status and MCP commands to the live runtime inspector", async () => {
+  test("opens the chat's usage for Status and the live runtime inspector for MCP", async () => {
     const onOpenStatusPanel = vi.fn();
+    const openUsage = vi.fn();
     const commands = buildCommands({
       model: buildModel({
         provider: {
@@ -457,6 +459,7 @@ describe("buildComposerSlashCommands", () => {
         },
       }),
       actions: buildActions({ onOpenStatusPanel }),
+      openUsage,
     });
     expect(commands.filter((command) => command.section?.kind === "agent")).toEqual([]);
     for (const id of ["status", "mcp"]) {
@@ -464,7 +467,8 @@ describe("buildComposerSlashCommands", () => {
       expect(command.isVisible).toBe(true);
       await runCommand(command);
     }
-    expect(onOpenStatusPanel.mock.calls).toEqual([["thread_1"], ["thread_1"]]);
+    expect(openUsage).toHaveBeenCalledOnce();
+    expect(onOpenStatusPanel.mock.calls).toEqual([["thread_1"]]);
   });
 
   test("runs the Mini visibility action", async () => {

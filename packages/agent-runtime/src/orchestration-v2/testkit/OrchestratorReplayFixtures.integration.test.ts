@@ -2,13 +2,21 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadProjection,
   ProviderReplayEntry,
   ProviderReplayTranscript,
 } from "@nodex/runtime-contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import {
+  processedUsageTokens,
+  type AgentUsageTokens,
+} from "../../../../../src/shared/agent-usage.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { readThreadUsage } from "../../usage/ThreadUsage.ts";
 import { ClaudeOrchestratorReplayHarness } from "../Adapters/ClaudeAdapterV2.testkit.ts";
 import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testkit.ts";
 import { AcpRegistryOrchestratorReplayHarness } from "../Adapters/AcpRegistryAdapterV2.testkit.ts";
@@ -80,6 +88,45 @@ function isStreamingAssistantEvent(event: OrchestrationV2DomainEvent): boolean {
   }
 }
 
+/** Whatever an Agent reports, no token or moment of a chat is lost or counted twice. */
+const assertUsageAddsUp = Effect.fn("assertUsageAddsUp")(function* (
+  projection: OrchestrationV2ThreadProjection,
+) {
+  const threadId = projection.thread.id;
+  const processed = (tokens: AgentUsageTokens | null) =>
+    tokens === null ? 0 : processedUsageTokens(tokens);
+  const chat = yield* readThreadUsage({ threadId, rates: new Map() });
+  const { totalMs, ...parts } = chat.time;
+  assert.equal(
+    Object.values(parts).reduce((sum, part) => sum + part, 0),
+    totalMs,
+  );
+
+  const runs = projection.runs.filter((run) => run.startedAt !== null);
+  let byTurn = 0;
+  // A Turn that a wake continued covers the Turns before it.
+  for (let index = runs.length - 1; index >= 0;) {
+    const turn = yield* readThreadUsage({ threadId, runId: runs[index]!.id, rates: new Map() });
+    byTurn += processed(turn.tokens);
+    index -= turn.turns;
+  }
+  assert.equal(byTurn, processed(chat.tokens), "the Turns add up to the chat");
+
+  // Claude's totals for a turn leave out what its own helpers and compaction used.
+  if (runs.every((run) => run.modelSelection.instanceId !== "claudeAgent")) {
+    const reported = projection.providerTurns.reduce(
+      (sum, { turnTokenUsage: usage }) =>
+        sum + (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0),
+      0,
+    );
+    assert.equal(
+      processed(chat.tokens) - processed(chat.tokens?.subagents ?? null),
+      reported,
+      "the chat's own requests add up to what its Agent reported",
+    );
+  }
+});
+
 const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
   Transcript extends ProviderReplayTranscript,
   Error,
@@ -124,11 +171,11 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
     },
   };
 
-  const result = yield* runOrchestratorV2ProviderReplayScenario(
-    scenario,
-    input.harness,
-    input.driver.runContinuationWorker === true ? { runContinuationWorker: true } : {},
-  ).pipe(provideDeterministicTestRuntime);
+  const database = yield* Layer.build(SqlitePersistence.layerMemory);
+  const result = yield* runOrchestratorV2ProviderReplayScenario(scenario, input.harness, {
+    databaseLayer: Layer.succeedContext(database),
+    ...(input.driver.runContinuationWorker === true ? { runContinuationWorker: true } : {}),
+  }).pipe(provideDeterministicTestRuntime);
   input.driver.assertOutput(result, transcript);
   assertProviderNativeSubagentRootTurns(result);
   assertCardsPrecedeTheirRequests(result);
@@ -155,6 +202,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
   assert.isDefined(projection);
   const latestRun = projection.runs.at(-1);
   assert.deepEqual(latestRun?.modelSelection, input.driver.modelSelection);
+  yield* assertUsageAddsUp(projection).pipe(Effect.provide(database));
   if (projection.runs.some((run) => run.status === "completed")) {
     const threadStartCheckpoint = projection.checkpoints.find(
       (checkpoint) => checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null,

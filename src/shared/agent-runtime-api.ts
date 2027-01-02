@@ -14,6 +14,7 @@ import type {
 import type { ItemPatch } from "@nodex/agent-runtime/item-patch";
 import type { PastedTextInfo } from "@nodex/agent-runtime/pasted-text";
 import type { AgentRuntimeAttachmentVariant } from "./agent-runtime-attachments";
+import type { AgentUsage } from "./agent-usage";
 import type { AudioInput } from "./schemas/audio-input";
 export type { RuntimeMode } from "@nodex/agent-runtime/contracts";
 
@@ -433,6 +434,8 @@ export type AgentRuntimeHistoryInput = AgentRuntimeSessionTarget &
   Omit<AgentRuntimeOperations["thread.history"]["input"], "threadId">;
 export type AgentRuntimeOverviewInput = AgentRuntimeSessionTarget &
   Omit<AgentRuntimeOperations["tasks.overview"]["input"], "threadId">;
+/** One Turn's usage, or the whole chat's without a `runId`. */
+export type AgentRuntimeUsageInput = AgentRuntimeSessionTarget & { readonly runId?: string };
 export type AgentRuntimeItemInput = AgentRuntimeSessionTarget & {
   readonly itemId: string;
   readonly sourceThreadId?: string;
@@ -622,6 +625,10 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:session:overview": {
     args: [input: AgentRuntimeOverviewInput];
     result: AgentRuntimeOperations["tasks.overview"]["output"];
+  };
+  "agent-runtime:session:usage": {
+    args: [input: AgentRuntimeUsageInput];
+    result: AgentUsage;
   };
   "agent-runtime:session:delegation": {
     args: [input: AgentRuntimeSessionTarget];

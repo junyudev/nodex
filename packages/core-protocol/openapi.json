@@ -22524,6 +22524,7 @@
           "session_item",
           "session_attachment",
           "session_overview",
+          "session_usage",
           "session_queued_preview",
           "session_reply_previews",
           "session_run_message",

@@ -421,6 +421,7 @@ export const AgentRuntimeQueueReadSchema = AgentRuntimeTargetSchema.extend({
   cursor: id.optional(),
 });
 export const AgentRuntimeRunSchema = AgentRuntimeTargetSchema.extend({ runId: id });
+export const AgentRuntimeUsageSchema = AgentRuntimeTargetSchema.extend({ runId: id.optional() });
 export const AgentRuntimeReplyPreviewsSchema = z
   .object({ sessionIds: z.array(id).min(1).max(CHAT_REPLY_PREVIEW_BATCH_LIMIT) })
   .strict();

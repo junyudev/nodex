@@ -216,5 +216,6 @@ export const openCodeAgent = {
     nativeApplicationTools: true,
     utilityModels: { beforeCatalog: "openai/gpt-5" },
     modelsOptIn: true,
+    compactsFullContext: true,
   },
 } as const satisfies AgentDefinition;

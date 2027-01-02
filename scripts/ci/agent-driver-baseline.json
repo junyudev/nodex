@@ -621,7 +621,7 @@
   "src/renderer/features/local-conversation/view/composer/local-conversation-thread-composer.tsx": {
     "reason": "Retained composer, catalog, or conversation integration with provider-specific controls.",
     "literals": {
-      "codex": 3,
+      "codex": 2,
       "claudeAgent": 1
     }
   },
@@ -865,13 +865,6 @@
       "claude": 1
     }
   },
-  "src/shared/usage-history.ts": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "claude": 2,
-      "codex": 2
-    }
-  },
   "src/shared/nodex-app-tools/find-contract.ts": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {
@@ -892,6 +885,13 @@
       "opencode": 1,
       "antigravity": 1,
       "acp": 1
+    }
+  },
+  "src/shared/usage-history.ts": {
+    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
+    "literals": {
+      "claude": 2,
+      "codex": 2
     }
   }
 }
