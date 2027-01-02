@@ -3,7 +3,12 @@ import { act, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
+import {
+  DEFAULT_AGENT_RUNTIME_SETTINGS,
+  type AgentRuntimeSettings,
+} from "../../shared/agent-runtime-settings";
 import type { PersistedAtomSnapshot } from "../../shared/ipc-api";
+import { newSystemPrompt } from "../../shared/system-prompts";
 import {
   agentRuntimeChoiceKey,
   agentRuntimeComposerChoicesAtom,
@@ -17,6 +22,7 @@ import {
   setMaitaiPersistenceTransport,
 } from "./maitai";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
+import { agentRuntimeSettingsQueryOptions } from "./agent-runtime-settings";
 import { useAgentRuntimeSessionLaunch } from "./use-agent-runtime-session-launch";
 
 type Provider = AgentRuntimeOperations["providers.read"]["output"][number];
@@ -52,6 +58,7 @@ const provider = {
 function setup(
   readSnapshot: () => Promise<PersistedAtomSnapshot>,
   providers: readonly Provider[] = [provider],
+  settings: Partial<AgentRuntimeSettings> = {},
 ) {
   const store = createMaitaiStore();
   stores.push(store);
@@ -67,6 +74,10 @@ function setup(
     threadId: "root",
   });
   const queryClient = new QueryClient();
+  queryClient.setQueryData(agentRuntimeSettingsQueryOptions().queryKey, {
+    ...DEFAULT_AGENT_RUNTIME_SETTINGS,
+    ...settings,
+  });
   const hook = renderHook(() => useAgentRuntimeSessionLaunch(), {
     wrapper: ({ children }: PropsWithChildren) => (
       <QueryClientProvider client={queryClient}>
@@ -213,4 +224,30 @@ it("never spends credit because a Composer once chose it: no picker shows this l
   expect(launch).toHaveBeenCalledWith(
     expect.objectContaining({ modelSelection: { instanceId: "codex", model: "chosen" } }),
   );
+});
+
+it("starts on the Project's system prompt, unless the Agent can't or the person chose otherwise", async () => {
+  const plain = { ...newSystemPrompt(), id: "plain", text: "Be brief." };
+  const replacing = { ...provider, replacesSystemPrompt: true };
+  const launched = async (agent: Provider, chosen?: string | null, projectDefault = plain.id) => {
+    const { result, launch } = setup(
+      async () =>
+        snapshot({
+          [agentRuntimeChoiceKey.unstarted("draft")]: { systemPromptId: chosen },
+        }),
+      [agent],
+      { systemPrompts: [plain], projectSystemPrompts: { project: projectDefault } },
+    );
+    await act(async () => {
+      await result.current({ sessionId: "draft", projectId: "project", prompt: "Page task" });
+    });
+    return launch.mock.calls.at(-1)?.[0].systemPromptId;
+  };
+  expect(await launched(replacing)).toBe(plain.id);
+  expect(await launched(provider)).toBeUndefined();
+  expect(await launched(replacing, null)).toBeUndefined();
+  // Mods that can't be read hold back only a chat that may start on one of theirs.
+  vi.spyOn(window.api!, "invoke").mockRejectedValue(new Error("Mods unavailable"));
+  await expect(launched(replacing, undefined, "a-mod/editor")).rejects.toThrow("Mods unavailable");
+  expect(await launched(replacing, plain.id, "a-mod/editor")).toBe(plain.id);
 });

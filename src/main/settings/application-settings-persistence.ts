@@ -225,6 +225,7 @@ interface ServerTomlConfig {
   title_model?: AgentRuntimeWritingModel;
   agent_instructions?: unknown;
   system_prompts?: unknown;
+  project_system_prompts?: unknown;
   usage_meters?: Partial<UsageMeterSettings>;
   model_policy?: ModelPolicy;
   open_link_in_target?: LinkOpeningSettings["openLinkInTarget"];
@@ -1820,6 +1821,9 @@ export function getAgentRuntimeSettings(
       null,
     instructions: readAgentInstructionsSettings(config.agent_instructions),
     systemPrompts: readStoredSystemPrompts(config.system_prompts),
+    projectSystemPrompts:
+      AgentRuntimeSettingsSchema.shape.projectSystemPrompts.safeParse(config.project_system_prompts)
+        .data ?? DEFAULT_AGENT_RUNTIME_SETTINGS.projectSystemPrompts,
     subagentsMayDelegate:
       AgentRuntimeSettingsSchema.shape.subagentsMayDelegate.safeParse(config.subagents_may_delegate)
         .data ?? DEFAULT_AGENT_RUNTIME_SETTINGS.subagentsMayDelegate,
@@ -1911,6 +1915,9 @@ export function updateAgentRuntimeSettings(
   server.agent_instructions = settings.instructions;
   if (settings.systemPrompts.length > 0) server.system_prompts = settings.systemPrompts;
   else delete server.system_prompts;
+  if (Object.keys(settings.projectSystemPrompts).length > 0)
+    server.project_system_prompts = settings.projectSystemPrompts;
+  else delete server.project_system_prompts;
   writeProfileServerTomlConfig(source, server);
   return settings;
 }

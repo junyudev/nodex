@@ -1,6 +1,6 @@
 import { systemPromptReceives } from "@/features/instructions/system-prompt-presentation";
 import { SystemPromptIcon } from "@/features/instructions/view/system-prompt-icon";
-import { useIntl, type IntlShape } from "@/lib/i18n";
+import { FormattedMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import type { SystemPromptOption } from "../../../../../shared/system-prompts";
 import type { SystemPromptChoice, ThreadFooterModel } from "../../thread-stage-types";
 import { ComposerModeChip } from "./composer-mode-chip";
@@ -34,10 +34,13 @@ export function systemPromptChoiceHint(
 /** The system prompt the chat will start with; removing it leaves the standard one. */
 export function ComposerSystemPromptChip({
   option,
+  fromProject,
   disabled,
   onRemove,
 }: {
   readonly option: SystemPromptOption;
+  /** Whether it is there because the person starts the Project's chats with it. */
+  readonly fromProject: boolean;
   readonly disabled: boolean;
   readonly onRemove: () => void;
 }) {
@@ -60,6 +63,14 @@ export function ComposerSystemPromptChip({
           <span className="text-token-description-foreground">
             {systemPromptReceives(prompt, intl)}
           </span>
+          {fromProject ? (
+            <span className="text-token-description-foreground">
+              <FormattedMessage
+                id="systemPrompts.fromProject"
+                defaultMessage="You start this project’s chats with it"
+              />
+            </span>
+          ) : null}
         </span>
       }
       disabled={disabled}

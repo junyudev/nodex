@@ -4,6 +4,7 @@ import {
   AgentInstructionsSettingsSchema,
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
 } from "./agent-instructions-settings";
+import { SystemPromptIdSchema } from "./system-prompt-limits";
 import { SavedSystemPromptsSchema } from "./system-prompts";
 
 export const AgentRuntimeWritingModelSchema = z
@@ -21,6 +22,8 @@ export const AgentRuntimeSettingsSchema = z
     instructions: AgentInstructionsSettingsSchema,
     /** The system prompts the person can start a chat with in place of the standard one. */
     systemPrompts: SavedSystemPromptsSchema,
+    /** The system prompt the person starts each Project's chats with, by Project id. */
+    projectSystemPrompts: z.record(z.string().min(1).max(512), SystemPromptIdSchema),
     /** Whether subagents may delegate or start chats where a conversation has not chosen. */
     subagentsMayDelegate: z.boolean(),
     /** Whether a reply stopped by a subscription usage limit continues once the limit resets. */
@@ -39,6 +42,7 @@ export const DEFAULT_AGENT_RUNTIME_SETTINGS: AgentRuntimeSettings = {
   writingModel: null,
   instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
   systemPrompts: [],
+  projectSystemPrompts: {},
   subagentsMayDelegate: true,
   continueAfterUsageLimits: true,
 };

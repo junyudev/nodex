@@ -1,4 +1,6 @@
-import { FormattedMessage, getIntl, useIntl } from "@/lib/i18n";
+import { useProjectSystemPrompt } from "@/features/instructions/use-agent-guidance";
+import { SystemPromptPicker } from "@/features/instructions/view/system-prompt-picker";
+import { defineMessage, FormattedMessage, getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { projectSourceIdentity } from "../../../shared/project-sources";
 import {
@@ -29,6 +31,7 @@ import {
   NodexDialogHeader,
   NodexDialogTitle,
 } from "@/components/ui/dialog";
+import { NodexSettingsDropdownTrigger } from "@/components/ui/dropdown";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { CoreApiError } from "@/lib/core-api-error";
 import { pickProjectSourceRoots } from "@/lib/workbench-shell-operations";
@@ -41,6 +44,7 @@ import {
   isPlausiblePageKeyPrefixDraft,
   normalizePageKeyPrefixInput,
 } from "../../../shared/page-key";
+import { useSystemPromptOptions } from "@/lib/system-prompt-options";
 import type { Project, ProjectLifecycleMutationResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -62,6 +66,10 @@ import {
 import { ProjectMarkerPicker } from "./project-marker-picker";
 import { ProjectRemoveDialog } from "./project-remove-dialog";
 
+const NEW_CHAT_SYSTEM_PROMPT = defineMessage({
+  id: "workbench.projectEditDialog.newChatSystemPrompt",
+  defaultMessage: "System prompt for new chats",
+});
 const PRIMARY_SOURCE_TOOLTIP = {
   id: "workbench.projectEditDialog.primarySourceTooltip",
   defaultMessage: "Nodex will run in this folder and look inside it for AGENTS.md and skills",
@@ -299,6 +307,7 @@ function ProjectEditorForm({
   onClose,
   onRemoveProject,
   pageKeyAuthority = DEFAULT_PAGE_KEY_AUTHORITY,
+  more,
 }: {
   mode: "create" | "edit";
   projectId?: string;
@@ -313,6 +322,8 @@ function ProjectEditorForm({
   onClose: () => void;
   onRemoveProject?: () => void;
   pageKeyAuthority?: DatabasePageKeyAuthority;
+  /** More to set below the folders, saved with them; it says when something in it changes. */
+  more?: (onChange: () => void) => ReactNode;
 }) {
   const intl = useIntl();
   const queryClient = useQueryClient();
@@ -641,6 +652,7 @@ function ProjectEditorForm({
           setSources(next);
         }}
       />
+      {more?.(() => setMetadataCommitted(false))}
       <NodexDialogBody className="mt-auto !pt-5">
         <div className="flex w-full items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -718,6 +730,10 @@ function ProjectEditDialogContent({
 }: ProjectEditDialogProps) {
   const intl = useIntl();
   const [removeOpen, setRemoveOpen] = useState(false);
+  const { options: systemPrompts } = useSystemPromptOptions(project.id);
+  const projectSystemPrompt = useProjectSystemPrompt(project.id);
+  // Undefined until the person chooses here, so saving another change leaves it as it is.
+  const [systemPromptId, setSystemPromptId] = useState<string | null>();
   const initialSources = project.sources
     .map(projectSourceIdentity)
     .filter((root) => root.trim().length > 0);
@@ -744,10 +760,41 @@ function ProjectEditDialogContent({
           initialName={project.name}
           initialAppearance={project.appearance}
           initialSources={initialSources}
-          onSubmit={onSubmit}
+          onSubmit={async (input) => {
+            if (systemPromptId !== undefined) await projectSystemPrompt.choose(systemPromptId);
+            await onSubmit(input);
+          }}
           onClose={onClose}
           onRemoveProject={onArchiveProject ? () => setRemoveOpen(true) : undefined}
           pageKeyAuthority={pageKeyAuthority}
+          more={(onChange) =>
+            systemPrompts.length > 0 && (
+              <NodexDialogBody className="flex-row items-center justify-between gap-3">
+                <span className="text-sm font-medium text-token-text-primary select-none">
+                  <FormattedMessage {...NEW_CHAT_SYSTEM_PROMPT} />
+                </span>
+                <SystemPromptPicker
+                  value={
+                    systemPromptId === undefined
+                      ? projectSystemPrompt.systemPromptId
+                      : systemPromptId
+                  }
+                  options={systemPrompts}
+                  onValueChange={(next) => {
+                    setSystemPromptId(next);
+                    onChange();
+                  }}
+                  trigger={(name) => (
+                    <NodexSettingsDropdownTrigger
+                      aria-label={`${intl.formatMessage(NEW_CHAT_SYSTEM_PROMPT)}: ${name}`}
+                    >
+                      <span className="truncate">{name}</span>
+                    </NodexSettingsDropdownTrigger>
+                  )}
+                />
+              </NodexDialogBody>
+            )
+          }
         />
       </ProjectDialogShell>
       {removeOpen && onArchiveProject ? (

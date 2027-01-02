@@ -1191,6 +1191,7 @@ it.effect("persists the Profile's default native execution mode and rejects inva
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       systemPrompts: [],
+      projectSystemPrompts: {},
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1268,6 +1269,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       writingModel,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       systemPrompts: [],
+      projectSystemPrompts: {},
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1279,6 +1281,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       systemPrompts: [],
+      projectSystemPrompts: {},
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1294,6 +1297,7 @@ it.effect("migrates the writing model and keeps it independent of permission mod
       writingModel: null,
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       systemPrompts: [],
+      projectSystemPrompts: {},
       subagentsMayDelegate: true,
       continueAfterUsageLimits: true,
     });
@@ -1367,8 +1371,20 @@ it.effect("keeps every system prompt's words, and reads past one it can't", () =
       return (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime
         .systemPrompts;
     });
-    yield* settings.update({ type: "update-agent-runtime", input: { systemPrompts } });
+    const projectSystemPrompts = {
+      "0192aa11-project": systemPrompts[0]!.id,
+      "project.with dots": "reviews@nodex-mods/reviewer",
+    };
+    yield* settings.update({
+      type: "update-agent-runtime",
+      input: { systemPrompts, projectSystemPrompts },
+    });
     assert.deepEqual(yield* reopened(), systemPrompts);
+    assert.deepEqual(
+      (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime
+        .projectSystemPrompts,
+      projectSystemPrompts,
+    );
 
     writeFileSync(
       settingsPath,
@@ -1472,6 +1488,7 @@ it.effect(
           writingModel: null,
           instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
           systemPrompts: [],
+          projectSystemPrompts: {},
           subagentsMayDelegate: true,
           continueAfterUsageLimits: true,
         });

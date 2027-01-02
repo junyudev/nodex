@@ -4619,6 +4619,7 @@ function HydratedThreadComposer({
       {chosenSystemPrompt ? (
         <ComposerSystemPromptChip
           option={chosenSystemPrompt}
+          fromProject={systemPromptChoice?.fromProject === true}
           disabled={busyAction !== null}
           onRemove={() => {
             systemPromptChoice?.choose(null);

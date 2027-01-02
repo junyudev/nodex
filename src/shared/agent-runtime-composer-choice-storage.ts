@@ -41,5 +41,5 @@ export const AgentRuntimeComposerChoiceSchema = z.strictObject({
   selection: AgentRuntimeComposerSelectionSchema.optional(),
   interactionMode: AgentRuntimeInteractionModeSchema.optional(),
   runtimeMode: AgentRuntimeModeSchema.optional(),
-  systemPromptId: SystemPromptIdSchema.optional(),
+  systemPromptId: SystemPromptIdSchema.nullable().optional(),
 });
