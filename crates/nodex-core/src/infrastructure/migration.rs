@@ -5010,8 +5010,26 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
     }
     Ok(())
 }
+/// With every placement table present, a borrowed writer also tracks hold targets through TEMP
+/// views and triggers, which would keep the borrowed tables from being dropped.
+#[cfg(test)]
+fn drop_temporary_tracking(connection: &Connection) -> Result<(), StoreError> {
+    let tracking: Vec<String> = connection
+        .prepare(
+            "SELECT 'DROP '||type||' temp.'||name FROM sqlite_temp_schema
+             WHERE type IN ('trigger','view','table') AND name NOT LIKE 'sqlite_%'
+             ORDER BY CASE type WHEN 'trigger' THEN 0 WHEN 'view' THEN 1 ELSE 2 END",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for statement in tracking {
+        connection.execute_batch(&statement)?;
+    }
+    Ok(())
+}
 #[cfg(test)]
 fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), StoreError> {
+    drop_temporary_tracking(connection)?;
     connection.execute_batch(
         "DROP TABLE inbox_start_requests;
         DROP TRIGGER turn_intake_removed;
@@ -11714,7 +11732,7 @@ mod tests {
     // Historical fixtures temporarily borrow only the current Inbox, report and
     // Workspace participants used by their operations, then restore the predecessor.
     // Runtime writers never support an older physical schema.
-    const HISTORICAL_WORK_PARTICIPANTS: [&str; 9] = [
+    const HISTORICAL_WORK_PARTICIPANTS: [&str; 10] = [
         "page_workspaces",
         "session_workspaces",
         "page_pull_requests",
@@ -11724,6 +11742,7 @@ mod tests {
         "session_execution_observations",
         "page_turn_episodes",
         "page_turn_dirty",
+        "page_work_launches",
     ];
     const HISTORICAL_REPORT_COLUMNS: [&str; 5] = [
         "report_outcome TEXT CHECK(report_outcome IN ('ready','blocked','failed','dropped'))",
