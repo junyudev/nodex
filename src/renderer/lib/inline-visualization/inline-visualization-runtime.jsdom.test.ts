@@ -318,7 +318,7 @@ describe("blank sandbox preparation and claiming", () => {
 describe("inline visualization runtime lifecycle", () => {
   test("cached body height preserves placement without becoming startup or measurement readiness", async () => {
     const onInlineHeight = vi.fn();
-    const runtime = mountRuntime({ initialHeight: 360.5, onInlineHeight, canExpand: () => true });
+    const runtime = mountRuntime({ initialHeight: 360.5, onInlineHeight });
     const attempt = await readAttempt(0);
     expect(runtime.getSnapshot()).toMatchObject({ status: "loading", height: 361 });
     await act(async () => {
@@ -387,7 +387,7 @@ describe("inline visualization runtime lifecycle", () => {
     >(async () => reviewResult.promise);
     boundary.gesture.mockResolvedValue(false);
     boundary.image.mockImplementationOnce(async () => image.promise);
-    const runtime = mountRuntime({ followUp, reviewFollowUp: review, canExpand: () => true });
+    const runtime = mountRuntime({ followUp, reviewFollowUp: review });
     const attempt = await readAttempt(0);
     await act(async () => {
       attempt.mounted.resolve();
@@ -457,7 +457,7 @@ describe("inline visualization runtime lifecycle", () => {
     }
   });
   test("measures fullscreen content independently without changing inline transcript placement", async () => {
-    const runtime = mountRuntime({ canExpand: () => true });
+    const runtime = mountRuntime();
     Object.defineProperty(runtime.element, "clientWidth", { value: 510 });
     const attempt = await readAttempt(0);
     expect(vi.mocked(attempt.connected.api.update).mock.calls[0]?.[0]).toMatchObject({
@@ -593,22 +593,18 @@ describe("inline visualization runtime lifecycle", () => {
     expect(first.run).not.toHaveBeenCalled();
     expect(first.input.signal?.aborted).toBe(true);
   });
-  test("admits fullscreen only while the retained document's presentation allows it", async () => {
-    let canExpand = false;
-    const runtime = mountRuntime({ canExpand: () => canExpand });
+  test("admits fullscreen only while the view is on screen", async () => {
+    const runtime = mountRuntime({ active: false });
+    await act(async () => runtime.setActive(true));
     const attempt = await readAttempt(0);
-    expect(attempt.input.handlers.requestDisplayMode({ mode: "fullscreen" })).toEqual({
-      mode: "inline",
-    });
-    expect(runtime.getSnapshot().displayMode).toBe("inline");
-    canExpand = true;
     expect(attempt.input.handlers.requestDisplayMode({ mode: "fullscreen" })).toEqual({
       mode: "fullscreen",
     });
-    expect(runtime.getSnapshot().displayMode).toBe("fullscreen");
-    canExpand = false;
-    runtime.setDisplayMode("inline");
+    await act(async () => runtime.setActive(false));
     expect(runtime.getSnapshot().displayMode).toBe("inline");
+    expect(attempt.input.handlers.requestDisplayMode({ mode: "fullscreen" })).toEqual({
+      mode: "inline",
+    });
     expect(attempts).toHaveLength(1);
     expect(attempt.dispose).not.toHaveBeenCalled();
   });
@@ -703,8 +699,13 @@ describe("inline visualization runtime lifecycle", () => {
     expect(boundary.connect).toHaveBeenCalledTimes(2);
   });
 
-  test("a silent document gets one fresh guest, then an actionable failure; parking suspends the deadline", async () => {
+  test("a silent document gets one fresh guest, then an actionable failure; parking or a hidden window suspends the deadline", async () => {
     vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const setHidden = (value: boolean) => {
+      hidden.mockReturnValue(value);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
     try {
       const runtime = mountRuntime();
       await vi.advanceTimersByTimeAsync(1);
@@ -712,11 +713,16 @@ describe("inline visualization runtime lifecycle", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(attempts).toHaveLength(1);
       runtime.setActive(true);
+      setHidden(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(attempts).toHaveLength(1);
+      setHidden(false);
       await vi.advanceTimersByTimeAsync(15_001);
       expect(attempts).toHaveLength(2);
       await vi.advanceTimersByTimeAsync(15_001);
       expect(runtime.getSnapshot().status).toBe("error");
     } finally {
+      hidden.mockRestore();
       vi.useRealTimers();
     }
   });

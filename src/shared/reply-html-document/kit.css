@@ -1,50 +1,40 @@
 :root {
   color-scheme: light dark;
-  background-color: var(
-    --background,
-    var(--color-background-primary, light-dark(rgb(255 255 255), rgb(17 17 17)))
-  ) !important;
+  background-color: var(--background) !important;
 
-  --background: var(--color-background-primary, light-dark(rgb(255 255 255), rgb(17 17 17)));
-  --foreground: var(--color-text-primary, light-dark(rgb(13 13 13), rgb(252 252 252)));
-  --card: color-mix(in oklab, var(--foreground) 5%, var(--background));
-  --card-foreground: var(--color-text-primary, light-dark(rgb(13 13 13), rgb(252 252 252)));
-  --popover: var(--color-background-secondary, light-dark(rgb(255 255 255), rgb(45 45 45)));
-  --popover-foreground: var(--color-text-primary, light-dark(rgb(13 13 13), rgb(252 252 252)));
-  --primary: var(--color-text-info, light-dark(rgb(51 156 255), rgb(131 195 255)));
-  --primary-foreground: var(--color-text-inverse, light-dark(rgb(255 255 255), rgb(13 13 13)));
-  --secondary: var(
-    --color-background-secondary,
-    light-dark(rgb(255 255 255 / 96%), rgb(54 54 54 / 96%))
-  );
-  --secondary-foreground: var(--color-text-primary, light-dark(rgb(13 13 13), rgb(252 252 252)));
+  /* Nodex's default look. A chat replaces these with the person's own theme. */
+  --background: light-dark(rgb(255 255 255), rgb(17 17 17));
+  --foreground: light-dark(rgb(13 13 13), rgb(252 252 252));
+  --card: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --card-foreground: var(--foreground);
+  --popover: light-dark(rgb(255 255 255), rgb(47 47 47));
+  --popover-foreground: var(--foreground);
+  --primary: rgb(44 103 197);
+  --primary-foreground: rgb(255 255 255);
+  --secondary: color-mix(in srgb, var(--foreground) 5%, transparent);
+  --secondary-foreground: var(--foreground);
   --muted: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --muted-foreground: var(
-    --color-text-secondary,
-    light-dark(rgb(13 13 13 / 49.4%), rgb(252 252 252 / 49.8%))
-  );
-  --accent: var(--color-background-info, light-dark(rgb(229 242 255), rgb(13 39 63)));
-  --accent-foreground: var(--color-text-info, light-dark(rgb(51 156 255), rgb(131 195 255)));
-  --destructive: var(--color-text-warning, light-dark(rgb(226 85 7), rgb(255 133 73)));
-  --border: var(--color-border-secondary, light-dark(rgb(13 13 13 / 8%), rgb(252 252 252 / 8.2%)));
-  --input: var(
-    --color-border-primary,
-    light-dark(rgb(13 13 13 / 11.8%), color-mix(in oklab, rgb(0 0 0) 10%, transparent))
-  );
-  --ring: var(--color-ring-primary, light-dark(rgb(51 156 255), rgb(131 195 255 / 76%)));
-  --font-size-base: var(--font-text-md-size, 16px);
-  --blue: light-dark(rgb(51 156 255), rgb(51 156 255));
+  --muted-foreground: color-mix(in srgb, var(--foreground) 70%, transparent);
+  --accent: light-dark(rgb(232 243 254), rgb(19 52 99));
+  --accent-foreground: var(--primary);
+  --destructive: light-dark(rgb(146 59 15), rgb(226 85 7));
+  --border: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --border-strong: light-dark(rgb(13 13 13 / 11.8%), rgb(252 252 252 / 15.7%));
+  --input: var(--border-strong);
+  --ring: light-dark(rgb(58 131 247), rgb(131 195 255 / 76%));
+  --font-size-base: 14px;
+  --blue: rgb(58 131 247);
   --orange: light-dark(rgb(226 85 7), rgb(251 106 34));
   --green: light-dark(rgb(0 162 64), rgb(64 201 119));
   --red: light-dark(rgb(224 46 42), rgb(255 103 100));
-  --purple: light-dark(rgb(146 79 247), rgb(173 123 249));
+  --purple: rgb(146 79 247);
   --yellow: light-dark(rgb(255 195 0), rgb(255 210 64));
   --viz-series-1: var(--primary);
-  --viz-series-2: light-dark(rgb(243 136 59), rgb(245 154 86));
-  --viz-series-3: light-dark(rgb(93 201 119), rgb(116 213 139));
-  --viz-series-4: light-dark(rgb(235 119 177), rgb(240 143 192));
-  --viz-series-5: light-dark(rgb(155 121 236), rgb(170 145 239));
-  --viz-series-6: light-dark(rgb(58 185 177), rgb(90 203 194));
+  --viz-series-2: light-dark(rgb(243 201 68), rgb(246 212 89));
+  --viz-series-3: light-dark(rgb(234 119 176), rgb(242 142 192));
+  --viz-series-4: light-dark(rgb(61 185 176), rgb(84 204 194));
+  --viz-series-5: light-dark(rgb(94 201 120), rgb(113 214 137));
+  --viz-series-6: light-dark(rgb(242 137 60), rgb(247 153 81));
 
   --font-sans:
     -apple-system-body, ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica,
@@ -57,18 +47,18 @@
   --font-size-h1: calc(var(--font-size-normal) * 1.7142857143);
   --font-size-h2: calc(var(--font-size-normal) * 1.4285714286);
   --font-size-h3: calc(var(--font-size-normal) * 1.2857142857);
-  --font-weight-normal: 400;
+  --font-weight-normal: 430;
   --font-weight-medium: 500;
   --icon-size: 16px;
   --line-height-normal: calc(var(--font-size-normal) * 1.5);
   --line-height-tooltip: calc(var(--font-size-tooltip) * 1.4285714286);
   --line-height-small: calc(var(--font-size-small) + 4px);
-  --corner-shape: round;
-  --radius: var(--border-radius-lg, 8px);
-  --radius-sm: calc(var(--radius) * 0.5);
-  --radius-md: calc(var(--radius) * 0.75);
+  --corner-shape: superellipse(1.5);
+  --radius: 12.5px;
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-2xl: calc(var(--radius) * 2);
+  --radius-2xl: calc(var(--radius) * 1.6);
   --radius-full: 9999px;
   --shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 8%);
   --checkmark-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'%3E%3Cpath d='M12.8961 3.64101C13.1297 3.41418 13.4984 3.37523 13.7779 3.56581C14.0571 3.75635 14.1554 4.11331 14.0299 4.41347L13.9615 4.53847L7.71151 13.7045C7.59411 13.8767 7.4063 13.9877 7.19881 14.0072C6.99136 14.0267 6.78564 13.9533 6.63826 13.806L2.88826 10.056L2.79842 9.9457C2.6192 9.67407 2.64927 9.30496 2.88826 9.06581C3.12738 8.82669 3.49647 8.79676 3.76815 8.97597L3.8785 9.06581L7.03084 12.2182L12.8053 3.74941L12.8961 3.64101Z'/%3E%3C/svg%3E");
@@ -344,11 +334,11 @@ pre code {
   padding: 5px 12px;
   border-color: color-mix(
     in oklab,
-    light-dark(var(--primary-foreground), var(--foreground)) 5%,
+    light-dark(var(--background), var(--foreground)) 5%,
     transparent
   );
   border-radius: var(--radius-2xl);
-  color: light-dark(var(--primary-foreground), var(--foreground));
+  color: light-dark(var(--background), var(--foreground));
   background: light-dark(var(--foreground), var(--popover));
   box-shadow: 0 8px 18px rgb(15 23 42 / 20%);
   letter-spacing: -0.15px;
@@ -566,13 +556,13 @@ a.btn {
 
 .btn-primary {
   border-color: var(--border);
-  color: var(--primary-foreground);
+  color: var(--background);
   background: var(--foreground);
   background-clip: border-box;
 }
 
 .btn-primary .text-muted {
-  color: color-mix(in srgb, var(--primary-foreground) 50%, transparent);
+  color: color-mix(in srgb, var(--background) 50%, transparent);
 }
 
 .btn-primary:not(:disabled):hover {
@@ -996,7 +986,7 @@ textarea.form-control {
   flex: 0 0 auto;
   margin: 0;
   border: 1px solid var(--input);
-  color: var(--primary-foreground);
+  color: var(--background);
   background-color: transparent;
   cursor: var(--cursor-interaction, default);
   transition:
@@ -1030,10 +1020,9 @@ textarea.form-control {
   display: block;
   width: 100%;
   height: 100%;
-  background: var(--primary-foreground);
+  background: var(--foreground);
   content: "";
   mask: var(--checkmark-image) center / 12px 12px no-repeat;
-  background-color: var(--foreground);
 }
 .form-check:not(.form-switch) .form-check-input[type="checkbox"]:indeterminate::before {
   position: absolute;
@@ -1058,7 +1047,7 @@ textarea.form-control {
 
 .form-check-input[type="radio"]:checked {
   border: 0;
-  background: radial-gradient(circle, var(--primary-foreground) 0 3px, var(--foreground) 3px);
+  background: radial-gradient(circle, var(--background) 0 3px, var(--foreground) 3px);
   box-shadow: none;
 }
 
@@ -1114,13 +1103,12 @@ textarea.form-control {
   width: 16px;
   height: 16px;
   box-sizing: border-box;
-  border: 1px solid light-dark(var(--primary-foreground), var(--foreground));
+  border: 1px solid #fff;
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-sm);
   content: "";
   transform: translate(2px, -50%);
   transition: transform 200ms cubic-bezier(0, 0, 0.2, 1);
-  border-color: #fff;
   background: #fff;
 }
 
@@ -1206,7 +1194,7 @@ textarea.form-control {
 .btn:not(.btn-primary, .viz-tile):is([aria-pressed="true"], [aria-selected="true"], .is-selected) {
   border-color: transparent;
   color: var(--primary-foreground);
-  background: var(--blue);
+  background: var(--primary);
 }
 
 .btn.viz-tile:is([aria-pressed="true"], [aria-selected="true"], .is-selected) {

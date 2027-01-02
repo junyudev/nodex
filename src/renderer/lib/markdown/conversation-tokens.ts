@@ -17,8 +17,8 @@ import {
 } from "./markdown-cache";
 import { findMarkdownStablePrefix } from "./markdown-prefix";
 import {
-  linkConversationDocumentEmbed,
   normalizeConversationTargetTokens,
+  placeConversationDocuments,
   tokenizeConversationFileCitation,
 } from "./conversation-target-grammar";
 
@@ -272,8 +272,8 @@ export function createConversationTokenEngine() {
         /^mailto:.*@[1-9]\d*x\.(?:png|jpe?g|gif|webp|avif|heic)$/iu.test(token.href)
       )
         Object.assign(token, { type: "text", tokens: undefined });
-      linkConversationDocumentEmbed(token);
     });
+    if (source.includes("![")) placeConversationDocuments(tokens);
     normalizeLists(tokens);
     mergeImages(tokens);
     return freeze({

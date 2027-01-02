@@ -690,7 +690,8 @@ describe("inline visualization frame owner", () => {
       fragment: { contents: "<button>Counter</button>", path: "/source/report.html" },
       stateIdentity: { hostId: "local", threadId, path: "/source/report.html" },
       attempt: 0,
-      canExpand: true,
+      title: null,
+      actions: { openBeside: () => {}, saveCopy: () => {}, saveToPage: () => {} },
       retry: vi.fn(),
       followUp: vi.fn(async () => {}),
       submitAnnotations: vi.fn(async () => {}),
@@ -844,6 +845,19 @@ describe("inline visualization frame owner", () => {
       expect(owner.readFrame(binding.frameId)?.initialHeight).toBe(240);
       owner.acceptHeight(binding.frameId, 1, 100_000);
       expect(owner.readFrame(binding.frameId)?.initialHeight).toBe(10_000);
+      owner.dispose();
+    });
+    test("a view in use grows in place, and one already folded stays folded until opened", () => {
+      const { owner } = harness();
+      owner.setSurface("main", "local", "a");
+      const used = owner.bind(input(), element());
+      owner.acceptHeight(used.frameId, 0, 500);
+      owner.noteInteraction(used.frameId);
+      expect(owner.readFrame(used.frameId)?.unfolded).toBe(true);
+      const tall = owner.bind(input(), element());
+      owner.acceptHeight(tall.frameId, 0, 2_000);
+      owner.noteInteraction(tall.frameId);
+      expect(owner.readFrame(tall.frameId)?.unfolded).toBe(false);
       owner.dispose();
     });
     test("an explicit retry replaces its runtime and stays distinct from a first standby claim", () => {

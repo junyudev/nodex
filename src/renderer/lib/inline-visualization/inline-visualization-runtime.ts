@@ -40,6 +40,7 @@ import { createVisualizationDownloadHandler } from "./inline-visualization-downl
 import {
   inlineVisualizationContentBounds,
   inlineVisualizationContentWidth,
+  inlineVisualizationPaintGutter,
 } from "./inline-visualization-presentation";
 import { readInlineVisualizationStyleVariables } from "./inline-visualization-style-variables";
 import {
@@ -245,7 +246,6 @@ export function createInlineVisualizationRuntime(input: {
   readonly annotationsEnabled?: boolean;
   readonly onSubmitAnnotations?: InlineVisualizationAnnotationSubmitHandler;
   readonly onInteraction?: () => void;
-  readonly canExpand?: () => boolean;
   readonly followUp?: InlineVisualizationFollowUpHandler;
   readonly reviewFollowUp?: (
     message: McpAppFollowUpMessage,
@@ -265,6 +265,7 @@ export function createInlineVisualizationRuntime(input: {
     input.allowInteractions !== false &&
     input.annotationsEnabled !== false &&
     input.variant !== "live";
+  const canExpand = input.variant !== "live";
   let active = input.active !== false;
   element.inert = !active;
   let actionController = new AbortController();
@@ -306,17 +307,21 @@ export function createInlineVisualizationRuntime(input: {
         ]),
     );
   let bodyStyleSnapshot = bodyStyleVariables();
-  let contextWidth = inlineVisualizationContentWidth(element.clientWidth);
+  const gutter = inlineVisualizationPaintGutter(input.html);
+  let contextWidth = inlineVisualizationContentWidth(element.clientWidth, gutter);
   let recover: (error: Error) => void = () => undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
+  // A window behind others starts nothing in its guests, so only time it can be seen counts.
   const watchStartup = () => {
     clearTimeout(deadline);
-    if (!active || snapshot.status !== "loading" || controller.signal.aborted) return;
+    if (document.hidden || !active || snapshot.status !== "loading" || controller.signal.aborted)
+      return;
     deadline = setTimeout(
       () => recover(new Error("The interactive response did not start")),
       15_000,
     );
   };
+  document.addEventListener("visibilitychange", watchStartup, { signal: controller.signal });
   const publish = (next: InlineVisualizationSnapshot) => {
     if (controller.signal.aborted) return;
     snapshot = next;
@@ -341,10 +346,10 @@ export function createInlineVisualizationRuntime(input: {
   };
   const updateContext = async () => {
     if (!connected || controller.signal.aborted) return;
-    contextWidth = inlineVisualizationContentWidth(element.clientWidth);
+    contextWidth = inlineVisualizationContentWidth(element.clientWidth, gutter);
     await connected.api
       .update({
-        availableDisplayModes: input.canExpand?.() ? ["inline", "fullscreen"] : ["inline"],
+        availableDisplayModes: canExpand ? ["inline", "fullscreen"] : ["inline"],
         displayMode: snapshot.displayMode,
         locale: readInlineVisualizationLocale(),
         theme: theme(),
@@ -402,8 +407,7 @@ export function createInlineVisualizationRuntime(input: {
     void updateContext();
   });
   const setDisplayMode = (mode: "inline" | "fullscreen") => {
-    const admittedMode =
-      mode === "fullscreen" && (!active || !input.canExpand?.()) ? "inline" : mode;
+    const admittedMode = mode === "fullscreen" && !(active && canExpand) ? "inline" : mode;
     if (admittedMode !== snapshot.displayMode) publish({ ...snapshot, displayMode: admittedMode });
     void updateContext();
     return snapshot.displayMode;
@@ -454,7 +458,7 @@ export function createInlineVisualizationRuntime(input: {
     )
       throw new Error("The response image is unavailable");
     const bounds = webview.getBoundingClientRect();
-    const captureRect = inlineVisualizationContentBounds(bounds);
+    const captureRect = inlineVisualizationContentBounds(bounds, gutter);
     if (!captureRect) throw new Error("The response image is empty");
     return {
       sandboxId: activeSandboxId,
@@ -465,7 +469,7 @@ export function createInlineVisualizationRuntime(input: {
   };
   const resize = new ResizeObserver(() => {
     if (controller.signal.aborted) return;
-    const nextWidth = inlineVisualizationContentWidth(element.clientWidth);
+    const nextWidth = inlineVisualizationContentWidth(element.clientWidth, gutter);
     if (nextWidth === contextWidth) return;
     contextWidth = nextWidth;
     void updateContext();

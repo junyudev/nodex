@@ -71,6 +71,12 @@ export function startVisualizationGuest(): MessagePort[] {
     handshake.port1.addEventListener("message", (event) => resolve(event.data), { once: true });
     handshake.port1.start();
   });
+  // Focusing the guest from outside lands on this shell, where Escape would otherwise do nothing.
+  window.addEventListener("keydown", async (event) => {
+    if (event.key !== "Escape" || globals.displayMode !== "fullscreen") return;
+    const { port2 } = new MessageChannel();
+    (await host).requestDisplayMode?.postMessage(["CALL", { mode: "inline" }], [port2]);
+  });
   let mounted = false;
   let markReady!: () => void;
   const ready = new Promise<void>((resolve) => {

@@ -1,5 +1,6 @@
 import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { contrastRatio, parseComputedColor } from "@/test/color-contrast";
 import { readRendererThemeColor } from "@/test/renderer-theme";
 import { applyCodexDocumentTheme } from "../codex-theme-variant";
 import {
@@ -11,6 +12,7 @@ import {
   createInlineVisualizationRuntime,
   type InlineVisualizationRuntime,
 } from "./inline-visualization-runtime";
+import { buildInlineVisualizationDocument } from "./inline-visualization-document";
 import type { connectResponseGuest, ResponseGuestApi } from "../mcp-app/mcp-app-port-rpc";
 import "@/globals.css";
 
@@ -213,11 +215,16 @@ test("actual host typography preferences reach the authored document on first ex
 
 test("a real host appearance change updates semantic colors and accent-derived chart hues in the same document", async () => {
   document.documentElement.className = "";
-  applyCodexDocumentTheme(document, "light");
+  // This accent takes black text itself, while the darker tone a view fills with needs white.
+  applyCodexDocumentTheme(document, "light", { light: { kind: "custom", color: "#3a83f7" } });
   mount();
   await waitFor(() => expect(runs).toHaveBeenCalledOnce());
   const guest = guests[0]!.contentWindow as GuestWindow;
   const light = record(guest.openai.visualizationStyleVariables);
+  const painted = (variable: string) => parseComputedColor(renderedColor(light[variable]));
+  expect(
+    contrastRatio(painted("--primary-foreground"), painted("--primary")),
+  ).toBeGreaterThanOrEqual(4.5);
   await act(async () => {
     applyCodexDocumentTheme(document, "dark", {
       dark: { kind: "custom", color: "#df5142" },
@@ -230,7 +237,6 @@ test("a real host appearance change updates semantic colors and accent-derived c
   expect(dark).toMatchObject({
     "--primary": readRendererThemeColor("--app-color-text-accent"),
     "--viz-series-1": readRendererThemeColor("--app-color-text-accent"),
-    "--primary-foreground": readRendererThemeColor("--app-color-text-on-accent"),
     "--ring": readRendererThemeColor("--app-color-border-focus"),
     "--orange": "rgb(251, 106, 34)",
     "--green": "rgb(64, 201, 119)",
@@ -272,9 +278,6 @@ test.each(["light", "dark"] as const)(
     const pink = record(guest.openai.visualizationStyleVariables);
     expect(renderedColor(pink["--primary"])).toBe(
       readRendererThemeColor("--app-color-text-accent"),
-    );
-    expect(renderedColor(pink["--primary-foreground"])).toBe(
-      readRendererThemeColor("--app-color-text-on-accent"),
     );
     expect(renderedColor(pink["--ring"])).toBe(readRendererThemeColor("--app-color-border-focus"));
     expect(renderedColor("var(--primary)", guest)).toBe(
@@ -418,4 +421,35 @@ test("native resize callbacks publish only changed content width and are fenced 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("a complete page reports all it shows, with its own margins, and a fragment only its content", async () => {
+  const reportedHeight = async (contents: string) => {
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width:400px;height:40px;border:0";
+    document.body.append(frame);
+    const reports: number[] = [];
+    Object.assign(frame.contentWindow!, {
+      openai: {
+        callTool: async (name: string, value: unknown) => {
+          if (name === "__codex_inline_visualization_height__")
+            reports.push(Number(record(value).height));
+        },
+      },
+    });
+    const guest = frame.contentDocument!;
+    guest.open();
+    guest.write(`<!doctype html>${buildInlineVisualizationDocument(contents)}`);
+    guest.close();
+    await waitFor(() => expect(reports.length).toBeGreaterThan(0));
+    frame.contentWindow!.dispatchEvent(new Event("pagehide"));
+    frame.remove();
+    return reports.at(-1);
+  };
+  const box = '<div style="height:100px"></div>';
+  const page = (body: string) =>
+    `<!doctype html><html><head><style>body{margin:16px;padding:8px}</style></head><body>${body}</body></html>`;
+  expect(await reportedHeight(box)).toBe(100);
+  expect(await reportedHeight(page(box))).toBe(148);
+  expect(await reportedHeight(page(box + box))).toBe(248);
 });

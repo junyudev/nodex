@@ -3,7 +3,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { MainConfig } from "../../app/MainConfig";
-import { CodexVisualizations } from "../../codex-application/CodexVisualizations";
+import {
+  CodexVisualizations,
+  codexVisualizationReadInput,
+} from "../../codex-application/CodexVisualizations";
+import { ReplyHtmlCopies } from "../../codex-application/ReplyHtmlCopies";
 import { McpAppSandboxRuntime } from "../../host-runtime/McpAppSandboxRuntime";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
@@ -19,6 +23,10 @@ const guestIdentity = {
   sandboxId: Schema.String.check(Schema.makeFilter(isValidMcpAppSandboxId)),
   initId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))),
 };
+const pageInput = Schema.Struct({
+  ...codexVisualizationReadInput.fields,
+  title: Schema.String.check(Schema.isMaxLength(1_000)),
+});
 const gestureInput = Schema.Struct(guestIdentity);
 const releaseInput = Schema.Struct({
   sandboxId: guestIdentity.sandboxId,
@@ -68,11 +76,17 @@ export class CodexVisualizationIpcError extends Schema.TaggedError<CodexVisualiz
 export const live: Layer.Layer<
   never,
   never,
-  ElectronIpc | CodexVisualizations | McpAppSandboxRuntime | MainConfig | ElectronClipboard
+  | ElectronIpc
+  | CodexVisualizations
+  | ReplyHtmlCopies
+  | McpAppSandboxRuntime
+  | MainConfig
+  | ElectronClipboard
 > = Layer.effectDiscard(
   Effect.gen(function* () {
     const ipc = yield* ElectronIpc;
     const visualizations = yield* CodexVisualizations;
+    const copies = yield* ReplyHtmlCopies;
     const sandboxes = yield* McpAppSandboxRuntime;
     const clipboard = yield* ElectronClipboard;
     const config = yield* MainConfig;
@@ -112,6 +126,12 @@ export const live: Layer.Layer<
     );
     yield* ipc.handleQuery("codex:visualization:read", (event, input) =>
       trusted(event).pipe(Effect.andThen(visualizations.read(input))),
+    );
+    yield* ipc.handlePlainCommand("codex:visualization:page", (event, raw) =>
+      trusted(event).pipe(
+        Effect.andThen(Schema.decodeUnknownEffect(pageInput)(raw)),
+        Effect.flatMap(copies.page),
+      ),
     );
     yield* ipc.handleControl("codex:visualization:consume-gesture", (event, raw) =>
       trusted(event).pipe(

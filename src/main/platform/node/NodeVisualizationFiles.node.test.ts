@@ -136,13 +136,19 @@ it.effect("rejects a parent chain that exceeds the bounded directory walk", () =
 );
 
 it.effect(
-  "concurrent readers keep one immutable reply and deleting its thread leaves other threads intact",
+  "concurrent readers keep one immutable reply, and deleting a chat removes its own and its subagents' alone",
   () =>
     Effect.gen(function* () {
       const home = yield* directory;
       const files = yield* NodeVisualizationFiles;
-      const archive = (sourceThreadId: string, turnId = "first") =>
-        files.archive(home, { hostId: "local", sourceThreadId, turnId, file: "chart.html" });
+      const archive = (sourceThreadId: string, turnId = "first", chatThreadId = sourceThreadId) =>
+        files.archive(home, {
+          hostId: "local",
+          chatThreadId,
+          sourceThreadId,
+          turnId,
+          file: "chart.html",
+        });
       const first = { path: "/chart.html", contents: "first" };
       const later = { ...first, contents: "later" };
       const winners = yield* Effect.all([archive("a").save(first), archive("a").save(later)], {
@@ -152,8 +158,12 @@ it.effect(
       assert.deepEqual(yield* archive("a").read, winners[0]);
       assert.strictEqual((yield* archive("a", "next").save(later)).contents, "later");
       yield* archive("b").save(first);
+      const subagent = archive("a-helper", "first", "a");
+      assert.strictEqual((yield* subagent.save(later)).contents, "later");
+      assert.strictEqual((yield* archive("a").read)?.contents, winners[0].contents);
       yield* removeResponseArchive(home, "local", "a");
       assert.isNull(yield* archive("a").read);
+      assert.isNull(yield* subagent.read);
       assert.strictEqual((yield* archive("b").read)?.contents, "first");
     }).pipe(Effect.provide(live), Effect.scoped),
 );

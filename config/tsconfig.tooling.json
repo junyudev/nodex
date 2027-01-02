@@ -13,7 +13,8 @@
     "../scripts/testing/**/*",
     "../scripts/**/*.test.*",
     "../packages/agent-runtime/vite.config.ts",
-    "../src/renderer/*.d.ts"
+    "../src/renderer/*.d.ts",
+    "../src/shared/*.d.ts"
   ],
   "exclude": [
     "../scripts/fixtures/tooling/**",

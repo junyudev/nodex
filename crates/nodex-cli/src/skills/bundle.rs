@@ -13,9 +13,10 @@ const MAX_BUNDLE_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_SKILL_FILE_BYTES: u64 = 128 * 1024;
 const MAX_SKILL_TOTAL_BYTES: u64 = 512 * 1024;
 
-pub const OFFICIAL_SKILL_FILES: [&str; 7] = [
+pub const OFFICIAL_SKILL_FILES: [&str; 8] = [
     "SKILL.md",
     "agents/openai.yaml",
+    "references/html-views.md",
     "references/markdown.md",
     "references/page-editor.md",
     "references/project-database-views.md",
@@ -23,12 +24,13 @@ pub const OFFICIAL_SKILL_FILES: [&str; 7] = [
     "references/troubleshooting.md",
 ];
 
-const OFFICIAL_BUNDLE_FILES: [&str; 10] = [
+const OFFICIAL_BUNDLE_FILES: [&str; 11] = [
     "LICENSE",
     "README.md",
     "release-manifest.json",
     "skills/nodex/SKILL.md",
     "skills/nodex/agents/openai.yaml",
+    "skills/nodex/references/html-views.md",
     "skills/nodex/references/markdown.md",
     "skills/nodex/references/page-editor.md",
     "skills/nodex/references/project-database-views.md",

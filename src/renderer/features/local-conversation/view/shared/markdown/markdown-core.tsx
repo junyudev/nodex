@@ -8,7 +8,6 @@ import {
 import type { ConversationDirectiveToken } from "@/lib/markdown/conversation-directives";
 import { ConversationVisualizationContext } from "../../inline-visualization-context";
 import { LocalConversationInlineVisualization } from "../../local-conversation-inline-visualization";
-import { resolveInlineVisualizationMode } from "../../../../../lib/inline-visualization/inline-visualization-presentation";
 import { MARKDOWN_CONTENT_CLASS_NAME } from "@/components/shared/inline-markdown-code";
 import { FileReferenceIntentProvider } from "@/lib/file-reference-intent";
 import { FileLinkWorkspaceProvider } from "@/lib/file-link-workspace";
@@ -52,12 +51,12 @@ interface MarkdownCoreProps {
 
 const visualizationComponents: Components = {
   ...streamdownComponents,
-  "nodex-visualization": ({ file, threadid, mode }) =>
+  "nodex-visualization": ({ file, threadid, title }) =>
     typeof file === "string" ? (
       <LocalConversationInlineVisualization
         file={file}
         sourceThreadId={typeof threadid === "string" ? threadid : null}
-        mode={resolveInlineVisualizationMode(mode)}
+        title={typeof title === "string" && title ? title : null}
       />
     ) : null,
 };
@@ -80,7 +79,7 @@ function renderVisualization(token: ConversationDirectiveToken) {
       sourceThreadId={
         typeof token.attributes.threadId === "string" ? token.attributes.threadId : null
       }
-      mode={resolveInlineVisualizationMode(token.attributes.mode)}
+      title={typeof token.attributes.title === "string" ? token.attributes.title : null}
     />
   );
 }

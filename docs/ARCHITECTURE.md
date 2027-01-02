@@ -740,8 +740,8 @@ the Window runtime. Electron globals and application/platform identity enter thr
 Adapter, so request-header policy is pure and does not read ambient process state. Scope release first
 closes controller admission, detaches all global/partition/owner ingress and closes attached guests.
 Conversation HTML responses use that same sandbox host with a distinct origin scope and presentation-only
-MessagePort handlers. Their typed file query belongs to the conversation application and derives read
-roots from the source Thread's execution context; guest HTML never receives filesystem or tool authority.
+MessagePort handlers. Their typed file query belongs to the conversation application and reads on the
+source chat's execution host; guest HTML never receives filesystem or tool authority.
 The renderer window owns retained HTML occurrences independently of file-query and transcript-leaf
 lifetimes. Thread surfaces lease connected presentation anchors, while the window preserves each guest
 and its document height until the owning Thread or window lifecycle releases it. Presentation revisions
@@ -820,7 +820,7 @@ written before Main's application Scope closes.
 Rebuilding the Main application owner
 reopens durable values from disk with a fresh delivery revision and never
 inherits a module cache or test path override.
-Main preserves ordinary interactive reply documents in the Profile at completion or first historical read. The isolated guest runs the bundled response runtime. Renderer preview images are disposable. See [interactive replies](product-specs/codex-thread-transcript-behavior.md).
+Main preserves ordinary interactive reply documents in the Profile at completion or first historical read. The isolated guest runs the bundled response runtime, and a copy that leaves the chat is completed with the same shared document kit. Renderer preview images are disposable. See [interactive replies](product-specs/codex-thread-transcript-behavior.md).
 
 The conversation visualization-state Module performs bounded single-file mutations in that repository;
 guest documents cannot choose another file's state identity or replace a whole Thread state record.

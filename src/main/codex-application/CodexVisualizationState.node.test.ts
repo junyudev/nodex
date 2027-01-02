@@ -24,19 +24,18 @@ import { CodexVisualizationState, live } from "./CodexVisualizationState";
 import { testLayer as mainConfigTestLayer } from "../app/MainConfig";
 import { CodexGateway, CodexThreadHostResolver } from "../codex-runtime/CodexGateway";
 import { codexRuntimeError, type CodexRuntimeError } from "../codex-runtime/CodexRuntimeError";
-import type { SandboxPolicy } from "@nodex/codex-app-server-protocol/v2";
 import {
   responseArchive,
+  responseCopies,
   NodeVisualizationFiles,
   type NodeVisualizationRead,
 } from "../platform/node/NodeVisualizationFiles";
-import { ConversationEntityMap } from "./internal/ConversationEntityMap";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
+import { isCodexVisualizationPath } from "../../shared/codex-file-change";
+import { replyViewsFolder } from "../agent-runtime/agent-runtime-folders";
 import { ExecutionHostRuntime, ExecutionHostRuntimeError } from "./ExecutionHostRuntime";
 import { CodexConversationContext } from "./CodexConversationContext";
 import { CodexVisualizations, live as liveCodexVisualizations } from "./CodexVisualizations";
-import { createCodexCanonicalHydratedConversationState } from "../../shared/codex-conversation-state/codex-conversation-state";
-import { buildAgentActivityV2CorpusThread } from "../../shared/codex-conversation-state/test-fixtures/agent-activity-v2-corpus-provenance";
 import * as Context from "effect/Context";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -498,58 +497,41 @@ describe("CodexVisualizationState", () => {
 describe("CodexVisualizations", () => {
   const live = liveCodexVisualizations;
   const threadId = "0197f6e8-8c00-7000-8000-000000000000";
+  const agentThreadId = "nodex:thread:0123abcd";
   const primary = `/codex/visualizations/2025/07/11/${threadId}/plot.html`;
   const fallback = `/workspaces/visualizations/2025/07/11/${threadId}/plot.html`;
-  const permission: SandboxPolicy = {
-    type: "workspaceWrite",
-    writableRoots: ["/writable"],
-    networkAccess: false,
-    excludeSlashTmp: true,
-    excludeTmpdirEnvVar: true,
-  };
-  const canonical = () =>
-    createCodexCanonicalHydratedConversationState(
-      { ...buildAgentActivityV2CorpusThread([]), id: threadId, turns: [] },
-      {
-        hostId: "local",
-        model: "model",
-        reasoningEffort: null,
-        cwd: "/workspace/source",
-        approvalPolicy: "on-request",
-        approvalsReviewer: "user",
-        sandboxPolicy: permission,
-        activePermissionProfile: null,
-        runtimeWorkspaceRoots: ["/writable"],
-      },
-    );
+  const agentSource = { sessionId: "chat-1", nativeThreadId: threadId, cwd: "/agent/workspace" };
+  const chatFolder = replyViewsFolder("/home/.nodex", agentSource.sessionId);
 
   interface Fixture {
     readonly remote?: boolean;
     readonly resolvedHost?: string;
+    /** Files that exist; every file exists when omitted. */
+    readonly existing?: readonly string[];
+    readonly links?: Readonly<Record<string, string>>;
     readonly read?: (path: string) => NodeVisualizationRead;
-    readonly remoteMissingPrimary?: boolean;
-    readonly remoteSymlinkParent?: boolean;
     readonly retireDuringRead?: boolean;
     readonly disconnected?: boolean;
     readonly changeHostDuringRead?: boolean;
     readonly changeHostRootsDuringRead?: boolean;
     readonly agentSources?: () => {
-      readonly nativeThreadId: string;
+      readonly sessionId: string;
+      readonly nativeThreadId: string | null;
       readonly cwd: string | null;
     } | null;
   }
   function fixture(options: Fixture = {}) {
     const hostId = options.remote ? "ssh:test" : "local";
     const paths: string[] = [];
-    const contextRequests: string[] = [];
-    const state = canonical();
     let generation = 1;
     let resolvedHost = options.resolvedHost ?? hostId;
     let codexHome = "/codex";
-    const owner = { readCanonicalState: () => state };
+    const exists = (file: string) => options.existing?.includes(file) ?? true;
     const files = NodeVisualizationFiles.of({
       archive: responseArchive,
-      canonicalRoot: (root) => Effect.succeed(root),
+      copies: responseCopies,
+      canonicalRoot: (root) =>
+        Effect.succeed(exists(root) ? (options.links?.[root] ?? root) : null),
       temporaryRoots: Effect.succeed(["/task-tmp"]),
       read: ({ path }) =>
         Effect.sync(() => {
@@ -578,7 +560,7 @@ describe("CodexVisualizations", () => {
           assert.strictEqual(fence.expectedHostId, hostId);
           assert.strictEqual(fence.expectedGeneration, 1);
           paths.push(params.path);
-          if (options.remoteMissingPrimary && params.path === primary)
+          if (!exists(params.path))
             return Effect.fail(
               codexRuntimeError({
                 operation: "request",
@@ -589,10 +571,9 @@ describe("CodexVisualizations", () => {
             );
           if (method === "fs/getMetadata")
             return Effect.succeed({
-              isFile: params.path.endsWith(".html"),
-              isDirectory: !params.path.endsWith(".html"),
-              isSymlink:
-                options.remoteSymlinkParent && params.path.endsWith(`/2025/07/11/${threadId}`),
+              isFile: true,
+              isDirectory: false,
+              isSymlink: false,
               createdAtMs: 0,
               modifiedAtMs: 0,
             });
@@ -604,16 +585,13 @@ describe("CodexVisualizations", () => {
     } as unknown as CodexGateway["Service"];
     const context = CodexConversationContext.of({
       read: (requestedThread) =>
-        Effect.sync(() => {
-          contextRequests.push(requestedThread);
-          return {
-            threadId: requestedThread,
-            rootThreadId: requestedThread,
-            parentThreadId: null,
-            projectId: null,
-            cwd: "/workspace/source",
-            writableRoots: ["/writable"],
-          };
+        Effect.succeed({
+          threadId: requestedThread,
+          rootThreadId: requestedThread,
+          parentThreadId: null,
+          projectId: null,
+          cwd: "/workspace/source",
+          writableRoots: [],
         }),
     });
     const hosts = {
@@ -628,7 +606,7 @@ describe("CodexVisualizations", () => {
         }),
     } as unknown as ExecutionHostRuntime["Service"];
     const dependencies = Layer.mergeAll(
-      mainConfigTestLayer(),
+      mainConfigTestLayer({ nodexHome: "/home/.nodex" }),
       Layer.succeed(NodeVisualizationFiles, files),
       Layer.succeed(CodexGateway, gateway),
       Layer.succeed(CodexConversationContext, context),
@@ -636,9 +614,6 @@ describe("CodexVisualizations", () => {
       Layer.succeed(CodexThreadHostResolver, {
         resolve: () => Effect.succeed(resolvedHost),
       }),
-      Layer.succeed(ConversationEntityMap, {
-        current: () => owner,
-      } as unknown as ConversationEntityMap["Service"]),
       ...(options.agentSources
         ? [
             Layer.succeed(AgentRuntimeApplication, {
@@ -647,241 +622,161 @@ describe("CodexVisualizations", () => {
           ]
         : []),
     );
-    return { hostId, paths, contextRequests, layer: live.pipe(Layer.provide(dependencies)) };
+    return {
+      paths,
+      layer: live.pipe(Layer.provide(dependencies)),
+      read: (file: string, sourceThreadId = threadId) =>
+        Effect.flatMap(CodexVisualizations, (service) =>
+          service.read({ hostId, sourceThreadId, file }),
+        ),
+    };
   }
 
-  it.effect(
-    "uses the UUID-derived source namespace and preserves configured home precedence",
-    () => {
-      const test = fixture();
-      return Effect.gen(function* () {
-        const service = yield* CodexVisualizations;
-        assert.deepEqual(
-          yield* service.read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" }),
-          { contents: "<html>chart</html>", path: primary },
-        );
-        assert.deepEqual(test.paths, [primary]);
-        assert.deepEqual(test.contextRequests, []);
-      }).pipe(Effect.provide(test.layer));
-    },
-  );
-
-  it.effect("does not fall through to another file when the primary exceeds the byte limit", () => {
-    const test = fixture({ read: () => ({ kind: "too-large" }) });
-    return Effect.gen(function* () {
-      const service = yield* CodexVisualizations;
-      assert.deepEqual(
-        yield* service.read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" }),
-        { contents: null, path: null },
-      );
-      assert.deepEqual(test.paths, [primary]);
-    }).pipe(Effect.provide(test.layer));
-  });
-
-  it.effect("resolves normalized absolute HTML only inside the actual source Thread roots", () => {
+  it.effect("reads a file the reply names exactly, wherever its chat may have written it", () => {
     const test = fixture();
     return Effect.gen(function* () {
-      const service = yield* CodexVisualizations;
+      for (const file of ["/workspace/source/Plot 2.html", "/elsewhere/plot.htm"])
+        assert.deepEqual(yield* test.read(file), { contents: "<html>chart</html>", path: file });
       assert.strictEqual(
-        (yield* service.read({
-          hostId: test.hostId,
-          sourceThreadId: threadId,
-          file: "/workspace/source/plot.html",
-        })).path,
-        "/workspace/source/plot.html",
+        (yield* test.read("reports/plot.html")).path,
+        "/workspace/source/reports/plot.html",
       );
-      assert.strictEqual(
-        (yield* service.read({
-          hostId: test.hostId,
-          sourceThreadId: threadId,
-          file: "/writable/plot.html",
-        })).path,
-        "/writable/plot.html",
-      );
-      for (const file of [
-        "/outside/plot.html",
-        "/workspace/source/../plot.html",
-        "/tmp/plot.html",
-        "nested/plot.html",
-        "Bad_Name.html",
-      ])
-        assert.isTrue(
-          (yield* Effect.result(
-            service.read({ hostId: test.hostId, sourceThreadId: threadId, file }),
-          ))._tag === "Failure",
-        );
-      assert.isTrue(test.contextRequests.every((requested) => requested === threadId));
-      assert.deepEqual(test.paths, ["/workspace/source/plot.html", "/writable/plot.html"]);
-    }).pipe(Effect.provide(test.layer));
-  });
-
-  it.effect(
-    "rejects a mismatched native host and invalid source identities before filesystem reads",
-    () => {
-      const test = fixture({ resolvedHost: "ssh:other" });
-      return Effect.gen(function* () {
-        const service = yield* CodexVisualizations;
-        assert.isTrue(
-          (yield* Effect.result(
-            service.read({ hostId: "local", sourceThreadId: threadId, file: "plot.html" }),
-          ))._tag === "Failure",
-        );
-        assert.isTrue(
-          (yield* Effect.result(
-            service.read({ hostId: "local", sourceThreadId: "thread-test", file: "plot.html" }),
-          ))._tag === "Failure",
-        );
-        assert.deepEqual(test.paths, []);
-      }).pipe(Effect.provide(test.layer));
-    },
-  );
-
-  it.effect("retires the read result when its native host generation changes", () => {
-    const test = fixture({ remote: true, retireDuringRead: true });
-    return Effect.gen(function* () {
-      const service = yield* CodexVisualizations;
-      assert.isTrue(
-        (yield* Effect.result(
-          service.read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" }),
-        ))._tag === "Failure",
-      );
-    }).pipe(Effect.provide(test.layer));
-  });
-
-  it.effect("restores saved local HTML independently of a disconnected app-server", () => {
-    const test = fixture({ disconnected: true });
-    return Effect.gen(function* () {
-      const service = yield* CodexVisualizations;
       assert.deepEqual(
-        yield* service.read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" }),
-        { contents: "<html>chart</html>", path: primary },
-      );
-      assert.deepEqual(test.paths, [primary]);
-    }).pipe(Effect.provide(test.layer));
-  });
-
-  it.effect("rejects remote HTML before IO when its app-server is disconnected", () => {
-    const test = fixture({ remote: true, disconnected: true });
-    return Effect.gen(function* () {
-      const service = yield* CodexVisualizations;
-      assert.strictEqual(
-        (yield* service
-          .read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" })
-          .pipe(Effect.result))._tag,
+        (yield* test.read("/workspace/source/notes.md").pipe(Effect.result))._tag,
         "Failure",
       );
+    }).pipe(Effect.provide(test.layer));
+  });
+
+  it.effect("refuses an HTML name that leads to another kind of file", () => {
+    const test = fixture({ links: { "/workspace/source/plot.html": "/home/user/.ssh/id_rsa" } });
+    return Effect.gen(function* () {
+      assert.deepEqual(yield* test.read("/workspace/source/plot.html"), {
+        contents: null,
+        path: "/workspace/source/plot.html",
+        reason: "unreadable",
+      });
       assert.deepEqual(test.paths, []);
     }).pipe(Effect.provide(test.layer));
   });
 
-  for (const change of ["changeHostDuringRead", "changeHostRootsDuringRead"] as const) {
-    it.effect(`retires local HTML when ${change}`, () => {
-      const test = fixture({ disconnected: true, [change]: true });
-      return Effect.gen(function* () {
-        const service = yield* CodexVisualizations;
+  it("tells a view its chat drew from a change to the person's files", () => {
+    assert.isTrue(isCodexVisualizationPath(join(chatFolder, "Quarterly plan.html")));
+    assert.isFalse(isCodexVisualizationPath(join("/repo/src", "index.html")));
+  });
+  it.effect("looks a bare name up in the chat's own folders before its workspace", () => {
+    const workspaceFile = "/agent/workspace/plot.html";
+    const test = fixture({
+      agentSources: () => agentSource,
+      existing: [`${chatFolder}/plot.html`, primary, workspaceFile],
+    });
+    const workspaceOnly = fixture({
+      agentSources: () => ({ ...agentSource, nativeThreadId: null }),
+      existing: [primary, workspaceFile],
+    });
+    return Effect.gen(function* () {
+      assert.strictEqual(
+        (yield* test.read("plot.html", agentThreadId).pipe(Effect.provide(test.layer))).path,
+        `${chatFolder}/plot.html`,
+      );
+      // A chat on another Agent has no Codex thread folder to look in.
+      assert.strictEqual(
+        (yield* workspaceOnly
+          .read("plot.html", agentThreadId)
+          .pipe(Effect.provide(workspaceOnly.layer))).path,
+        workspaceFile,
+      );
+    });
+  });
+
+  it.effect("says why a view cannot be shown and never falls through to another file", () => {
+    const absent = fixture({ existing: [] });
+    const large = fixture({ read: () => ({ kind: "too-large" }) });
+    const offline = fixture({ remote: true, disconnected: true });
+    return Effect.gen(function* () {
+      assert.deepEqual(yield* absent.read("/gone/plot.html").pipe(Effect.provide(absent.layer)), {
+        contents: null,
+        path: "/gone/plot.html",
+        reason: "missing",
+      });
+      assert.deepEqual(yield* large.read("plot.html").pipe(Effect.provide(large.layer)), {
+        contents: null,
+        path: primary,
+        reason: "too-large",
+      });
+      assert.deepEqual(large.paths, [primary]);
+      assert.deepEqual(yield* offline.read("plot.html").pipe(Effect.provide(offline.layer)), {
+        contents: null,
+        path: null,
+        reason: "host-unavailable",
+      });
+      assert.deepEqual(offline.paths, []);
+    });
+  });
+
+  it.effect("rejects a mismatched native host and unknown chats before filesystem reads", () => {
+    const test = fixture({ resolvedHost: "ssh:other", agentSources: () => null });
+    return Effect.gen(function* () {
+      for (const source of [threadId, "thread-test"])
         assert.strictEqual(
-          (yield* service
-            .read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" })
-            .pipe(Effect.result))._tag,
+          (yield* test.read("plot.html", source).pipe(Effect.result))._tag,
           "Failure",
         );
-        assert.deepEqual(test.paths, [primary]);
-      }).pipe(Effect.provide(test.layer));
-    });
-  }
-
-  it.effect(
-    "recognizes the native RPC missing-file response and probes the configured workspace fallback",
-    () => {
-      const test = fixture({ remote: true, remoteMissingPrimary: true });
-      return Effect.gen(function* () {
-        const service = yield* CodexVisualizations;
-        assert.deepEqual(
-          yield* service.read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" }),
-          { contents: "<html>remote</html>", path: fallback },
-        );
-        assert.isTrue(test.paths.includes(primary));
-        assert.isTrue(test.paths.includes(fallback));
-      }).pipe(Effect.provide(test.layer));
-    },
-  );
-
-  it.effect("rejects remote symlink parents before reading HTML contents", () => {
-    const test = fixture({ remote: true, remoteSymlinkParent: true });
-    return Effect.gen(function* () {
-      const service = yield* CodexVisualizations;
-      assert.isTrue(
-        (yield* Effect.result(
-          service.read({ hostId: test.hostId, sourceThreadId: threadId, file: "plot.html" }),
-        ))._tag === "Failure",
-      );
+      assert.deepEqual(test.paths, []);
     }).pipe(Effect.provide(test.layer));
   });
 
-  it.effect(
-    "reads an Agent chat's files from its Codex thread folder and its own workspace",
-    () => {
-      let reads = 0;
-      const test = fixture({
-        agentSources: () => {
-          reads += 1;
-          return { nativeThreadId: threadId, cwd: "/agent/workspace" };
-        },
-      });
-      const agentThreadId = "nodex:thread:0123abcd";
-      return Effect.gen(function* () {
-        const service = yield* CodexVisualizations;
-        assert.deepEqual(
-          yield* service.read({
-            hostId: "local",
-            sourceThreadId: agentThreadId,
-            file: "plot.html",
-          }),
-          { contents: "<html>chart</html>", path: primary },
-        );
-        assert.strictEqual(
-          (yield* service.read({
-            hostId: "local",
-            sourceThreadId: agentThreadId,
-            file: "/agent/workspace/plot.html",
-          })).path,
-          "/agent/workspace/plot.html",
-        );
-        for (const input of [
-          { hostId: "local", file: "/workspace/source/plot.html" },
-          { hostId: "ssh:test", file: "plot.html" },
-        ])
-          assert.isTrue(
-            (yield* Effect.result(service.read({ ...input, sourceThreadId: agentThreadId })))
-              ._tag === "Failure",
-          );
-        // The source is proven again after the read, as a native conversation's is.
-        assert.isAbove(reads, 2);
-        assert.deepEqual(test.contextRequests, []);
-      }).pipe(Effect.provide(test.layer));
-    },
-  );
-
-  it.effect("refuses an Agent chat's file when its Codex thread changes during the read", () => {
-    let reads = 0;
-    const test = fixture({
-      agentSources: () => {
-        reads += 1;
-        return reads === 1 ? { nativeThreadId: threadId, cwd: "/agent/workspace" } : null;
-      },
-    });
+  it.effect("refuses an Agent chat's file on another host", () => {
+    const test = fixture({ remote: true, agentSources: () => agentSource });
     return Effect.gen(function* () {
-      const service = yield* CodexVisualizations;
-      const result = yield* Effect.result(
-        service.read({
-          hostId: "local",
-          sourceThreadId: "nodex:thread:0123abcd",
-          file: "plot.html",
-        }),
-      );
+      const result = yield* test.read("plot.html", agentThreadId).pipe(Effect.result);
       assert.strictEqual(result._tag, "Failure");
-      assert.deepEqual(test.paths, [primary]);
+      assert.deepEqual(test.paths, []);
     }).pipe(Effect.provide(test.layer));
+  });
+
+  it.effect("reads local HTML independently of a disconnected app-server", () => {
+    const test = fixture({ disconnected: true });
+    return Effect.gen(function* () {
+      assert.deepEqual(yield* test.read("plot.html"), {
+        contents: "<html>chart</html>",
+        path: primary,
+      });
+    }).pipe(Effect.provide(test.layer));
+  });
+
+  it.effect("finds a remote file past folders that do not hold it", () => {
+    const test = fixture({ remote: true, existing: [fallback] });
+    return Effect.gen(function* () {
+      assert.deepEqual(yield* test.read("plot.html"), {
+        contents: "<html>remote</html>",
+        path: fallback,
+      });
+      assert.isTrue(test.paths.includes(primary));
+    }).pipe(Effect.provide(test.layer));
+  });
+
+  it.effect("drops a document when its host or chat changed during the read", () => {
+    let sources = 0;
+    const changes = [
+      fixture({ remote: true, retireDuringRead: true }),
+      fixture({ disconnected: true, changeHostDuringRead: true }),
+      fixture({ disconnected: true, changeHostRootsDuringRead: true }),
+    ];
+    const agent = fixture({ agentSources: () => (sources++ === 0 ? agentSource : null) });
+    return Effect.gen(function* () {
+      for (const test of changes)
+        assert.strictEqual(
+          (yield* test.read("plot.html").pipe(Effect.provide(test.layer), Effect.result))._tag,
+          "Failure",
+        );
+      assert.strictEqual(
+        (yield* agent
+          .read("plot.html", agentThreadId)
+          .pipe(Effect.provide(agent.layer), Effect.result))._tag,
+        "Failure",
+      );
+    });
   });
 });
 

@@ -14,6 +14,7 @@ const CODEX_DESKTOP_CONTEXT = `# Codex desktop context
 - Do not download remote media to work around display restrictions.
 - When sending or referencing a local image, video, or audio file, always use an absolute filesystem path in the Markdown image tag (e.g. ![alt](/absolute/path.png)); relative paths and plain text will not render the media.
 - When a user asks to play an audio file, render it using Markdown image syntax with an absolute path (e.g. ![audio](/absolute/path.mp3)).
+- An HTML file embedded the same way, such as ![Retry flow](/absolute/path/retry-flow.html), shows in place as a live interactive view. Link a page with an ordinary Markdown link when it should open on its own instead.
 - When referencing code or workspace files in responses, always use full absolute file paths instead of relative paths.
 - If a user asks about an image, or asks you to create an image, it is often a good idea to show the image to them in your response.
 - Return web URLs as Markdown links (e.g. [label](https://example.com)).

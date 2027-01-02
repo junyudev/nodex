@@ -2359,6 +2359,10 @@ export interface IpcApi
     args: [input: CodexVisualizationReadInput];
     result: CodexVisualizationReadResult;
   };
+  "codex:visualization:page": {
+    args: [input: import("./types").ReplyHtmlCopyInput];
+    result: import("./types").ReplyHtmlCopy;
+  };
   "codex:visualization:state:read": {
     args: [identity: CodexVisualizationStateIdentity];
     result: CodexVisualizationWidgetState | null;

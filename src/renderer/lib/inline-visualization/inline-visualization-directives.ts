@@ -3,16 +3,12 @@ import { directiveFromMarkdown } from "mdast-util-directive";
 import type { Nodes, Root } from "mdast";
 import type { Plugin } from "unified";
 import "remark-parse";
-import {
-  resolveInlineVisualizationMode,
-  type InlineVisualizationMode,
-} from "./inline-visualization-presentation";
 import { normalizeCodexPathIdentity } from "../../../shared/codex-workspace-paths";
 
 interface InlineVisualizationDirective {
   readonly file: string;
   readonly sourceThreadId: string | null;
-  readonly mode: InlineVisualizationMode;
+  readonly title: string | null;
 }
 
 function readDirectiveAttributes(
@@ -23,7 +19,7 @@ function readDirectiveAttributes(
   return {
     file,
     sourceThreadId: attributes?.threadId || null,
-    mode: resolveInlineVisualizationMode(attributes?.mode),
+    title: attributes?.title || null,
   };
 }
 
@@ -47,7 +43,7 @@ export const remarkInlineVisualizations: Plugin<
         hProperties: {
           file: presentation.file,
           threadid: presentation.sourceThreadId ?? "",
-          mode: presentation.mode,
+          title: presentation.title ?? "",
         },
       };
       return;

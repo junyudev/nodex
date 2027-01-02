@@ -1,7 +1,8 @@
-import type { CodexVisualizationReadResult } from "../../../shared/types";
+import type { CodexVisualizationDocument } from "../../../shared/types";
 import type { CodexVisualizationStateIdentity } from "../../../shared/codex-visualization-state";
 import {
   INLINE_VISUALIZATION_INITIAL_HEIGHT,
+  inlineVisualizationFold,
   parseInlineVisualizationHeight,
 } from "./inline-visualization-size";
 import type { InlineVisualizationRuntime } from "./inline-visualization-runtime";
@@ -37,13 +38,21 @@ export const inlineVisualizationFrameKey = (identity: InlineVisualizationFrameId
     identity.occurrence,
   ]);
 
+/** What a person can do with a view outside its chat. */
+export interface InlineVisualizationActions {
+  readonly openBeside: () => void;
+  readonly saveCopy: () => void;
+  readonly saveToPage: () => void;
+}
+
 export interface InlineVisualizationFrameInput {
   readonly identity: InlineVisualizationFrameIdentity;
-  readonly fragment: CodexVisualizationReadResult & { readonly contents: string };
+  readonly title: string | null;
+  readonly fragment: CodexVisualizationDocument;
   readonly stateIdentity: CodexVisualizationStateIdentity | null;
   readonly attempt: number;
-  readonly canExpand: boolean;
   readonly retry: () => void;
+  readonly actions: InlineVisualizationActions;
   readonly openNodexReference?: OpenGuestNodexReference;
   readonly followUp: InlineVisualizationFollowUpHandler | null;
   readonly submitAnnotations: InlineVisualizationAnnotationSubmitHandler | null;
@@ -52,14 +61,16 @@ export interface InlineVisualizationFrameInput {
 export interface InlineVisualizationFrameSnapshot {
   readonly id: string;
   readonly identity: InlineVisualizationFrameIdentity;
+  readonly title: string | null;
   readonly container: HTMLElement;
   readonly fragment: InlineVisualizationFrameInput["fragment"];
   readonly stateIdentity: CodexVisualizationStateIdentity | null;
   readonly documentRevision: number;
   readonly attempt: number;
   readonly initialHeight: number;
+  /** A person opened it in full, or began using it before it grew past a screen. */
+  readonly unfolded: boolean;
   readonly active: boolean;
-  readonly canExpand: boolean;
 }
 
 export interface InlineVisualizationFrameBinding {
@@ -186,7 +197,7 @@ export function createInlineVisualizationFrameOwner(
     if (
       !changedDocument &&
       previous.fragment === fragment &&
-      previous.canExpand === input.canExpand &&
+      previous.title === input.title &&
       previous.stateIdentity?.hostId === input.stateIdentity?.hostId &&
       previous.stateIdentity?.threadId === input.stateIdentity?.threadId &&
       previous.stateIdentity?.turnId === input.stateIdentity?.turnId &&
@@ -198,7 +209,7 @@ export function createInlineVisualizationFrameOwner(
       attempt: input.attempt,
       fragment,
       stateIdentity: input.stateIdentity,
-      canExpand: input.canExpand,
+      title: input.title,
       initialHeight,
       documentRevision: previous.documentRevision + (changedDocument ? 1 : 0),
     };
@@ -286,14 +297,15 @@ export function createInlineVisualizationFrameOwner(
           snapshot: {
             id,
             identity: input.identity,
+            title: input.title,
             container: platform.createContainer(),
             fragment: input.fragment,
             stateIdentity: input.stateIdentity,
             documentRevision: 0,
             attempt: input.attempt,
             initialHeight: INLINE_VISUALIZATION_INITIAL_HEIGHT,
+            unfolded: false,
             active: false,
-            canExpand: input.canExpand,
           },
         };
         frames.set(id, frame);
@@ -371,7 +383,22 @@ export function createInlineVisualizationFrameOwner(
         releaseIfHistoryInvalidated(frame);
       }
     },
+    setUnfolded: (id: string, unfolded: boolean) => {
+      const frame = frames.get(id);
+      if (!frame || frame.snapshot.unfolded === unfolded) return;
+      frame.snapshot = { ...frame.snapshot, unfolded };
+      emit(frame);
+    },
+    /** A view someone is using grows in place; folding it under their pointer would lose them. */
+    noteInteraction: (id: string) => {
+      const frame = frames.get(id);
+      if (!frame || frame.snapshot.unfolded) return;
+      if (inlineVisualizationFold(frame.snapshot.initialHeight, false).folded) return;
+      frame.snapshot = { ...frame.snapshot, unfolded: true };
+      emit(frame);
+    },
     retry: (id: string) => requireBinding(id).input.retry(),
+    readActions: (id: string) => requireBinding(id).input.actions,
     // Retained frames live outside the conversation's React tree; their anchor supplies the opener.
     readOpenNodexReference: (id: string): OpenGuestNodexReference | undefined => {
       const frame = frames.get(id);

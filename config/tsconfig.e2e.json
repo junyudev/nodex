@@ -19,6 +19,7 @@
     "../tests/**/*.tsx",
     "../tests/**/*.mts",
     "../tests/**/*.cts",
-    "../src/renderer/**/*.d.ts"
+    "../src/renderer/**/*.d.ts",
+    "../src/shared/*.d.ts"
   ]
 }

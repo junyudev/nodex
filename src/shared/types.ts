@@ -2151,6 +2151,7 @@ export interface CodexConversationImageAssetResolveInput {
 }
 
 export interface CodexVisualizationReadInput {
+  /** Its reply has ended, so this version of the view is the one the reply keeps. */
   readonly preserve?: boolean;
   readonly hostId: string;
   readonly sourceThreadId: string;
@@ -2158,10 +2159,38 @@ export interface CodexVisualizationReadInput {
   readonly turnId?: string;
 }
 
-export interface CodexVisualizationReadResult {
+export interface CodexVisualizationDocument {
+  /** Names the copy kept with its reply, once one is. */
   readonly revisionKey?: string;
-  readonly contents: string | null;
-  readonly path: string | null;
+  readonly contents: string;
+  readonly path: string;
+}
+
+/** Why an HTML view has nothing to show, for the person who asked to see it. */
+export type CodexVisualizationUnavailableReason =
+  | "missing"
+  | "too-large"
+  | "unreadable"
+  | "host-unavailable";
+
+export type CodexVisualizationReadResult =
+  | CodexVisualizationDocument
+  | {
+      readonly contents: null;
+      readonly path: string | null;
+      readonly reason: CodexVisualizationUnavailableReason;
+    };
+
+export interface ReplyHtmlCopyInput extends CodexVisualizationReadInput {
+  readonly title: string;
+}
+
+/** A view as a page of its own, and where it opens from. */
+export interface ReplyHtmlCopy {
+  readonly name: string;
+  readonly contents: string;
+  readonly path: string;
+  readonly hostId: string;
 }
 
 export interface CodexVisualizationConsumeGestureInput {

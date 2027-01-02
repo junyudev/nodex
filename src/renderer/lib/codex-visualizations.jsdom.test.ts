@@ -4,7 +4,10 @@ import { codexVisualizationQueryOptions } from "./codex-visualizations";
 const boundary = vi.hoisted(() => ({
   read: vi.fn(async () => ({ contents: "<p>Chart</p>", path: "/chart.html" })),
 }));
-vi.mock("./renderer-command", () => ({ invokeRendererQuery: boundary.read }));
+vi.mock("./renderer-command", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./renderer-command")>()),
+  invokeRendererQuery: boundary.read,
+}));
 
 test("ordinary HTML reuses inactive file data for 15 seconds while an explicit live role releases immediately", async () => {
   vi.useFakeTimers();
@@ -12,7 +15,7 @@ test("ordinary HTML reuses inactive file data for 15 seconds while an explicit l
   try {
     boundary.read.mockClear();
     const input = { hostId: "local", sourceThreadId: "source", file: "chart.html" };
-    const options = codexVisualizationQueryOptions(input, "revision", "inline");
+    const options = codexVisualizationQueryOptions(input, ["chat"], "inline");
     const first = new QueryObserver(client, options);
     const releaseFirst = first.subscribe(() => {});
     await first.refetch();
@@ -25,7 +28,7 @@ test("ordinary HTML reuses inactive file data for 15 seconds while an explicit l
     releaseNext();
     await vi.advanceTimersByTimeAsync(15_000);
     expect(client.getQueryData(options.queryKey)).toBeUndefined();
-    const liveOptions = codexVisualizationQueryOptions(input, "live", "live");
+    const liveOptions = codexVisualizationQueryOptions(input, ["chat"], "live");
     const live = new QueryObserver(client, liveOptions);
     const releaseLive = live.subscribe(() => {});
     await live.refetch();

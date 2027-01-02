@@ -61,7 +61,6 @@ export function LocalConversationTimelinePromotion({
             file={presentation.file}
             sourceThreadId={presentation.sourceThreadId}
             cacheKey={entry.turnSearchKey}
-            mode="narrow"
           />
         </div>
       </ConversationVisualizationContext.Provider>

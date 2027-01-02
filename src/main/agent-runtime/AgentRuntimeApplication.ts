@@ -320,6 +320,11 @@ export interface AgentRuntimeApplicationOptions {
     action: "archive" | "delete",
   ) => Effect.Effect<void>;
   readonly releaseDesktopSession?: (sessionId: string) => Effect.Effect<void>;
+  /** Files and state a deleted chat's replies left in the Profile, such as the views it drew. */
+  readonly forgetReplies?: (chat: {
+    readonly sessionId: string;
+    readonly threadId: string;
+  }) => Effect.Effect<void>;
   readonly reconcileWorkspace?: NativeSessionWorkspace["Service"]["reconcile"];
   /**
    * State the user left in a Thread's interactive responses that the Agent has not seen. It
@@ -4703,6 +4708,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     });
     if (settled?.deletedAt === null)
       return yield* failure("cleanup", "Execution deletion has not committed");
+    yield* (
+      options.forgetReplies?.({
+        sessionId: cleanup.session_id,
+        threadId: cleanup.runtime_thread_id,
+      }) ?? Effect.void
+    );
     yield* host(
       core.workspace.apply({
         operationId: createOperationId("agent-runtime.cleanup-ack"),
@@ -5163,19 +5174,28 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     worktreeChats,
     refreshPageWorkspace: (pageId: string) =>
       owned("page-workspace-refresh", options.refreshPageWorkspace?.(pageId) ?? Effect.void),
-    /** The Codex thread and workspace an Agent chat's reply visualizations are read from. */
+    /** Where an Agent chat's replies keep the HTML views they show, for any Agent. */
     visualizationSource: (threadId: string) =>
       owned(
         "visualization-source",
         Effect.gen(function* () {
           const bound = yield* boundThread(threadId, true);
-          if (!bound?.thread.activeProviderThreadId) return null;
-          const snapshot = yield* bound.connection.request("thread.control", { threadId });
-          const native = snapshot.projection.providerThreads.find(
-            (provider) => provider.id === bound.thread.activeProviderThreadId,
+          if (!bound) return null;
+          const { activeProviderThreadId, lineage, worktreePath: cwd } = bound.thread;
+          const snapshot = activeProviderThreadId
+            ? yield* bound.connection.request("thread.control", { threadId })
+            : null;
+          const native = snapshot?.projection.providerThreads.find(
+            (provider) => provider.id === activeProviderThreadId,
           )?.nativeThreadRef;
-          if (native?.driver !== "codex" || !native.nativeId) return null;
-          return { nativeThreadId: native.nativeId, cwd: bound.thread.worktreePath };
+          // Codex also keeps views in a folder of its own, named by its Thread.
+          const nativeThreadId = native?.driver === "codex" ? (native.nativeId ?? null) : null;
+          return {
+            sessionId: bound.sessionId,
+            chatThreadId: lineage.rootThreadId,
+            nativeThreadId,
+            cwd,
+          };
         }),
       ),
     withExecutionLocation: <A, E, R>(sessionId: string, use: Effect.Effect<A, E, R>) =>

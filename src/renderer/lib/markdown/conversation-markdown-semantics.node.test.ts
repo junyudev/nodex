@@ -8,8 +8,9 @@ import { readConversationDirectiveRegistration } from "./conversation-directive-
 import { createConversationDocumentOwner } from "./conversation-document";
 import type { CodexComposerSkill } from "../../../shared/types";
 import cases from "./fixtures/conversation-markdown-targets.json";
+import { interpretConversationFilePath } from "../../../shared/conversation-file-path";
+import { readReplyHtmlViews } from "../../../shared/response-visualizations";
 import {
-  interpretConversationFilePath,
   readConversationFileCitation,
   readConversationTextDecorations,
   resolveConversationFileLink,
@@ -283,34 +284,42 @@ describe("conversation target grammar", () => {
         expect(Object.isFrozen(document)).toBe(true);
       },
     );
-    test("reads image syntax naming a page or document as a link to the file, wherever it sits", () => {
-      const targets = (source: string) => {
-        const found: { href: string; label: string }[] = [];
-        const visit = (value: unknown): void => {
-          if (Array.isArray(value)) return value.forEach(visit);
-          if (!value || typeof value !== "object") return;
-          const token = value as Record<string, unknown>;
-          if (token.type === "link" || token.type === "image")
-            found.push({ href: `${token.type}:${String(token.href)}`, label: String(token.text) });
-          Object.values(token).forEach(visit);
-        };
-        visit(engine.read(source, false).tokens);
-        return found;
+    const targets = (source: string) => {
+      const found: { href: string; label: string }[] = [];
+      const visit = (value: unknown): void => {
+        if (Array.isArray(value)) return value.forEach(visit);
+        if (!value || typeof value !== "object") return;
+        const token = value as Record<string, unknown>;
+        if (token.type === "link" || token.type === "image")
+          found.push({ href: `${token.type}:${String(token.href)}`, label: String(token.text) });
+        if (token.type === "codexDirective") {
+          const attributes = token.attributes as Record<string, string>;
+          found.push({ href: `view:${attributes.path}`, label: attributes.title ?? "" });
+        }
+        Object.values(token).forEach(visit);
       };
+      visit(engine.read(source, false).tokens);
+      return found;
+    };
+    test("shows an embedded HTML page in place and links other documents", () => {
       expect(
         targets(
           [
             "Opened beside the chat: ![review](/work/notes/review.html)",
             "![](/work/report%20draft.pdf) ![review](/work/my notes/review.html)",
-            "- ![spec](file:///work/spec.md)",
+            "- ![spec](file:///work/spec.md) ![](charts/plot%201.html)",
             "| Page |\n| --- |\n| ![page](/work/page.html) |",
+            "## ![page](/work/page.html)",
           ].join("\n\n"),
         ),
       ).toEqual([
-        { href: "link:/work/notes/review.html", label: "review" },
+        { href: "view:/work/notes/review.html", label: "review" },
         { href: "link:/work/report%20draft.pdf", label: "report draft.pdf" },
-        { href: "link:/work/my notes/review.html", label: "review" },
+        { href: "view:/work/my notes/review.html", label: "review" },
         { href: "link:file:///work/spec.md", label: "spec" },
+        { href: "view:charts/plot 1.html", label: "" },
+        // Nowhere to show a view, so these name the file.
+        { href: "link:/work/page.html", label: "page" },
         { href: "link:/work/page.html", label: "page" },
       ]);
       // Pictures, players, files of no known type and web locators stay media.
@@ -319,6 +328,23 @@ describe("conversation target grammar", () => {
           "![shot](/work/shot.png) ![voice](/work/voice.wav) ![clip](/work/clip.mp4) ![capture](/work/capture) ![web](https://example.com/page.html)",
         ).map(({ href }) => href.split(":")[0]),
       ).toEqual(["image", "image", "image", "image", "image"]);
+    });
+    // Main keeps and pictures what a second reader finds; the transcript shows what this one does.
+    test.each([
+      "See ![one](/a/report (1).html) and ![two](/a b/c.html).",
+      "- ![spaced](/a b/c.html)\n- plain",
+      "> ![quoted](my view.html)",
+      "![flow][view]\n\n[view]: /a/flow.html",
+      String.raw`![flow](C:\Users\me\.nodex\views\flow.html)`,
+      "![flow](<C:/Users/A Person/.nodex/flow.html>)",
+      "| ![cell](/a b/c.html) |\n| --- |\n| ![cell](/a/c.html) |",
+      "# ![title](/a b/c.html)\n\n[link](/a b/c.html) `![code](/a/c.html)`",
+    ])("finds the same views as the reader that keeps them: %s", (source) => {
+      expect(
+        targets(source).flatMap(({ href, label }) =>
+          href.startsWith("view:") ? [{ file: href.slice(5), title: label }] : [],
+        ),
+      ).toEqual(readReplyHtmlViews(source).views.map(({ file, title }) => ({ file, title })));
     });
     test("preserves code/escape scopes and nested reference metadata while admitting real citations", () => {
       const citation = "【F:src/a%2520b.ts†L0-L2】";

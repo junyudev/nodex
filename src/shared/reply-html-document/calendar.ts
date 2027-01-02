@@ -1,6 +1,6 @@
-import { getIntl, type IntlShape } from "@/lib/i18n";
-import { guestDocumentVideoIcon } from "@/components/shared/icons/guest-document-icons";
-import calendarStyles from "./inline-visualization-calendar.css?inline";
+import type { MessageIntl } from "../i18n/messages";
+import { guestDocumentVideoIcon } from "./icons";
+import calendarStyles from "./calendar.css?raw";
 
 /** Register synchronously before parsing a calendar fragment. */
 function installCalendar(
@@ -247,10 +247,7 @@ function installCalendar(
   customElements.define("viz-calendar", Calendar);
 }
 
-export function buildInlineVisualizationCalendar(
-  fragment: string,
-  intl: IntlShape = getIntl(),
-): string {
+export function buildReplyHtmlCalendar(fragment: string, intl: MessageIntl): string {
   if (!/\bviz-calendar\b/i.test(fragment)) return "";
   const copy = {
     invalidTime: intl.formatMessage({

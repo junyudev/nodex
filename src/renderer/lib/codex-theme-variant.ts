@@ -572,6 +572,9 @@ function contrastingInk(color: Rgb): Rgb {
   return luminance > 0.179 ? BLACK : WHITE;
 }
 
+/** The text color that reads on a fill. */
+export const readableInkOn = (fillHex: string): string => toRgb(contrastingInk(parseHex(fillHex)));
+
 function relativeLuminance(color: Rgb): number {
   const linear = (channel: number) => {
     const value = channel / 255;

@@ -64,9 +64,13 @@ export function canParseCodexFileChangeInline(diffText: string): boolean {
 
 const CODEX_VISUALIZATION_PATH_PATTERN =
   /(?:^|[\\/])\.codex[\\/]visualizations[\\/]\d{4}[\\/]\d{2}[\\/]\d{2}[\\/][a-zA-Z0-9_-]+[\\/][a-z0-9]+(?:-[a-z0-9]+)*\.html$/;
+/** The folder a chat's Agent draws in, which `replyViewsFolder` names. */
+const REPLY_VIEW_PATH_PATTERN =
+  /[\\/]agent-runtime[\\/]userdata[\\/]attachments[\\/]views[\\/][\w-]+[\\/][^\\/]+\.html?$/iu;
 
+/** A file an Agent wrote to show in its reply, rather than a change to the person's files. */
 export function isCodexVisualizationPath(path: string): boolean {
-  return CODEX_VISUALIZATION_PATH_PATTERN.test(path);
+  return CODEX_VISUALIZATION_PATH_PATTERN.test(path) || REPLY_VIEW_PATH_PATTERN.test(path);
 }
 
 function extractGitDiffDestinationPath(header: string): string | null {

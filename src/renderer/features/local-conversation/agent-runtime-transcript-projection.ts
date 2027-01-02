@@ -1,3 +1,4 @@
+import { replyHtmlFile } from "../../../shared/reply-html";
 import { projectAgentRuntimeFileChanges } from "../../../shared/agent-runtime-file-changes";
 import {
   isAgentRuntimeToolHidden,
@@ -625,7 +626,7 @@ function replyMarkdownImages(
   // The host's own path style is unknown here; a Windows host's UNC paths still read as files.
   const hosted = localMarkdownImagePaths(item.text, "posix").flatMap((address) => {
     const picture = replyPictureAttachmentId(address);
-    if (linked.has(address) || picture === null) return [];
+    if (linked.has(address) || picture === null || replyHtmlFile(address) !== null) return [];
     return [
       {
         sourcePath: address,

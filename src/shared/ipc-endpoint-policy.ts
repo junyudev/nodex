@@ -730,6 +730,7 @@ type PlainResultCommandEndpointPolicy =
   | "codex:account:rate-limit-reset:consume"
   | "codex:visualization:open-external"
   | "codex:visualization:copy-image"
+  | "codex:visualization:page"
   | "codex:composer-appshot:capture"
   | "codex:composer-plugins:activate"
   | "codex:conversation-unread:set"

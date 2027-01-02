@@ -10,6 +10,7 @@ import {
   providerKeyProviders,
 } from "../main/agent-runtime/provider-key-providers";
 import { preparedProvider } from "../main/agent-runtime/provider-preparation";
+import { replyViewsFolder } from "../main/agent-runtime/agent-runtime-folders";
 import { SessionFolders } from "../main/agent-backend/SessionFolders";
 import { makeSessionReader } from "./RuntimeNotificationSessions";
 import { ReadbackRuntime } from "./ReadbackRuntime";
@@ -562,6 +563,19 @@ const supervisor = Layer.effectContext(
       pageWorkspaceThreads: pageWorkspaces.threadsAtPath,
       presentation,
       releaseDesktopSession: desktop.releaseSession,
+      forgetReplies: ({ sessionId, threadId }) =>
+        Effect.gen(function* () {
+          yield* fs.remove(replyViewsFolder(config.nodexHome, sessionId), {
+            recursive: true,
+            force: true,
+          });
+          yield* visualizationState?.clearThread({ hostId: "local", threadId }) ?? Effect.void;
+        }).pipe(
+          // What a deleted chat leaves behind never holds its deletion back.
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not remove what a deleted chat's replies left", cause),
+          ),
+        ),
       ...(pip
         ? {
             retireDesktopTask: (taskId, action) =>

@@ -23,7 +23,7 @@ import { ScopedAgentCore, type ScopedAgentAdmission } from "../../host/ScopedAge
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { CoreHttpError } from "../core-client/local-http";
-import { MainConfig } from "../app/MainConfig";
+import { testLayer as mainConfigTestLayer } from "../app/MainConfig";
 import {
   pluginCatalogSnapshot,
   type PluginCatalogSnapshot,
@@ -402,7 +402,7 @@ const makeFixture = Effect.fnUntraced(function* ({
     Effect.provideService(CoreAuthority, {
       identity: { profileId: "profile", libraryId: "library", storeEpoch: "epoch" },
     } as never),
-    Effect.provideService(MainConfig, { platform: "win32" } as never),
+    Effect.provide(mainConfigTestLayer({ platform: "win32" })),
   );
   return {
     execute,
@@ -1073,6 +1073,9 @@ it.effect("standing work instructions follow only the root Agent's verified role
         .pipe(Effect.map((response) => (response as { instructions: string }).instructions));
     assert.notInclude(yield* prepare(root), decisionRunInstructions.routing);
     assert.notInclude(yield* prepare(root), MANAGED_SESSION_INSTRUCTIONS);
+    // Only the Agent the person reads is told where its chat keeps the views it draws.
+    assert.include(yield* prepare(root), "attachments/views/");
+    assert.notInclude(yield* prepare(turn()), "attachments/views/");
     f.setManaged(true);
     assert.include(yield* prepare(root), MANAGED_SESSION_INSTRUCTIONS);
     assert.notInclude(yield* prepare(turn()), MANAGED_SESSION_INSTRUCTIONS);

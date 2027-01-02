@@ -12,14 +12,33 @@ import {
 } from "react";
 import { NodexRetainedModalFocusBoundary } from "@/components/ui/retained-modal-focus-boundary";
 import { Maximize2 } from "@/components/shared/icons/generic-icons";
-import { CloseIcon, CopyIcon } from "@/components/shared/icons";
+import {
+  ChevronDownIcon,
+  CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  PageIcon,
+  PanelRightVisibleIcon,
+} from "@/components/shared/icons";
+import { EllipsisIcon } from "@/components/shared/icons/customize-action-icons";
+import { NodexButton, NodexIconButton } from "@/components/ui/button";
+import {
+  NodexDropdownItem,
+  NodexDropdownMenu,
+  NodexDropdownSeparator,
+} from "@/components/ui/dropdown";
+import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
 import {
   createInlineVisualizationRuntime,
   type InlineVisualizationRuntime,
 } from "../../../lib/inline-visualization/inline-visualization-runtime";
-import { INLINE_VISUALIZATION_INITIAL_HEIGHT } from "../../../lib/inline-visualization/inline-visualization-size";
-import { INLINE_VISUALIZATION_PAINT_GUTTER } from "../../../lib/inline-visualization/inline-visualization-presentation";
+import {
+  INLINE_VISUALIZATION_FOLD_CONTROL_HEIGHT,
+  INLINE_VISUALIZATION_INITIAL_HEIGHT,
+  inlineVisualizationFold,
+} from "../../../lib/inline-visualization/inline-visualization-size";
+import { inlineVisualizationPaintGutter } from "../../../lib/inline-visualization/inline-visualization-presentation";
 import type { InlineVisualizationFollowUpMessage } from "../../../lib/inline-visualization/inline-visualization-follow-up-context";
 import type {
   InlineVisualizationFrameOwner,
@@ -40,9 +59,8 @@ const INITIAL = {
 };
 const subscribeNothing = () => () => {};
 const readInitial = () => INITIAL;
-const PAINT_STYLE: CSSProperties = {
-  "--visualize-paint-gutter": `${INLINE_VISUALIZATION_PAINT_GUTTER / 2}px`,
-} as CSSProperties;
+const TOOLBAR_CLASS =
+  "flex items-center gap-0.5 rounded-lg bg-token-dropdown-background/90 p-0.5 shadow-sm ring-1 ring-token-border backdrop-blur";
 export function InlineVisualizationFrameView({
   owner,
   id,
@@ -65,11 +83,18 @@ function VisualizationFrame({
   record: InlineVisualizationFrameSnapshot;
 }) {
   const intl = useIntl();
-  const { id, fragment, stateIdentity, documentRevision, active, attempt } = record;
+  const { id, title, fragment, stateIdentity, documentRevision, active, attempt, unfolded } =
+    record;
+  const name =
+    title ||
+    intl.formatMessage({
+      id: "conversation.inlineVisualizationFrame.response",
+      defaultMessage: "Interactive response",
+    });
   const links = useLinkOpening();
   const html = fragment.contents;
+  const gutter = inlineVisualizationPaintGutter(html);
   const scopeId = JSON.stringify([id, documentRevision]);
-  const canExpand = active && record.canExpand;
   const retry = () => owner.retry(id);
   const followUpReview = useInlineVisualizationFollowUpReview();
   const reviewFollowUp = followUpReview.review;
@@ -81,9 +106,9 @@ function VisualizationFrame({
   const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
   const [expandButton, setExpandButton] = useState<HTMLButtonElement | null>(null);
   // Conversation lifecycle changes update actions without replacing the retained document.
-  const callbacks = useRef({ reviewFollowUp, canExpand, openLink: links?.openLink });
+  const callbacks = useRef({ reviewFollowUp, openLink: links?.openLink });
   useLayoutEffect(() => {
-    callbacks.current = { reviewFollowUp, canExpand, openLink: links?.openLink };
+    callbacks.current = { reviewFollowUp, openLink: links?.openLink };
   });
   const stateHostId = stateIdentity?.hostId;
   const stateThreadId = stateIdentity?.threadId;
@@ -102,7 +127,10 @@ function VisualizationFrame({
       initialHeight: owner.readFrame(id)?.initialHeight,
       active: owner.isActive(id),
       onInlineHeight: (height) => owner.acceptHeight(id, documentRevision, height),
-      onInteraction: () => refreshPreview.current(),
+      onInteraction: () => {
+        owner.noteInteraction(id);
+        refreshPreview.current();
+      },
       ...(stateHostId && stateThreadId && statePath
         ? {
             widgetState: createInlineVisualizationWidgetStateOwner({
@@ -113,7 +141,6 @@ function VisualizationFrame({
             }),
           }
         : {}),
-      canExpand: () => callbacks.current.canExpand,
       onSubmitAnnotations: async (message) => owner.submitAnnotations(id, message),
       followUp: async (message: InlineVisualizationFollowUpMessage) => owner.followUp(id, message),
       reviewFollowUp: (message, signal) => callbacks.current.reviewFollowUp(message, signal),
@@ -157,14 +184,13 @@ function VisualizationFrame({
     return () => owner.acceptHeight(id, documentRevision, runtime.getSnapshot().height);
   }, [active, expanded, owner, id, documentRevision, still, bodyHeight, runtime]);
   const nativeHeight =
-    (expanded ? (snapshot.fullscreenHeight ?? snapshot.height) : bodyHeight) +
-    INLINE_VISUALIZATION_PAINT_GUTTER;
+    (expanded ? (snapshot.fullscreenHeight ?? snapshot.height) : bodyHeight) + gutter;
   useLayoutEffect(() => {
     runtime?.setDisplayMode("inline");
   }, [runtime]);
   useLayoutEffect(() => {
-    if (!canExpand) runtime?.setDisplayMode("inline");
-  }, [runtime, canExpand]);
+    if (!active) runtime?.setDisplayMode("inline");
+  }, [runtime, active]);
   useLayoutEffect(() => {
     if (!active) settleReview(null);
   }, [active, settleReview]);
@@ -190,6 +216,12 @@ function VisualizationFrame({
   const setMode = (mode: "inline" | "fullscreen") => {
     runtime?.setDisplayMode(mode);
   };
+  const fold = inlineVisualizationFold(bodyHeight, unfolded);
+  const toggleFold = () => {
+    owner.setUnfolded(id, fold.folded);
+    // Folding takes the end the person was reading with it; keep the view itself on screen.
+    if (!fold.folded) requestAnimationFrame(() => boundary?.scrollIntoView({ block: "nearest" }));
+  };
   const copyAsImage = async () => {
     if (!runtime || !owner.isActive(id) || snapshot.status !== "ready") return;
     try {
@@ -211,15 +243,28 @@ function VisualizationFrame({
       );
     }
   };
+  const copyImageLabel = intl.formatMessage({
+    id: "conversation.inlineVisualizationFrame.copyImage",
+    defaultMessage: "Copy as image",
+  });
   return (
     <div
       ref={setBoundary}
+      role="group"
+      aria-label={name}
       data-inline-visualization="true"
       data-visualization-frame-id={id}
       data-visualization-active={active ? "true" : "false"}
       data-content-search-skip="true"
       data-visualization-status={snapshot.status}
-      style={{ ...PAINT_STYLE, height: bodyHeight }}
+      // The paint gutter's negative margins stay inside, so they never pull the text around it in.
+      className="group/view flow-root"
+      style={
+        {
+          "--visualize-paint-gutter": `${gutter / 2}px`,
+          height: fold.total,
+        } as CSSProperties
+      }
     >
       <NodexRetainedModalFocusBoundary
         open={expanded}
@@ -232,14 +277,7 @@ function VisualizationFrame({
           ref={setFrame}
           popover={expanded ? "manual" : undefined}
           role={expanded ? "dialog" : undefined}
-          aria-label={
-            expanded
-              ? intl.formatMessage({
-                  id: "conversation.inlineVisualizationFrame.response",
-                  defaultMessage: "Interactive response",
-                })
-              : undefined
-          }
+          aria-label={expanded ? name : undefined}
           aria-modal={expanded ? true : undefined}
           tabIndex={-1}
           onPointerDown={(event) => {
@@ -247,67 +285,25 @@ function VisualizationFrame({
             event.preventDefault();
             setMode("inline");
           }}
-          className={
+          style={expanded ? undefined : { height: fold.shown }}
+          className={cn(
             expanded
               ? "fixed inset-0 z-50 m-0 flex h-auto w-auto overflow-auto border-0 bg-token-main-surface-primary/90 p-8"
-              : "relative h-full"
-          }
+              : "relative",
+          )}
         >
-          {expanded ? (
-            <button
-              type="button"
-              aria-label={intl.formatMessage({
-                id: "conversation.inlineVisualizationFrame.exitFullscreen",
-                defaultMessage: "Exit fullscreen",
-              })}
-              className="absolute right-3 top-3 z-10 grid h-10 w-10 place-items-center rounded-md bg-token-main-surface-primary/90 text-token-text-secondary"
-              onClick={() => setMode("inline")}
-            >
-              <CloseIcon className="size-4" />
-            </button>
-          ) : null}
           <div
             data-visualization-preview-content={expanded ? "true" : undefined}
             className={
               expanded
                 ? "m-auto w-full max-w-[80%] shrink-0 overflow-x-auto rounded-2xl border border-token-border-light bg-token-main-surface-primary p-8 shadow-2xl"
-                : "h-full"
+                : cn("h-full", fold.folded && "overflow-y-clip")
             }
           >
             <div
-              className={`group relative overflow-hidden rounded-lg ${expanded ? "w-full" : "-m-[var(--visualize-paint-gutter)] w-[calc(100%+var(--visualize-paint-gutter)*2)]"}`}
+              className={`relative overflow-hidden rounded-lg ${expanded ? "w-full" : "-m-[var(--visualize-paint-gutter)] w-[calc(100%+var(--visualize-paint-gutter)*2)]"}`}
               style={{ height: nativeHeight }}
             >
-              {snapshot.status === "ready" ? (
-                <button
-                  type="button"
-                  aria-label={intl.formatMessage({
-                    id: "conversation.inlineVisualizationFrame.copyImage",
-                    defaultMessage: "Copy as image",
-                  })}
-                  className={`absolute ${canExpand && !expanded ? "right-12" : "right-2"} top-2 z-10 grid size-9 place-items-center rounded-md bg-token-main-surface-primary/90 text-token-text-secondary ${expanded ? "" : "opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"}`}
-                  onClick={() => {
-                    void copyAsImage();
-                  }}
-                >
-                  <CopyIcon className="size-4" />
-                </button>
-              ) : null}
-              {canExpand ? (
-                <button
-                  ref={setExpandButton}
-                  type="button"
-                  aria-label={intl.formatMessage({
-                    id: "conversation.inlineVisualizationFrame.openFullscreen",
-                    defaultMessage: "Open fullscreen",
-                  })}
-                  hidden={expanded}
-                  className="absolute right-2 top-2 z-10 grid size-9 place-items-center rounded-md bg-token-main-surface-primary/90 text-token-text-secondary opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
-                  onClick={() => setMode("fullscreen")}
-                >
-                  <Maximize2 className="size-4" />
-                </button>
-              ) : null}
               {still ? (
                 <img
                   alt=""
@@ -342,26 +338,32 @@ function VisualizationFrame({
                   role="alert"
                   className={
                     still
-                      ? "absolute inset-x-0 bottom-0 z-20 flex h-10 items-center justify-end gap-3 px-2 text-sm text-token-text-secondary"
-                      : "absolute inset-0 z-10 flex items-center justify-center gap-3 bg-token-main-surface-primary text-sm text-token-text-secondary"
+                      ? "absolute inset-x-0 bottom-0 z-20 flex h-10 items-center justify-end gap-1 px-2 text-sm text-token-text-secondary"
+                      : "absolute inset-0 z-10 flex items-center justify-center gap-1 bg-token-main-surface-primary text-sm text-token-text-secondary"
                   }
                 >
-                  <span>
+                  <span className="mr-2">
                     <FormattedMessage
                       id="conversation.inlineVisualizationFrame.loadFailed"
                       defaultMessage="This response couldn’t load"
                     />
                   </span>
-                  <button
-                    type="button"
-                    className="rounded-md px-2 py-1 font-medium text-token-foreground underline underline-offset-4 hover:bg-token-foreground/5"
-                    onClick={retry}
+                  <NodexButton
+                    variant="ghostSecondary"
+                    size="toolbar"
+                    onClick={() => owner.readActions(id).openBeside()}
                   >
+                    <FormattedMessage
+                      id="conversation.inlineVisualizationFrame.openBeside"
+                      defaultMessage="Open beside"
+                    />
+                  </NodexButton>
+                  <NodexButton variant="ghostSecondary" size="toolbar" onClick={retry}>
                     <FormattedMessage
                       id="conversation.inlineVisualizationFrame.retry"
                       defaultMessage="Retry"
                     />
-                  </button>
+                  </NodexButton>
                 </div>
               ) : null}
               <div ref={setSurface} inert={snapshot.status !== "ready"} className="h-full w-full" />
@@ -370,6 +372,103 @@ function VisualizationFrame({
               ) : null}
             </div>
           </div>
+          {expanded ? (
+            <div className={cn(TOOLBAR_CLASS, "absolute right-3 top-3 z-10")}>
+              <NodexIconButton
+                icon={CopyIcon}
+                ariaLabel={copyImageLabel}
+                size="default"
+                onClick={() => void copyAsImage()}
+              />
+              <NodexIconButton
+                icon={CloseIcon}
+                ariaLabel={intl.formatMessage({
+                  id: "conversation.inlineVisualizationFrame.exitFullscreen",
+                  defaultMessage: "Exit fullscreen",
+                })}
+                size="default"
+                onClick={() => setMode("inline")}
+              />
+            </div>
+          ) : null}
+          {!expanded && fold.folded ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-x-[var(--visualize-paint-gutter)] bottom-0 z-10 h-24 bg-linear-to-t from-token-main-surface-primary to-transparent"
+            />
+          ) : null}
+          {snapshot.status === "ready" ? (
+            // Across the view's top edge, where it covers the least of it, and sticky, so a view
+            // taller than the chat keeps its actions within reach. It stays mounted in fullscreen,
+            // which gives the keyboard back to the button that opened it.
+            <div hidden={expanded} className="pointer-events-none absolute inset-y-0 right-0 z-10">
+              <div
+                data-visualization-toolbar="true"
+                className={cn(
+                  TOOLBAR_CLASS,
+                  "pointer-events-auto sticky top-1 -mt-3 mr-1",
+                  "opacity-0 transition-opacity group-hover/view:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100",
+                )}
+              >
+                <NodexIconButton
+                  icon={PanelRightVisibleIcon}
+                  ariaLabel={intl.formatMessage({
+                    id: "conversation.inlineVisualizationFrame.openBeside",
+                    defaultMessage: "Open beside",
+                  })}
+                  size="sm"
+                  onClick={() => owner.readActions(id).openBeside()}
+                />
+                <NodexIconButton
+                  ref={setExpandButton}
+                  icon={Maximize2}
+                  ariaLabel={intl.formatMessage({
+                    id: "conversation.inlineVisualizationFrame.openFullscreen",
+                    defaultMessage: "Open fullscreen",
+                  })}
+                  size="sm"
+                  onClick={() => setMode("fullscreen")}
+                />
+                <NodexDropdownMenu
+                  align="end"
+                  contentWidth="xs"
+                  triggerButton={
+                    <NodexIconButton
+                      icon={EllipsisIcon}
+                      ariaLabel={intl.formatMessage({
+                        id: "conversation.inlineVisualizationFrame.more",
+                        defaultMessage: "More options",
+                      })}
+                      size="sm"
+                    />
+                  }
+                >
+                  <NodexDropdownItem leftSlot={<CopyIcon />} onSelect={() => void copyAsImage()}>
+                    {copyImageLabel}
+                  </NodexDropdownItem>
+                  <NodexDropdownSeparator />
+                  <NodexDropdownItem
+                    leftSlot={<PageIcon />}
+                    onSelect={() => owner.readActions(id).saveToPage()}
+                  >
+                    {intl.formatMessage({
+                      id: "conversation.inlineVisualizationFrame.saveToPage",
+                      defaultMessage: "Save to Page…",
+                    })}
+                  </NodexDropdownItem>
+                  <NodexDropdownItem
+                    leftSlot={<DownloadIcon />}
+                    onSelect={() => owner.readActions(id).saveCopy()}
+                  >
+                    {intl.formatMessage({
+                      id: "conversation.inlineVisualizationFrame.saveCopy",
+                      defaultMessage: "Save a copy…",
+                    })}
+                  </NodexDropdownItem>
+                </NodexDropdownMenu>
+              </div>
+            </div>
+          ) : null}
           <InlineVisualizationFollowUpReview
             request={followUpReview.request}
             settle={followUpReview.settle}
@@ -377,6 +476,32 @@ function VisualizationFrame({
           />
         </div>
       </NodexRetainedModalFocusBoundary>
+      {fold.foldable && !expanded ? (
+        <button
+          type="button"
+          aria-expanded={!fold.folded}
+          style={{ height: INLINE_VISUALIZATION_FOLD_CONTROL_HEIGHT }}
+          className="text-size-chat flex cursor-interaction items-end gap-1 text-token-description-foreground hover:text-token-foreground"
+          onClick={toggleFold}
+        >
+          <span>
+            {fold.folded ? (
+              <FormattedMessage
+                id="conversation.inlineVisualizationFrame.showAll"
+                defaultMessage="Show all"
+              />
+            ) : (
+              <FormattedMessage
+                id="conversation.inlineVisualizationFrame.showLess"
+                defaultMessage="Show less"
+              />
+            )}
+          </span>
+          <ChevronDownIcon
+            className={cn("icon-2xs mb-1 transition-transform", !fold.folded && "rotate-180")}
+          />
+        </button>
+      ) : null}
     </div>
   );
 }

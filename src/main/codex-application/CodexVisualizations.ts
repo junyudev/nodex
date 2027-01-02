@@ -4,8 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { CodexVisualizationReadInput, CodexVisualizationReadResult } from "../../shared/types";
+import type {
+  CodexVisualizationReadInput,
+  CodexVisualizationReadResult,
+  CodexVisualizationUnavailableReason,
+} from "../../shared/types";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
+import { replyViewsFolder } from "../agent-runtime/agent-runtime-folders";
 import { areStructurallyEqual } from "../../shared/structural-equality";
 import { resolveCodexThreadVisualizationDirectory } from "../codex/codex-dynamic-first-turn-context";
 import {
@@ -14,13 +19,15 @@ import {
   codexGatewayGenerationFence,
 } from "../codex-runtime/CodexGateway";
 import { MainConfig } from "../app/MainConfig";
-import { NodeVisualizationFiles } from "../platform/node/NodeVisualizationFiles";
+import {
+  NodeVisualizationFiles,
+  type NodeVisualizationRead,
+} from "../platform/node/NodeVisualizationFiles";
 import { CodexConversationContext } from "./CodexConversationContext";
 import { ExecutionHostRuntime } from "./ExecutionHostRuntime";
-import { ConversationEntityMap } from "./internal/ConversationEntityMap";
 
 export const CODEX_VISUALIZATION_MAX_BYTES = 5_000_000;
-const readSchema = Schema.Struct({
+export const codexVisualizationReadInput = Schema.Struct({
   preserve: Schema.optionalKey(Schema.Boolean),
   hostId: Schema.Trimmed.check(Schema.isMinLength(1)),
   sourceThreadId: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_.%:-]+$/)),
@@ -39,19 +46,23 @@ export class CodexVisualizations extends Context.Service<
     readonly read: (
       input: CodexVisualizationReadInput,
     ) => Effect.Effect<CodexVisualizationReadResult, CodexVisualizationError>;
+    /** The chat whose folder keeps what a reply showed: for a subagent's reply, the one it serves. */
+    readonly chatThread: (
+      input: Pick<CodexVisualizationReadInput, "hostId" | "sourceThreadId">,
+    ) => Effect.Effect<string, CodexVisualizationError>;
   }
 >()("nodex/main/codex-application/CodexVisualizations") {}
 
-type Root = { readonly directory: string; readonly boundary: string };
-const contains = (directory: string, target: string, api: typeof path): boolean => {
-  const relative = api.relative(directory, target);
-  return relative !== ".." && !relative.startsWith(`..${api.sep}`) && !api.isAbsolute(relative);
-};
 const invalid = (operation: string) =>
   new CodexVisualizationError({
     operation,
     cause: new Error("Invalid visualization read request"),
   });
+const unavailable = (reason: CodexVisualizationUnavailableReason, file: string | null = null) => ({
+  contents: null,
+  path: file,
+  reason,
+});
 const missing = (error: unknown): boolean => {
   if (typeof error !== "object" || error === null) return false;
   if ("code" in error && error.code === "ENOENT") return true;
@@ -59,13 +70,29 @@ const missing = (error: unknown): boolean => {
     return true;
   return "cause" in error && error.cause !== error ? missing(error.cause) : false;
 };
+const HTML_FILE = /\.html?$/iu;
+type CandidateRead = NodeVisualizationRead | { readonly kind: "missing" | "unreadable" };
 
-/** HTML reads derive their execution roots from the source Thread, never from the guest document. */
+/** Where a reply's own files are, read again after the document to prove it still is that reply's. */
+interface ReplySource {
+  readonly chatThreadId: string;
+  /** The Agent chat, or null for a native conversation, whose folder its identity names. */
+  readonly agent: {
+    readonly sessionId: string;
+    readonly nativeThreadId: string | null;
+    readonly cwd: string | null;
+  } | null;
+}
+
+/**
+ * An HTML view is read as a reply's pictures are: the file the reply names, on the host that ran its
+ * chat. A name alone is looked up in the chat's own folders, then where the chat works. The guest
+ * that shows it is isolated, so a file's location is never what makes it safe to show.
+ */
 export const live: Layer.Layer<
   CodexVisualizations,
   never,
   | CodexConversationContext
-  | ConversationEntityMap
   | CodexThreadHostResolver
   | CodexGateway
   | ExecutionHostRuntime
@@ -75,59 +102,38 @@ export const live: Layer.Layer<
   CodexVisualizations,
   Effect.gen(function* () {
     const context = yield* CodexConversationContext;
-    const conversations = yield* ConversationEntityMap;
     const hosts = yield* ExecutionHostRuntime;
     const resolver = yield* CodexThreadHostResolver;
     const gateway = yield* CodexGateway;
     const files = yield* NodeVisualizationFiles;
     const config = yield* MainConfig;
     const agents = yield* Effect.serviceOption(AgentRuntimeApplication);
-    const readPermissions = (input: CodexVisualizationReadInput) => {
-      const canonical = conversations.current(input.sourceThreadId)?.readCanonicalState();
-      const params = input.turnId
-        ? (canonical?.turnHistory?.history.entitiesByKey
-            ? Object.values(canonical.turnHistory.history.entitiesByKey)
-            : canonical?.turns
-          )?.find((turn) => turn.turnId === input.turnId)?.params
-        : undefined;
-      return {
-        policy:
-          params?.sandboxPolicy ??
-          canonical?.currentPermissions?.sandboxPolicy ??
-          canonical?.hydrationContext?.latestThreadSettings?.sandboxPolicy,
-        roots:
-          params?.runtimeWorkspaceRoots ?? canonical?.currentPermissions?.runtimeWorkspaceRoots,
-        cwd: params?.cwd ?? null,
-      };
-    };
+
+    const readSource = Effect.fnUntraced(function* (
+      input: Pick<CodexVisualizationReadInput, "hostId" | "sourceThreadId">,
+    ) {
+      const native =
+        resolveCodexThreadVisualizationDirectory("/", input.sourceThreadId, path.posix) !== null;
+      if (native)
+        return (yield* resolver.resolve(input.sourceThreadId)) === input.hostId
+          ? ({ chatThreadId: input.sourceThreadId, agent: null } satisfies ReplySource)
+          : null;
+      if (input.hostId !== "local" || Option.isNone(agents)) return null;
+      const source = yield* agents.value.visualizationSource(input.sourceThreadId);
+      if (!source) return null;
+      const { chatThreadId, ...agent } = source;
+      return { chatThreadId, agent } satisfies ReplySource;
+    });
 
     const read = Effect.fn("CodexVisualizations.read")(
-      function* (raw: CodexVisualizationReadInput) {
-        const input = yield* Schema.decodeUnknownEffect(readSchema)(raw).pipe(
+      function* (
+        raw: CodexVisualizationReadInput,
+      ): Effect.fn.Return<CodexVisualizationReadResult, unknown> {
+        const input = yield* Schema.decodeUnknownEffect(codexVisualizationReadInput)(raw).pipe(
           Effect.mapError((cause) => new CodexVisualizationError({ operation: "decode", cause })),
         );
-        // An Agent chat keeps its replies' files in its Codex thread's folder, on this device.
-        const agentSource =
-          resolveCodexThreadVisualizationDirectory("/", input.sourceThreadId, path.posix) ===
-            null && Option.isSome(agents)
-            ? yield* agents.value.visualizationSource(input.sourceThreadId)
-            : null;
-        const readAgentSource = () =>
-          Option.isSome(agents)
-            ? agents.value.visualizationSource(input.sourceThreadId)
-            : Effect.succeed(null);
-        const dayDirectory = resolveCodexThreadVisualizationDirectory(
-          "/",
-          agentSource?.nativeThreadId ?? input.sourceThreadId,
-          path.posix,
-        );
-        if (!dayDirectory) return yield* invalid("thread-identity");
-        if (
-          agentSource
-            ? input.hostId !== "local"
-            : (yield* resolver.resolve(input.sourceThreadId)) !== input.hostId
-        )
-          return yield* invalid("thread-host");
+        const source = yield* readSource(input);
+        if (!source) return yield* invalid("thread-source");
         const host = yield* hosts.resolve(input.hostId);
         const api =
           host.descriptor.kind === "ssh"
@@ -135,156 +141,105 @@ export const live: Layer.Layer<
             : config.platform === "win32"
               ? path.win32
               : path.posix;
-        const name = api.basename(input.file);
-        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\.html$/.test(name)) return yield* invalid("file-name");
-        const absolute = api.isAbsolute(input.file);
-        if (
-          absolute
-            ? api.normalize(input.file) !== input.file.replaceAll("/", api.sep)
-            : input.file !== name
-        )
-          return yield* invalid("file-path");
-        const archive =
-          input.preserve && input.turnId
-            ? files.archive(config.nodexHome, { ...input, turnId: input.turnId })
-            : null;
+        if (!HTML_FILE.test(input.file)) return yield* invalid("file-name");
+        // A reply keeps its copy only once it has ended, so one that exists is what it showed.
+        const archive = input.turnId
+          ? files.archive(config.nodexHome, {
+              ...input,
+              turnId: input.turnId,
+              chatThreadId: source.chatThreadId,
+            })
+          : null;
         const saved = archive ? yield* archive.read : null;
         if (saved) return saved;
+
         const local = host.descriptor.kind === "local";
         const connection = local ? null : yield* gateway.connection(input.hostId);
-        if (connection && connection.kind !== "ready") return yield* invalid("host-lifetime");
+        if (connection && connection.kind !== "ready") return unavailable("host-unavailable");
         const fence = connection ? codexGatewayGenerationFence(connection) : null;
-        const owner = agentSource ? null : conversations.current(input.sourceThreadId);
-        const permission = agentSource
-          ? { policy: undefined, roots: undefined, cwd: agentSource.cwd }
-          : readPermissions(input);
-        const workspace =
-          absolute && !agentSource ? yield* context.read(input.sourceThreadId) : null;
-        const day = path.posix.relative("/", dayDirectory);
-        const bases: Root[] = [
-          ...new Set([host.descriptor.codexHome, host.descriptor.managedRoot]),
-        ].map((root) => ({ directory: api.join(root, ...day.split("/")), boundary: root }));
-        const policy = permission.policy?.type === "workspaceWrite" ? permission.policy : null;
-        const temporary =
-          absolute && host.descriptor.kind === "local" && policy?.excludeTmpdirEnvVar === false
-            ? yield* files.temporaryRoots
-            : [];
-        const roots: Root[] = absolute
-          ? [
-              ...bases,
-              ...[
-                ...(workspace?.cwd ? [workspace.cwd] : []),
-                ...(permission.cwd ? [permission.cwd] : []),
-                ...(workspace?.writableRoots ?? []),
-                ...(permission.roots ?? []),
-                ...(policy?.writableRoots ?? []),
-                ...(policy?.excludeSlashTmp === false && api.sep === "/"
-                  ? ["/tmp", "/private/tmp"]
-                  : []),
-                ...temporary,
-              ].map((root) => ({ directory: root, boundary: root })),
-            ]
-          : bases;
-        const canonicalRoot = (root: string) =>
-          local ? files.canonicalRoot(root) : Effect.succeed(api.normalize(root));
-        const candidates: Array<{ path: string; boundary: string }> = [];
-        const admissibleRoots = roots.filter((root) => api.isAbsolute(root.directory));
-        if (absolute)
-          admissibleRoots.sort((left, right) => right.directory.length - left.directory.length);
-        for (const root of admissibleRoots) {
-          const boundary = yield* canonicalRoot(root.boundary);
-          if (!boundary) continue;
-          const directory = api.join(boundary, api.relative(root.boundary, root.directory));
-          if (!absolute) {
-            candidates.push({ path: api.join(directory, name), boundary });
-            continue;
-          }
-          if (contains(root.directory, input.file, api)) {
-            candidates.push({
-              path: api.join(boundary, api.relative(root.boundary, input.file)),
-              boundary,
-            });
-            break;
-          }
-          if (!contains(directory, input.file, api)) continue;
-          candidates.push({ path: input.file, boundary });
-          break;
-        }
-        if (candidates.length === 0) return yield* invalid("file-root");
-        const readRemote = Effect.fn("CodexVisualizations.readRemote")(function* (candidate: {
-          path: string;
-          boundary: string;
-        }) {
-          if (!fence) return yield* invalid("host-lifetime");
-          const parents: string[] = [];
-          let parent = api.dirname(candidate.path);
-          for (;;) {
-            if (parents.length >= 64) return yield* invalid("file-depth");
-            parents.push(parent);
-            if (parent === candidate.boundary) break;
-            const next = api.dirname(parent);
-            if (next === parent) return yield* invalid("file-parent");
-            parent = next;
-          }
-          const [file, ...directories] = yield* Effect.all(
-            [candidate.path, ...parents].map((target) =>
-              gateway.requestOnHost(input.hostId, "fs/getMetadata", { path: target }, fence),
-            ),
-            { concurrency: 4 },
+
+        const candidates: string[] = [];
+        if (api.isAbsolute(input.file)) candidates.push(api.normalize(input.file));
+        else {
+          const nativeThreadId = source.agent ? source.agent.nativeThreadId : input.sourceThreadId;
+          const day =
+            nativeThreadId &&
+            resolveCodexThreadVisualizationDirectory("/", nativeThreadId, path.posix);
+          const folders = [
+            ...(source.agent ? [replyViewsFolder(config.nodexHome, source.agent.sessionId)] : []),
+            ...(day
+              ? [...new Set([host.descriptor.codexHome, host.descriptor.managedRoot])].map((root) =>
+                  api.join(root, ...path.posix.relative("/", day).split("/")),
+                )
+              : []),
+          ];
+          const named = api.basename(input.file) === input.file;
+          const cwd = source.agent
+            ? source.agent.cwd
+            : (yield* context.read(input.sourceThreadId)).cwd;
+          candidates.push(
+            ...[...(named ? folders : []), ...(cwd ? [cwd] : [])]
+              .filter((folder) => api.isAbsolute(folder))
+              .map((folder) => api.join(folder, input.file)),
           );
-          if (
-            !file?.isFile ||
-            file.isSymlink ||
-            directories.some((directory) => !directory.isDirectory || directory.isSymlink)
-          )
-            return yield* invalid("file-kind");
+        }
+
+        const readLocal = Effect.fnUntraced(function* (
+          file: string,
+        ): Effect.fn.Return<CandidateRead, unknown> {
+          const target = yield* files.canonicalRoot(file);
+          if (!target) return { kind: "missing" };
+          if (!HTML_FILE.test(target)) return yield* invalid("file-kind");
+          return yield* files.read({
+            path: target,
+            boundary: api.dirname(target),
+            maxBytes: CODEX_VISUALIZATION_MAX_BYTES,
+          });
+        });
+        const readRemote = Effect.fnUntraced(function* (
+          file: string,
+        ): Effect.fn.Return<CandidateRead, unknown> {
+          if (!fence) return yield* invalid("host-lifetime");
+          const metadata = yield* gateway.requestOnHost(
+            input.hostId,
+            "fs/getMetadata",
+            { path: file },
+            fence,
+          );
+          if (!metadata.isFile) return yield* invalid("file-kind");
           const response = yield* gateway.requestOnHost(
             input.hostId,
             "fs/readFile",
-            { path: candidate.path },
+            { path: file },
             fence,
           );
           const contents = Buffer.from(response.dataBase64, "base64");
           return contents.byteLength <= CODEX_VISUALIZATION_MAX_BYTES
-            ? ({ kind: "read", contents: contents.toString("utf8") } as const)
-            : ({ kind: "too-large" } as const);
+            ? { kind: "read", contents: contents.toString("utf8") }
+            : { kind: "too-large" };
         });
         for (const candidate of candidates) {
-          const result = yield* local
-            ? files.read({ ...candidate, maxBytes: CODEX_VISUALIZATION_MAX_BYTES })
-            : readRemote(candidate).pipe(
-                Effect.catch((error) =>
-                  missing(error)
-                    ? Effect.succeed({ kind: "missing" } as const)
-                    : Effect.fail(error),
-                ),
-              );
+          const result = yield* (local ? readLocal(candidate) : readRemote(candidate)).pipe(
+            Effect.catch((error) =>
+              Effect.succeed<CandidateRead>({ kind: missing(error) ? "missing" : "unreadable" }),
+            ),
+          );
           if (result.kind === "missing") continue;
-          if (result.kind === "too-large") return { contents: null, path: null };
           const nextConnection = connection ? yield* gateway.connection(input.hostId) : null;
-          const sourceCurrent = agentSource
-            ? areStructurallyEqual(agentSource, yield* readAgentSource())
-            : conversations.current(input.sourceThreadId) === owner &&
-              areStructurallyEqual(permission, readPermissions(input)) &&
-              (yield* resolver.resolve(input.sourceThreadId)) === input.hostId;
           if (
             (connection &&
               (nextConnection?.kind !== "ready" ||
                 nextConnection.generation !== connection.generation)) ||
-            !sourceCurrent ||
+            !areStructurallyEqual(source, yield* readSource(input)) ||
             !areStructurallyEqual(host.descriptor, (yield* hosts.resolve(input.hostId)).descriptor)
           )
             return yield* invalid("read-lifetime");
-          if (
-            workspace &&
-            !areStructurallyEqual(workspace, yield* context.read(input.sourceThreadId))
-          )
-            return yield* invalid("workspace-lifetime");
-          const document = { contents: result.contents, path: candidate.path };
-          if (!archive) return document;
+          if (result.kind !== "read") return unavailable(result.kind, candidate);
+          const document = { contents: result.contents, path: candidate };
+          if (!archive || !input.preserve) return document;
           return yield* archive.save(document).pipe(Effect.catch(() => Effect.succeed(document)));
         }
-        return { contents: null, path: null };
+        return unavailable("missing", candidates.at(0) ?? null);
       },
       Effect.mapError((cause) =>
         cause instanceof CodexVisualizationError
@@ -292,6 +247,17 @@ export const live: Layer.Layer<
           : new CodexVisualizationError({ operation: "read", cause }),
       ),
     );
-    return CodexVisualizations.of({ read });
+    const chatThread = Effect.fn("CodexVisualizations.chatThread")(
+      function* (input: Pick<CodexVisualizationReadInput, "hostId" | "sourceThreadId">) {
+        const source = yield* readSource(input);
+        return source ? source.chatThreadId : yield* invalid("thread-source");
+      },
+      Effect.mapError((cause) =>
+        cause instanceof CodexVisualizationError
+          ? cause
+          : new CodexVisualizationError({ operation: "chat-thread", cause }),
+      ),
+    );
+    return CodexVisualizations.of({ read, chatThread });
   }),
 );

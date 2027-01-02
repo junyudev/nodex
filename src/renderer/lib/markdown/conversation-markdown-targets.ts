@@ -1,4 +1,10 @@
-import { parseFileReferenceLocation, type FileLinkTarget } from "../../../shared/file-link-openers";
+import type { FileLinkTarget } from "../../../shared/file-link-openers";
+import {
+  interpretConversationFilePath,
+  isConversationNativePath,
+  readConversationNativeReference,
+  stripDriveSlash,
+} from "../../../shared/conversation-file-path";
 import type { CodexComposerSkill } from "../../../shared/types";
 
 export interface ConversationFileTarget {
@@ -28,19 +34,8 @@ const longFileExtensions = new Set(
   ),
 );
 const windowsDrive = /^[A-Za-z]:[\\/]/u;
-const slashWindowsDrive = /^\/[A-Za-z]:[\\/]/u;
 const nativeUnc = /^(?:\\\\[^\\]+\\[^\\]+|\/\/[^/]+\/[^/]+)/u;
 
-export function isConversationNativePath(path: string): boolean {
-  return (
-    (path.startsWith("/") && !path.startsWith("//")) ||
-    windowsDrive.test(path) ||
-    nativeUnc.test(path)
-  );
-}
-function stripDriveSlash(path: string): string {
-  return slashWindowsDrive.test(path) ? path.slice(1) : path;
-}
 function nativeSpelling(path: string): string {
   const normalized = stripDriveSlash(path);
   return windowsDrive.test(normalized) || nativeUnc.test(normalized)
@@ -55,12 +50,6 @@ function decodeAuthoredUri(value: string): string {
   }
 }
 
-/** Locations are authored syntax. Already resolved Files paths never enter this decoder. */
-export function readConversationNativeReference(source: string): Readonly<FileLinkTarget> {
-  const value = source.replaceAll("`", "").trim();
-  return parseFileReferenceLocation(value);
-}
-
 export function isConversationFileReference(source: string): boolean {
   const reference = readConversationNativeReference(source);
   const path = reference.path;
@@ -72,27 +61,6 @@ export function isConversationFileReference(source: string): boolean {
   const extension = path.split(".").at(-1) ?? "";
   if (/[a-z]/u.test(extension) && /[A-Z]/u.test(extension.slice(1))) return false;
   return extension.length <= 4 || longFileExtensions.has(extension.toLowerCase());
-}
-
-/** Interpret one authored file/native path stage, retaining malformed native percent spellings. */
-export function interpretConversationFilePath(source: string): string | null {
-  const reference = readConversationNativeReference(source);
-  const path = reference.path.startsWith("sandbox:") ? reference.path.slice(8) : reference.path;
-  if (isConversationNativePath(path)) {
-    try {
-      return stripDriveSlash(decodeURI(path)).replaceAll(/%23/giu, "#").replaceAll(/%3F/giu, "?");
-    } catch {
-      return path;
-    }
-  }
-  try {
-    const url = new URL(path);
-    if (url.protocol !== "file:") return null;
-    const pathname = stripDriveSlash(decodeURIComponent(url.pathname));
-    return !url.host || url.host === "localhost" ? pathname : `//${url.host}${pathname}`;
-  } catch {
-    return null;
-  }
 }
 
 function formatLocation(reference: Readonly<FileLinkTarget>): string {

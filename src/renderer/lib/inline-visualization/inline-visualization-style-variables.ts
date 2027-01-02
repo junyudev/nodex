@@ -1,4 +1,4 @@
-import { getCodexThemeVariantStyle } from "../codex-theme-variant";
+import { getCodexThemeVariantStyle, readableInkOn } from "../codex-theme-variant";
 import { readDocumentTheme } from "../use-document-theme";
 import {
   DEFAULT_UI_FONT_WEIGHT,
@@ -94,8 +94,8 @@ function gamutHex(color: PolarColor): string {
 }
 
 /** Keep secondary chart hues distinct from the actual host accent and each other. */
-function chartSeries(accent: string, theme: "light" | "dark"): readonly string[] {
-  const primary = polarColor(colorHex(accent) ?? (theme === "dark" ? "#83c3ff" : "#339cff"));
+function chartSeries(accentHex: string, theme: "light" | "dark"): readonly string[] {
+  const primary = polarColor(accentHex);
   const scale = 0.96 + clamp((primary.chroma - 0.06) / 0.16) * 0.12;
   const colors = chartCandidates[theme]
     .map(polarColor)
@@ -163,7 +163,8 @@ export function readInlineVisualizationStyleVariables(): Record<string, string> 
       dark ? "#83c3ff" : "#339cff",
     );
     const radius = resolve(["--radius-lg"], "border-radius", "10px");
-    const series = chartSeries(accent, theme);
+    const accentHex = colorHex(accent) ?? (dark ? "#83c3ff" : "#339cff");
+    const series = chartSeries(accentHex, theme);
     return {
       "--accent": background(
         ["--app-color-background-accent", "--color-background-info-surface"],
@@ -225,20 +226,15 @@ export function readInlineVisualizationStyleVariables(): Record<string, string> 
         ["--app-color-text-foreground-secondary", "--foreground-secondary"],
         palette["--app-color-text-foreground-secondary"]!,
       ),
+      // Tooltips and menus float over the view's own content, so their surface is opaque.
       "--popover": background(
-        [
-          "--app-color-background-elevated-secondary",
-          "--color-surface-elevated-secondary",
-          "--popover",
-        ],
+        ["--app-color-background-elevated-primary-opaque", "--popover"],
         dark ? "#2d2d2d" : "#ffffff",
       ),
       "--popover-foreground": foreground,
       "--primary": accent,
-      "--primary-foreground": color(
-        ["--app-color-text-on-accent", "--primary-foreground"],
-        dark ? "#0d0d0d" : "#ffffff",
-      ),
+      // A view fills with the accent's text tone, which can need the other ink than the accent does.
+      "--primary-foreground": readableInkOn(accentHex),
       "--radius": radius,
       "--radius-2xl": resolve(["--radius-2xl"], "border-radius", "16px"),
       "--radius-lg": radius,

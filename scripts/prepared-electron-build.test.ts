@@ -27,6 +27,7 @@ const temporaryRoots: string[] = [];
 const skillFiles = [
   "SKILL.md",
   "agents/openai.yaml",
+  "references/html-views.md",
   "references/markdown.md",
   "references/page-editor.md",
   "references/project-database-views.md",

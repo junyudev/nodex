@@ -1,4 +1,5 @@
-import { act, render } from "@testing-library/react";
+import { act } from "@testing-library/react";
+import { renderWithMaitai as render } from "@/test/thread-maitai";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ProjectSessionsChangeEvent } from "../../../../shared/ipc-api";

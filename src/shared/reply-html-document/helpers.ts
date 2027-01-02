@@ -1,8 +1,8 @@
-import floatingCore from "../../../../node_modules/@floating-ui/core/dist/floating-ui.core.umd.min.js?raw";
-import floatingDom from "../../../../node_modules/@floating-ui/dom/dist/floating-ui.dom.umd.min.js?raw";
-import lucide from "../../../../node_modules/lucide/dist/umd/lucide.min.js?raw";
-import { getIntl, type IntlShape } from "@/lib/i18n";
-import { guestDocumentChevronDownIcon } from "@/components/shared/icons/guest-document-icons";
+import floatingCore from "../../../node_modules/@floating-ui/core/dist/floating-ui.core.umd.min.js?raw";
+import floatingDom from "../../../node_modules/@floating-ui/dom/dist/floating-ui.dom.umd.min.js?raw";
+import lucide from "../../../node_modules/lucide/dist/umd/lucide.min.js?raw";
+import type { MessageIntl } from "../i18n/messages";
+import { guestDocumentChevronDownIcon } from "./icons";
 
 /** Self-contained installers execute inside the guest document after its authored fragment. */
 function installTooltip() {
@@ -579,10 +579,9 @@ function installCarousel(chevronDownIcon: string, copy: { previous: string; next
   }
 }
 
-export function buildInlineVisualizationHelpers(
-  intl: IntlShape = getIntl(),
-  includeIcons = true,
-): string {
+/** Tooltips, tabs, variants and icons a view can use. Icons are large, so only a view with one carries them. */
+export function buildReplyHtmlHelpers(fragment: string, intl: MessageIntl): string {
+  const includeIcons = /data-lucide|viz-carousel/i.test(fragment);
   const copy = {
     previous: intl.formatMessage({
       id: "lib.inlineVisualizationCarousel.previous",

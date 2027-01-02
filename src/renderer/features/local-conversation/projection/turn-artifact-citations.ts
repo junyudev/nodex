@@ -2,6 +2,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { directive } from "micromark-extension-directive";
 import { directiveFromMarkdown } from "mdast-util-directive";
 import type { Nodes } from "mdast";
+import { readReplyHtmlViews } from "../../../../shared/response-visualizations";
 
 export interface TurnArtifactCitation {
   readonly path: string;
@@ -19,12 +20,14 @@ const PAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const extensions = [directive()];
 const mdastExtensions = [directiveFromMarkdown()];
 
-/** Syntax nodes keep examples, HTML, images and link destinations out of artifact discovery. */
+/**
+ * Syntax nodes keep examples, HTML, pictures and link destinations out of artifact discovery. An
+ * HTML file the reply shows in place counts as shown, whichever way it is written.
+ */
 export function readTurnArtifactReferences(text: string): TurnArtifactReferences {
   const citations: TurnArtifactCitation[] = [];
-  const visualizationPaths: string[] = [];
-  if (!text.includes("codex-file-citation") && !text.includes("codex-inline-vis"))
-    return { citations, visualizationPaths };
+  const visualizationPaths = readReplyHtmlViews(text).views.map(({ file }) => file);
+  if (!text.includes("codex-file-citation")) return { citations, visualizationPaths };
   const root = fromMarkdown(text, { extensions, mdastExtensions });
   const visit = (node: Nodes): void => {
     if (
@@ -36,11 +39,6 @@ export function readTurnArtifactReferences(text: string): TurnArtifactReferences
       node.type === "definition"
     )
       return;
-    if (node.type === "leafDirective" && node.name === "codex-inline-vis") {
-      const path = node.attributes?.file ?? node.attributes?.path;
-      if (path) visualizationPaths.push(path);
-      return;
-    }
     if (node.type === "textDirective" && node.name === "codex-file-citation") {
       const attributes = node.attributes;
       const path = attributes?.path?.trim();

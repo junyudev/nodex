@@ -246,10 +246,12 @@ import { MainConfig } from "./MainConfig";
 import { live as historyTimelineAdapterLive } from "../codex-application/CodexHistoryTimelineAdapter";
 import { live as codexVisualizationsLive } from "../codex-application/CodexVisualizations";
 import { live as nodeVisualizationFilesLive } from "../platform/node/NodeVisualizationFiles";
+import { live as replyHtmlCopiesLive } from "../codex-application/ReplyHtmlCopies";
 import { CODEX_INTEGRATION_CAPABILITIES } from "../../shared/codex-integration-capabilities";
 
 const conversationContext = Layer.effect(CodexConversationContext, makeCodexConversationContext);
-const visualizations = codexVisualizationsLive.pipe(
+const visualizations = replyHtmlCopiesLive.pipe(
+  Layer.provideMerge(codexVisualizationsLive),
   Layer.provideMerge(Layer.merge(conversationContext, nodeVisualizationFilesLive)),
 );
 const conversationProjection = Layer.effect(

@@ -8,14 +8,16 @@ import type { ConversationInlineRenderer } from "@/lib/markdown/conversation-tok
 import {
   readConversationSkillMention,
   readConversationTextDecorations,
-  readConversationNativeReference,
   resolveConversationInlineCode,
   resolveConversationMarkdownLink,
   resolveConversationSkill,
   presentConversationFileTarget,
-  isConversationNativePath,
   type ConversationMarkdownTarget,
 } from "@/lib/markdown/conversation-markdown-targets";
+import {
+  isConversationNativePath,
+  readConversationNativeReference,
+} from "../../../../shared/conversation-file-path";
 import { decodeConversationText, type ConversationToken } from "@/lib/markdown/conversation-tokens";
 import {
   useConversationMarkdownSource,

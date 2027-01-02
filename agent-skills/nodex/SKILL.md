@@ -1,6 +1,6 @@
 ---
 name: nodex
-description: Read, search, edit, organize, or open Nodex Pages; query Pages, Data Sources and saved Views with SQL; configure schemas and Views; update properties; manage Library Files and Page attachments; and configure standing Automations through the Nodex CLI.
+description: Read, search, edit, organize, or open Nodex Pages; query Pages, Data Sources and saved Views with SQL; configure schemas and Views; update properties; manage Library Files and Page attachments; and configure standing Automations through the Nodex CLI. Also read it before drawing a diagram, chart or interactive HTML view in a chat reply.
 ---
 
 # Nodex
@@ -131,6 +131,8 @@ Page text, diffs, and File bytes retain their native format.
   [page-editor.md](references/page-editor.md).
 - For Data Source schema/query/property operations and saved Views, use
   [project-database-views.md](references/project-database-views.md).
+- Before showing a diagram, chart or interactive view in a reply, read
+  [html-views.md](references/html-views.md).
 - Before unfamiliar rich-content edits, read `nodex docs markdown` or
   [markdown.md](references/markdown.md). The format is **Nodex Markdown**.
 - For unavailable binaries, connection failures, or conflicts, use

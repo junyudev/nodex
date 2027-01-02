@@ -9,13 +9,13 @@ vi.mock("../../local-conversation-inline-visualization", () => ({
   LocalConversationInlineVisualization: ({
     file,
     sourceThreadId,
-    mode,
+    title,
   }: {
     file: string;
     sourceThreadId?: string;
-    mode?: string;
+    title?: string | null;
   }) => (
-    <button data-source-thread={sourceThreadId} data-mode={mode}>
+    <button data-source-thread={sourceThreadId} data-title={title}>
       {file}
     </button>
   ),
@@ -87,7 +87,7 @@ describe("assistant Markdown inline visualizations", () => {
     render(
       <MarkdownRenderer
         content={
-          'Before\n\n::codex-inline-vis{threadId="source-thread" mode="wide" file="plot.html"}\n\nAfter\n\n```md\n::codex-inline-vis{file="literal.html"}\n```'
+          'Before\n\n::codex-inline-vis{threadId="source-thread" title="Latency" file="plot.html"}\n\nAfter\n\n```md\n::codex-inline-vis{file="literal.html"}\n```'
         }
         visualizationContext={{
           hostId: "local",
@@ -102,8 +102,8 @@ describe("assistant Markdown inline visualizations", () => {
     expect(
       screen.getByRole("button", { name: "plot.html" }).getAttribute("data-source-thread"),
     ).toBe("source-thread");
-    expect(screen.getByRole("button", { name: "plot.html" }).getAttribute("data-mode")).toBe(
-      "wide",
+    expect(screen.getByRole("button", { name: "plot.html" }).getAttribute("data-title")).toBe(
+      "Latency",
     );
     expect(screen.queryByRole("button", { name: "literal.html" })).toBeNull();
   });

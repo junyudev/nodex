@@ -244,7 +244,7 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
           conversation,
           turnId: endedRun.runId,
           status,
-          lastAgentMessage: continues ? null : reply,
+          lastAgentMessage: reply,
           heartbeatAssistantMessage,
           automationNotificationDecision: automationNotificationDecision(
             policy?.policy,

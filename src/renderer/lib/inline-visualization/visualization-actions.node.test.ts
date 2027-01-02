@@ -1,10 +1,14 @@
 import { expect, test, vi, describe } from "vite-plus/test";
 import { createInlineVisualizationAnnotations } from "./inline-visualization-annotations";
 import {
-  canExpandInlineVisualization,
   inlineVisualizationContentBounds,
   inlineVisualizationContentWidth,
 } from "./inline-visualization-presentation";
+import {
+  INLINE_VISUALIZATION_FOLD_ABOVE,
+  INLINE_VISUALIZATION_FOLDED_HEIGHT,
+  inlineVisualizationFold,
+} from "./inline-visualization-size";
 import { unified } from "unified";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import {
@@ -28,6 +32,7 @@ import {
   placeInspector,
   resizeInspector,
 } from "./inline-visualization-inspector-geometry";
+import { isReplyHtmlDocument } from "../../../shared/reply-html";
 import { resolveVisualizationImageCrop } from "../../../shared/visualization-image-capture";
 
 describe("inline visualization annotations", () => {
@@ -233,9 +238,32 @@ describe("inline visualization annotations", () => {
     ).toThrow();
     owner.setPresentation({ active: true, preview: true, ready: true });
     expect(owner.getSnapshot().visible).toBe(false);
-    expect(canExpandInlineVisualization({ mode: "wide", variant: "inline" })).toBe(true);
-    expect(canExpandInlineVisualization({ mode: "wide", variant: "live" })).toBe(false);
-    expect(canExpandInlineVisualization({ mode: "wide", htmlStreaming: true })).toBe(false);
+  });
+});
+
+describe("folding a tall view", () => {
+  test("tells a complete page from a fragment whatever comes before its root", () => {
+    const comments = "<!-- part -->\n".repeat(5_000);
+    expect(isReplyHtmlDocument(`<?xml version="1.0"?>${comments}<!doctype html><p>`)).toBe(true);
+    expect(isReplyHtmlDocument(`${comments}<HTML lang="en">`)).toBe(true);
+    expect(isReplyHtmlDocument(`${comments}<html-like>`)).toBe(false);
+    expect(isReplyHtmlDocument(`${comments}<section><html>`)).toBe(false);
+  });
+
+  test("folds only past a screen, and keeps the way back once opened", () => {
+    expect(inlineVisualizationFold(INLINE_VISUALIZATION_FOLD_ABOVE, false)).toMatchObject({
+      foldable: false,
+      folded: false,
+      total: INLINE_VISUALIZATION_FOLD_ABOVE,
+    });
+    const folded = inlineVisualizationFold(INLINE_VISUALIZATION_FOLD_ABOVE + 1, false);
+    expect(folded).toMatchObject({ folded: true, shown: INLINE_VISUALIZATION_FOLDED_HEIGHT });
+    expect(folded.total).toBeGreaterThan(folded.shown);
+    expect(inlineVisualizationFold(2_000, true)).toMatchObject({
+      foldable: true,
+      folded: false,
+      shown: 2_000,
+    });
   });
 });
 
@@ -243,7 +271,7 @@ describe("inline visualization directives", () => {
   test("parses ordered, quoted and unquoted attributes without treating literal code as executable", async () => {
     const processor = unified().use(remarkInlineVisualizations).freeze();
     const content =
-      '::codex-inline-vis{threadId="source-id" mode=wide file=sample.html}\n\n```md\n::codex-inline-vis{file="literal.html"}\n```\n\n`::codex-inline-vis{file="inline.html"}`';
+      '::codex-inline-vis{threadId="source-id" title="Sample view" file=sample.html}\n\n```md\n::codex-inline-vis{file="literal.html"}\n```\n\n`::codex-inline-vis{file="inline.html"}`';
     const tree = await processor.run(
       fromMarkdown(content, {
         extensions: processor.data("micromarkExtensions"),
@@ -254,7 +282,7 @@ describe("inline visualization directives", () => {
       type: "leafDirective",
       data: {
         hName: "nodex-visualization",
-        hProperties: { file: "sample.html", threadid: "source-id", mode: "wide" },
+        hProperties: { file: "sample.html", threadid: "source-id", title: "Sample view" },
       },
     });
     expect(tree.children[1]).toMatchObject({
@@ -528,8 +556,8 @@ describe("inline visualization inspector geometry", () => {
 describe("visualization content and paint bounds", () => {
   test("keeps paint overflow outside measured content and includes it in native image capture", () => {
     const viewport = { width: 500.5, height: 151 };
-    const content = inlineVisualizationContentBounds(viewport)!;
-    expect(inlineVisualizationContentWidth(viewport.width)).toBe(490.5);
+    const content = inlineVisualizationContentBounds(viewport, 10)!;
+    expect(inlineVisualizationContentWidth(viewport.width, 10)).toBe(490.5);
     expect(content).toEqual({ x: 5, y: 5, width: 490.5, height: 141 });
     expect(resolveVisualizationImageCrop({ width: 1001, height: 302 }, content, viewport)).toEqual({
       x: 0,
@@ -540,13 +568,13 @@ describe("visualization content and paint bounds", () => {
   });
 
   test("rejects native viewports without a content area", () => {
-    expect(inlineVisualizationContentWidth(8)).toBe(0);
+    expect(inlineVisualizationContentWidth(8, 10)).toBe(0);
     for (const viewport of [
       { width: 10, height: 50 },
       { width: 50, height: 10 },
       { width: NaN, height: 50 },
       { width: 50, height: Infinity },
     ])
-      expect(inlineVisualizationContentBounds(viewport)).toBeNull();
+      expect(inlineVisualizationContentBounds(viewport, 10)).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { renamePath } from "@nodex/agent-runtime/windows-file-holds";
 import { constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -27,6 +28,7 @@ export class NodeVisualizationFiles extends Context.Service<
   NodeVisualizationFiles,
   {
     readonly archive: typeof responseArchive;
+    readonly copies: typeof responseCopies;
     readonly canonicalRoot: (
       root: string,
     ) => Effect.Effect<string | null, NodeVisualizationFileError>;
@@ -57,22 +59,64 @@ type SavedResponse = { readonly path: string; readonly contents: string };
 const digest = (parts: readonly string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
+const responseFolder = (home: string, hostId: string, threadId: string) =>
+  path.join(home, "response-content", digest([hostId, threadId]));
+
 export const removeResponseArchive = (home: string, hostId: string, threadId: string) =>
   attempt("remove-responses", () =>
-    rm(path.join(home, "response-content", digest([hostId, threadId])), {
-      recursive: true,
-      force: true,
-    }),
+    rm(responseFolder(home, hostId, threadId), { recursive: true, force: true }),
   );
+
+/**
+ * Files made from a chat's replies, named by their content so one that exists is complete and
+ * current. They live beside the replies and go with them.
+ */
+export function responseCopies(
+  home: string,
+  chat: { readonly hostId: string; readonly threadId: string },
+) {
+  const resolve = (name: readonly string[]) =>
+    path.join(responseFolder(home, chat.hostId, chat.threadId), ...name);
+  const read = (name: readonly string[]) =>
+    attempt("read-copy", () =>
+      readFile(resolve(name)).catch((error: unknown) => {
+        if (missing(error)) return null;
+        throw error;
+      }),
+    );
+  return {
+    read,
+    write: (name: readonly string[], contents: Uint8Array) =>
+      attempt("write-copy", async () => {
+        const target = resolve(name);
+        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        const temporary = `${target}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(temporary, contents, { flag: "wx", mode: 0o600 });
+          await renamePath(temporary, target);
+        } finally {
+          await rm(temporary, { force: true });
+        }
+        return target;
+      }),
+  };
+}
 
 // Publish complete files without replacing an earlier reply when two windows race.
 export function responseArchive(
   home: string,
-  identity: { hostId: string; sourceThreadId: string; turnId: string; file: string },
+  identity: {
+    readonly hostId: string;
+    /** The chat the reply belongs to, which for a subagent's reply is not its own Thread. */
+    readonly chatThreadId: string;
+    readonly sourceThreadId: string;
+    readonly turnId: string;
+    readonly file: string;
+  },
 ) {
   const thread = digest([identity.hostId, identity.sourceThreadId]);
   const revisionKey = digest([thread, identity.turnId, identity.file]);
-  const directory = path.join(home, "response-content", thread);
+  const directory = responseFolder(home, identity.hostId, identity.chatThreadId);
   const target = path.join(directory, revisionKey + ".json");
   const read = async () => {
     const text = await readFile(target, "utf8").catch((error: unknown) => {
@@ -113,6 +157,7 @@ export function responseArchive(
 /** Trusted roots may resolve aliases; every descendant is inspected without following links. */
 export const live: Layer.Layer<NodeVisualizationFiles> = Layer.succeed(NodeVisualizationFiles, {
   archive: responseArchive,
+  copies: responseCopies,
   canonicalRoot: (root) =>
     attempt("canonical-root", () => realpath(root)).pipe(
       Effect.catch((error) => (missing(error.cause) ? Effect.succeed(null) : Effect.fail(error))),

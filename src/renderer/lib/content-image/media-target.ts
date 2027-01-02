@@ -1,7 +1,7 @@
 import type { ContentImageScope } from "./content-image-scope";
 import mimeDatabase from "mime-db/db.json";
 import { isAbsoluteAppFilesystemPath, buildAppFilesystemUrl } from "../../../shared/app-protocol";
-import { interpretConversationFilePath } from "../markdown/conversation-markdown-targets";
+import { interpretConversationFilePath } from "../../../shared/conversation-file-path";
 import { classifyImageSource, resolveRelativeImagePath } from "../../../shared/image-source";
 import { isHostedChat } from "../hosted-chat";
 
@@ -89,8 +89,8 @@ export function classifyConversationMedia(source: string): ConversationMediaKind
 }
 
 /**
- * A file whose name says it is neither image, audio nor video, such as an HTML page or a PDF:
- * written with image syntax, it is a reference to the file, not media to show. A file with no
+ * A file whose name says it is neither image, audio nor video, such as a PDF: written with image
+ * syntax, it is a reference to the file, not media to show. A file with no
  * known type is still tried as an image.
  */
 export function namesConversationDocument(source: string): boolean {

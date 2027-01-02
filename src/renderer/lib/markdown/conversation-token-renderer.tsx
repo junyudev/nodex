@@ -26,6 +26,7 @@ import { markdownPublicLeafComponents } from "./markdown-public-leaves";
 import { useResolvedReducedMotion } from "../use-reduced-motion";
 import { findMarkdownOpenCodeFence } from "./markdown-prefix";
 import { classifyConversationMedia } from "@/lib/content-image";
+import { replyHtmlName } from "../../../shared/reply-html";
 import { NfmReadonlyTable } from "@/components/shared/nfm-readonly-table";
 import { classifyNfmTable } from "../nfm-table-layout";
 
@@ -463,6 +464,21 @@ function TokenNode({
       if (registration.kind === "null") return null;
       const owned = options.renderDirective?.(token, { registration, renderChildren: children });
       if (owned !== undefined) return owned;
+      // Where no HTML view can show, the file it names is still a click away.
+      const file = token.attributes.path ?? token.attributes.file;
+      if (token.name === "codex-inline-vis" && token.block && typeof file === "string" && file)
+        return primitive(
+          "p",
+          options.components,
+          primitive(
+            "a",
+            options.components,
+            typeof token.attributes.title === "string"
+              ? token.attributes.title
+              : replyHtmlName(file),
+            { href: file },
+          ),
+        );
       // An unknown directive reads as the literal text it would be without directive support:
       // a paragraph on its own line, plain text inline.
       return token.block ? primitive("p", options.components, token.raw) : token.raw;

@@ -1,4 +1,4 @@
-import { CHEVRON_DOWN_PATH } from "../../../../shared/icon-geometry";
+import { CHEVRON_DOWN_PATH } from "../icon-geometry";
 
 /** Plain markup adapters for isolated documents that do not host the React icon runtime. */
 export const guestDocumentChevronDownIcon = `<svg class="viz-carousel-caret" width="14" height="14" viewBox="0 0 20 21" fill="none" aria-hidden="true" focusable="false"><path d="${CHEVRON_DOWN_PATH}" fill="currentColor" stroke="currentColor" stroke-width="0.6" /></svg>`;

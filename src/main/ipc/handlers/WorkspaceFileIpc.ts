@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import { randomUUID } from "node:crypto";
-import { basename, dirname, join, resolve, win32 } from "node:path";
+import { basename, dirname, resolve, win32 } from "node:path";
 import type { IpcEvents } from "../../../shared/ipc-api";
 import type { WorkspaceFileRequest } from "../../../shared/types";
 import {
@@ -31,6 +31,7 @@ import {
 import { WorkspaceFileSaveDataInputSchema } from "../../../shared/native-file-save";
 import { CodexPlatform } from "../../../host/ProviderPlatform";
 import { WorkspaceFileQueries } from "../../host-runtime/WorkspaceFileQueries";
+import { agentRuntimeAttachmentsFolder } from "../../agent-runtime/agent-runtime-folders";
 import { MainConfig } from "../../app/MainConfig";
 import { type FileWatchError, type FileWatchHost, localFileWatchHost } from "../../file-watch-host";
 import { safeSendToWebContents } from "../../ipc-safe-send";
@@ -110,7 +111,7 @@ export const live = (
       const codex = yield* CodexPlatform;
       const attachmentRoots = [
         getThreadGoalAttachmentsRoot(codex.codexHome),
-        join(config.nodexHome, "agent-runtime", "userdata", "attachments"),
+        agentRuntimeAttachmentsFolder(config.nodexHome),
       ];
       /** What a message carries is a record of what was said, however the file is reached. */
       const isMessageAttachment = (request: WorkspaceFileRequest) =>

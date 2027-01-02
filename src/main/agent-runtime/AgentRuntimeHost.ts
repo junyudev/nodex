@@ -68,6 +68,7 @@ import { make as makeRuntimeAuthority } from "./AgentRuntimeAuthority";
 import type { AgentRuntimeDesktopTools } from "./AgentRuntimeDesktopTools";
 import type { AgentRuntimeHostToolExecutor } from "../../host/HostToolExecutor";
 import { make as makePresentationRelease } from "./AgentRuntimePresentationRelease";
+import { replyViewInstructions } from "./reply-view-instructions";
 
 export class AgentRuntimeHostError extends Schema.TaggedError<AgentRuntimeHostError>()(
   "AgentRuntimeHostError",
@@ -462,6 +463,10 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       : null;
   });
 
+  const isWslExecution = (instanceId: string, cwd: string | null) =>
+    isWslWorkspacePath(cwd) ||
+    (config.platform === "win32" && launchesWsl(options.providers[instanceId]?.config));
+
   /**
    * What a chat's Agent is told, for a turn or for the native session prewarmed for its next
    * turn: both read the person's instructions meant for that Agent, so the two always agree.
@@ -470,7 +475,10 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     sessionId: string,
     cli: string | null | undefined,
     role: string | null,
-    recipient: Pick<AgentThreadAuthority, "providerInstanceId" | "guidance">,
+    recipient: Pick<AgentThreadAuthority, "providerInstanceId" | "guidance"> & {
+      /** Its replies are the person's to read, and their files are on this computer. */
+      readonly draws: boolean;
+    },
   ) {
     const { guidance } = recipient;
     const settings = yield* (
@@ -495,6 +503,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       ? [
           `You are working in Nodex Session ${sessionId}. Use the Nodex application tools for content operations.`,
           cli,
+          recipient.draws ? replyViewInstructions(config, sessionId) : null,
         ]
       : [];
     return [...nodex, role, personal].filter(Boolean).join("\n\n");
@@ -628,7 +637,12 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         sessionId,
         driver === "opencode" ? null : cli?.value,
         role,
-        proof,
+        {
+          ...proof,
+          draws:
+            proof.threadId === proof.rootThreadId &&
+            !isWslExecution(proof.providerInstanceId, proof.cwd),
+        },
       ),
       sourceRoots,
       ...(cliShell ? { cliShell } : {}),
@@ -673,15 +687,12 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       instructions: yield* conversationInstructions(sessionId, cli?.instructions, role, {
         providerInstanceId,
         guidance,
+        draws: threadId === rootThreadId && !isWslExecution(providerInstanceId, request.cwd),
       }),
       sourceRoots,
       ...(cli?.cliShell ? { cliShell: cli.cliShell } : {}),
     } satisfies HostTurnPreparation;
   });
-
-  const isWslExecution = (instanceId: string, cwd: string | null) =>
-    isWslWorkspacePath(cwd) ||
-    (config.platform === "win32" && launchesWsl(options.providers[instanceId]?.config));
 
   const desktopToolBlock = (providerInstanceId: string, cwd: string | null) => {
     if (!options.desktop) return "headless";

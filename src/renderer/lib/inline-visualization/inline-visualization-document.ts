@@ -1,12 +1,11 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
-import { buildInlineVisualizationCalendar } from "./inline-visualization-calendar";
-import { buildInlineVisualizationHelpers } from "./inline-visualization-document-helpers";
 import { buildInlineVisualizationDownloadScript } from "./inline-visualization-download";
+import { isReplyHtmlDocument } from "../../../shared/reply-html";
 import {
   buildInlineVisualizationAnnotationScript,
   buildInlineVisualizationVariantsScript,
 } from "./inline-visualization-annotations-document";
-import documentStyles from "./inline-visualization-document.css?inline";
+import { replyHtmlKit, REPLY_HTML_PAGE_STYLES } from "../../../shared/reply-html-document/document";
 
 export interface InlineVisualizationDocumentOptions {
   readonly statePersistence?: "host" | "none";
@@ -16,7 +15,7 @@ export interface InlineVisualizationDocumentOptions {
 }
 
 /** The document receives API metadata, never a second copy of persisted widget state. */
-function installDocumentBridge(statePersistence: "host" | "none") {
+function installDocumentBridge(statePersistence: "host" | "none", ownStyles: boolean) {
   const widgetWindow = window as Window & {
     openai?: {
       callTool?(name: string, args: unknown): Promise<unknown>;
@@ -49,7 +48,7 @@ function installDocumentBridge(statePersistence: "host" | "none") {
         ? (event.detail as { globals?: typeof widgetWindow.openai } | undefined)?.globals
         : widgetWindow.openai;
     const variables = api?.visualizationStyleVariables;
-    if (variables != null && typeof variables === "object") {
+    if (!ownStyles && variables != null && typeof variables === "object") {
       for (const name of appliedProperties) styleForProperty(name)?.removeProperty(name);
       appliedProperties = [];
       for (const [name, value] of Object.entries(variables)) {
@@ -58,10 +57,14 @@ function installDocumentBridge(statePersistence: "host" | "none") {
         appliedProperties.push(name);
       }
     }
-    const theme = api?.visualizationTheme;
+    const theme = ownStyles
+      ? getComputedStyle(document.documentElement).colorScheme
+      : api?.visualizationTheme;
     if (typeof theme !== "string") return;
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
+    if (!ownStyles) {
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+    }
     const sandboxDocument = window.frameElement?.ownerDocument;
     if (!sandboxDocument) return;
     let meta = sandboxDocument.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
@@ -72,8 +75,9 @@ function installDocumentBridge(statePersistence: "host" | "none") {
     }
     meta.content = theme;
     sandboxDocument.documentElement.style.colorScheme = theme;
-    sandboxDocument.documentElement.style.backgroundColor =
-      hostStyle?.getPropertyValue("--background") ?? "";
+    sandboxDocument.documentElement.style.backgroundColor = ownStyles
+      ? ""
+      : (hostStyle?.getPropertyValue("--background") ?? "");
   };
   syncTheme();
   window.addEventListener("openai:set_globals", syncTheme);
@@ -96,7 +100,7 @@ function installDocumentBridge(statePersistence: "host" | "none") {
 }
 
 /** Installs after the authored fragment, before optional network-loaded UI helpers. */
-function installDocumentRuntime() {
+function installDocumentRuntime(ownStyles: boolean) {
   const widgetWindow = window as Window & {
     openai?: {
       callTool?(name: string, args: unknown): Promise<unknown>;
@@ -114,6 +118,12 @@ function installDocumentRuntime() {
     scheduled = null;
     const body = document.body;
     if (!body) return;
+    // A window behind others lays a new document out only once it shows, and tells no observer, so
+    // look again for as long as it takes rather than report a view that seems to have no height.
+    if (window.innerWidth === 0) {
+      scheduled = setTimeout(measure, 100);
+      return;
+    }
     const bounds = body.getBoundingClientRect();
     const style = getComputedStyle(body);
     const children = Array.from(body.children).filter(
@@ -140,14 +150,24 @@ function installDocumentRuntime() {
       range.selectNodeContents(body);
       height = range.getBoundingClientRect().height;
     }
-    const width = Math.max(
-      0,
-      Math.round(
-        window.innerWidth -
-          (Number.parseFloat(style.paddingLeft) || 0) -
-          (Number.parseFloat(style.paddingRight) || 0),
-      ),
-    );
+    let width =
+      window.innerWidth -
+      (Number.parseFloat(style.paddingLeft) || 0) -
+      (Number.parseFloat(style.paddingRight) || 0);
+    if (ownStyles) {
+      // A page's own margins and padding are part of what it shows.
+      const end = ["paddingBottom", "borderBottomWidth", "marginBottom"] as const;
+      height = Math.max(
+        document.documentElement.getBoundingClientRect().height,
+        bounds.top +
+          window.scrollY +
+          height +
+          (children.length === 1 ? Number.parseFloat(style.paddingTop) || 0 : 0) +
+          end.reduce((sum, name) => sum + (Number.parseFloat(style[name]) || 0), 0),
+      );
+      width = window.innerWidth;
+    }
+    width = Math.max(0, Math.round(width));
     height = Math.max(0, height);
     const viewportHeight = window.innerHeight;
     const feedback =
@@ -305,17 +325,19 @@ function installDocumentRuntime() {
 }
 
 export function buildInlineVisualizationDocument(
-  fragment: string,
+  contents: string,
   options: InlineVisualizationDocumentOptions = {},
   intl: IntlShape = getIntl(),
 ): string {
-  return `<style>${documentStyles}</style><style id="nodex-visualization-host-theme">:root {}</style>
-<script>(${installDocumentBridge.toString()})(${JSON.stringify(options.statePersistence ?? "none")});</script>
+  const ownStyles = isReplyHtmlDocument(contents);
+  const kit = ownStyles ? null : replyHtmlKit(contents, intl);
+  return `<style>${kit?.styles ?? REPLY_HTML_PAGE_STYLES}</style><style id="nodex-visualization-host-theme">:root {}</style>
+<script>(${installDocumentBridge.toString()})(${JSON.stringify(options.statePersistence ?? "none")},${ownStyles});</script>
 ${buildInlineVisualizationAnnotationScript(options.allowAnnotations ?? false)}
 ${buildInlineVisualizationVariantsScript()}
-${buildInlineVisualizationCalendar(fragment, intl)}${fragment}
-<script>(${installDocumentRuntime.toString()})();</script>
-${buildInlineVisualizationHelpers(intl, /data-lucide|viz-carousel/i.test(fragment))}
+${kit?.before ?? ""}${contents}
+<script>(${installDocumentRuntime.toString()})(${ownStyles});</script>
+${kit?.after ?? ""}
 ${buildInlineVisualizationDownloadScript(options.downloadCapability)}
 <style>html,body{scrollbar-width:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none!important}</style>
 ${options.lockDocumentOverflow ? "<style>html,body{overflow-y:hidden!important}</style>" : ""}`;

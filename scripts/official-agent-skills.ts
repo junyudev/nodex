@@ -27,6 +27,7 @@ const MAX_SKILL_LINES = 500;
 export const OFFICIAL_SKILL_FILES = [
   "SKILL.md",
   "agents/openai.yaml",
+  "references/html-views.md",
   "references/markdown.md",
   "references/page-editor.md",
   "references/project-database-views.md",

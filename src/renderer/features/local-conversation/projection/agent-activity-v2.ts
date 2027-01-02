@@ -372,15 +372,16 @@ export function classifyThreadAgentActivityItem<TItem extends ThreadClassifiable
   }
 }
 
-const VISUALIZATION_PATH_PATTERN = /(?:^|[\\/])visualizations(?:[\\/"'\s;]|$)/i;
+const VISUALIZATION_PATH_PATTERN =
+  /(?:^|[\\/])(?:visualizations|attachments[\\/]views)(?:[\\/"'\s;]|$)/i;
 const VISUALIZATION_WRITE_PATTERN =
   /(?:^|\s)(?:apply_patch|mkdir|tee|touch|cp|mv|install)(?:\s|$)|(?:^|[^<])>>?/;
 const VISUALIZATION_ADD_PATCH_PATTERN =
-  /\*\*\* Add File:[^\r\n]*[\\/]visualizations(?:[\\/"'\s;]|$)/i;
+  /\*\*\* Add File:[^\r\n]*[\\/](?:visualizations|attachments[\\/]views)(?:[\\/"'\s;]|$)/i;
 const VISUALIZATION_UPDATE_PATCH_PATTERN =
-  /\*\*\* Update File:[^\r\n]*[\\/]visualizations(?:[\\/"'\s;]|$)/i;
+  /\*\*\* Update File:[^\r\n]*[\\/](?:visualizations|attachments[\\/]views)(?:[\\/"'\s;]|$)/i;
 const VISUALIZATION_DELETE_PATCH_PATTERN =
-  /\*\*\* Delete File:[^\r\n]*[\\/]visualizations(?:[\\/"'\s;]|$)/i;
+  /\*\*\* Delete File:[^\r\n]*[\\/](?:visualizations|attachments[\\/]views)(?:[\\/"'\s;]|$)/i;
 
 export type ThreadVisualizationCommandKind = "create" | "update";
 

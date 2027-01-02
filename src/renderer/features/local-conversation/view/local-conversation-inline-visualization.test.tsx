@@ -1,6 +1,7 @@
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import { renderWithMaitai as render } from "@/test/thread-maitai";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { StrictMode } from "react";
+import { StrictMode, type ContextType } from "react";
 import type {
   createInlineVisualizationRuntime,
   InlineVisualizationRuntime,
@@ -8,9 +9,10 @@ import type {
 } from "../../../lib/inline-visualization/inline-visualization-runtime";
 import { createInlineVisualizationAnnotations } from "../../../lib/inline-visualization/inline-visualization-annotations";
 import * as rendererSpace from "../../../lib/renderer-space";
+import type { CodexVisualizationReadInput } from "../../../../shared/types";
+import { CodexTranscriptReadOwnerContext } from "../normalized-transcript-hooks";
 import { ConversationVisualizationContext } from "./inline-visualization-context";
 import { LocalConversationInlineVisualization } from "./local-conversation-inline-visualization";
-import type { InlineVisualizationMode } from "../../../lib/inline-visualization/inline-visualization-presentation";
 import { applyLocalConversationSearchHighlights } from "./local-conversation-thread-search-dom-marks";
 import {
   InlineVisualizationWindowProvider,
@@ -20,22 +22,32 @@ import {
 type RuntimeInput = Parameters<typeof createInlineVisualizationRuntime>[0];
 const boundary = vi.hoisted(() => ({
   create: vi.fn<(input: RuntimeInput) => InlineVisualizationRuntime>(),
-  queryPhase: "ready" as "ready" | "loading" | "error",
+  queryPhase: "ready" as "ready" | "loading" | "error" | "missing",
+  read: null as CodexVisualizationReadInput | null,
+  revision: null as unknown,
 }));
 vi.mock("../../../lib/inline-visualization/inline-visualization-runtime", () => ({
   createInlineVisualizationRuntime: boundary.create,
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: () => ({
-    data:
-      boundary.queryPhase === "ready"
-        ? { contents: "<p>Widget</p>", path: "/owned/widget.html" }
-        : undefined,
-    isError: boundary.queryPhase === "error",
-    isSuccess: boundary.queryPhase === "ready",
-    refetch: vi.fn(async () => undefined),
-  }),
+  useQuery: (options: {
+    readonly queryKey: readonly [string, CodexVisualizationReadInput, readonly unknown[]];
+  }) => {
+    boundary.read = options.queryKey[1];
+    boundary.revision = options.queryKey[2];
+    return {
+      data:
+        boundary.queryPhase === "ready"
+          ? { contents: "<p>Widget</p>", path: "/owned/widget.html" }
+          : boundary.queryPhase === "missing"
+            ? { contents: null, path: "/owned/widget.html", reason: "missing" }
+            : undefined,
+      isError: boundary.queryPhase === "error",
+      isSuccess: boundary.queryPhase === "ready",
+      refetch: vi.fn(async () => undefined),
+    };
+  },
 }));
 
 const instances: Array<{ input: RuntimeInput; runtime: InlineVisualizationRuntime }> = [];
@@ -71,7 +83,7 @@ beforeEach(() => {
         element.remove();
       }),
       setDisplayMode: (requested) => {
-        const mode = requested === "fullscreen" && !input.canExpand?.() ? "inline" : requested;
+        const mode = requested;
         if (mode === snapshot.displayMode) return mode;
         snapshot = { ...snapshot, displayMode: mode };
         listeners.forEach((listener) => listener());
@@ -84,13 +96,11 @@ beforeEach(() => {
 });
 
 function Harness({
-  mode,
   live,
   file = "widget.html",
   sourceThreadId,
   cacheKey,
 }: {
-  mode: InlineVisualizationMode;
   live: boolean;
   file?: string;
   sourceThreadId?: string;
@@ -109,13 +119,13 @@ function Harness({
             hostId: "local",
             threadId: "visible-thread",
             turnId: "turn",
+            turnEntityKey: "turn",
             markdownStreaming: live,
             readChangedFilePaths: () => [],
           }}
         >
           <LocalConversationInlineVisualization
             file={file}
-            mode={mode}
             sourceThreadId={sourceThreadId}
             cacheKey={cacheKey}
           />
@@ -145,7 +155,7 @@ describe("inline visualization preview presentation", () => {
   test("StrictMode replay reacquires the window lifetime and true unmount retires every live frame", async () => {
     const view = render(
       <StrictMode>
-        <Harness mode="wide" live={false} />
+        <Harness live={false} />
       </StrictMode>,
     );
     await view.findByRole("button", { name: "Widget control" });
@@ -162,13 +172,7 @@ describe("inline visualization preview presentation", () => {
   });
   test("state belongs to the displayed Thread and raw file path across source/cache/streaming changes", async () => {
     const view = render(
-      <Harness
-        mode="narrow"
-        live
-        file="/var/widget.html"
-        sourceThreadId="source-a"
-        cacheKey="revision-a"
-      />,
+      <Harness live file="/var/widget.html" sourceThreadId="source-a" cacheKey="revision-a" />,
     );
     await view.findByRole("button", { name: "Widget control" });
     expect(instances[0]?.input.widgetState?.identity).toEqual({
@@ -179,7 +183,6 @@ describe("inline visualization preview presentation", () => {
     });
     view.rerender(
       <Harness
-        mode="narrow"
         live={false}
         file="/var/widget.html"
         sourceThreadId="source-b"
@@ -193,24 +196,10 @@ describe("inline visualization preview presentation", () => {
     expect(instances[0]?.runtime.dispose).toHaveBeenCalledOnce();
     expect(instances[1]?.input.scopeId).not.toBe(instances[0]?.input.scopeId);
   });
-  test.each([
-    ["narrow", false, false],
-    ["narrow", true, false],
-    ["wide", true, true],
-    ["wide", false, true],
-  ] as const)(
-    "admits the preview action for mode %s and live %s: %s",
-    async (mode, live, admitted) => {
-      const view = render(<Harness mode={mode} live={live} />);
-      await view.findByRole("button", { name: "Widget control" });
-      expect(view.queryByRole("button", { name: "Open fullscreen" }) !== null).toBe(admitted);
-      expect(instances[0]?.input.canExpand?.()).toBe(admitted);
-    },
-  );
-
   test("copies the same guest image through inline and fullscreen actions", async () => {
-    const view = render(<Harness mode="wide" live={false} />);
-    const copy = await view.findByRole("button", { name: "Copy as image" });
+    const view = render(<Harness live={false} />);
+    fireEvent.click(await view.findByRole("button", { name: "More options" }));
+    const copy = await view.findByRole("menuitem", { name: "Copy as image" });
     await act(async () => {
       fireEvent.click(copy);
       await Promise.resolve();
@@ -231,20 +220,19 @@ describe("inline visualization preview presentation", () => {
   });
 
   test("ordinary Markdown lifecycle preserves preview eligibility and the same guest", async () => {
-    const view = render(<Harness mode="wide" live />);
+    const view = render(<Harness live />);
     const guest = await view.findByRole("button", { name: "Widget control" });
     expect(view.getByRole("button", { name: "Open fullscreen" })).toBeDefined();
-    view.rerender(<Harness mode="wide" live={false} />);
+    view.rerender(<Harness live={false} />);
     await view.findByRole("button", { name: "Open fullscreen" });
     expect(view.getByRole("button", { name: "Widget control" })).toBe(guest);
     expect(boundary.create).toHaveBeenCalledOnce();
-    expect(instances[0]?.input.canExpand?.()).toBe(true);
   });
 
   test.each(["close-button", "backdrop"] as const)(
     "preview closes through %s while retaining the same guest",
     async (dismissal) => {
-      const view = render(<Harness mode="wide" live={false} />);
+      const view = render(<Harness live={false} />);
       const guest = await view.findByRole("button", { name: "Widget control" });
       const open = view.getByRole("button", { name: "Open fullscreen" });
       const frame = view.container.querySelector<HTMLElement>("[data-inline-visualization] > div");
@@ -276,12 +264,56 @@ describe("inline visualization preview presentation", () => {
     },
   );
 
+  test("a view its reply names early is waited for until the reply ends", async () => {
+    boundary.queryPhase = "missing";
+    const view = render(<Harness live />);
+    await view.findByRole("status", { name: "Loading interactive response" });
+    expect(view.queryByRole("alert")).toBeNull();
+    view.rerender(<Harness live={false} />);
+    expect((await view.findByRole("alert")).textContent).toContain("widget.html");
+    expect(view.queryByRole("button", { name: "Open file" })).toBeNull();
+  });
+
+  test("a view is read again at each step of its Turn and kept once the Turn ends", async () => {
+    let status = "inProgress";
+    let length = 2;
+    const listeners = new Set<() => void>();
+    const owner = {
+      subscribeTurn: (_key: string, listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      readTurnDetails: () => ({ status }),
+      readItemSlots: () => ({ length, entries: [] }),
+    } as unknown as ContextType<typeof CodexTranscriptReadOwnerContext>;
+    render(
+      <CodexTranscriptReadOwnerContext.Provider value={owner}>
+        <Harness live={false} />
+      </CodexTranscriptReadOwnerContext.Provider>,
+    );
+    expect(boundary.read?.preserve).toBe(false);
+    const drafted = boundary.revision;
+    await act(async () => {
+      length = 3;
+      listeners.forEach((listener) => listener());
+      await Promise.resolve();
+    });
+    expect(boundary.revision).not.toEqual(drafted);
+    expect(boundary.read?.preserve).toBe(false);
+    await act(async () => {
+      status = "completed";
+      listeners.forEach((listener) => listener());
+      await Promise.resolve();
+    });
+    expect(boundary.read?.preserve).toBe(true);
+  });
+
   test("Find highlights assistant text without including widget failure controls", async () => {
     boundary.queryPhase = "error";
     const view = render(
       <section data-content-search-unit-key="assistant-unit">
         <p>Retry the calculation.</p>
-        <Harness mode="wide" live={false} />
+        <Harness live={false} />
       </section>,
     );
     const retry = await view.findByRole("button", { name: "Retry" });
@@ -303,11 +335,11 @@ describe("inline visualization preview presentation", () => {
     try {
       let view!: ReturnType<typeof render>;
       await act(async () => {
-        view = render(<Harness mode="narrow" live={false} />);
+        view = render(<Harness live={false} />);
         await Promise.resolve();
       });
       expect(view.getByRole("note").textContent).toBe(
-        "Interactive response·Not available for chats on this Space's host",
+        "widget.htmlNot available for chats on this Space's host",
       );
       expect(boundary.create).not.toHaveBeenCalled();
     } finally {

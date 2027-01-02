@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { testLayer as mainConfigLayer } from "../../app/MainConfig";
 import { CodexVisualizations } from "../../codex-application/CodexVisualizations";
+import { ReplyHtmlCopies } from "../../codex-application/ReplyHtmlCopies";
 import { McpAppSandboxRuntime } from "../../host-runtime/McpAppSandboxRuntime";
 import { makeTestElectronIpc } from "../../platform/electron/ElectronIpc.test-support";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
@@ -68,7 +69,9 @@ const setup = (
           reads.push(input);
           return { contents: "<html></html>", path: "/scoped/plot.html" };
         }),
+      chatThread: (input) => Effect.succeed(input.sourceThreadId),
     }),
+    Layer.succeed(ReplyHtmlCopies, { page: () => Effect.die("unused") }),
     Layer.succeed(McpAppSandboxRuntime, {
       setGuestPresentation: (
         owner: WebContents,

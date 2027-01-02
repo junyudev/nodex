@@ -21,11 +21,15 @@ import {
 } from "./support/agent-smoke-harness";
 import { selectNativeContextMenuItem } from "./support/native-context-menu";
 
+/** What an Agent writes to draw: content only, with the view's own styles and controls around it. */
+const widgetFragment = (id: string) =>
+  `<style>*{box-sizing:border-box}body{margin:0;font:16px sans-serif;background:white;color:#222}.content{padding:20px;min-height:140px}button{font:inherit}section{height:540px;background:#eef2f6;margin-top:16px}</style><main class="content" id="fixture-${id}"><button id="toggle-${id}">Show details</button><button id="increment-${id}">Increment</button><button id="tool-${id}">Try tool</button><output id="counter-${id}" aria-label="Interaction count">0</output><div role="status" id="tool-result-${id}" aria-label="Tool result">Pending</div><section id="details-${id}" hidden>Expanded content</section></main><script>let count=0;document.getElementById('increment-${id}').addEventListener('click',()=>{document.getElementById('counter-${id}').textContent=String(++count)});document.getElementById('toggle-${id}').addEventListener('click',()=>{const detail=document.getElementById('details-${id}');detail.hidden=!detail.hidden});document.getElementById('tool-${id}').addEventListener('click',async()=>{const result=document.getElementById('tool-result-${id}');if(typeof window.openai?.callTool!=='function'){result.textContent='API unavailable';return}try{await window.openai.callTool('ungranted_tool',{});result.textContent='Tool accepted'}catch(error){result.textContent=String(error?.message??error)}});</script>`;
+/** A page an Agent was asked to preview, which keeps its own look. */
 const widgetDocument = (id: string) =>
-  `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;font:16px sans-serif;background:white;color:#222}.content{padding:20px;min-height:140px}button{font:inherit}section{height:540px;background:#eef2f6;margin-top:16px}</style></head><body><main class="content" id="fixture-${id}"><button id="toggle-${id}">Show details</button><button id="increment-${id}">Increment</button><button id="tool-${id}">Try tool</button><output id="counter-${id}" aria-label="Interaction count">0</output><div role="status" id="tool-result-${id}" aria-label="Tool result">Pending</div><section id="details-${id}" hidden>Expanded content</section></main><script>let count=0;document.getElementById('increment-${id}').addEventListener('click',()=>{document.getElementById('counter-${id}').textContent=String(++count)});document.getElementById('toggle-${id}').addEventListener('click',()=>{const detail=document.getElementById('details-${id}');detail.hidden=!detail.hidden});document.getElementById('tool-${id}').addEventListener('click',async()=>{const result=document.getElementById('tool-result-${id}');if(typeof window.openai?.callTool!=='function'){result.textContent='API unavailable';return}try{await window.openai.callTool('ungranted_tool',{});result.textContent='Tool accepted'}catch(error){result.textContent=String(error?.message??error)}});</script></body></html>`;
+  `<!doctype html><html><head><meta charset="utf-8"></head><body>${widgetFragment(id)}</body></html>`;
 
-function interactiveWidgetDocument(id: string): string {
-  return widgetDocument(id)
+function interactiveWidgetFragment(id: string): string {
+  return widgetFragment(id)
     .replace(
       "</main>",
       `
@@ -352,7 +356,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
       .toBeGreaterThan(0);
     await chart.screenshot({ path: path.join(artifactDirectory, "recovery.png") });
     await chart.getByRole("button", { name: "Retry" }).click();
-    await findReadyGuest(harness.application, page, "workspace");
+    const retried = await findReadyGuest(harness.application, page, "workspace");
     const idsBeforeFullscreen = await guestIds(page);
     const visualization = page
       .locator('[data-inline-visualization="true"]')
@@ -361,30 +365,30 @@ test("restores interactive HTML responses, retains guests during navigation and 
     await expect(
       visualization.getByRole("button", { name: "Open fullscreen", exact: true }),
     ).toHaveCount(1);
-    const narrowVisualization = page
-      .locator('[data-inline-visualization="true"]')
-      .filter({ has: page.locator('webview[title="Interactive response"]') })
-      .nth(1);
-    await expect(
-      narrowVisualization.getByRole("button", { name: "Open fullscreen", exact: true }),
-    ).toHaveCount(0);
     const initialHeight = (await visualization.boundingBox())!.height;
-    const paintBounds = await readGuest<{
-      contentTop: number;
-      contentHeight: number;
-      width: number;
-      height: number;
-      maxWidth: number;
-    }>(
-      harness.application,
-      directoryGuest,
-      "directory",
-      `(() => { const box = document.getElementById('fixture-directory').getBoundingClientRect(); return { contentTop: box.top, contentHeight: box.height, width: window.innerWidth, height: window.innerHeight, maxWidth: window.openai.maxWidth }; })()`,
-    );
-    expect(paintBounds.contentTop).toBe(5);
-    expect(paintBounds.height - Math.ceil(paintBounds.contentHeight)).toBe(10);
-    expect(paintBounds.maxWidth).toBe(paintBounds.width - 10);
-    expect(Math.abs(initialHeight - Math.ceil(paintBounds.contentHeight))).toBeLessThanOrEqual(1);
+    const contentBounds = (guest: number, id: "directory" | "workspace") =>
+      readGuest<{
+        contentTop: number;
+        contentHeight: number;
+        width: number;
+        height: number;
+        maxWidth: number;
+      }>(
+        harness.application,
+        guest,
+        id,
+        `(() => { const box = document.getElementById('fixture-${id}').getBoundingClientRect(); return { contentTop: box.top, contentHeight: box.height, width: window.innerWidth, height: window.innerHeight, maxWidth: window.openai.maxWidth }; })()`,
+      );
+    // A complete page fills its place; a fragment keeps room around it for what it paints past itself.
+    const pageBounds = await contentBounds(directoryGuest, "directory");
+    expect(pageBounds.contentTop).toBe(0);
+    expect(pageBounds.height).toBe(Math.ceil(pageBounds.contentHeight));
+    expect(pageBounds.maxWidth).toBe(pageBounds.width);
+    expect(Math.abs(initialHeight - pageBounds.height)).toBeLessThanOrEqual(1);
+    const fragmentBounds = await contentBounds(retried, "workspace");
+    expect(fragmentBounds.contentTop).toBe(5);
+    expect(fragmentBounds.height - Math.ceil(fragmentBounds.contentHeight)).toBe(10);
+    expect(fragmentBounds.maxWidth).toBe(fragmentBounds.width - 10);
     const threadViewport = page.locator(".thread-scroll-container").filter({
       has: page.locator('[data-local-conversation-transcript="true"]'),
     });
@@ -563,7 +567,21 @@ test("restores interactive HTML responses, retains guests during navigation and 
           ),
         )
         .toBe("2");
-      await visualization.getByRole("button", { name: "Open fullscreen", exact: true }).click();
+      const openFullscreen = visualization.getByRole("button", {
+        name: "Open fullscreen",
+        exact: true,
+      });
+      // The view's own guest may hold the keyboard, and Escape there still leaves fullscreen.
+      await openFullscreen.click();
+      await expect(dialog).toBeVisible();
+      await harness.application.evaluate(({ webContents }, id) => {
+        const guest = webContents.fromId(id)!;
+        guest.focus();
+        guest.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+        guest.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      }, directoryGuest);
+      await expect(dialog).toHaveCount(0);
+      await openFullscreen.click();
       await expect(dialog).toBeVisible();
       await dialog.click({ position: { x: 4, y: 4 } });
       await expect(dialog).toHaveCount(0);
@@ -586,7 +604,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
         element.style.removeProperty("transform");
       });
     }
-    await writeFile(path.join(directory, "live-widget.html"), interactiveWidgetDocument("live"));
+    await writeFile(path.join(directory, "live-widget.html"), interactiveWidgetFragment("live"));
     await sendAgentFollowUp(page, "Interactive response live");
     await command({ type: "start" });
     await expect(page.getByText("Stream baseline", { exact: true }).last()).toBeVisible();
@@ -912,7 +930,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
       `${JSON.stringify(
         {
           runId: process.env.NODEX_TRANSCRIPT_REVIEW_RUN_ID ?? null,
-          paintBounds,
+          paintBounds: { page: pageBounds, fragment: fragmentBounds },
           beforeExpansion,
           afterExpansion,
           capture,

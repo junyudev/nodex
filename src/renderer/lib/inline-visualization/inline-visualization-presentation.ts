@@ -1,37 +1,28 @@
-export type InlineVisualizationMode = "narrow" | "wide";
+import { isReplyHtmlDocument } from "../../../shared/reply-html";
+
 export type InlineVisualizationVariant = "inline" | "live";
 
-/** Paint overflow stays outside the content's measured size and transcript placement. */
-export const INLINE_VISUALIZATION_PAINT_GUTTER = 10;
+/**
+ * Room around a fragment for what it paints past its content, such as a focus ring. It stays
+ * outside the measured size and placement. A complete page is its own surface and needs none.
+ */
+export const inlineVisualizationPaintGutter = (html: string): number =>
+  isReplyHtmlDocument(html) ? 0 : 10;
 
-export function inlineVisualizationContentWidth(nativeWidth: number): number {
-  return Math.max(0, nativeWidth - INLINE_VISUALIZATION_PAINT_GUTTER);
+export function inlineVisualizationContentWidth(nativeWidth: number, gutter: number): number {
+  return Math.max(0, nativeWidth - gutter);
 }
 
-export function inlineVisualizationContentBounds(viewport: {
-  readonly width: number;
-  readonly height: number;
-}): { x: number; y: number; width: number; height: number } | null {
+export function inlineVisualizationContentBounds(
+  viewport: { readonly width: number; readonly height: number },
+  gutter: number,
+): { x: number; y: number; width: number; height: number } | null {
   if (![viewport.width, viewport.height].every(Number.isFinite)) return null;
-  if (viewport.width <= INLINE_VISUALIZATION_PAINT_GUTTER) return null;
-  if (viewport.height <= INLINE_VISUALIZATION_PAINT_GUTTER) return null;
+  if (viewport.width <= gutter || viewport.height <= gutter) return null;
   return {
-    x: INLINE_VISUALIZATION_PAINT_GUTTER / 2,
-    y: INLINE_VISUALIZATION_PAINT_GUTTER / 2,
-    width: inlineVisualizationContentWidth(viewport.width),
-    height: viewport.height - INLINE_VISUALIZATION_PAINT_GUTTER,
+    x: gutter / 2,
+    y: gutter / 2,
+    width: inlineVisualizationContentWidth(viewport.width, gutter),
+    height: viewport.height - gutter,
   };
-}
-
-export function resolveInlineVisualizationMode(value: unknown): InlineVisualizationMode {
-  return value === "wide" ? "wide" : "narrow";
-}
-
-/** HTML updates govern preview readiness independently of the surrounding Markdown Turn. */
-export function canExpandInlineVisualization(input: {
-  readonly mode: InlineVisualizationMode;
-  readonly variant?: InlineVisualizationVariant;
-  readonly htmlStreaming?: boolean;
-}): boolean {
-  return input.mode === "wide" && input.variant !== "live" && !input.htmlStreaming;
 }

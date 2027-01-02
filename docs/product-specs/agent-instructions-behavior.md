@@ -19,8 +19,9 @@ Instruction files are the files Agents read from their own homes and the Project
 as `~/.claude/CLAUDE.md` or a repository's `AGENTS.md`; [Instruction files](instruction-files.md)
 says which Agent reads which. Nodex guidance covers the `nodex_app` tools, Automations and
 heartbeats, and is attached to chats that have Nodex tools. Chat context covers runtime details,
-the Nodex CLI and the decision-run or managed-chat role; it depends on the chat, so Nodex describes
-it rather than showing a fixed text. Codex desktop app instructions are the developer text Codex
+the Nodex CLI, where the chat draws [its replies' views](codex-thread-transcript-behavior.md) and
+the decision-run or managed-chat role; it depends on the chat, so Nodex describes it rather than
+showing a fixed text. Codex desktop app instructions are the developer text Codex
 app threads receive; Nodex shows a representative thread, because each thread's text depends on
 its tools and workspace.
 
