@@ -11,6 +11,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import type { PluginMcpLeaseScope } from "../../../shared/agent-plugins/mcp-lease";
@@ -25,6 +26,9 @@ import { prepareStdio } from "./stdio";
 
 export const timeout = (duration: number) =>
   Effect.timeoutOrElse({ duration, orElse: () => Effect.fail(new PluginMcpFailure("timeout")) });
+
+/** How long a local server outlives discovery when nothing has used it. */
+export const UNUSED_SERVER_LINGER_MS = 60_000;
 
 const invalidConfiguration = () => new PluginMcpFailure("invalid_configuration");
 const unavailable = () => new PluginMcpFailure("upstream_unavailable");
@@ -203,8 +207,15 @@ export const makeUpstream = Effect.fnUntraced(function* (
 ) {
   const owner = yield* Scope.Scope;
   const gate = yield* Semaphore.make(1);
+  const retirement = yield* FiberHandle.make();
   let current: { scope: Scope.Closeable; connection: Connection } | undefined;
   let remaining = 1 + (options.restartBudget ?? 2);
+  // Every Agent reads a server's tools as its Session starts, and most Sessions never use them.
+  // A local server costs a process for as long as it runs, and until something uses it, it holds
+  // nothing for its caller: it stops after discovery and starts again on first use. Once used it
+  // may hold state, so it stays for the life of the lease.
+  let keep = server.transport.type !== "stdio";
+  let discovering = 0;
 
   const acquire = Effect.gen(function* () {
     if (current?.connection.healthy()) return current.connection;
@@ -233,5 +244,44 @@ export const makeUpstream = Effect.fnUntraced(function* (
     );
   }).pipe(Effect.retry({ while: (error) => error.code === "upstream_unavailable" }));
 
-  return { get: gate.withPermit(acquire) };
+  const connection = gate.withPermit(acquire);
+  const retire = gate.withPermit(
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        if (keep || discovering > 0 || !current) return Effect.void;
+        const { scope, connection } = current;
+        current = undefined;
+        // Stopping a working server is not one of its failures.
+        if (connection.healthy()) remaining++;
+        return Scope.close(scope, Exit.void);
+      }),
+    ),
+  );
+
+  return {
+    /** Reads the tools without counting as use of the server. */
+    discover: Effect.acquireUseRelease(
+      Effect.sync(() => {
+        discovering++;
+      }),
+      () => Effect.flatMap(connection, ({ listTools }) => listTools),
+      () =>
+        Effect.suspend(() => {
+          discovering--;
+          if (keep) return Effect.void;
+          return FiberHandle.run(
+            retirement,
+            Effect.sleep(UNUSED_SERVER_LINGER_MS).pipe(
+              Effect.andThen(retire),
+              Effect.interruptible,
+            ),
+          );
+        }),
+    ),
+    /** Connects to use the server, which then stays up. */
+    get: Effect.suspend(() => {
+      keep = true;
+      return connection;
+    }),
+  };
 });

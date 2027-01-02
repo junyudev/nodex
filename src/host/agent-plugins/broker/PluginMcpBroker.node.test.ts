@@ -34,6 +34,7 @@ import {
   type PluginMcpLeaseScope,
 } from "./index";
 import { httpFixture } from "./fixtures/http-server.testkit";
+import { UNUSED_SERVER_LINGER_MS } from "./upstream";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -547,6 +548,41 @@ it.effect("stops a hung upstream after the shutdown grace period", () => {
     expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
   }).pipe(Effect.scoped, Effect.provide(Logger.layer([logger])));
 });
+
+it.effect("stops a local server that only listed its tools, and keeps one that was used", () =>
+  Effect.gen(function* () {
+    const { data, installation } = yield* setupStdio("serve");
+    const broker = yield* make({ restartBudget: 0 });
+    const lease = yield* broker.openLease(scope, installation, { approval: allow });
+    const running = async () => {
+      const pids = (await readFile(join(data, "pids"), "utf8")).trim().split("\n").map(Number);
+      return pids.filter((pid) => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      }).length;
+    };
+
+    expect(yield* broker.listTools(scope, lease)).toHaveLength(1);
+    yield* TestClock.adjust(UNUSED_SERVER_LINGER_MS - 1);
+    expect(yield* broker.listTools(scope, lease)).toHaveLength(1);
+    yield* TestClock.adjust(UNUSED_SERVER_LINGER_MS - 1);
+    expect(yield* Effect.promise(running)).toBe(1);
+    yield* TestClock.adjust(1);
+    yield* Effect.promise(() => vi.waitFor(async () => expect(await running()).toBe(0)));
+
+    const used = yield* broker.callTool(scope, lease, "inspect");
+    expect(yield* broker.listTools(scope, lease)).toHaveLength(1);
+    yield* TestClock.adjust("1 hour");
+    const later = yield* broker.callTool(scope, lease, "inspect");
+    expect(later.structuredContent?.pid).toBe(used.structuredContent?.pid);
+    expect(yield* Effect.promise(() => readFile(join(data, "starts"), "utf8"))).toBe(
+      "start\nstart\n",
+    );
+  }).pipe(Effect.scoped),
+);
 
 it.live("requires approval before calling and returns typed deny and unanswered decisions", () =>
   Effect.gen(function* () {

@@ -5,6 +5,7 @@ import { setTimeout } from "node:timers/promises";
 
 const [mode, argument] = process.argv.slice(2);
 appendFileSync(join(process.env.PLUGIN_DATA, "starts"), "start\n");
+appendFileSync(join(process.env.PLUGIN_DATA, "pids"), process.pid + "\n");
 if (mode === "crash") process.exit(1);
 
 const tools = [{ name: "inspect", inputSchema: { type: "object" } }];
