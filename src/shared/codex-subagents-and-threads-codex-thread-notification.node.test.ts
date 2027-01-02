@@ -46,6 +46,7 @@ describe("codex thread notification", () => {
       heartbeatAssistantMessage: null,
       automationNotificationDecision: null,
       hasPendingContinuation: false,
+      setAside: false,
       ...overrides,
     };
   }
@@ -251,6 +252,10 @@ describe("codex thread notification", () => {
       expect(decideCodexTurnOccurrence(turn({ hasPendingContinuation: true }), unmanaged)).toEqual({
         type: "suppress",
         reason: "pending-continuation",
+      });
+      expect(decideCodexTurnOccurrence(turn({ setAside: true }), unmanaged)).toEqual({
+        type: "suppress",
+        reason: "set-aside",
       });
       expect(
         decideCodexTurnOccurrence(

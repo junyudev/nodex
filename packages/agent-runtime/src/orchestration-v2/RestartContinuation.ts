@@ -26,9 +26,10 @@ import {
 const MAX_CONTINUATION_CHAIN = 3;
 
 /**
- * Whether a restart must leave this run for the user: the thread is put away,
- * the provider turn already ended, or the user owes an answer. Checked when
- * intent is recorded and again when the continuation is delivered.
+ * Whether a restart must leave this run for the user: the thread is archived,
+ * the provider turn already ended, or the user owes an answer. A thread they
+ * only settled or snoozed still has its work to finish. Checked when intent is
+ * recorded and again when the continuation is delivered.
  */
 function restartContinuationBlocked(
   projection: Pick<
@@ -36,16 +37,8 @@ function restartContinuationBlocked(
     "thread" | "runtimeRequests" | "providerTurns" | "turnItems"
   >,
   source: OrchestrationV2Run,
-  now: DateTime.Utc,
 ): boolean {
-  const { thread } = projection;
-  if (
-    thread.archivedAt !== null ||
-    thread.deletedAt !== null ||
-    thread.settledOverride === "settled" ||
-    (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
-  )
-    return true;
+  if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) return true;
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
   if (
     turn !== undefined &&
@@ -95,7 +88,6 @@ export function restartContinuationRun(
     | "runtimeRequests"
     | "turnItems"
   >,
-  now: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
   // Queued runs never started; recovery holds them behind the cut run.
   const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
@@ -109,7 +101,7 @@ export function restartContinuationRun(
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
   if (run.status !== "running" && !preparedContinuation) return;
-  if (restartContinuationBlocked(projection, run, now)) return;
+  if (restartContinuationBlocked(projection, run)) return;
   const liveTurnRequired = !preparedContinuation;
   if (projection.thread.providerInstanceId !== run.providerInstanceId) return;
   const providerThread = projection.providerThreads.find(
@@ -178,7 +170,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       !source ||
       source.status !== "cancelled" ||
       isRestartNoteSource(source, projection.providerTurns) ||
-      restartContinuationBlocked(projection, source, yield* DateTime.now)
+      restartContinuationBlocked(projection, source)
     )
       return;
     // A user submission after reconciliation takes precedence over an automatic

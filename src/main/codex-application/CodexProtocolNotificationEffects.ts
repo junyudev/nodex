@@ -267,6 +267,8 @@ export const make: Effect.Effect<
           heartbeatAssistantMessage: parseCodexHeartbeatAssistantMessage(message),
           automationNotificationDecision,
           hasPendingContinuation,
+          // Only a Session's chat can be snoozed or settled, and its own notifications say so.
+          setAside: false,
         },
       });
     },

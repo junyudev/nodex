@@ -12219,6 +12219,11 @@ export interface components {
             readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
             readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
             readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
+            /**
+             * @description The Member still keeps the chat `RecordAttention` names snoozed or settled, because its Agent
+             *     stopped without needing them. Nobody is notified of it.
+             */
+            readonly stays_set_aside?: boolean;
             readonly wait?: components["schemas"]["ChatWait"] | null;
         };
         readonly ProjectWorkspaceCreatedPage: {
@@ -15135,6 +15140,11 @@ export interface components {
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
                     readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
+                    /**
+                     * @description The Member still keeps the chat `RecordAttention` names snoozed or settled, because its Agent
+                     *     stopped without needing them. Nobody is notified of it.
+                     */
+                    readonly stays_set_aside?: boolean;
                     readonly wait?: components["schemas"]["ChatWait"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -15160,6 +15170,11 @@ export interface components {
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
                     readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
+                    /**
+                     * @description The Member still keeps the chat `RecordAttention` names snoozed or settled, because its Agent
+                     *     stopped without needing them. Nobody is notified of it.
+                     */
+                    readonly stays_set_aside?: boolean;
                     readonly wait?: components["schemas"]["ChatWait"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -17086,6 +17101,11 @@ export interface components {
         readonly WaitConditionKind: "checks" | "review" | "merge" | "time";
         /** @description The condition's state as the Host last saw it, such as "8 of 11 checks finished". */
         readonly WaitObservation: {
+            /**
+             * @description It came out badly: a check failed, the pull request conflicts with its base, a review asked
+             *     for changes, or it closed without merging.
+             */
+            readonly failed?: boolean;
             /** Format: int64 */
             readonly observed_at_ms: number;
             /** @description At most 500 characters. */

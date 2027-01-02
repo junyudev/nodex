@@ -4114,9 +4114,9 @@ function HydratedThreadComposer({
       : (model.notice ?? null));
   // Work this chat's Page has ready for the reader is decided above the composer, unless
   // something keeps the composer from sending first.
-  const chatReview = useChatReview(
-    model.composerChatKey?.kind === "session" ? model.composerChatKey.sessionId : null,
-  );
+  const chatSessionId =
+    model.composerChatKey?.kind === "session" ? model.composerChatKey.sessionId : null;
+  const chatReview = useChatReview(chatSessionId);
   const composerReview = composerNotice === null ? chatReview : null;
   const hasComposerRail = composerNotice !== null || composerReview !== null;
   const lineAboveOpen = !hasComposerRail && !showPlanKeywordSuggestion && !isFloatingComposer;
@@ -4692,7 +4692,17 @@ function HydratedThreadComposer({
 
   return (
     <>
-      {chatRest ? <ComposerRestLine rest={chatRest} actions={actions} /> : null}
+      {chatRest ? (
+        <ComposerRestLine
+          rest={chatRest}
+          chat={{
+            sessionId: chatSessionId,
+            threadId: model.threadId,
+            running: model.isThreadRunning,
+          }}
+          actions={actions}
+        />
+      ) : null}
       {composerTip ? <ComposerTipLine tip={composerTip} /> : null}
       {composerNotice && !isFloatingComposer ? (
         <ComposerNoticeRail notice={composerNotice} placement="attached" />

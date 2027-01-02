@@ -707,7 +707,7 @@ export const make = Effect.gen(function* () {
       }
       const continuationCandidate =
         continueAfterRestart && trigger === "startup"
-          ? restartContinuationRun(projection, now)
+          ? restartContinuationRun(projection)
           : undefined;
       const continuationRun =
         continuationCandidate !== undefined &&
@@ -953,7 +953,7 @@ export const make = Effect.gen(function* () {
             .continueThreadsAfterServerUpdate
         )
           return;
-        const run = restartContinuationRun(projection, yield* DateTime.now);
+        const run = restartContinuationRun(projection);
         if (!run || (yield* hasPendingRunRecovery(run, projection.attempts ?? [], outbox))) return;
         if (
           yield* modelPolicy

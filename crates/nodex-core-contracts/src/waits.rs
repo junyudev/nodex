@@ -92,6 +92,10 @@ pub struct WaitObservation {
     pub observed_at_ms: i64,
     /// At most 500 characters.
     pub summary: String,
+    /// It came out badly: a check failed, the pull request conflicts with its base, a review asked
+    /// for changes, or it closed without merging.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// One observation's verdict. `settled.key` identifies what settled, such as a pull request head

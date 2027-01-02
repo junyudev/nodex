@@ -673,7 +673,7 @@ as one hour, three hours, this evening at 6:00 PM, tomorrow at 9:00 AM and Monda
 A reply or failed Turn says only that the Page's Active chat stopped: the Agent finished
 without reporting, or its Run failed. Once the reader has read it and has nothing to add for
 now, the chat and its Turn rest together, as a snooze holds both until a time. Settle holds them
-until the chat asks again.
+until the chat [needs the reader](../../CONTEXT.md#needs-the-person).
 
 - Settling the Page's Active chat anywhere sets its reply or failed Turn aside: `Settle chat` on
   the row, the chat's own [Settle](./workbench-shell.md#layout) and `⌥⌘E`, `Settle N read chats`
@@ -684,8 +684,8 @@ until the chat asks again.
   [Advice on Turns](#advice-on-turns).
 - Settling decides nothing. The Page keeps its Status and its Turn, so its Database row and Status
   row still say whose move it is. To end the work, choose `Mark done`.
-- Whatever reopens the chat brings the Turn back: the Agent stopping again, the reader's own
-  message, marking it unread, pinning it, or `Reopen`.
+- Whatever reopens the chat brings the Turn back: the chat needing the reader, their own message,
+  marking it unread, pinning it, or `Reopen`. Another reply that only finishes leaves both at rest.
 - Questions, approvals, reviews and blocked reports ask for their own decisions, so they keep
   their rows while the chat is settled and offer no Settle.
 
@@ -1169,7 +1169,7 @@ names one of the moves the Turn already offers, or none:
   call it done.
 - **Settle:** for a reply or failed Turn whose chat only reported progress or answered the
   reader: it asks nothing of them and leaves nothing pending, so the chat and its Turn can
-  [rest](#settle) until the chat asks again. A chat that waits for CI, a review or a time
+  [rest](#settle) until the chat needs them. A chat that waits for CI, a review or a time
   registers a wait, and one running work on its own computer is woken by its Agent's background
   tools; neither reaches the Inbox, so a chat that says it is waiting or
   will check back later has nothing to wake it: Nodex advises Reply instead, asking it to

@@ -5,8 +5,12 @@ import {
   formatSnoozeElapsed,
   formatSnoozeRemaining,
 } from "@/lib/chat-snooze";
+import { useAgentRuntimeSessionStatus } from "@/lib/agent-runtime-session-activity";
+import { chatWaitPhrase, waitingForPhrase } from "@/lib/chat-wait";
 import { useIntl } from "@/lib/i18n";
 import { useMinuteNow } from "@/lib/use-minute-now";
+import { useSessionWaits } from "@/lib/use-session-waits";
+import { useOwnBackgroundWork } from "../../agent-runtime-background-tasks";
 import type { ThreadStageActions } from "../../thread-stage-types";
 import { ComposerFloatingLine, ComposerFloatingLineAction } from "./composer-floating-line";
 import { NodexTooltip } from "./local-conversation-thread-composer-deps";
@@ -32,21 +36,30 @@ export function readChatRest(
 }
 
 /**
- * Where the reader would reply to a chat they set aside, one line says so and brings it back.
- * Sending a message brings the chat back too, so the line goes with it.
+ * Where the reader would reply to a chat they set aside, one line says so, names what still goes on
+ * there and brings the chat back. Sending a message brings the chat back too, so the line goes with
+ * it.
  */
 export function ComposerRestLine({
   rest,
+  chat,
   actions,
 }: {
   readonly rest: ChatRest;
+  readonly chat: {
+    readonly sessionId: string | null;
+    readonly threadId: string | null;
+    readonly running: boolean;
+  };
   readonly actions: Pick<ThreadStageActions, "onSetThreadSnooze" | "onReopenThread">;
 }) {
   const intl = useIntl();
   const now = new Date(useMinuteNow());
+  const work = useRestWork(chat);
   return (
     <ComposerFloatingLine data-composer-rest={rest.kind} className="pl-2.5">
       <RestReading rest={rest} now={now} />
+      {work === null ? null : <RestWork settled={rest.kind === "settled"}>{work}</RestWork>}
       <ComposerFloatingLineAction
         key={rest.kind}
         label={
@@ -73,7 +86,7 @@ export function ComposerRestLine({
 function RestReading({ rest, now }: { readonly rest: ChatRest; readonly now: Date }): ReactNode {
   const intl = useIntl();
   if (rest.kind === "settled") {
-    const amount = formatSnoozeElapsed(rest.at, now);
+    const amount = formatSnoozeElapsed(rest.at, now, intl);
     return (
       <RestText icon={CheckmarkIcon}>
         {amount === null
@@ -101,7 +114,7 @@ function RestReading({ rest, now }: { readonly rest: ChatRest; readonly now: Dat
       </RestText>
     );
   return (
-    <NodexTooltip tooltipContent={describeSnoozeReturn(rest.until, now)}>
+    <NodexTooltip tooltipContent={describeSnoozeReturn(rest.until, now, intl.locale)}>
       <span className="flex min-w-0">
         <RestText icon={SnoozeIcon}>
           {intl.formatMessage(
@@ -109,11 +122,60 @@ function RestReading({ rest, now }: { readonly rest: ChatRest; readonly now: Dat
               id: "conversation.composerRestLine.snoozedFor",
               defaultMessage: "Snoozed, {amount} left",
             },
-            { amount: formatSnoozeRemaining(rest.until, now) },
+            { amount: formatSnoozeRemaining(rest.until, now, intl) },
           )}
         </RestText>
       </span>
     </NodexTooltip>
+  );
+}
+
+/** What goes on by itself in the chat, in words, or null while nothing does. */
+function useRestWork({
+  sessionId,
+  threadId,
+  running,
+}: {
+  readonly sessionId: string | null;
+  readonly threadId: string | null;
+  readonly running: boolean;
+}): string | null {
+  const intl = useIntl();
+  const wait = useSessionWaits(sessionId).live[0];
+  const background = useOwnBackgroundWork(sessionId, threadId);
+  const status = useAgentRuntimeSessionStatus(sessionId);
+  // A snoozed question is the reader's to answer, and nothing goes on until they do.
+  if (status === "waiting") return null;
+  if (!running && wait) return chatWaitPhrase(wait, intl);
+  if (!running && background !== null) return waitingForPhrase(background, intl);
+  return running || status !== null
+    ? intl.formatMessage({
+        id: "conversation.composerRestLine.working",
+        defaultMessage: "Still working",
+      })
+    : null;
+}
+
+function RestWork({ settled, children }: { readonly settled: boolean; readonly children: string }) {
+  const intl = useIntl();
+  return (
+    <>
+      <span aria-hidden="true" className="text-token-description-foreground">
+        ·
+      </span>
+      <NodexTooltip
+        tooltipContent={
+          settled
+            ? intl.formatMessage({
+                id: "conversation.composerRestLine.staysSettled",
+                defaultMessage: "The chat stays settled when this ends, unless it needs you",
+              })
+            : null
+        }
+      >
+        <span className="min-w-0 truncate text-token-description-foreground">{children}</span>
+      </NodexTooltip>
+    </>
   );
 }
 

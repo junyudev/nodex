@@ -8,7 +8,7 @@ import {
   type WaitForInput,
 } from "../../shared/nodex-app-tools/wait-schema";
 import { readSources } from "../../host/sources/SourceCatalog";
-import { WaitObserver } from "../../host/waits/WaitObserver";
+import { observationOf, WaitObserver } from "../../host/waits/WaitObserver";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
@@ -183,7 +183,7 @@ export const makeWithCapture = (
                     condition: resolved.condition,
                     label: resolved.label,
                     deadline_at_ms: deadline,
-                    observation: { observed_at_ms: now, summary: reading.summary },
+                    observation: observationOf(reading, now),
                   },
                 },
               },

@@ -41,7 +41,11 @@ const ChatRow = ({ chat, now }: { readonly chat: ChatSummary; readonly now: numb
   const changeSettlement = useChatSettlement();
   const settled = chat.settledAt !== null;
   const when = settled && !chat.archived ? chat.settledAt : chat.activityAt;
-  const toggle = () => void changeSettlement(chat.sessionId, { settled: !settled });
+  const toggle = () =>
+    void changeSettlement(
+      chat.sessionId,
+      settled ? { settled: false } : { settled: true, status: chat.status },
+    );
   const archive = () => setArchived(chat.sessionId, true);
   const label = settled ? "Reopen chat" : "Settle chat";
   const offerActions = () =>

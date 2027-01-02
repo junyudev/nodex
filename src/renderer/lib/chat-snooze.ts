@@ -7,7 +7,7 @@ import {
   type SnoozeOption,
   type SnoozeUnit,
 } from "@nodex/mobile-protocol/snooze-options";
-import { getIntl, type MessageDescriptor } from "@/lib/i18n";
+import { getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import {
   compareSnoozeEnds,
   snoozeEndsAt,
@@ -97,8 +97,11 @@ function formatTime(date: Date, locale?: string): string {
 }
 
 /** A length of time in one unit: "3 hours". */
-export function formatSnoozeAmount(count: number, unit: SnoozeUnit): string {
-  const intl = getIntl();
+export function formatSnoozeAmount(
+  count: number,
+  unit: SnoozeUnit,
+  intl: IntlShape = getIntl(),
+): string {
   switch (unit) {
     case "minutes":
       return intl.formatMessage(
@@ -405,18 +408,18 @@ function snoozeRemainingChangesAt(at: number, now: Date): number {
 }
 
 /** How long a snooze still lasts, for a sentence; the exact time is a hover away. */
-export function formatSnoozeRemaining(until: string, now: Date): string {
+export function formatSnoozeRemaining(until: string, now: Date, intl?: IntlShape): string {
   const { count, unit } = measureSnoozeRemaining(Date.parse(until), now);
-  return formatSnoozeAmount(count, unit);
+  return formatSnoozeAmount(count, unit, intl);
 }
 
 /** How long ago something happened, floored to one unit; null within the last minute. */
-export function formatSnoozeElapsed(at: number, now: Date): string | null {
+export function formatSnoozeElapsed(at: number, now: Date, intl?: IntlShape): string | null {
   const minutes = Math.floor((now.getTime() - at) / MINUTE_MS);
   if (minutes < 1) return null;
-  if (minutes < 60) return formatSnoozeAmount(minutes, "minutes");
-  if (minutes < 24 * 60) return formatSnoozeAmount(Math.floor(minutes / 60), "hours");
-  return formatSnoozeAmount(Math.floor(minutes / (24 * 60)), "days");
+  if (minutes < 60) return formatSnoozeAmount(minutes, "minutes", intl);
+  if (minutes < 24 * 60) return formatSnoozeAmount(Math.floor(minutes / 60), "hours", intl);
+  return formatSnoozeAmount(Math.floor(minutes / (24 * 60)), "days", intl);
 }
 
 const untilWoken = (): string =>

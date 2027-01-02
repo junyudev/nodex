@@ -15,6 +15,11 @@ export interface WaitReading {
   readonly probe: WaitProbe;
   /** One short line for people: how the condition stands right now. */
   readonly summary: string;
+  /**
+   * It settled badly: a check failed, the pull request conflicts with its base, a review asked for
+   * changes, or it closed without merging.
+   */
+  readonly failed?: boolean;
   /** For checks, when the newest check finished; a settled result older than the settle window needs no Wait. */
   readonly settledAtMs?: number | null;
   /** GitHub is still working out part of this answer and usually has it within seconds. */
@@ -472,6 +477,7 @@ function readChecks(snapshot: PullRequestSnapshot): WaitReading {
   return {
     probe: { kind: "settled", key, report },
     summary: stands(total > 0 ? `${outcome} on ${head}` : notStarted),
+    failed: failed.length > 0 || conflicts,
     settledAtMs: finishedAt.length && !provisional ? Math.max(...finishedAt) : null,
     ...(provisional ? { provisional } : {}),
   };
@@ -494,6 +500,7 @@ export function readPullRequestWait(
       return {
         probe: { kind: "settled", key: "closed", report: `${pr} was closed without merging.` },
         summary: "Closed",
+        failed: true,
       };
     return { probe: { kind: "pending" }, summary: snapshot.isDraft ? "Draft" : "Open" };
   }
@@ -518,6 +525,7 @@ export function readPullRequestWait(
         report: `${review.author} ${verb} ${pr}.${body ? ` Review: ${body}` : ""}`,
       },
       summary: `${review.author} ${verb} it`,
+      failed: review.state === "CHANGES_REQUESTED",
     };
   }
   return readChecks(snapshot);

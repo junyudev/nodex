@@ -292,9 +292,10 @@ fn anything_that_asks_for_the_member_again_reopens_a_settled_chat() {
             message_id: "message:1".into(),
         },
         ProjectSessionIntent::SetUnread { unread: true },
+        // Even a request from before the Member settled it: they had not seen it.
         ProjectSessionIntent::RecordAttention {
             seen: true,
-            asked_at: None,
+            asked_at: Some(1),
             source_seen: false,
             from_side_chat: false,
         },
@@ -316,6 +317,83 @@ fn anything_that_asks_for_the_member_again_reopens_a_settled_chat() {
             "{reopen:?}"
         );
     }
+}
+
+#[test]
+fn a_chat_that_only_finishes_stays_where_its_member_set_it_aside() {
+    let w = seeded_workspace();
+    chat(&w, "a", None, 100);
+    chat(&w, "side", None, 100);
+    sql(
+        &w,
+        "INSERT INTO project_session_side_chats(session_id, source_session_id) VALUES('session:side', 'session:a')",
+    );
+    let stops = |operation: &str, id: &str, asked_at| {
+        let outcome = w
+            .module
+            .apply(
+                &context(),
+                request(
+                    operation,
+                    ProjectWorkspaceIntent::MutateSession {
+                        session_id: id.into(),
+                        intent: ProjectSessionIntent::RecordAttention {
+                            seen: false,
+                            asked_at,
+                            source_seen: false,
+                            from_side_chat: false,
+                        },
+                    },
+                ),
+            )
+            .expect("the Agent stopped");
+        outcome.committed.value.stays_set_aside
+    };
+    let a = || session(&w.module, "session:a");
+
+    // Settled: it stays settled and read, and nobody is told.
+    settle(&w.module, "settle", "session:a", true);
+    let settled_at = a().settled_at;
+    assert!(stops("finish-settled", "session:a", None));
+    assert_eq!(a().settled_at, settled_at);
+    assert!(!a().unread);
+    // A side chat that was already at work finishes as quietly.
+    assert!(stops("side-finishes", "session:side", None));
+    assert!(a().settled_at.is_some() && !a().unread);
+    // One the Member has spoken to since answers them, through the chat it belongs to.
+    sql(
+        &w,
+        "UPDATE project_sessions SET activity_at = 4102444800000 WHERE id = 'session:side'",
+    );
+    assert!(!stops("side-answers", "session:side", None));
+    assert!(a().settled_at.is_none() && a().unread);
+
+    // Snoozed: it returns at its time, unread, and until then nobody is told.
+    mutate(
+        &w.module,
+        "snooze",
+        "session:a",
+        ProjectSessionIntent::SetSnooze { until: None },
+    );
+    assert!(stops("finish-snoozed", "session:a", None));
+    assert!(a().snooze.is_some() && a().unread);
+
+    // Needing the Member brings it back from either, and open chats always come back. A side chat
+    // that needs them brings back the chat it belongs to.
+    assert!(!stops("side-needs", "session:side", Some(4102444800000)));
+    assert!(a().snooze.is_none());
+    mutate(
+        &w.module,
+        "snooze-again",
+        "session:a",
+        ProjectSessionIntent::SetSnooze { until: None },
+    );
+    assert!(!stops("needs-snoozed", "session:a", Some(4102444800000)));
+    assert!(a().snooze.is_none());
+    settle(&w.module, "settle-again", "session:a", true);
+    assert!(!stops("needs-settled", "session:a", Some(4102444800000)));
+    assert!(a().settled_at.is_none() && a().unread);
+    assert!(!stops("finish-open", "session:a", None));
 }
 
 #[test]
@@ -481,7 +559,7 @@ fn settled_and_attention_belong_to_each_member() {
         "bob-attention",
         ProjectSessionIntent::RecordAttention {
             seen: false,
-            asked_at: None,
+            asked_at: Some(1),
             source_seen: false,
             from_side_chat: false,
         },

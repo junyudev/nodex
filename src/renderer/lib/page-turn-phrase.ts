@@ -204,7 +204,7 @@ export function pageTurnPhrase(turn: PageTurn, holder: PageTurnHolder): PageTurn
       );
     // A Wait reads the same on the Page as on its chat's sidebar row.
     case "waiting":
-      return actor.kind === "wait" ? quiet(chatWaitPhrase(actor)) : null;
+      return actor.kind === "wait" ? quiet(chatWaitPhrase(actor, getIntl())) : null;
     case "ready_to_start":
       return quiet(
         getIntl().formatMessage({

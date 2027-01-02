@@ -201,16 +201,24 @@ export interface SessionSnoozeWork {
   readonly wakeAt: string;
 }
 
-/** How a chat comes back to its person. */
+/** How a chat's Agent stopped. */
 export interface ProjectSessionAttention {
-  /** They have the chat in view, so it stays read. */
+  /** Its person has the chat in view, so it stays read. */
   readonly seen: boolean;
-  /** When a request or failure asked them, in Unix milliseconds; it also ends an earlier snooze. */
+  /**
+   * When it needed them, in Unix milliseconds: a question, an approval, a failure or news they must
+   * hear. That reopens a chat they settled and ends an earlier snooze. Null when it only finished.
+   */
   readonly askedAt: number | null;
   /** For a side chat, they have its source chat in view. */
   readonly sourceSeen: boolean;
   /** Only a side chat asks, through this chat, whose own conversation has nothing new. */
   readonly fromSideChat: boolean;
+}
+
+export interface ProjectSessionAttentionResult {
+  /** They still keep the chat snoozed or settled, since it only finished, so nobody notifies them. */
+  readonly staysSetAside: boolean;
 }
 
 export interface ProjectWorkspaceCommandResult<Value> {
@@ -424,14 +432,15 @@ export interface ProjectWorkspaceService {
     command: ProjectSessionSettledCommandInput,
   ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<ProjectSessionSettledResult>>;
   /**
-   * A chat's Agent stopped and asks for its person: the chat comes back to the top of their open
-   * chats, reopening it when it was settled, and turns unread unless they already have it in view.
-   * A side chat's reply they see in neither the side chat nor its source turns the source unread.
+   * A chat's Agent stopped: the chat comes back to the top of its person's open chats and turns
+   * unread unless they already have it in view. One they set aside comes back only when it needs
+   * them. A side chat's reply they see in neither the side chat nor its source turns the source
+   * unread.
    */
   readonly recordProjectSessionAttention: (
     sessionId: string,
     attention: ProjectSessionAttention,
-  ) => ProjectWorkspaceEffect<void>;
+  ) => ProjectWorkspaceEffect<ProjectSessionAttentionResult>;
   /** Settles every chat that asked nothing of the requesting Member since the given instant. */
   readonly settleIdleProjectSessions: (
     command: ProjectSessionsSettleIdleCommandInput,
@@ -1821,7 +1830,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
       sessionId: string,
       { seen, askedAt, sourceSeen, fromSideChat }: ProjectSessionAttention,
     ) {
-      yield* apply("session.attention.record", {
+      const applied = yield* apply("session.attention.record", {
         kind: "mutate_session",
         session_id: sessionId,
         intent: {
@@ -1832,6 +1841,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
           ...(askedAt === null ? {} : { asked_at: askedAt }),
         },
       });
+      return { staysSetAside: applied.outcome.stays_set_aside ?? false };
     });
 
     const settleIdleProjectSessions = Effect.fn("ProjectWorkspace.settleIdleProjectSessions")(

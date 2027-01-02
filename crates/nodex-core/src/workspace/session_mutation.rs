@@ -668,8 +668,10 @@ pub(super) fn set_sessions_settled(
     )
 }
 
-/// The chat's Agent stopped and asks for the requesting Member. Its attention time is shared, so
-/// the chat comes back for everyone; it reopens, and turns unread, only for that Member.
+/// The chat's Agent stopped. Its attention time is shared, so the chat comes back for everyone. For
+/// the requesting Member it turns unread, unless they settled it and it only finished: then it stays
+/// settled and read. The result says whether they still keep it set aside, so that nobody notifies
+/// them of it.
 #[allow(clippy::too_many_arguments)]
 fn record_session_attention(
     connection: &Connection,
@@ -685,6 +687,7 @@ fn record_session_attention(
     source_seen: bool,
     from_side_chat: bool,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
+    use super::member_attention::{self, SetAside};
     let now = sqlite_now(connection)?;
     if authority.archived {
         return finish_session_mutation(
@@ -711,72 +714,85 @@ fn record_session_attention(
         if asked_at < 0 {
             return Err(invalid("asked_at must be a Unix millisecond instant"));
         }
-        super::member_attention::wake_for_request(connection, &member, session_id, asked_at)?;
+        member_attention::return_for_request(connection, &member, session_id, asked_at)?;
     }
-    super::member_attention::reopen(connection, &member, session_id)?;
+    let aside = member_attention::set_aside(connection, &member, session_id)?;
     if seen {
-        super::member_attention::clear_woke(connection, &member, session_id)?;
+        member_attention::clear_woke(connection, &member, session_id)?;
+    } else if matches!(aside, Some(SetAside::Settled(_))) {
+        // It only finished what they already settled.
     } else if from_side_chat {
-        super::member_attention::set_unread_from_side_chat(connection, &member, session_id)?;
+        member_attention::set_unread_from_side_chat(connection, &member, session_id)?;
     } else {
-        super::member_attention::set_unread(connection, &member, session_id, true)?;
+        member_attention::set_unread(connection, &member, session_id, true)?;
     }
-    // A side chat has no row of its own: a reply the Member sees in neither chat turns the chat
-    // it belongs to unread, whose row leads them back to the side chat's tab.
-    let source = if seen || source_seen {
-        None
-    } else {
-        side_chat_source(connection, library_id, session_id)?
-    };
-    let Some((source_id, source)) = source else {
-        return finish_session_mutation(
-            connection,
-            library_id,
-            context,
-            store_epoch,
-            operation_id,
-            request_hash,
-            "record_session_attention",
-            session_id,
-            authority,
-            authority.thread_id.iter().cloned().collect(),
-            SessionInvalidationKind::SummaryAndDetail,
-            now,
-        );
-    };
-    super::member_attention::set_unread_from_side_chat(connection, &member, &source_id)?;
+    let mut stays_set_aside = aside.is_some();
+    let mut project_ids = authority
+        .project_id
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut thread_ids = authority.thread_id.iter().cloned().collect::<Vec<_>>();
+    let mut session_ids = vec![session_id.to_owned()];
     let mut scopes = vec![project_session_scope(authority.project_id.as_deref())];
-    let source_scope = project_session_scope(source.project_id.as_deref());
-    if !scopes.contains(&source_scope) {
-        scopes.push(source_scope);
+    // A side chat has no row of its own: the chat it belongs to comes back when it needs the Member,
+    // and turns unread for a reply they see in neither, so that its row leads them to the side
+    // chat's tab. Setting that chat aside sets its side chats aside too, until the Member speaks to
+    // one again.
+    if let Some((source_id, source)) = side_chat_source(connection, library_id, session_id)? {
+        if let Some(asked_at) = asked_at {
+            member_attention::return_for_request(connection, &member, &source_id, asked_at)?;
+        }
+        let aside = member_attention::set_aside(connection, &member, &source_id)?;
+        let spoken_at: i64 = connection.query_row(
+            "SELECT activity_at FROM project_sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )?;
+        let quiet = aside.filter(|aside| asked_at.is_some() || spoken_at <= aside.since());
+        stays_set_aside |= quiet.is_some();
+        let turns_unread = !seen && !source_seen && !matches!(quiet, Some(SetAside::Settled(_)));
+        if turns_unread {
+            member_attention::set_unread_from_side_chat(connection, &member, &source_id)?;
+        }
+        if turns_unread || asked_at.is_some() {
+            let scope = project_session_scope(source.project_id.as_deref());
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+            project_ids.extend(source.project_id);
+            thread_ids.extend(source.thread_id);
+            session_ids.push(source_id);
+        }
     }
-    super::session_lifecycle::finish_lifecycle_mutation(
+    super::mutation::run_mutation_with_result(
         connection,
-        library_id,
         context,
         store_epoch,
         operation_id,
         request_hash,
-        "record_session_attention",
-        authority
-            .project_id
-            .iter()
-            .chain(source.project_id.iter())
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect(),
-        vec![session_id.to_owned(), source_id],
-        authority
-            .thread_id
-            .iter()
-            .chain(source.thread_id.iter())
-            .cloned()
-            .collect(),
-        scopes,
-        authority.project_id.as_deref(),
-        &[],
-        now,
+        &now,
+        |_, value| {
+            value.stays_set_aside = stays_set_aside;
+            Ok(WorkspaceMutationEffects {
+                operation_kind: "record_session_attention",
+                project_catalog_change: None,
+                change_project_id: authority.project_id.clone(),
+                project_ids: project_ids.into_iter().collect(),
+                session_detail_ids: session_ids.clone(),
+                session_ids,
+                thread_ids,
+                session_summary_scopes: scopes,
+                block_ids: Vec::new(),
+                document_ids: Vec::new(),
+                database_ids: Vec::new(),
+                page_ids: Vec::new(),
+                data_source_ids: Vec::new(),
+                view_ids: Vec::new(),
+                document_heads: Vec::new(),
+                committed_at: now.clone(),
+            })
+        },
     )
 }
 

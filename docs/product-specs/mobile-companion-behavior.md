@@ -242,8 +242,9 @@ reviews and blocked reports still need their own decision. See [Settle](./inbox-
   rewinds past that message, the row shows the message written in its place.
 - Press and hold an open chat to settle it, or a settled chat to reopen it. The same actions are
   available in the chat header without leaving the reading position. Settling offers `Undo` to reopen
-  the chat. It changes only your attention to the chat, even in a shared Space. New activity that
-  reopens the chat on desktop brings it back on the phone too.
+  the chat. Work under way goes on, and the chat comes back when it
+  [needs you](../../CONTEXT.md#needs-the-person). It changes only your attention to the chat, even in a
+  shared Space.
 - Pressing and holding a chat you may manage also offers `Archive`: in a team Space, a chat you started or
   any chat when you own the Space, as Core tells the phone. See
   [Team Space Behavior](./team-space-behavior.md).

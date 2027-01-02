@@ -239,8 +239,8 @@ Run's questions go to its requester.
 
 A Member can snooze an open chat to defer its current request, including a question
 or approval, until a time they choose or until they wake it. The snooze belongs to
-that Member. A new question, approval, or failed Run wakes the chat for the Member
-whose attention the event records. A completed Run leaves the snooze in place.
+that Member. The chat [needing them](#needs-the-person) wakes it early for the Member whose
+attention the event records. A Run that only finishes leaves the snooze in place.
 Snoozing unpins the chat. A pin, a message from the Member, settling, archiving, or
 choosing Wake ends its snooze.
 
@@ -255,9 +255,10 @@ current Page Turn, a single snooze or wake applies to both the chat and the Inbo
 ### Settled chat
 
 A Settled chat is one a Member has finished with. It moves from their open chats to
-their Settled shelf. Settling clears their pin, unread mark and snooze. The chat
-reopens when that Member sends a message, marks it unread or pins it, or when its
-Agent stops and asks for them. While a Member keeps a Page's Active chat settled, the
+their Settled shelf. Settling clears their pin, unread mark and snooze. Work under way goes
+on: settling a chat that still works, or waits for CI, says its Member already knows how it
+ends. The chat reopens when that Member sends a message, marks it unread or pins it, or when it
+[needs them](#needs-the-person). A Run that only finishes leaves it settled and read. While a Member keeps a Page's Active chat settled, the
 reply or failed [Turn](#inbox) its Run raised stays out of their Inbox; settling that
 Turn from the Inbox settles the chat. Archiving removes a chat from every list until it is
 restored.
@@ -266,6 +267,18 @@ becomes Done while they are its Active chat. Both rules leave each Member's pinn
 unread and snoozed chats open, as well as chats still working, waiting, or awaiting
 their first conversation. A custom Section only arranges chats, so it keeps none open.
 _Avoid_: done chat, finished, closed, resolved.
+
+### Needs the person
+
+A chat needs its person when its Agent asks a question, with a tool or as the last words of its
+reply, or asks for an approval, when a Run fails and
+nothing carries the chat on, when an Automation's run or heartbeat reports to them, when a
+wake cannot reach the chat, or when a Run ends on **bad news**: the last notice it received said
+that what it waited for failed, or that a [Wait](#wait) ran out of time without an answer. It is
+what brings back a chat they snoozed or settled; a side chat that needs them brings back the chat
+it belongs to. Anything else an Agent stops with, such as an
+ordinary finished reply, is for the chats they left open.
+_Avoid_: requires attention, actionable.
 
 ### Attention view
 
@@ -296,7 +309,8 @@ Session attention is when a chat last came back to a person: when its Agent last
 stopped and asked for them, with a finished reply, a question or an approval, or its
 Session activity when that is later. A Run that ends while background work, a queued
 follow-up or a [Wait](#wait) still carries the chat on does not bring it back; a wake
-that cannot reach its chat does. It orders a Member's open chats in Attention
+that cannot reach its chat does. A Member who set the chat aside sees it come back only when it
+[needs them](#needs-the-person). It orders a Member's open chats in Attention
 view. A quiet Automation run that asks for nobody, reading a chat
 and organizing it never change it.
 
@@ -1309,6 +1323,8 @@ A Wait is one condition outside the Agent's view that Nodex watches for a chat, 
 its Agent with `wait_for`: CI finishing on a pull request's current head, a review, a merge, or a
 time. Work on the Agent's own computer is not a Wait; the Agent watches it with its own
 background tools. The Host observes the condition directly while Core decides every change.
+Each observation also says whether the condition came out badly: a check failed, the pull
+request conflicts with its base, a review asked for changes, or it closed without merging.
 Every Wait ends by waking its chat exactly once: when the condition is met, when its deadline
 passes (overdue), or when Nodex can no longer observe it (broken). The only endings without a
 wake are cancellation by the chat's Agent or a person who may manage the chat, and the end of

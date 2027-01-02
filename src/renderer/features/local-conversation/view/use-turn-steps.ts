@@ -123,7 +123,7 @@ export function useTurnSteps({
       model,
       {
         turnStatus,
-        wait: wait === undefined ? null : chatWaitPhrase(wait),
+        wait: wait === undefined ? null : chatWaitPhrase(wait, intl),
         background,
         agentsAtWork,
         needsApproval: pendingApproval !== undefined,
@@ -153,7 +153,7 @@ function describeTurnStepsHold(
     return {
       label:
         facts.background !== null && facts.agentsAtWork === 0
-          ? waitingForPhrase(facts.background)
+          ? waitingForPhrase(facts.background, intl)
           : formatThreadDoing(
               { kind: "waiting" },
               { step: null, liveSubagents: facts.agentsAtWork },

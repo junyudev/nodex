@@ -845,7 +845,7 @@ fn settling_the_chat_sets_its_finished_or_failed_turn_aside_until_the_chat_asks_
             session_id: "chat".into(),
             intent: ProjectSessionIntent::RecordAttention {
                 seen: false,
-                asked_at: None,
+                asked_at: Some(selected_ms + 2),
                 source_seen: false,
                 from_side_chat: false,
             },

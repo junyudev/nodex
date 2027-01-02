@@ -205,6 +205,11 @@ it.effect("sends each ending once as a notice in Core's own words", () =>
       "Nodex · Still waiting after 1 hour: CI on PR #7\nLast seen: 5 of 9 checks finished";
     f.waits.push(
       f.wait("met", { state: "met", wake: wake("met") }),
+      f.wait("red", {
+        state: "met",
+        observation: { observed_at_ms: f.now, summary: "1 of 9 checks failed", failed: true },
+        wake: wake("red"),
+      }),
       f.wait("overdue", { state: "overdue", wake: { ...wake("overdue"), body: overdue } }),
       f.wait("broken", {
         condition: { kind: "time", at_ms: f.now },
@@ -216,12 +221,17 @@ it.effect("sends each ending once as a notice in Core's own words", () =>
     const service = yield* f.service;
     yield* service.drain;
     yield* service.drain;
-    assert.deepEqual(f.sent.toSorted(), ["wake-broken", "wake-met", "wake-overdue"]);
+    assert.deepEqual(f.sent.toSorted(), ["wake-broken", "wake-met", "wake-overdue", "wake-red"]);
     assert.deepEqual(f.notices.get("wake-met"), {
       source: { kind: "wait", condition: "checks" },
       outcome: "completed",
       summary: "Wait over: CI on PR #7",
       detail: "Nodex · Wait over: CI on PR #7",
+    });
+    // A bad result says what went wrong, whether or not the Agent's reply does.
+    assert.deepInclude(f.notices.get("wake-red"), {
+      outcome: "failed",
+      summary: "Wait over: CI on PR #7 · 1 of 9 checks failed",
     });
     assert.deepEqual(f.notices.get("wake-overdue"), {
       source: { kind: "wait", condition: "checks" },

@@ -2195,9 +2195,9 @@ function CodexSidebarThreadHoverCard({
 }) {
   const intl = useIntl();
   const waitLabel = wait
-    ? chatWaitWakesBy(chatWaitPhrase(wait), wait)
+    ? chatWaitWakesBy(chatWaitPhrase(wait, intl), wait, intl)
     : usageLimitWait
-      ? usageLimitWaitPhrase(usageLimitWait.until)
+      ? usageLimitWaitPhrase(usageLimitWait.until, intl)
       : null;
   const resolvedProjectLabel = resolveSidebarThreadHoverCardProjectLabel(intl, item, projectLabel);
   const resolvedBranchName = normalizeSidebarHoverCardText(branchName);
@@ -2687,9 +2687,9 @@ function CodexSidebarThreadRowView({
   const waitPreview = !live.waiting
     ? null
     : live.usageLimitWait
-      ? { phrase: usageLimitWaitPhrase(live.usageLimitWait.until), summary: live.readback }
+      ? { phrase: usageLimitWaitPhrase(live.usageLimitWait.until, intl), summary: live.readback }
       : item.wait
-        ? { phrase: chatWaitPhrase(item.wait), summary: item.wait.summary }
+        ? { phrase: chatWaitPhrase(item.wait, intl), summary: item.wait.summary }
         : null;
   const previewText = previewLines
     ? resolveSidebarChatPreview({

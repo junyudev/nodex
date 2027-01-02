@@ -69,6 +69,11 @@ export interface CodexTurnCompletedNotificationEvent {
    * turn neither notifies nor turns the chat unread. Whoever ends that continuation tells them.
    */
   hasPendingContinuation: boolean;
+  /**
+   * Its person snoozed or settled the chat and the turn needs nothing from them, so the chat stays
+   * where they put it and nobody notifies them.
+   */
+  setAside: boolean;
 }
 
 export interface CodexUserInputRequestedNotificationEvent {
@@ -165,6 +170,7 @@ export type CodexNotificationSuppressionReason =
   | "pending-continuation"
   | "realtime-voice"
   | "remote-host-turn"
+  | "set-aside"
   | "setting-disabled";
 
 export type CodexNotificationDecision =
@@ -216,7 +222,8 @@ export function quietAutomationTurnReason(
 /**
  * Whether a finished turn hands its chat back to the person: nothing carries the chat on and no
  * Automation asked for quiet. Only such a turn turns the chat unread, raises it in their chat list
- * and is worth telling them about.
+ * and is worth telling them about, unless they set the chat aside and the turn needs nothing from
+ * them.
  */
 export function turnReturnsToPerson(
   event: Pick<
@@ -253,6 +260,7 @@ export function decideCodexTurnOccurrence(
   if (event.hasPendingContinuation) {
     return { type: "suppress", reason: "pending-continuation" };
   }
+  if (event.setAside) return { type: "suppress", reason: "set-aside" };
   return { type: "show" };
 }
 

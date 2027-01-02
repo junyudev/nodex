@@ -3149,8 +3149,10 @@ pub enum ProjectSessionIntent {
     SetUnread {
         unread: bool,
     },
-    /// The chat came back to the requesting Member. A new request additionally wakes a snooze
-    /// set before the request was observed.
+    /// The chat's Agent stopped. `asked_at` says it needs the requesting Member: a question, an
+    /// approval, a failure or news they must hear. That brings the chat back from a snooze or a
+    /// settlement made before it. Without one, the Agent only finished, and a chat they set aside
+    /// stays there; `stays_set_aside` in the result says so.
     RecordAttention {
         seen: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3301,6 +3303,10 @@ pub struct ProjectWorkspaceCommitValue {
     /// The Wait as a Wait command left it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<crate::waits::ChatWait>,
+    /// The Member still keeps the chat `RecordAttention` names snoozed or settled, because its Agent
+    /// stopped without needing them. Nobody is notified of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stays_set_aside: bool,
     pub affected_project_ids: Vec<String>,
     pub affected_session_ids: Vec<String>,
     pub affected_thread_ids: Vec<String>,

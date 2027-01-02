@@ -2,9 +2,10 @@
 //! state, such as its title, Project, archive state, activity and attention time, never depends on
 //! it.
 //!
-//! Settling a chat ends that Member's pin, snooze and unread
-//! state, and anything that asks for them again reopens it: their own message, marking it unread,
-//! a snooze ending, a pin, or its Agent stopping to ask for them.
+//! Settling a chat ends that Member's pin, snooze and unread state. What brings a settled chat back
+//! is the Member, with a message, a pin or an unread mark, or its Agent needing them. One rule says
+//! what needs them, for snoozed and settled chats alike: [`return_for_request`]. An Agent that only
+//! finishes leaves both where they are.
 use crate::infrastructure::sqlite::StoreError;
 use nodex_core_contracts::workspace::SessionSnooze;
 use rusqlite::{Connection, params};
@@ -166,7 +167,10 @@ pub(super) fn clear_woke(c: &Connection, member: &str, session: &str) -> Result<
     Ok(cleared)
 }
 
-pub(super) fn wake_for_request(
+/// The chat needed `member` at `asked_at` (Unix ms): a question, an approval, a failure or news they
+/// must hear. It reopens what they settled, and wakes what they snoozed before it asked; a snooze
+/// set since defers that very request.
+pub(super) fn return_for_request(
     c: &Connection,
     member: &str,
     session: &str,
@@ -180,7 +184,41 @@ pub(super) fn wake_for_request(
     )? {
         cancel_snooze(c, member, session)?;
     }
+    reopen(c, member, session)?;
     Ok(())
+}
+
+/// How `member` keeps a chat out of their open list, and since when (Unix ms).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SetAside {
+    Snoozed(i64),
+    Settled(i64),
+}
+
+impl SetAside {
+    pub(super) fn since(self) -> i64 {
+        match self {
+            Self::Snoozed(at) | Self::Settled(at) => at,
+        }
+    }
+}
+
+pub(super) fn set_aside(
+    c: &Connection,
+    member: &str,
+    session: &str,
+) -> Result<Option<SetAside>, StoreError> {
+    let (settled, snoozed, snoozed_at): (Option<i64>, bool, Option<i64>) = c.query_row(
+        "SELECT
+           (SELECT settled_at FROM member_session_settled WHERE member_id=?1 AND session_id=?2),
+           EXISTS(SELECT 1 FROM member_session_snoozes WHERE member_id=?1 AND session_id=?2),
+           (SELECT snoozed_at FROM member_session_snoozes WHERE member_id=?1 AND session_id=?2)",
+        params![member, session],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    Ok(settled
+        .map(SetAside::Settled)
+        .or_else(|| snoozed.then(|| SetAside::Snoozed(snoozed_at.unwrap_or(0)))))
 }
 
 /// Store one Member's snooze and end any pin and earlier return. Without a time, the chat stays

@@ -764,6 +764,11 @@ export interface ProjectionRunOutcome {
   readonly status: OrchestrationV2Run["status"];
   readonly completedAt: string | null;
   readonly finalAssistantItemId: TurnItemId | null;
+  /**
+   * The last notice the Run received was bad news: work it waited for failed, or a Wait ran out of
+   * time without an answer. Whatever the Agent wrote since, nothing it was told says it came right.
+   */
+  readonly lastNoticeFailed?: true;
   /** The Run waits for its usage limit to reset, then continues; absent otherwise. */
   readonly usageLimitWait?: {
     readonly until: string;
@@ -10615,6 +10620,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         usage_limit_wait_until: string | null;
         usage_limit_reset_at: string | null;
         usage_limit_message: string | null;
+        last_notice_failed: number | null;
       }>`
         SELECT run.run_id, run.status, run.completed_at, json_extract(run.payload_json, '$.startedAt') AS started_at,
           CASE WHEN ${sql.literal(usageLimitWaitRunSql("run"))}
@@ -10639,7 +10645,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND node.run_id = run.run_id
                   AND node.root_node_id = json_extract(run.payload_json, '$.rootNodeId')
               )
-            ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1) AS final_assistant_item_id
+            ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1) AS final_assistant_item_id,
+          (SELECT json_extract(item.payload_json, '$.outcome') = 'failed'
+              OR (json_extract(item.payload_json, '$.outcome') = 'unknown'
+                AND json_extract(item.payload_json, '$.source.kind') = 'wait')
+            FROM orchestration_v2_projection_turn_items item
+            WHERE item.thread_id = run.thread_id AND item.run_id = run.run_id
+              AND item.type = 'notification'
+            ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1) AS last_notice_failed
         FROM orchestration_v2_projection_runs run
         WHERE run.thread_id = ${query.threadId}
           AND ${
@@ -10669,6 +10682,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   rows[0].final_assistant_item_id === null
                     ? null
                     : TurnItemId.make(rows[0].final_assistant_item_id),
+                ...(rows[0].last_notice_failed === 1 ? { lastNoticeFailed: true as const } : {}),
                 ...(rows[0].usage_limit_wait_until === null
                   ? {}
                   : {
@@ -12872,6 +12886,15 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                       item.runId === run.id && item.type === "error" && item.status === "failed",
                   )
                 : undefined;
+            const notice = projection.turnItems
+              .filter((item) => item.runId === run.id && item.type === "notification")
+              .toSorted(
+                (left, right) => right.ordinal - left.ordinal || right.id.localeCompare(left.id),
+              )[0];
+            const lastNoticeFailed =
+              notice?.type === "notification" &&
+              (notice.outcome === "failed" ||
+                (notice.outcome === "unknown" && notice.source.kind === "wait"));
             return {
               ...(failure?.type === "error" ? { failureMessage: failure.failure.message } : {}),
               runId: run.id,
@@ -12880,6 +12903,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               status: run.status,
               completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
               finalAssistantItemId: final?.id ?? null,
+              ...(lastNoticeFailed ? { lastNoticeFailed: true as const } : {}),
             };
           }),
         ),

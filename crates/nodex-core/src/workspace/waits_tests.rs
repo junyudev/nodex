@@ -27,6 +27,7 @@ fn seen(summary: &str) -> WaitObservation {
     WaitObservation {
         observed_at_ms: now_ms(),
         summary: summary.into(),
+        failed: false,
     }
 }
 /// A Page whose active managed chat is `chat`, with a GitHub Source.

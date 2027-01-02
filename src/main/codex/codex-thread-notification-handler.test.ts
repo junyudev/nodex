@@ -198,6 +198,7 @@ describe("codex-thread-notification-handler", () => {
           heartbeatAssistantMessage: null,
           automationNotificationDecision: null,
           hasPendingContinuation: false,
+          setAside: false,
         },
         covered,
       );
@@ -264,6 +265,7 @@ describe("codex-thread-notification-handler", () => {
           },
           automationNotificationDecision: automationNotificationDecision("when_reported", status),
           hasPendingContinuation: false,
+          setAside: false,
         });
       emit(runtime, "completed");
       expect(runtime.shown).toHaveLength(0);
@@ -285,6 +287,7 @@ describe("codex-thread-notification-handler", () => {
         heartbeatAssistantMessage: null,
         automationNotificationDecision: null,
         hasPendingContinuation: false,
+        setAside: false,
       });
       const runtime = setup();
       runtime.source.eventListener?.(turn("turn-1", "interrupted"));
@@ -412,6 +415,7 @@ describe("codex-thread-notification-handler", () => {
         heartbeatAssistantMessage: null,
         automationNotificationDecision: null,
         hasPendingContinuation: false,
+        setAside: false,
       });
       expect(runtime.shown).toHaveLength(1);
       expect(runtime.shown[0]).toMatchObject({
@@ -480,6 +484,7 @@ describe("codex-thread-notification-handler", () => {
         heartbeatAssistantMessage: null,
         automationNotificationDecision: null,
         hasPendingContinuation: false,
+        setAside: false,
       });
       expect(runtime.shown).toMatchObject([
         {
@@ -557,6 +562,7 @@ describe("codex-thread-notification-handler", () => {
       heartbeatAssistantMessage: null,
       automationNotificationDecision: null,
       hasPendingContinuation: false,
+      setAside: false,
     };
     runtime.handle(event, { managed: true });
     expect(runtime.shown).toHaveLength(0);

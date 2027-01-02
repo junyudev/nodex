@@ -21,6 +21,13 @@ type Model = components["schemas"];
 export type WaitCondition = Model["WaitCondition"];
 export type WaitPullRequest = Model["WaitPullRequest"];
 
+/** One reading in the shape Core records. */
+export const observationOf = (reading: WaitReading, now: number): Model["WaitObservation"] => ({
+  observed_at_ms: now,
+  summary: reading.summary,
+  ...(reading.failed ? { failed: true } : {}),
+});
+
 const parseJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const MAX_STATUS_PAGES = 5;
 
