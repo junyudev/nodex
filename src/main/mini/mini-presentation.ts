@@ -15,6 +15,8 @@ interface MiniPresence {
   readonly coverage: MiniCoverage;
   readonly previewsDocked: boolean;
   readonly previewDockRequested: boolean;
+  /** Mini has to say how a window save stands, wherever else it would be off screen. */
+  readonly announcing: boolean;
 }
 
 export interface MiniPresentationState extends MiniPresence {
@@ -40,12 +42,16 @@ export function initialMiniPresentation(
     coverage: EMPTY_MINI_COVERAGE,
     previewsDocked: false,
     previewDockRequested: false,
+    announcing: false,
     geometry: { anchor: DEFAULT_MINI_ANCHOR, dock: { x: 0, y: 0 } },
     event: { kind: "hidden", generation: 0, reason: "idle" },
   };
 }
 
-function show(state: MiniPresentationState, kind: "focused" | "resting"): MiniPresentationState {
+function show(
+  state: MiniPresentationState,
+  kind: "focused" | "resting" | "notice",
+): MiniPresentationState {
   if (kind === state.event.kind) return state;
   return { ...state, event: { kind, generation: state.event.generation + 1, ...state.geometry } };
 }
@@ -61,17 +67,18 @@ function settle(state: MiniPresentationState, reason: MiniHideReason): MiniPrese
   }
   const shouldRest =
     state.visibility === "always" || (state.visibility === "active" && state.coverage.showing);
-  return shouldRest ? show(state, "resting") : hide(state, reason);
+  if (shouldRest) return show(state, "resting");
+  return state.announcing ? show(state, "notice") : hide(state, reason);
 }
 
 /**
  * Whether Mini stands in for the chats and Page Turns it covers: while it rests on screen, and while
- * it rests `When active` off screen, since their news is what brings it on screen. A focused Mini
- * has the person typing, and a Mini put away is not there to tell them, so the usual notifications
- * apply.
+ * it rests `When active` off screen, since their news is what brings it on screen. A notice of its
+ * own changes neither. A focused Mini has the person typing, and a Mini put away is not there to
+ * tell them, so the usual notifications apply.
  */
 export const miniStandsIn = ({ event, visibility }: MiniPresentationState): boolean =>
-  event.kind === "resting" || (event.kind === "hidden" && visibility === "active");
+  event.kind === "resting" || (event.kind !== "focused" && visibility === "active");
 
 export function transitionMiniPresentation(
   state: MiniPresentationState,
@@ -96,7 +103,8 @@ export function transitionMiniPresentation(
     case "presence": {
       const next = { ...state, ...action.update };
       if (next.visibility === "on-demand" && state.visibility !== "on-demand") {
-        return hide({ ...next, previewDockRequested: false }, "idle");
+        const put = { ...next, previewDockRequested: false };
+        return next.announcing ? show(put, "notice") : hide(put, "idle");
       }
       return next.event.kind === "focused" ? next : settle(next, "idle");
     }

@@ -12,8 +12,10 @@ import {
   type MiniPreviews,
   type MiniOpenTarget,
   type MiniPresentationEvent,
+  type MiniWindowSave,
 } from "../../../shared/mini";
-import type { InboxScope } from "../../../shared/inbox";
+import { LIBRARY_INBOX, type InboxScope } from "../../../shared/inbox";
+import { useSaveWindowCommand } from "@/lib/use-mini-settings";
 import { useComposerDictationCapabilityState } from "../dictation/use-composer-dictation-capability-state";
 import { supportsComposerDictation } from "../local-conversation/view/composer/use-composer-dictation";
 import { MiniCard, miniCardTitle } from "./mini-card";
@@ -30,6 +32,7 @@ import { MiniStack } from "./mini-stack";
 import { CENTERED_ON_DOCK, MINI_SURFACE_CLASS, miniDrawnSurface } from "./mini-surface";
 import { useMiniDockLayout } from "./use-mini-dock-layout";
 import { useMiniActivity } from "./use-mini-activity";
+import { MiniWindowSaveNotice } from "./mini-window-save";
 import { startMiniDrag } from "./mini-drag";
 
 /** Cards that follow their chat live; the rest show how they stand. */
@@ -44,7 +47,7 @@ type Notice =
 
 type Presentation =
   | { readonly kind: "hidden" }
-  | { readonly kind: "resting" | "focused"; readonly generation: number };
+  | { readonly kind: "resting" | "focused" | "notice"; readonly generation: number };
 
 /** What took the keyboard: the composer, or one card's reply. */
 type FocusTarget = { readonly kind: "composer" } | { readonly kind: "reply"; readonly key: string };
@@ -82,7 +85,12 @@ export function MiniPanel() {
   const [previews, setPreviews] = useState<MiniPreviews>(NO_MINI_PREVIEWS);
   useEffect(() => miniHost.onPreviews(setPreviews), []);
   const dictation = useComposerDictationCapabilityState(supportsComposerDictation());
-  const canDictate = dictation?.isEnabled === true && dictation.capabilities.composer;
+  const offers = {
+    dictate: dictation?.isEnabled === true && dictation.capabilities.composer,
+    saveWindow: useSaveWindowCommand().available,
+  };
+  const [windowSave, setWindowSave] = useState<MiniWindowSave | null>(null);
+  useEffect(() => miniHost.onWindowSave(setWindowSave), []);
 
   const reported = useRef<boolean | null>(null);
   const holdsKeyboard = useRef(false);
@@ -202,7 +210,9 @@ export function MiniPanel() {
     if (listing && working.some((card) => card.key === replyKey)) return;
     miniHost.release(focusedGeneration);
   }, [focusedGeneration, replyKey, cards, listing, working]);
-  const showCards = (cards.length > 0 || listing) && presentation.kind !== "hidden";
+  // Put away, Mini comes on screen only to say how a window save stands: no dock and no cards.
+  const atHand = presentation.kind === "resting" || presentation.kind === "focused";
+  const showCards = (cards.length > 0 || listing) && atHand;
   // Cards that leave from under the pointer never report it leaving.
   if (overCards && !showCards) setOverCards(false);
   // A glance's clock runs while it is the front card and nobody is reading the cards.
@@ -216,8 +226,8 @@ export function MiniPanel() {
     replyKey === null
       ? front.glance.id
       : null;
-  const dockWidth = miniDockWidth(canDictate);
-  useMiniDockLayout(frameRef, presentation.kind !== "hidden", dockWidth);
+  const dockWidth = miniDockWidth(offers);
+  useMiniDockLayout(frameRef, atHand, dockWidth);
   const stacked = !expanded && cards.length > 1;
   // Hiding never discards a chat Mini is still starting or could not start: those hold a message.
   const hideable = cards.filter((card) => card.kind !== "starting");
@@ -293,7 +303,7 @@ export function MiniPanel() {
           style={bottom ? { bottom: outerInset } : { top: outerInset }}
         >
           {/* Nearest the edge: the dock, or the composer grown out of it. */}
-          <div className="flex w-full shrink-0 flex-col gap-2">
+          <div className={cn("flex w-full shrink-0 flex-col gap-2", !atHand && "hidden")}>
             <MiniComposer
               projects={activity.projects}
               open={composing}
@@ -303,7 +313,7 @@ export function MiniPanel() {
               dockWidth={dockWidth}
               dock={
                 <MiniDock
-                  canDictate={canDictate}
+                  offers={offers}
                   cardCount={hideable.length + hidden.length + working.length}
                   hiddenCount={hidden.length}
                   cardsShown={hideable.length > 0 || listing}
@@ -313,6 +323,7 @@ export function MiniPanel() {
                     setDictateToken((token) => token + 1);
                     requestFocus({ kind: "composer" });
                   }}
+                  onSaveWindow={() => miniHost.saveWindow()}
                   onToggleCards={() => {
                     if (hideable.length || listing) return hideAll();
                     if (hidden.length) activity.reveal();
@@ -350,6 +361,19 @@ export function MiniPanel() {
               />
             ) : null}
           </AnimatePresence>
+          <AnimatePresence initial={false} mode="popLayout">
+            {windowSave ? (
+              <MiniWindowSaveNotice
+                key={windowSave.id}
+                save={windowSave}
+                onAct={(action) => miniHost.actOnWindowSave(windowSave.id, action)}
+                onOpen={() => {
+                  open({ kind: "inbox", scope: LIBRARY_INBOX });
+                  miniHost.actOnWindowSave(windowSave.id, "dismiss");
+                }}
+              />
+            ) : null}
+          </AnimatePresence>
           <AnimatePresence initial={false}>
             {showCards ? (
               <motion.div
@@ -366,7 +390,7 @@ export function MiniPanel() {
                 {/* Steps aside, rather than jumping, as a notice comes and goes beneath it. */}
                 <motion.div
                   layout="position"
-                  layoutDependency={notice !== null}
+                  layoutDependency={`${notice !== null}:${windowSave !== null}`}
                   transition={MINI_STACK_SPRING}
                   className="flex min-h-0 flex-col"
                   onPointerEnter={() => setOverCards(true)}

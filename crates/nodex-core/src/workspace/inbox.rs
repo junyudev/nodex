@@ -752,6 +752,7 @@ pub(super) fn send_message(
     agent: Option<&AgentWorkSelection>,
     start_request: Option<&ProjectWorkspaceInboxStartRequest>,
     require_confirmation: bool,
+    suggest_on_request: bool,
     assets_root: &std::path::Path,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     if agent.is_some() && reply_to_page_id.is_some() {
@@ -769,6 +770,13 @@ pub(super) fn send_message(
     {
         return Err(invalid(
             "Only a new message without a start can be saved for later",
+        ));
+    }
+    if suggest_on_request
+        && (start_request.is_some() || reply_to_page_id.is_some() || source.kind != "user")
+    {
+        return Err(invalid(
+            "Only a person's new message without a start can wait for them to ask for a suggestion",
         ));
     }
     if start_request.is_some() {
@@ -825,6 +833,12 @@ pub(super) fn send_message(
             if require_confirmation {
                 connection.execute(
                     "UPDATE inbox_entries SET require_confirmation=1 WHERE page_id=?1",
+                    [page_id],
+                )?;
+            }
+            if suggest_on_request {
+                connection.execute(
+                    "UPDATE inbox_entries SET suggest_on_request=1,suggestion_state='none' WHERE page_id=?1",
                     [page_id],
                 )?;
             }

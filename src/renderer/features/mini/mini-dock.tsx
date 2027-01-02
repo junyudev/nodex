@@ -1,11 +1,16 @@
 import { useIntl } from "@/lib/i18n";
 import type { ReactNode } from "react";
-import { DictationMicrophoneIcon, NewChatIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
+import {
+  ComposerAppshotIcon,
+  DictationMicrophoneIcon,
+  NewChatIcon,
+  NodexLogoMarkIcon,
+} from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { useMiniShortcut } from "@/lib/use-mini-settings";
+import { useMiniShortcut, useSaveWindowCommand } from "@/lib/use-mini-settings";
 import { cn } from "@/lib/utils";
 import type { CommandShortcutPresentation } from "../../../shared/command-keybindings";
-import { MINI_DOCK_HEIGHT, miniDockWidth } from "../../../shared/mini";
+import { MINI_DOCK_HEIGHT, miniDockWidth, type MiniDockOffers } from "../../../shared/mini";
 import { miniHost } from "./mini-host";
 import type { MiniStatus } from "./mini-model";
 
@@ -21,34 +26,38 @@ const STATUS_DOT: Record<MiniStatus, string | null> = {
 };
 
 /**
- * Mini at rest, drawn on the base it shares with the composer: the Nodex mark, then start a chat
- * or start one by voice. `New chat` names the shortcut that does the same from any app. A dot
- * beside the mark tells how your chats stand (pulsing green while work is under way, blue when
- * something needs you, amber when something failed), and the mark shows or hides their cards; with
- * the cards hidden it carries the count of what waits on you, never what is merely running.
+ * Mini at rest, drawn on the base it shares with the composer: the Nodex mark, then start a chat,
+ * start one by voice, or save the window in front to the Inbox. `New chat` and `Save window` name
+ * the shortcut that does the same from any app. A dot beside the mark tells how your chats stand
+ * (pulsing green while work is under way, blue when something needs you, amber when something
+ * failed), and the mark shows or hides their cards; with the cards hidden it carries the count of
+ * what waits on you, never what is merely running.
  * Right-clicking it offers Mini's own menu: Settings, and hiding Mini.
  */
 export function MiniDock({
-  canDictate,
+  offers,
   cardCount,
   hiddenCount,
   cardsShown,
   status,
   onNewChat,
   onDictate,
+  onSaveWindow,
   onToggleCards,
 }: {
-  readonly canDictate: boolean;
+  readonly offers: MiniDockOffers;
   readonly cardCount: number;
   readonly hiddenCount: number;
   readonly cardsShown: boolean;
   readonly status: MiniStatus;
   readonly onNewChat: () => void;
   readonly onDictate: () => void;
+  readonly onSaveWindow: () => void;
   readonly onToggleCards: () => void;
 }) {
   const intl = useIntl();
   const shortcut = useMiniShortcut();
+  const saveWindowShortcut = useSaveWindowCommand().shortcut;
   const counted = !cardsShown && hiddenCount > 0;
   const dot = counted ? null : STATUS_DOT[status];
   const mark = (
@@ -78,7 +87,7 @@ export function MiniDock({
         event.preventDefault();
         miniHost.menu();
       }}
-      style={{ height: MINI_DOCK_HEIGHT, width: miniDockWidth(canDictate) }}
+      style={{ height: MINI_DOCK_HEIGHT, width: miniDockWidth(offers) }}
     >
       {cardCount > 0 ? (
         <DockButton
@@ -111,12 +120,24 @@ export function MiniDock({
       >
         <NewChatIcon className="icon-sm" />
       </DockButton>
-      {canDictate ? (
+      {offers.dictate ? (
         <DockButton
           label={intl.formatMessage({ id: "mini.dock.dictate", defaultMessage: "Dictate" })}
           onClick={onDictate}
         >
           <DictationMicrophoneIcon className="icon-sm" />
+        </DockButton>
+      ) : null}
+      {offers.saveWindow ? (
+        <DockButton
+          label={intl.formatMessage({
+            id: "mini.dock.saveWindow",
+            defaultMessage: "Save window to Inbox",
+          })}
+          shortcut={saveWindowShortcut}
+          onClick={onSaveWindow}
+        >
+          <ComposerAppshotIcon />
         </DockButton>
       ) : null}
     </div>

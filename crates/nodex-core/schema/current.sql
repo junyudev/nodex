@@ -5557,7 +5557,7 @@ CREATE TABLE "inbox_entries" (
   important INTEGER NOT NULL DEFAULT 0 CHECK (important IN (0, 1)),
   source_automation_id TEXT,
   source_dispatch_id TEXT,
-  reply_to_page_id TEXT CHECK (reply_to_page_id IS NULL OR length(reply_to_page_id) BETWEEN 1 AND 512), actor_json TEXT CHECK(actor_json IS NULL OR json_valid(actor_json)), author_member_id TEXT REFERENCES members(id), moved_to_inbox INTEGER NOT NULL DEFAULT 0 CHECK (moved_to_inbox IN (0,1)), batch_id TEXT REFERENCES inbox_batches(batch_id) ON DELETE SET NULL, require_confirmation INTEGER NOT NULL DEFAULT 0 CHECK (require_confirmation IN (0,1)),
+  reply_to_page_id TEXT CHECK (reply_to_page_id IS NULL OR length(reply_to_page_id) BETWEEN 1 AND 512), actor_json TEXT CHECK(actor_json IS NULL OR json_valid(actor_json)), author_member_id TEXT REFERENCES members(id), moved_to_inbox INTEGER NOT NULL DEFAULT 0 CHECK (moved_to_inbox IN (0,1)), batch_id TEXT REFERENCES inbox_batches(batch_id) ON DELETE SET NULL, require_confirmation INTEGER NOT NULL DEFAULT 0 CHECK (require_confirmation IN (0,1)), suggest_on_request INTEGER NOT NULL DEFAULT 0 CHECK (suggest_on_request IN (0,1)),
   UNIQUE (library_id, seq),
   CHECK (source_kind = 'agent' OR (source_session_id IS NULL AND source_thread_id IS NULL AND source_turn_id IS NULL)),
   CHECK (source_kind <> 'user' OR (source_project_id IS NULL AND source_label IS NULL)),
@@ -6574,4 +6574,4 @@ BEGIN
   );
 END;
 
-PRAGMA user_version=245;
+PRAGMA user_version=246;

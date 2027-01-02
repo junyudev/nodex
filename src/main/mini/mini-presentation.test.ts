@@ -201,6 +201,31 @@ describe("Mini presentation", () => {
     expect(dispatch(released, { kind: "focus" }).event).toMatchObject(geometry);
   });
 
+  test("a put away Mini comes on screen only for its own notice, and leaves with it", () => {
+    for (const visibility of ["on-demand", "active"] as const) {
+      const hidden = initialMiniPresentation(visibility);
+      const announcing = dispatch(hidden, { kind: "presence", update: { announcing: true } });
+      expect(announcing.event.kind).toBe("notice");
+      // Its news is about a window, so it speaks for no chat it did not already speak for.
+      expect(miniStandsIn(announcing)).toBe(miniStandsIn(hidden));
+      // Mini opens over its notice, and the notice is still there once Mini is put away again.
+      const focused = dispatch(announcing, { kind: "shortcut" });
+      expect(focused.event.kind).toBe("focused");
+      const released = dispatch(focused, { kind: "shortcut" });
+      expect(released.event.kind).toBe("notice");
+      const quiet = dispatch(released, { kind: "presence", update: { announcing: false } });
+      expect(quiet.event).toMatchObject({ kind: "hidden", reason: "idle" });
+    }
+    const resting = dispatch(initialMiniPresentation("always"), {
+      kind: "presence",
+      update: { announcing: true },
+    });
+    expect(resting.event.kind).toBe("resting");
+    expect(
+      dispatch(resting, { kind: "presence", update: { visibility: "on-demand" } }).event.kind,
+    ).toBe("notice");
+  });
+
   test("renderer loss clears its activity before a replacement is ready", () => {
     const active = dispatch(initialMiniPresentation("active"), {
       kind: "presence",
@@ -216,7 +241,7 @@ describe("Mini presentation", () => {
 describe("Mini placement", () => {
   const workArea = { x: -1600, y: 32, width: 1600, height: 940 };
   const display = { workArea, bounds: { x: -1600, y: 0, width: 1600, height: 1000 } };
-  const dockWidth = miniDockWidth(true);
+  const dockWidth = miniDockWidth({ dictate: true, saveWindow: false });
 
   test("starts at bottom center, with the dock 12 DIP above the work area's edge", () => {
     const dock = miniDockAtAnchor(workArea, dockWidth);

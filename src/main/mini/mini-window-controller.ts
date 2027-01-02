@@ -7,6 +7,7 @@ import {
   MINI_READBACK_CHANNEL,
   MINI_ROUTE,
   MINI_SEEN_CHANNEL,
+  MINI_WINDOW_SAVE_CHANNEL,
   NO_MINI_PREVIEWS,
   miniDockWidth,
   type MiniPoint,
@@ -15,6 +16,7 @@ import {
   type MiniSeen,
   type MiniCoverage,
   type MiniVisibility,
+  type MiniWindowSave,
 } from "../../shared/mini";
 import type { ReadbackEvent } from "../../shared/readback";
 import type {
@@ -62,6 +64,7 @@ export class MiniWindowController {
   #contentLayout: MiniContentLayout | null = null;
   #lastPreviewHost: { alignment: RemoteHostedPipAnchorAlignment; geometry: string } | null = null;
   #previewChats = NO_MINI_PREVIEWS.chats;
+  #windowSave: MiniWindowSave | null = null;
   #lastSentSeen: MiniSeen | null = null;
   #disposed = false;
   #recreate: ReturnType<typeof setTimeout> | null = null;
@@ -71,7 +74,7 @@ export class MiniWindowController {
   #displayId: number | null;
   #lastPlacement: MiniPlacementSettings;
   #screenDock: MiniPoint | null = null;
-  #dockWidth = miniDockWidth(false);
+  #dockWidth = miniDockWidth({ dictate: false, saveWindow: false });
   #drag: MiniDragState | null = null;
   #blurHolds = new Map<symbol, number>();
 
@@ -192,6 +195,7 @@ export class MiniWindowController {
 
   ready(): void {
     this.#rendererReady = true;
+    this.#sendWindowSave();
     if (this.#shownGeneration === this.generation) {
       this.#sendPresentation();
       this.#syncPreviewHost();
@@ -320,6 +324,22 @@ export class MiniWindowController {
     )
       return EMPTY_MINI_COVERAGE;
     return this.#state.coverage;
+  }
+
+  get windowSave(): MiniWindowSave | null {
+    return this.#windowSave;
+  }
+
+  /** Says how a window save stands, bringing Mini on screen for it, or takes the notice away. */
+  presentWindowSave(save: MiniWindowSave | null): void {
+    this.#windowSave = save;
+    this.#sendWindowSave();
+    this.apply({ kind: "presence", update: { announcing: save !== null } });
+  }
+
+  #sendWindowSave(): void {
+    if (this.#rendererReady)
+      safeSendToWindow(this.#window, MINI_WINDOW_SAVE_CHANNEL, [this.#windowSave]);
   }
 
   /** Shows or takes back a Readback on Mini; false when its renderer cannot take it now. */

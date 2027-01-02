@@ -85,6 +85,7 @@ import { ApplicationMenuRuntime } from "../../host-runtime/ApplicationMenuRuntim
 import { DesktopNotificationRuntime } from "../../host-runtime/DesktopNotificationRuntime";
 import { shell } from "electron";
 import { MiniRuntime } from "../../mini/MiniRuntime";
+import { WindowSaveRuntime } from "../../window-save/WindowSaveRuntime";
 import { DictationRuntime } from "../../host-runtime/DictationRuntime";
 import { StoreAdministrationSchedulerRuntime } from "../../host-runtime/StoreAdministrationSchedulerRuntime";
 import { safeBroadcastToWindows } from "../../ipc-safe-send";
@@ -212,6 +213,7 @@ export const live: Layer.Layer<
   | AgentRuntimeProviderConfiguration
   | DictationRuntime
   | MiniRuntime
+  | WindowSaveRuntime
   | DesktopNotificationRuntime
   | StoreAdministrationSchedulerRuntime
   | ElectronIpc
@@ -226,6 +228,7 @@ export const live: Layer.Layer<
     const config = yield* MainConfig;
     const dictation = yield* DictationRuntime;
     const mini = yield* MiniRuntime;
+    const windowSaves = yield* WindowSaveRuntime;
     const notifications = yield* DesktopNotificationRuntime;
     const ipc = yield* ElectronIpc;
     const menus = yield* ApplicationMenuRuntime;
@@ -376,30 +379,44 @@ export const live: Layer.Layer<
       menus.refresh(state);
       safeBroadcastToWindows(windows.appRenderers(), COMMAND_KEYBINDINGS_CHANGED_CHANNEL, [state]);
     };
+    /** Commands this app registers with the system, each by the feature that answers it. */
+    const globalCommands = [
+      { commandId: "openMini", ...mini },
+      { commandId: "saveWindowToInbox", ...windowSaves },
+    ];
+    const decorateKeymap = (state: CommandKeymapState): CommandKeymapState =>
+      globalCommands.reduce((decorated, owner) => owner.decorateKeymap(decorated), state);
     const commitKeymap = (
       mutation: PreparedCommandKeymapMutation,
     ): Effect.Effect<CommandKeybindingMutationResult, ApplicationSettingsIpcError> => {
       const { nextState, previousState, command } = mutation;
-      const syncMini =
-        command.type === "reset-command-keybindings" ||
-        command.commandId === "openMini" ||
-        getPrimaryCommandAccelerator(previousState, "openMini") !==
-          getPrimaryCommandAccelerator(nextState, "openMini");
+      const changed = globalCommands.filter(
+        ({ commandId }) =>
+          command.type === "reset-command-keybindings" ||
+          command.commandId === commandId ||
+          getPrimaryCommandAccelerator(previousState, commandId) !==
+            getPrimaryCommandAccelerator(nextState, commandId),
+      );
+      const restore = Effect.forEach(
+        changed,
+        (owner) => owner.syncCommandKeymap(previousState).pipe(Effect.ignore),
+        { discard: true },
+      ).pipe(Effect.andThen(dictation.restoreCommandKeymap(previousState)));
       return Effect.gen(function* () {
         const rejection = yield* dictation.syncCommandKeymap(nextState);
         if (rejection)
           return {
             type: "rejected" as const,
-            state: mini.decorateKeymap(previousState),
+            state: decorateKeymap(previousState),
             reason: rejection,
           };
-        if (syncMini) {
-          const reason = yield* mini.syncCommandKeymap(nextState);
+        for (const owner of changed) {
+          const reason = yield* owner.syncCommandKeymap(nextState);
           if (reason) {
-            yield* dictation.restoreCommandKeymap(previousState);
+            yield* restore;
             return {
               type: "rejected" as const,
-              state: mini.decorateKeymap(previousState),
+              state: decorateKeymap(previousState),
               reason,
             };
           }
@@ -407,16 +424,11 @@ export const live: Layer.Layer<
         const snapshot = yield* applicationSettings
           .update(command, { expectedRevision: mutation.expectedRevision })
           .pipe(Effect.mapError(settingsError("commit-command-keybindings")));
-        const state = mini.decorateKeymap(snapshot.commandKeymap);
+        const state = decorateKeymap(snapshot.commandKeymap);
         yield* Effect.sync(() => broadcastKeymap(state));
         return { type: "applied" as const, state };
       }).pipe(
-        Effect.catch((cause) =>
-          Effect.all([
-            dictation.restoreCommandKeymap(previousState).pipe(Effect.ignore),
-            syncMini ? mini.restoreCommandKeymap(previousState).pipe(Effect.ignore) : Effect.void,
-          ]).pipe(Effect.andThen(Effect.fail(cause))),
-        ),
+        Effect.catch((cause) => restore.pipe(Effect.ignore, Effect.andThen(Effect.fail(cause)))),
         Effect.mapError((cause) =>
           cause instanceof ApplicationSettingsIpcError
             ? cause
@@ -453,7 +465,7 @@ export const live: Layer.Layer<
               type: "rejected" as const,
               result: {
                 type: "rejected" as const,
-                state: mini.decorateKeymap(snapshot.commandKeymap),
+                state: decorateKeymap(snapshot.commandKeymap),
                 reason: cause.rejection,
               },
             })),
@@ -1018,7 +1030,7 @@ export const live: Layer.Layer<
       ),
     );
     yield* handleRead("codex-command-keymap-state", "Command keybindings", (value) =>
-      mini.decorateKeymap(value.commandKeymap),
+      decorateKeymap(value.commandKeymap),
     );
     yield* ipc.handlePlainCommand(
       "set-codex-command-keybinding",

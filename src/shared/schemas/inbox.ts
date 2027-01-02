@@ -253,6 +253,7 @@ export const InboxSendInputSchema = z
     body: messageBody,
     start: InboxStartRequestSchema.optional(),
     requireConfirmation: z.boolean().optional(),
+    suggestOnRequest: z.boolean().optional(),
     agent: AgentSelectionSchema.optional(),
   })
   .strict()
@@ -264,6 +265,11 @@ export const InboxSendInputSchema = z
     (input) =>
       !input.requireConfirmation || !(input.start || input.replyToPageId || input.turnEpisode),
     "Only a new message without a start can be saved for later",
+  )
+  .refine(
+    (input) =>
+      !input.suggestOnRequest || !(input.start || input.replyToPageId || input.turnEpisode),
+    "Only a new message without a start can wait to be asked about",
   ) satisfies z.ZodType<InboxSendInput>;
 
 export const InboxEditInputSchema = z

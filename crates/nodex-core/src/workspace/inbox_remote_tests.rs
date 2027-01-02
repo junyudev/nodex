@@ -714,6 +714,7 @@ fn queued_member_withdrawal(withdrawal: &'static str) {
                 "queued-after-revoke",
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     page_id: "019d0000-0000-7000-8000-000000000099".into(),
@@ -792,6 +793,7 @@ fn a_member_can_dispatch_across_projects_in_their_space_and_the_host_keeps_deliv
         "bob:capture",
         ProjectWorkspaceIntent::SendInboxMessage {
             require_confirmation: false,
+            suggest_on_request: false,
             agent: None,
             start: None,
             reply_to_page_id: None,

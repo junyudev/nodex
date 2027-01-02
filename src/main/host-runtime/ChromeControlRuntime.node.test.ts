@@ -566,7 +566,6 @@ describe("RemoteHostedPipIntegration", () => {
           restingCoverage: () => ({ chats: [], turns: [], showing: false }),
           presentReadback: () => false,
           syncCommandKeymap: () => Effect.succeed(null),
-          restoreCommandKeymap: () => Effect.void,
           decorateKeymap: (state) => state,
           withDialog: (_, open) => open(),
         });

@@ -49,6 +49,12 @@ const makePlatform = (
     helperAvailable: () => true,
     findWindowBehind: async () => externalTarget,
     readWindowContent: async () => 'Window: "Nodex", App: Safari\nAXWindow',
+    captureWindow: async () => ({
+      picture: "saved",
+      text: "",
+      textOutcome: "read",
+      textTruncated: false,
+    }),
     listWindowSources: async () => [fakeSource()],
     displayScaleFactor: () => 2,
     createId: () => `id-${++id}`,

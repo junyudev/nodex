@@ -439,7 +439,7 @@ fn hand_back(
             params![id, session],
         )?;
         connection.execute("UPDATE inbox_suggestion_requests SET state='superseded',generation=generation+1,correction=NULL WHERE state='pending' AND request_id IN (SELECT request_id FROM inbox_suggestion_request_pages WHERE page_id=?1)",[id])?;
-        connection.execute("UPDATE inbox_entries SET current_proposal_id=NULL,suggestion_state='waiting',suggestion_error=NULL,suggestion_request_id=NULL,revision=revision+1,submitted_at=?2,updated_at=?2 WHERE page_id=?1",params![id,now])?;
+        connection.execute("UPDATE inbox_entries SET current_proposal_id=NULL,suggestion_state=CASE WHEN suggest_on_request THEN 'none' ELSE 'waiting' END,suggestion_error=NULL,suggestion_request_id=NULL,revision=revision+1,submitted_at=?2,updated_at=?2 WHERE page_id=?1",params![id,now])?;
         connection.execute(
             "INSERT INTO chat_message_handback_pages VALUES(?1,?2)",
             params![receipt, id],

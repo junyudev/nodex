@@ -514,7 +514,7 @@ pub(in crate::workspace) fn apply_reliable(
                         operation_id,
                     )?;
                     if !scheduled::refence(connection, &page_id, &now)? {
-                        connection.execute("UPDATE inbox_entries SET suggestion_state=CASE WHEN source_kind='nodex' THEN 'none' ELSE 'waiting' END,suggestion_error=NULL,revision=revision+1,updated_at=?2 WHERE page_id=?1",params![page_id,now])?;
+                        connection.execute("UPDATE inbox_entries SET suggestion_state=CASE WHEN source_kind='nodex' OR suggest_on_request THEN 'none' ELSE 'waiting' END,suggestion_error=NULL,revision=revision+1,updated_at=?2 WHERE page_id=?1",params![page_id,now])?;
                     }
                     if edit.title_markdown.is_some() {
                         connection.execute("UPDATE inbox_entries SET provisional_title=(SELECT title FROM document_materializations WHERE document_id=(SELECT document_id FROM pages WHERE block_id=?1)) WHERE page_id=?1",[&page_id])?;

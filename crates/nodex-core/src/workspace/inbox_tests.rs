@@ -257,6 +257,7 @@ fn send_to(module: &ProjectWorkspaceModule, id: &str, text: &str, project_id: Op
         &format!("send:{id}"),
         ProjectWorkspaceIntent::SendInboxMessage {
             require_confirmation: false,
+            suggest_on_request: false,
             agent: None,
             start: None,
             reply_to_page_id: None,
@@ -284,6 +285,7 @@ fn captured_message_assigns_its_page_to_an_agent_without_auto_start() {
     let capture =
         |id: &str, reply_to_page_id: Option<String>| ProjectWorkspaceIntent::SendInboxMessage {
             require_confirmation: false,
+            suggest_on_request: false,
             agent: Some(agent.clone()),
             start: None,
             reply_to_page_id,
@@ -540,6 +542,7 @@ fn project_selection_preserves_the_profile_inbox() {
                 "project-send",
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -802,6 +805,7 @@ fn inbox_fork_confirm_creates_the_destination_once_and_freezes_the_handoff() {
                 &format!("capture:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -1603,6 +1607,7 @@ fn agents_capture_authenticated_provenance_with_a_replay_safe_turn_cap() {
         }),
         intent: Box::new(ProjectWorkspaceIntent::SendInboxMessage {
             require_confirmation: false,
+            suggest_on_request: false,
             agent: None,
             start: None,
             reply_to_page_id: None,
@@ -1702,6 +1707,7 @@ fn command_line_sends_are_labeled_with_their_project() {
     };
     let intent = |id: &str| ProjectWorkspaceIntent::SendInboxMessage {
         require_confirmation: false,
+        suggest_on_request: false,
         agent: None,
         start: None,
         reply_to_page_id: None,
@@ -2113,6 +2119,7 @@ fn agent_send(
                 provenance: Box::new(provenance.clone()),
                 intent: Box::new(ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -2287,6 +2294,7 @@ fn session_follow_ups_track_the_agents_messages_after_routing() {
                 "cli:follow-ups",
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -2728,6 +2736,7 @@ fn only_the_desktop_app_chooses_a_project_inbox() {
                     "cli:choose",
                     ProjectWorkspaceIntent::SendInboxMessage {
                         require_confirmation: false,
+                        suggest_on_request: false,
                         agent: None,
                         start: None,
                         reply_to_page_id: None,
@@ -2750,6 +2759,7 @@ fn only_the_desktop_app_chooses_a_project_inbox() {
             "send:missing",
             ProjectWorkspaceIntent::SendInboxMessage {
                 require_confirmation: false,
+                suggest_on_request: false,
                 agent: None,
                 start: None,
                 reply_to_page_id: None,
@@ -4146,6 +4156,7 @@ fn unchanged_suggestion_titles_settle_without_document_edits() {
             "send:titled",
             ProjectWorkspaceIntent::SendInboxMessage {
                 require_confirmation: false,
+                suggest_on_request: false,
                 agent: None,
                 start: None,
                 reply_to_page_id: None,
@@ -4428,6 +4439,7 @@ fn deleting_a_lost_reply_capture_never_resurrects_its_page_on_replay() {
     let module = &workspace.module;
     let intent = ProjectWorkspaceIntent::SendInboxMessage {
         require_confirmation: false,
+        suggest_on_request: false,
         agent: None,
         start: None,
         reply_to_page_id: None,
@@ -5565,6 +5577,7 @@ fn send_error(module: &ProjectWorkspaceModule, id: &str, body: &str) -> CoreErro
         &format!("send:{id}"),
         ProjectWorkspaceIntent::SendInboxMessage {
             require_confirmation: false,
+            suggest_on_request: false,
             agent: None,
             start: None,
             reply_to_page_id: None,
@@ -8342,6 +8355,7 @@ mod scheduled {
                 }),
                 intent: Box::new(ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -10629,6 +10643,7 @@ mod start_requests {
     ) -> ProjectWorkspaceIntent {
         ProjectWorkspaceIntent::SendInboxMessage {
             require_confirmation: false,
+            suggest_on_request: false,
             agent: None,
             start: Some(Box::new(start)),
             reply_to_page_id: None,

@@ -1452,6 +1452,19 @@ provides attribution, and removing it drops Agent authorship.
   operations require a primary window. The panel denies new windows and renderer-initiated
   navigation.
 
+### Saved windows
+
+- Saving a window to the Inbox reads another app only inside a request the person makes with its
+  shortcut or Mini's button. No renderer or Agent can name the window, and only Mini's registered
+  panel may ask over IPC. The helper reports missing Screen Recording or Accessibility access
+  without prompting; a prompt appears only after the person chooses `Allow…`.
+- The helper leaves password fields out of a window's text. Everything else the window shows can be
+  private, so Core keeps the message out of automatic suggestions unless the person included saved
+  windows in Settings → Inbox, and its text is stored as literal code, where it cannot form links,
+  mentions or Blocks.
+- A capture waits for Core in an owner-only folder of the Profile and is deleted once its message
+  is confirmed.
+
 ### Mini companion
 
 - Mini companion IPC admits only the registered panel's trusted top-level app renderer.

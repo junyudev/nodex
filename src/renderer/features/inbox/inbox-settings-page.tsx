@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/settings";
 import { toast } from "@/components/ui/toast";
 import { errorMessage } from "@/lib/error-message";
+import { useSaveWindowCommand } from "@/lib/use-mini-settings";
 import { useInboxSettingsQuery, useUpdateInboxSettings } from "./use-inbox";
 import {
   InboxChatAgentPicker,
@@ -85,6 +86,7 @@ export function InboxSettingsPage() {
   // The same Agents, and the same pickers, as the Inbox's own settings panel.
   const agents = useInboxAgents();
   const ready = agents.state === "ready";
+  const canSaveWindows = useSaveWindowCommand().available;
 
   const failed = (error: unknown) =>
     toast.danger(
@@ -214,6 +216,29 @@ export function InboxSettingsPage() {
             onChange={(suggestionConcurrency, settled) => save({ suggestionConcurrency }, settled)}
           />
         </SettingRow>
+        {canSaveWindows ? (
+          <SettingRow
+            label={intl.formatMessage({
+              id: "inbox.inboxSettingsPage.suggestSavedWindows",
+              defaultMessage: "Include windows you save",
+            })}
+            description={intl.formatMessage({
+              id: "inbox.inboxSettingsPage.suggestSavedWindowsDescription",
+              defaultMessage:
+                "Send a saved window’s picture and text to the Agent above, as with other messages. Off, Nodex reads one only when you ask for a suggestion.",
+            })}
+          >
+            <NodexSwitch
+              ariaLabel={intl.formatMessage({
+                id: "inbox.inboxSettingsPage.suggestSavedWindows",
+                defaultMessage: "Include windows you save",
+              })}
+              checked={settings.suggestSavedWindows}
+              disabled={settings.suggestions === "off"}
+              onCheckedChange={(suggestSavedWindows) => save({ suggestSavedWindows })}
+            />
+          </SettingRow>
+        ) : null}
         <NodexSettingsStackedRow
           label={intl.formatMessage({
             id: "inbox.inboxSettingsPage.routingPreferences",

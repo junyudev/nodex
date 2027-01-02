@@ -66,6 +66,7 @@ pub(super) fn request(
            AND CASE WHEN ?5 IS NULL THEN rows.place='inbox' ELSE rows.page_id IN (SELECT value FROM json_each(?5)) END
            AND NOT {deferred}
            AND ((rows.row_kind='intake' AND entry.source_kind NOT IN ('automation','nodex')
+                 AND (?5 IS NOT NULL OR NOT entry.suggest_on_request)
                  AND json_extract(episode.signature,'$[1]')='triage'
                  AND EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=rows.page_id AND intake.triage))
              OR (rows.row_kind='turn' AND json_extract(episode.signature,'$[1]')<>'approval'))

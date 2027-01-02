@@ -645,6 +645,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 245,
         apply: migrate_v244_to_v245,
     },
+    MigrationStep {
+        from_revision: 245,
+        to_revision: 246,
+        apply: migrate_v245_to_v246,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3072,6 +3077,22 @@ fn migrate_v235_to_v236(
     Ok(())
 }
 
+/// A message can keep Nodex from reading it until a person asks for a suggestion.
+fn migrate_v245_to_v246(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v245_to_v246.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"inbox_suggestion_on_request":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 /// A message saved for later waits for an explicit decision even with standing consent.
 fn migrate_v244_to_v245(
     connection: &Connection,
@@ -4974,6 +4995,7 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
         ALTER TABLE inbox_proposals ADD COLUMN batch_id TEXT;
         ALTER TABLE inbox_entries ADD COLUMN batch_id TEXT;
         ALTER TABLE inbox_entries ADD COLUMN moved_to_inbox INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE inbox_entries ADD COLUMN suggest_on_request INTEGER NOT NULL DEFAULT 0;
         CREATE TABLE chat_message_handback_pages (receipt_id TEXT, page_id TEXT);
         ALTER TABLE data_source_relation_edges ADD COLUMN target_data_source_id TEXT REFERENCES data_sources(id);",
     )?;
@@ -5076,6 +5098,7 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
         ALTER TABLE inbox_entries DROP COLUMN reply_to_page_id;
         ALTER TABLE inbox_entries DROP COLUMN nodex_idempotency_key;
         ALTER TABLE inbox_entries DROP COLUMN moved_to_inbox;
+        ALTER TABLE inbox_entries DROP COLUMN suggest_on_request;
         ALTER TABLE inbox_entries DROP COLUMN batch_id;
         ALTER TABLE inbox_proposals DROP COLUMN batch_id;
         ALTER TABLE inbox_proposals DROP COLUMN auto_confirm_pending;
@@ -5111,6 +5134,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"),
             include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"),
             include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"),
             include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"),
@@ -5804,6 +5828,7 @@ mod tests {
             )
             .unwrap();
         with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
@@ -10351,6 +10376,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
@@ -10465,6 +10491,7 @@ mod tests {
                 adapter,
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -10491,6 +10518,7 @@ mod tests {
                 rewind_tables(
                     c,
                     &[
+                        include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"),
                         include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"),
                         include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"),
                         include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"),
@@ -10559,6 +10587,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
@@ -10715,6 +10744,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v243-to-v242.sql"))?;
@@ -10900,7 +10930,8 @@ mod tests {
                 (241, 242),
                 (242, 243),
                 (243, 244),
-                (244, 245)
+                (244, 245),
+                (245, 246)
             ]
         );
     }
@@ -10960,6 +10991,8 @@ mod tests {
     fn wait_run_migration_keeps_the_runs_already_working_for_borrowed_pages() {
         let mut c = Connection::open_in_memory().unwrap();
         install_current_schema(&mut c).unwrap();
+        c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))
+            .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))
             .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))
@@ -11918,6 +11951,7 @@ mod tests {
                     store_epoch: StoreEpoch(epoch.clone()),
                     intent: ProjectWorkspaceIntent::SendInboxMessage {
                         require_confirmation: false,
+                        suggest_on_request: false,
                         agent: None,
                         start: None,
                         reply_to_page_id: None,
@@ -12154,6 +12188,7 @@ mod tests {
                 &format!("send:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -12487,6 +12522,7 @@ mod tests {
                 &format!("send:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,
@@ -12546,6 +12582,7 @@ mod tests {
                 "send:erased",
                 ProjectWorkspaceIntent::SendInboxMessage {
                     require_confirmation: false,
+                    suggest_on_request: false,
                     agent: None,
                     start: None,
                     reply_to_page_id: None,

@@ -1118,8 +1118,18 @@ export function InboxTriage({
         };
       case "undecided":
         return {
-          // With nothing suggested, the card is the message alone.
-          strip: null,
+          // With nothing suggested, the card is the message alone, unless its owner has to know why.
+          strip:
+            item.suggestOnRequest && offers.suggest ? (
+              <Settle id="suggest-on-request">
+                <Notice tone="quiet">
+                  <FormattedMessage
+                    id="inbox.inboxTriage.suggestOnRequest"
+                    defaultMessage="Nodex’s Agent hasn’t seen this window. Suggest sends it the picture and text."
+                  />
+                </Notice>
+              </Settle>
+            ) : null,
           actions: (
             <Row>
               <InboxIconActions>

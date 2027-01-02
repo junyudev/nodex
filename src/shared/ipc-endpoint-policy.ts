@@ -482,6 +482,8 @@ type ControlEndpointPolicy =
   | "mini:release"
   | "mini:open"
   | "mini:menu"
+  | "mini:save-window"
+  | "mini:window-save-action"
   | "global-dictation:event"
   | "global-dictation-hotkey-capture:cancel"
   | "global-dictation:keyboard-layout:update"

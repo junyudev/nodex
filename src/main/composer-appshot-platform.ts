@@ -5,11 +5,13 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { desktopCapturer, screen, type DesktopCapturerSource, type Rectangle } from "electron";
 
-const MAX_HELPER_OUTPUT_BYTES = 128 * 1024;
+/** Holds the helper's longest text even when JSON escapes every character of it. */
+const MAX_HELPER_OUTPUT_BYTES = 512 * 1024;
 const MAX_CAPTURE_DIMENSION = 4_096;
 const FIND_WINDOW_TIMEOUT_MS = 5_000;
 /** Outlasts the helper's own traversal limit, so a slow app yields a partial tree. */
 const READ_CONTENT_TIMEOUT_MS = 25_000;
+const CAPTURE_WINDOW_TIMEOUT_MS = 15_000;
 
 export interface HelperWindowBounds {
   readonly x: number;
@@ -27,6 +29,15 @@ export interface ComposerAppshotHelperTarget {
   readonly bounds: HelperWindowBounds;
 }
 
+/** One window as its picture and its readable text; either can be missing without the other. */
+export interface AppshotWindowCapture {
+  /** `saved` once the PNG is at the requested path. */
+  readonly picture: "saved" | "permission" | "failed";
+  readonly text: string;
+  readonly textOutcome: "read" | "permission" | "unreadable";
+  readonly textTruncated: boolean;
+}
+
 /** The true native seam used by the Appshot Module in production and tests. */
 export interface ComposerAppshotPlatform {
   readonly platform: NodeJS.Platform;
@@ -39,6 +50,12 @@ export interface ComposerAppshotPlatform {
     target: ComposerAppshotHelperTarget,
     signal: AbortSignal,
   ) => Promise<string>;
+  /** Saves a picture of this window alone, and reads what it says, in one request. */
+  readonly captureWindow: (
+    target: ComposerAppshotHelperTarget,
+    picturePath: string,
+    signal: AbortSignal,
+  ) => Promise<AppshotWindowCapture>;
   readonly listWindowSources: (thumbnailSize: {
     readonly width: number;
     readonly height: number;
@@ -106,6 +123,25 @@ export function parseComposerAppshotHelperTarget(
     windowTitle,
     bounds: { x, y, width, height },
   };
+}
+
+export function parseAppshotWindowCapture(value: unknown): AppshotWindowCapture {
+  if (
+    isRecord(value) &&
+    (value.picture === "saved" || value.picture === "permission" || value.picture === "failed") &&
+    (value.textOutcome === "read" ||
+      value.textOutcome === "permission" ||
+      value.textOutcome === "unreadable") &&
+    typeof value.text === "string" &&
+    typeof value.textTruncated === "boolean"
+  )
+    return {
+      picture: value.picture,
+      text: value.text,
+      textOutcome: value.textOutcome,
+      textTruncated: value.textTruncated,
+    };
+  throw new Error("Appshot helper returned an invalid window capture");
 }
 
 export function resolveComposerAppshotCaptureSize(input: {
@@ -222,6 +258,20 @@ export function makeComposerAppshotLivePlatform(
       }
       return content.axTree;
     },
+    captureWindow: async (target, picturePath, signal) =>
+      parseAppshotWindowCapture(
+        await runComposerAppshotHelper(
+          helperExecutable,
+          [
+            "window-capture",
+            String(target.processIdentifier),
+            String(target.windowId),
+            picturePath,
+          ],
+          CAPTURE_WINDOW_TIMEOUT_MS,
+          signal,
+        ),
+      ),
     listWindowSources: (thumbnailSize) =>
       desktopCapturer.getSources({
         types: ["window"],

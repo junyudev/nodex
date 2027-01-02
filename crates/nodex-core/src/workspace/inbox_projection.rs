@@ -286,6 +286,7 @@ pub(super) fn item(
         moved_to_inbox: false,
         batch: None,
         waiting: false,
+        suggest_on_request: false,
         suggestion_state,
         suggestion_error,
         scope,

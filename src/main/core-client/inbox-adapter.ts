@@ -437,6 +437,7 @@ export const inboxItemFromCore = (item: CoreInboxItem): InboxItem => ({
   movedToInbox: item.moved_to_inbox,
   batch: item.batch ? batchFromCore(item.batch) : null,
   waiting: item.waiting,
+  suggestOnRequest: item.suggest_on_request ?? false,
   suggestionState: item.suggestion_state,
   suggestionError: item.suggestion_error ?? null,
   scope: inboxScopeFromCore(item.scope),

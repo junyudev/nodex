@@ -10,6 +10,7 @@ import {
   MINI_PREVIEWS_CHANNEL,
   MINI_READBACK_CHANNEL,
   MINI_SEEN_CHANNEL,
+  MINI_WINDOW_SAVE_CHANNEL,
   type MiniCompanionEvent,
   type MiniCompanionMethod,
   type MiniContentLayout,
@@ -20,6 +21,8 @@ import {
   type MiniPreviews,
   type MiniPreviewVisibility,
   type MiniSeen,
+  type MiniWindowSave,
+  type MiniWindowSaveAction,
 } from "../../../shared/mini";
 import type { ReadbackEvent } from "../../../shared/readback";
 
@@ -56,6 +59,9 @@ export const miniHost = {
     void invokeRendererControl("mini:release", generation).catch(ignore),
   open: (target: MiniOpenTarget) => void invokeRendererControl("mini:open", target).catch(ignore),
   menu: () => void invokeRendererControl("mini:menu").catch(ignore),
+  saveWindow: () => void invokeRendererControl("mini:save-window").catch(ignore),
+  actOnWindowSave: (id: string, action: MiniWindowSaveAction) =>
+    void invokeRendererControl("mini:window-save-action", id, action).catch(ignore),
   layout: (layout: MiniContentLayout | null, dockWidth: number) =>
     void invokeRendererControl("mini:layout", layout, dockWidth).catch(ignore),
   previewVisibility: (sessionId: string, visibility: MiniPreviewVisibility) =>
@@ -71,6 +77,10 @@ export const miniHost = {
   onReadback: (listener: (event: ReadbackEvent) => void): (() => void) =>
     window.api?.on(MINI_READBACK_CHANNEL, (event) => {
       if (isReadbackEvent(event)) listener(event);
+    }) ?? ignore,
+  onWindowSave: (listener: (save: MiniWindowSave | null) => void): (() => void) =>
+    window.api?.on(MINI_WINDOW_SAVE_CHANNEL, (payload) => {
+      if (payload === null || isWindowSave(payload)) listener(payload);
     }) ?? ignore,
   onPresentation: (listener: (event: MiniPresentationEvent) => void): (() => void) =>
     window.api?.on(MINI_PRESENTATION_CHANNEL, (event) => {
@@ -105,8 +115,14 @@ function isPresentation(value: unknown): value is MiniPresentationEvent {
   const { kind, generation } = value as { kind?: unknown; generation?: unknown };
   return (
     typeof generation === "number" &&
-    (kind === "focused" || kind === "resting" || kind === "hidden")
+    (kind === "focused" || kind === "resting" || kind === "notice" || kind === "hidden")
   );
+}
+
+function isWindowSave(value: unknown): value is MiniWindowSave {
+  if (typeof value !== "object" || value === null) return false;
+  const { id, kind } = value as { id?: unknown; kind?: unknown };
+  return typeof id === "string" && typeof kind === "string";
 }
 
 function isCompanionEvent(value: unknown): value is MiniCompanionEvent {

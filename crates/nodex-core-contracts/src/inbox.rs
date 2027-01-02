@@ -604,8 +604,8 @@ pub struct ProjectWorkspaceInboxItem {
     pub title: String,
     /// Whether the title still uses the provisional label Core took from the message's opening words.
     pub title_provisional: bool,
-    /// The message as the stream shows it, in Nodex Markdown: the Page body when it
-    /// fits the stream budget, otherwise the opening of its text as paragraphs.
+    /// The message as the stream shows it, in Nodex Markdown: the Page body when it fits the stream
+    /// budget, otherwise its opening, which keeps the message's images and folds.
     pub body: String,
     pub body_truncated: bool,
     /// The body still has the message shape, its images together before or after its text, and is
@@ -625,6 +625,9 @@ pub struct ProjectWorkspaceInboxItem {
     /// The reading Member's batch, while the message waits in Follow-ups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<InboxBatch>,
+    /// Nodex reads this message for a suggestion only when a person asks for one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suggest_on_request: bool,
     pub suggestion_state: ProjectWorkspaceInboxSuggestionState,
     pub suggestion_error: Option<String>,
     pub scope: ProjectWorkspaceInboxScope,

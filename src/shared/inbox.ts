@@ -451,6 +451,8 @@ export interface InboxItem {
   /** The batch this follow-up waits in. */
   readonly batch: InboxBatch | null;
   readonly waiting: boolean;
+  /** Nodex reads this message for a suggestion only when the person asks for one. */
+  readonly suggestOnRequest?: boolean;
   readonly suggestionState: InboxSuggestionState;
   readonly suggestionError: string | null;
   /** The Inbox the row shows in now: its Page's current Project's, or the Library's. */
@@ -589,6 +591,8 @@ export interface InboxReplyDestination {
 export interface InboxSendInput {
   /** Saved for later. Suggestions may run but must wait for a decision. */
   readonly requireConfirmation?: boolean;
+  /** Nodex reads the message for a suggestion only when the person asks for one. */
+  readonly suggestOnRequest?: boolean;
   readonly replyToPageId?: string;
   readonly turnEpisode?: string;
   readonly operationId: string;
@@ -1090,6 +1094,11 @@ export interface InboxSettings {
    * the Project's checkout and stays linked to the Page.
    */
   readonly newChatsUseWorktrees: boolean;
+  /**
+   * Whether a window saved from another app gets a suggestion as it arrives, like other messages.
+   * Off, its picture and text reach a model only when the person asks.
+   */
+  readonly suggestSavedWindows: boolean;
 }
 
 export type UpdateInboxSettingsInput = Partial<InboxSettings>;
@@ -1117,6 +1126,7 @@ export const DEFAULT_INBOX_SETTINGS: InboxSettings = {
   useModelGuide: true,
   showPageBesideNewChats: true,
   newChatsUseWorktrees: true,
+  suggestSavedWindows: false,
 };
 
 export const encodeInboxAgentBinding = (binding: InboxAgentBinding): string => binding.instanceId;

@@ -39,7 +39,7 @@ import {
 } from "../settings/ApplicationSettings";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
 import { MiniWindowController } from "./mini-window-controller";
-import { GlobalMiniShortcut } from "./global-mini-shortcut";
+import { GlobalCommandShortcut } from "../global-command-shortcut";
 
 export class MiniRuntimeError extends Schema.TaggedError<MiniRuntimeError>()("MiniRuntimeError", {
   operation: Schema.String,
@@ -71,9 +71,6 @@ export interface MiniRuntimeService {
   readonly syncCommandKeymap: (
     state: CommandKeymapState,
   ) => Effect.Effect<CommandKeybindingRejection | null, MiniRuntimeError>;
-  readonly restoreCommandKeymap: (
-    state: CommandKeymapState,
-  ) => Effect.Effect<void, MiniRuntimeError>;
   readonly decorateKeymap: (state: CommandKeymapState) => CommandKeymapState;
   readonly withDialog: <A>(senderId: number, open: () => Promise<A>) => Promise<A>;
 }
@@ -138,7 +135,6 @@ export const live = (preloadPath: string) =>
           restingCoverage: () => EMPTY_MINI_COVERAGE,
           presentReadback: () => false,
           syncCommandKeymap: () => Effect.succeed(null),
-          restoreCommandKeymap: () => Effect.void,
           decorateKeymap: (state) => state,
           withDialog: (_, open) => open(),
         });
@@ -291,7 +287,14 @@ export const live = (preloadPath: string) =>
         );
       }
       const shortcut = yield* Effect.acquireRelease(
-        Effect.sync(() => new GlobalMiniShortcut(pressed)),
+        Effect.sync(
+          () =>
+            new GlobalCommandShortcut({
+              commandId: "openMini",
+              lockName: "nodex-open-mini",
+              onPressed: pressed,
+            }),
+        ),
         (owner) => Effect.sync(() => owner.dispose()),
       );
       yield* Effect.sync(() => panel.start());
@@ -316,7 +319,6 @@ export const live = (preloadPath: string) =>
         restingCoverage: () => (screenLocked ? EMPTY_MINI_COVERAGE : panel.restingCoverage()),
         presentReadback: (event) => panel.presentReadback(event),
         syncCommandKeymap,
-        restoreCommandKeymap: (state) => syncCommandKeymap(state).pipe(Effect.asVoid),
         decorateKeymap: (state) => shortcut.decorate(state),
         withDialog: (senderId, open) => panel.withDialog(senderId, open),
       });

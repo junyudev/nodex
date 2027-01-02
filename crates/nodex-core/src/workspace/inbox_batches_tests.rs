@@ -15,6 +15,7 @@ fn follow_up(m: &ProjectWorkspaceModule, chat: &str, id: &str) {
             chat,
             ProjectWorkspaceIntent::SendInboxMessage {
                 require_confirmation: false,
+                suggest_on_request: false,
                 page_id: format!("page:{id}"),
                 document_id: format!("document:{id}"),
                 body: format!("Noticed {id}"),

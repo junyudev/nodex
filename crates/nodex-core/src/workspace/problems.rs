@@ -333,6 +333,7 @@ pub(super) fn inbox_item(
         moved_to_inbox: false,
         batch: None,
         waiting: false,
+        suggest_on_request: false,
         suggestion_state: ProjectWorkspaceInboxSuggestionState::None,
         suggestion_error: None,
         scope,

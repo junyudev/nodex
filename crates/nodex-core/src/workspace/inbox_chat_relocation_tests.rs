@@ -72,6 +72,7 @@ fn intake(w: &TestWorkspace, github: bool) -> ProjectWorkspaceInboxItem {
                     "intake",
                     ProjectWorkspaceIntent::SendInboxMessage {
                         require_confirmation: false,
+                        suggest_on_request: false,
                         agent: None,
                         start: None,
                         reply_to_page_id: None,
