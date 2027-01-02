@@ -59,7 +59,7 @@ export function agentsChatStatus(
     case "awaiting":
       return {
         text: chat.wait
-          ? chatWaitPhrase(chat.wait)
+          ? chatWaitPhrase(chat.wait, intl)
           : intl.formatMessage({
               id: "agents.agentsChatStatus.awaiting",
               defaultMessage: "Waiting",

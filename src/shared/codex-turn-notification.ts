@@ -29,6 +29,29 @@ export function normalizeDesktopNotificationText(value: string | null | undefine
   return normalized.length > 0 ? normalized : null;
 }
 
+const LIST_ITEM = /^(?:[-*+•]\s|[(（]?(?:\d{1,2}|[a-z])(?:[.)]\s|[、）]))/iu;
+/** A heading may ask what the list beneath it answers, as in "## What changed?". */
+const HEADING = /^(?:#{1,6}\s|\*\*.*\*\*$)/u;
+const QUESTION_END = /[?？][\s*_~"'”’」』)）\]】]*$/u;
+
+/**
+ * Whether a reply ends by asking its person something. An Agent without a question tool asks in
+ * its last sentence, sometimes above the choices it lists.
+ */
+export function replyEndsWithQuestion(reply: string | null): boolean {
+  const lines = (reply ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const last = lines.at(-1);
+  if (last === undefined) return false;
+  const aboveChoices = lines.findLast((line) => !LIST_ITEM.test(line));
+  return (
+    QUESTION_END.test(last) ||
+    (aboveChoices !== undefined && !HEADING.test(aboveChoices) && QUESTION_END.test(aboveChoices))
+  );
+}
+
 export function isCodexConversationDesktopNotificationEligible(
   conversation: Pick<CodexConversationSnapshot, "source"> & {
     parentThreadId?: string | null;

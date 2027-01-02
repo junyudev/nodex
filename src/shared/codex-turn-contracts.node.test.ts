@@ -12,6 +12,7 @@ import {
   hasCodexPendingContinuation,
   isCodexConversationDesktopNotificationEligible,
   parseCodexHeartbeatAssistantMessage,
+  replyEndsWithQuestion,
 } from "./codex-turn-notification";
 import type { CodexConversationSnapshot } from "./types";
 import { buildCodexUserAttachmentsFromContent } from "./codex-user-attachment-projection";
@@ -312,6 +313,23 @@ describe("codex turn notification", () => {
         }),
       ).toBe(true);
     });
+  });
+});
+
+describe("replyEndsWithQuestion", () => {
+  test.each([
+    ["CI passed.\n\nShould we roll out on Monday or Tuesday?", true],
+    ["合并已完成。要我现在发布吗？", true],
+    ["**Which day works?**", true],
+    ["Which day should it go out?\n\n1. Monday\n2. Tuesday\n", true],
+    ["选哪天发布？\n1、周一\n2、周二", true],
+    ["Why did it fail? The token had expired.", false],
+    ["## What changed?\n\n- The retry waits longer.", false],
+    ["Everything passed.", false],
+    ["```sh\nwhat?\n```", false],
+    [null, false],
+  ])("%j: %s", (reply, expected) => {
+    expect(replyEndsWithQuestion(reply)).toBe(expected);
   });
 });
 

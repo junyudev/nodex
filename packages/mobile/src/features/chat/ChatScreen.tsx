@@ -153,6 +153,7 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
   const changeSettlement = useChatSettlement();
   const canSettle = live && !!chat && !chat.state.archived && !chat.state.start;
   const settled = chat?.state.settledAt != null;
+  const status = chat?.state.status;
   const archivable = live && chat?.state.canManage === true && !chat.state.archived;
 
   useEffect(() => clearChatNotifications(sessionId), [sessionId]);
@@ -187,7 +188,12 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
                       hitSlop={0}
                       label={settled ? "Reopen chat" : "Settle chat"}
                       name={settled ? "undo" : "check"}
-                      onPress={() => void changeSettlement(sessionId, { settled: !settled })}
+                      onPress={() =>
+                        void changeSettlement(
+                          sessionId,
+                          settled ? { settled: false } : { settled: true, status },
+                        )
+                      }
                     />
                   ) : null}
                   {archivable ? (
@@ -205,7 +211,17 @@ export const ChatScreen = ({ route, navigation }: ScreenProps<"Chat">) => {
             )
           : undefined,
     });
-  }, [archivable, canSettle, changeSettlement, navigation, sessionId, settled, subtitle, title]);
+  }, [
+    archivable,
+    canSettle,
+    changeSettlement,
+    navigation,
+    sessionId,
+    settled,
+    status,
+    subtitle,
+    title,
+  ]);
 
   const rows = useMemo(
     () => transcriptRows(chat?.items ?? EMPTY_ITEMS, chat?.state ?? null, live, outbox),

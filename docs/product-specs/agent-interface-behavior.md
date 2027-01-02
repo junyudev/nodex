@@ -600,12 +600,16 @@ The target retains the ordinary stopped transcript state.
 optional `idempotencyKey`. It uses Core Session unread state for Runtime Sessions and threadless drafts,
 and the authenticated Codex identity read-state owner for native Codex Threads. The result
 includes `operationId`, `sessionId`, the accepted `unread` value and the owner's `receipt`.
-It never starts or replaces a Session's execution.
+It never starts or replaces a Session's execution. Marking a settled chat unread reopens it, which
+is how an Agent hands its own chat back when its result differs from what it last told its Member
+and there is nothing to ask.
 
 `set_session_settled` accepts `sessionIds` (1–200 distinct Session ids), `settled`,
 and optional `idempotencyKey`. Core settles or reopens the batch in one commit for
 the Member the Agent acts for. Settling unpins each changed chat and clears that
-Member's snooze and unread state. Archived chats are left unchanged. The result
+Member's snooze and unread state. Work under way goes on, and a settled chat comes back by
+itself only when it [needs its Member](../../CONTEXT.md#needs-the-person). Archived chats are left
+unchanged. The result
 contains `operationId`, `changedSessionIds`, and the Workspace owner's `receipt`.
 Undo can reverse exactly the IDs in `changedSessionIds`.
 

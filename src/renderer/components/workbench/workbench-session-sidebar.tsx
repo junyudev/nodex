@@ -109,6 +109,7 @@ import {
   resolveChatAfterLeaving,
   resolveSettleableReadChats,
   sidebarChatNeedsReader,
+  sidebarChatWorks,
   type SidebarAutoSettleDays,
   type SidebarChatPreviewLines,
   type SidebarLifecycleChat,
@@ -289,6 +290,8 @@ export interface SidebarVisibleChat {
   readonly needsReader: boolean;
   /** It waits on its reader now, so it cannot be settled until they answer. */
   readonly waitsOnReader: boolean;
+  /** Its Agent works, or waits for something Nodex will wake it from. */
+  readonly working: boolean;
   /** It is still open for its reader, in a list that settling it would take it out of. */
   readonly open: boolean;
 }
@@ -2022,6 +2025,7 @@ function SidebarThreadOrganizerSections({
       sessionId: chat.id,
       needsReader: sidebarChatNeedsReader(chat.status),
       waitsOnReader: chat.status === "attention",
+      working: sidebarChatWorks(chat.status),
       open: true,
     });
     const chatForThreadKey = (threadKey: string) => {

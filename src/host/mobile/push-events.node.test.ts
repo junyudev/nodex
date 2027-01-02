@@ -80,6 +80,7 @@ const finished = (
   heartbeatAssistantMessage: null,
   automationNotificationDecision: null,
   hasPendingContinuation: false,
+  setAside: false,
   ...overrides,
 });
 

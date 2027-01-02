@@ -756,6 +756,61 @@ it.effect.each(storageCases)(
 );
 
 it.effect.each(storageCases)(
+  "$storage: a Run outcome says whether the last notice it received was bad news",
+  ({ storeLayer }) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      yield* Effect.forEach(fixtureEvents(now), (event) => store.apply(event), { discard: true });
+      const wait = { kind: "wait", condition: "checks" } as const;
+      const notices = [
+        { source: wait, outcome: "failed", bad: true },
+        // The Agent fixed it, and the next notice says so.
+        { source: wait, outcome: "completed", bad: false },
+        { source: { kind: "command" }, outcome: "failed", bad: true },
+        // A watch that only reports progress is no verdict, nor is a command that never said.
+        { source: { kind: "monitor" }, outcome: "updated", bad: false },
+        // A Wait that ran out of time has no answer to give.
+        { source: wait, outcome: "unknown", bad: true },
+        { source: { kind: "command" }, outcome: "unknown", bad: false },
+      ] as const;
+      for (const [index, { source, outcome, bad }] of notices.entries()) {
+        yield* store.apply({
+          id: EventId.make(`notice-event:${index}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            runId,
+            ordinal: index + 1,
+            nodeId: null,
+            id: TurnItemId.make(`notice:${index}`),
+            threadId,
+            providerThreadId,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "notification",
+            source,
+            outcome,
+            summary: "Something ended",
+          },
+        });
+        assert.equal(
+          (yield* store.getRunOutcome({ threadId, runId }))?.lastNoticeFailed ?? false,
+          bad,
+          `${source.kind} ${outcome}`,
+        );
+      }
+    }).pipe(Effect.provide(storeLayer)),
+);
+
+it.effect.each(storageCases)(
   "$storage: a Thread's latest reply is its own last answer from a settled Run",
   ({ storeLayer }) =>
     Effect.gen(function* () {

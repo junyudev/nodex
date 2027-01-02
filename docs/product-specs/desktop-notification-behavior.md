@@ -214,6 +214,11 @@ Pending continuation is exact to the terminal state:
   agent, or any active descendant suppresses every terminal state;
 - a pending steer does not suppress on its own.
 
+A chat its Member snoozed or settled notifies them of a completion only when it
+[needs them](../../CONTEXT.md#needs-the-person), which also brings the chat back. Any other
+completion stays silent on the desktop and the phone: a settled chat stays settled and read, and a
+snoozed one waits, unread, for its time.
+
 An Automation's saved notification preference takes precedence over the
 heartbeat decision: **Every run** reports every finished run, and **When it has
 something to report** lets the run decide. A quiet completion produces no desktop
@@ -536,11 +541,11 @@ chat. A snooze may have no return time: it then ends only when the Member wakes 
 or one of the events below ends it, and it delivers no notification. Wake on either surface ends both deferrals. Pinning, settling, archiving, or
 the Member sending a message ends their chat snooze.
 
-A new question, approval, or failed Run after that time wakes the snooze for the
-Member whose attention Core records. The desktop and Space host Runtime observer
+The chat [needing its Member](../../CONTEXT.md#needs-the-person) after that time wakes the snooze for
+the Member whose attention Core records. The desktop and Space host Runtime observer
 currently record attention for the Profile's local Member. Each Member's snooze
-linked to a Page Turn also retires when that Member's episode changes. Ordinary
-completion preserves the chat snooze.
+linked to a Page Turn also retires when that Member's episode changes. An ordinary
+completion preserves the chat snooze and notifies nobody.
 
 At its chosen time, Core claims the exact snooze before delivery and records a Woke
 marker. The Member's next view, message, settlement, or snooze clears the marker.

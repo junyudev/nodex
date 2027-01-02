@@ -1,4 +1,4 @@
-import { defineMessage, getIntl, messageTable, type MessageDescriptor } from "@/lib/i18n";
+import { defineMessage, messageTable, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import { isWaitMomentLabel, type ChatWait } from "../../shared/chat-wait";
 
 type WaitWording = Pick<ChatWait, "label" | "condition">;
@@ -35,16 +35,15 @@ const STOP = {
 };
 
 /** A reply waiting out its usage limit, in the words of a time Wait: when it continues. */
-export function usageLimitWaitPhrase(until: string): string {
+export function usageLimitWaitPhrase(until: string, intl: IntlShape): string {
   const at = Date.parse(until);
-  const intl = getIntl();
   return Number.isFinite(at)
     ? intl.formatMessage(
         {
           id: "lib.chatWait.usageLimitUntil",
           defaultMessage: "Waiting for the usage limit · continues {time}",
         },
-        { time: formatWaitTime(at) },
+        { time: formatWaitTime(at, intl) },
       )
     : intl.formatMessage({
         id: "lib.chatWait.usageLimit",
@@ -56,18 +55,18 @@ export function usageLimitWaitPhrase(until: string): string {
  * What a chat waits for, in the words every surface uses: its sidebar row, its Page's Turn and
  * Aerial view. A time Wait's label is its moment, shown in the reader's own clock.
  */
-export function chatWaitPhrase(wait: WaitWording): string {
-  return wordWait(wait, PHRASE);
+export function chatWaitPhrase(wait: WaitWording, intl: IntlShape): string {
+  return wordWait(wait, PHRASE, intl);
 }
 
 /** What a chat waits for that is not a Wait, such as a command it left running. */
-export function waitingForPhrase(what: string): string {
-  return getIntl().formatMessage(PHRASE.for, { what });
+export function waitingForPhrase(what: string, intl: IntlShape): string {
+  return intl.formatMessage(PHRASE.for, { what });
 }
 
 /** The name of the action that stops a Wait, such as "Stop waiting for CI on PR #374". */
-export function chatWaitStopLabel(wait: WaitWording): string {
-  return wordWait(wait, STOP);
+export function chatWaitStopLabel(wait: WaitWording, intl: IntlShape): string {
+  return wordWait(wait, STOP, intl);
 }
 
 /**
@@ -77,10 +76,10 @@ export function chatWaitStopLabel(wait: WaitWording): string {
 export function chatWaitWakesBy(
   lead: string | null,
   wait: Pick<ChatWait, "condition" | "deadlineAtMs">,
+  intl: IntlShape,
 ): string | null {
   if (wait.condition === "time") return lead;
-  const intl = getIntl();
-  const time = formatWaitTime(wait.deadlineAtMs);
+  const time = formatWaitTime(wait.deadlineAtMs, intl);
   return lead
     ? intl.formatMessage(
         { id: "lib.chatWait.leadWakesBy", defaultMessage: "{lead} · wakes by {time}" },
@@ -95,10 +94,12 @@ export function chatWaitWakesBy(
 function wordWait(
   wait: WaitWording,
   messages: Readonly<Record<keyof typeof PHRASE, MessageDescriptor>>,
+  intl: IntlShape,
 ): string {
-  const intl = getIntl();
   if (wait.condition === "time" && isWaitMomentLabel(wait.label))
-    return intl.formatMessage(messages.until, { time: formatWaitTime(Date.parse(wait.label)) });
+    return intl.formatMessage(messages.until, {
+      time: formatWaitTime(Date.parse(wait.label), intl),
+    });
   // A time Wait labelled in words rather than a moment reads as what it waited for.
   return intl.formatMessage(wait.condition === "time" ? messages.for : messages[wait.condition], {
     what: wait.label,
@@ -106,8 +107,7 @@ function wordWait(
 }
 
 /** Today's times read as a time; later ones carry their day. */
-export function formatWaitTime(at: number): string {
-  const intl = getIntl();
+export function formatWaitTime(at: number, intl: IntlShape): string {
   const sameDay = new Date(at).toDateString() === new Date().toDateString();
   return sameDay
     ? intl.formatTime(at, { hour: "numeric", minute: "2-digit" })

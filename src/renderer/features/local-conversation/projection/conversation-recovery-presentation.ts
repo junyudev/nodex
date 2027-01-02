@@ -195,7 +195,7 @@ export function recoveryProgressLabel(
             id: "conversation.conversationRecoveryPresentation.continuesAt",
             defaultMessage: "Continues {time}",
           },
-          { time: formatWaitTime(recovery.retryAt) },
+          { time: formatWaitTime(recovery.retryAt, intl) },
         )
       : intl.formatMessage({
           id: "conversation.conversationRecoveryPresentation.continuing",

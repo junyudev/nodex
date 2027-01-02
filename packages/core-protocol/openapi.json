@@ -49665,7 +49665,7 @@
           },
           {
             "type": "object",
-            "description": "The chat came back to the requesting Member. A new request additionally wakes a snooze\nset before the request was observed.",
+            "description": "The chat's Agent stopped. `asked_at` says it needs the requesting Member: a question, an\napproval, a failure or news they must hear. That brings the chat back from a snooze or a\nsettlement made before it. Without one, the Agent only finished, and a chat they set aside\nstays there; `stays_set_aside` in the result says so.",
             "required": [
               "seen",
               "kind"
@@ -50626,6 +50626,10 @@
                 "type": "null"
               }
             ]
+          },
+          "stays_set_aside": {
+            "type": "boolean",
+            "description": "The Member still keeps the chat `RecordAttention` names snoozed or settled, because its Agent\nstopped without needing them. Nobody is notified of it."
           },
           "wait": {
             "oneOf": [
@@ -63859,6 +63863,10 @@
                               }
                             ]
                           },
+                          "stays_set_aside": {
+                            "type": "boolean",
+                            "description": "The Member still keeps the chat `RecordAttention` names snoozed or settled, because its Agent\nstopped without needing them. Nobody is notified of it."
+                          },
                           "wait": {
                             "oneOf": [
                               {
@@ -64039,6 +64047,10 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "stays_set_aside": {
+                            "type": "boolean",
+                            "description": "The Member still keeps the chat `RecordAttention` names snoozed or settled, because its Agent\nstopped without needing them. Nobody is notified of it."
                           },
                           "wait": {
                             "oneOf": [
@@ -72575,6 +72587,10 @@
           "summary"
         ],
         "properties": {
+          "failed": {
+            "type": "boolean",
+            "description": "It came out badly: a check failed, the pull request conflicts with its base, a review asked\nfor changes, or it closed without merging."
+          },
           "observed_at_ms": {
             "type": "integer",
             "format": "int64"

@@ -37,7 +37,7 @@ function WaitRow({
 }) {
   const intl = useIntl();
   const routeLink = useRoutedWebLink();
-  const phrase = chatWaitPhrase(wait);
+  const phrase = chatWaitPhrase(wait, intl);
   // A Wait that ended stays until its chat accepts the wake, which a pause on the work holds.
   const ended = wait.state !== "waiting";
   // How the Wait stands, and whether that is still under way.
@@ -69,7 +69,7 @@ function WaitRow({
           failed: true,
         }
       : !ended
-        ? { text: chatWaitWakesBy(wait.summary, wait), pending: false }
+        ? { text: chatWaitWakesBy(wait.summary, wait, intl), pending: false }
         : wait.held
           ? {
               text: intl.formatMessage({
@@ -145,7 +145,7 @@ function WaitRow({
               id: "conversation.threadSummaryWaitsSection.stopWaiting",
               defaultMessage: "Stop waiting",
             })}
-            label={chatWaitStopLabel(wait)}
+            label={chatWaitStopLabel(wait, intl)}
             onClick={() => onResolve("stop")}
           />
         )

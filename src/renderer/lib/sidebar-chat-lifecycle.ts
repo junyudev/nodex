@@ -29,6 +29,11 @@ export interface SidebarLifecycleChat {
   readonly needsImmediateReturn?: boolean;
 }
 
+/** The chat goes on by itself: its Agent works, or waits for something Nodex will wake it from. */
+export function sidebarChatWorks(status: SidebarRowLiveStatus | null): boolean {
+  return status === "running" || status === "background" || status === "waiting";
+}
+
 /**
  * A snooze defers what the chat was asking when the reader set it; only a request that comes
  * after it brings the chat back early. Unread is only a mark on a row: reading never moves it.
@@ -39,7 +44,7 @@ export function resolveSidebarChatLane(
   return resolveOpenChatAttentionLane({
     ...chat,
     stopped: chat.status === "attention",
-    working: chat.status === "running" || chat.status === "background" || chat.status === "waiting",
+    working: sidebarChatWorks(chat.status),
   });
 }
 

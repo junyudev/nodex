@@ -39,7 +39,12 @@ const harness = (options: {
   readonly outcomeUnavailable?: boolean;
   readonly sideChatSource?: AgentRuntimeNotificationSession["sideChatSource"];
   readonly unreadableSessionId?: string;
-  readonly automationPolicy?: "when_reported";
+  readonly automationPolicy?: "when_reported" | "every_run";
+  readonly automationReport?: string;
+  /** The person snoozed or settled every chat here. */
+  readonly setAside?: boolean;
+  /** The Run's last notice said that what it waited for failed. */
+  readonly lastNoticeFailed?: boolean;
   /** The chat holds a live Wait until `wake()` ends it. */
   readonly holdsWait?: boolean;
 }) => {
@@ -64,6 +69,7 @@ const harness = (options: {
                     ? "message:automation"
                     : "message:person",
                 finalAssistantItemId: options.reply === null ? null : "item:reply",
+                ...(options.lastNoticeFailed ? { lastNoticeFailed: true } : {}),
               };
         }
         if (method === "thread.item")
@@ -129,11 +135,17 @@ const harness = (options: {
           sourceSeen.push(inSource);
           if (fromSideChat) leads.push(sessionId);
           if (!seen) unread.push(sessionId);
+          // Core keeps a chat its person set aside until it needs them.
+          return { staysSetAside: options.setAside === true && askedAt === null };
         }),
       readAutomationNotificationPolicy: (messageId) =>
         Effect.succeed(
           messageId === "message:automation" && options.automationPolicy
-            ? { policy: options.automationPolicy, report: null, heartbeat: false }
+            ? {
+                policy: options.automationPolicy,
+                report: options.automationReport ?? null,
+                heartbeat: false,
+              }
             : null,
         ),
       publish: (event) => {
@@ -705,6 +717,61 @@ it.effect.each(["completed", "interrupted", "failed"] as const)(
       );
       assert.deepEqual(h.unreadAtCompletion, [[], ["session:a"]]);
     }),
+);
+
+it.effect.each([
+  { name: "only finished", told: false },
+  { name: "was interrupted", runStatus: "interrupted", told: false },
+  { name: "stopped on bad news", lastNoticeFailed: true, told: true },
+  { name: "ended its reply with a question", reply: "Roll out on Monday?", told: true },
+  { name: "failed", runStatus: "failed", told: true },
+  {
+    name: "reported in its heartbeat",
+    reply: "CI broke.\n<heartbeat><decision>NOTIFY</decision></heartbeat>",
+    told: true,
+  },
+  { name: "ran for an Automation that always notifies", automation: "every_run", told: false },
+  {
+    name: "ran for an Automation and reported",
+    automation: "every_run",
+    automationReport: "The figures are missing.",
+    told: true,
+  },
+] as const)("a chat its person set aside tells them when it $name: $told", (scenario) =>
+  Effect.gen(function* () {
+    const status = ("runStatus" in scenario ? scenario.runStatus : null) ?? "completed";
+    const automation = "automation" in scenario ? scenario.automation : undefined;
+    const h = harness({
+      setAside: true,
+      runStatus: status,
+      ...("reply" in scenario ? { reply: scenario.reply } : {}),
+      ...("lastNoticeFailed" in scenario ? { lastNoticeFailed: true } : {}),
+      ...(automation ? { automationPolicy: automation } : {}),
+      ...("automationReport" in scenario ? { automationReport: scenario.automationReport } : {}),
+    });
+    yield* h.deliver([
+      transition(activity("running"), null, {
+        runId: automation ? "run:automation" : "run:1",
+        status,
+      }),
+    ]);
+    assert.deepEqual(h.asks, [scenario.told ? Date.parse("2026-08-01T00:00:00.000Z") : null]);
+    assert.strictEqual(h.shown.length, scenario.told ? 1 : 0);
+    // Other channels read the same verdict from the event.
+    const event = h.events[0];
+    assert.strictEqual(event?.type === "turn-completed" && event.setAside, !scenario.told);
+  }),
+);
+
+it.effect("bad news a quiet Automation kept to itself stays quiet", () =>
+  Effect.gen(function* () {
+    const h = harness({ automationPolicy: "when_reported", lastNoticeFailed: true });
+    yield* h.deliver([
+      transition(activity("running"), null, { runId: "run:automation", status: "completed" }),
+    ]);
+    assert.deepEqual(h.attention, []);
+    assert.deepEqual(h.shown, []);
+  }),
 );
 
 it.effect("a child question handed to the person notifies and marks its root unread", () =>

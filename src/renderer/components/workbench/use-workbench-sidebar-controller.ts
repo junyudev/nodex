@@ -1024,7 +1024,8 @@ export function useWorkbenchSidebarController({
    * Settles chats for their reader. The chat on screen hands over to the first one below it that
    * stays, so a person works down their open chats without reaching for the sidebar, and one Undo
    * reopens exactly the chats that settled. All of it shows with the gesture; if Core refuses, the
-   * chats and the reader return to where they were.
+   * chats and the reader return to where they were. Chats still at work go on, so the toast says
+   * what would bring them back.
    */
   const settleSessions = useCallback(
     async (sessions: readonly ProjectSessionDomain[]) => {
@@ -1034,6 +1035,12 @@ export function useWorkbenchSidebarController({
       const ids = targets.map((session) => session.id);
       const leaving = targets.find((session) => session.id === activeSessionId) ?? null;
       const listed = visibleChatsRef.current.map((chat) => chat.sessionId);
+      // A chat that no list shows still says through its Session that it waits.
+      const working = targets.some(
+        (session) =>
+          visibleChatsRef.current.find((chat) => chat.sessionId === session.id)?.working ??
+          session.wait != null,
+      );
       const successor = leaving
         ? resolveChatAfterLeaving(
             listed.filter((id) => id === leaving.id || !ids.includes(id)),
@@ -1052,10 +1059,16 @@ export function useWorkbenchSidebarController({
       };
       const settledToast = toast.info(
         getIntl().formatMessage(
-          {
-            id: "workbench.useWorkbenchSidebarController.settled",
-            defaultMessage: "{count, plural, one {Settled} other {Settled # chats}}",
-          },
+          working
+            ? {
+                id: "workbench.useWorkbenchSidebarController.settledWorking",
+                defaultMessage:
+                  "{count, plural, one {Settled · comes back if it needs you} other {Settled # chats · they come back if they need you}}",
+              }
+            : {
+                id: "workbench.useWorkbenchSidebarController.settled",
+                defaultMessage: "{count, plural, one {Settled} other {Settled # chats}}",
+              },
           { count: ids.length },
         ),
         {

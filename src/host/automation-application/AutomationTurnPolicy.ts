@@ -76,7 +76,8 @@ export const readAutomationTurnPolicy = Effect.fn("Automation.readTurnPolicy")(
     if (value.kind !== "automation_notification_policy" || !value.policy) return null;
     const policy = value.policy;
     const heartbeat = messageId.startsWith("automation:heartbeat:");
-    if (heartbeat || policy === "every_run") return { policy, heartbeat, report: null };
+    // A heartbeat reports in its reply, not on a Page.
+    if (heartbeat) return { policy, heartbeat, report: null };
     // A clock launch and its message share a digest. Event launches use the chat's work Page.
     const target = yield* Effect.gen(function* () {
       if (messageId.startsWith("automation:message:")) {

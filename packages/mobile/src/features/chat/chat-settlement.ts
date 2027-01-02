@@ -1,3 +1,4 @@
+import type { ChatStatus } from "@nodex/mobile-protocol";
 import { useCallback, useRef } from "react";
 import { decideInbox, setChatSettled, useHosts } from "../../runtime";
 import { lightTap } from "../../ui/primitives";
@@ -6,6 +7,8 @@ import { showFailure, showSnack } from "../../ui/snackbar";
 type Change =
   | {
       readonly settled: true;
+      /** What the chat was doing, so settling one still at work says what brings it back. */
+      readonly status?: ChatStatus;
       readonly turn?: { readonly pageId: string; readonly episode: string };
     }
   | { readonly settled: false };
@@ -26,8 +29,14 @@ export const useChatSettlement = () => {
         } else {
           await setChatSettled(activeHostId, sessionId, change.settled);
         }
+        const working =
+          change.settled && (change.status === "running" || change.status === "background");
         showSnack({
-          text: change.settled ? "Chat settled" : "Chat reopened",
+          text: working
+            ? "Chat settled · comes back if it needs you"
+            : change.settled
+              ? "Chat settled"
+              : "Chat reopened",
           action: change.settled
             ? {
                 label: "Undo",

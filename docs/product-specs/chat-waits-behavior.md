@@ -1,7 +1,7 @@
 # Chat Waits Behavior
 
 Status: Active
-Last Updated: 2026-12-23
+Last Updated: 2027-01-03
 
 ## Intent
 
@@ -70,7 +70,10 @@ began, is still seen.
   merge, whether it merged; for CI, up to three failed checks with their links, or that every check
   passed and which workflows, apps and statuses those checks came from. A CI result also says when
   the pull request conflicts with its base branch, and when no GitHub Actions workflow ran on the
-  head, so a head whose CI never started does not read as one that passed.
+  head, so a head whose CI never started does not read as one that passed. The notice also says
+  whether it came out badly, so the chat shows it as failed and names the result: a check
+  failed, the pull request conflicts with its base branch even if its checks passed, the review
+  asked for changes, or it closed without merging.
 - **Overdue.** The deadline passed first. The message says what it waited for and how that
   stood when Nodex last looked, and asks the Agent to keep waiting, check it itself, or report
   that it is blocked.
@@ -130,6 +133,12 @@ A chat that holds a live Wait and runs nothing is in progress, not resting:
   `Waiting for CI on PR #374 · wakes by 15:05`, and the chat's summary lists every live Wait under
   `Waiting`, with how each stood when Nodex last looked, its pull request, and `Stop waiting`
   (see [Thread Summary](thread-summary-panel-behavior.md#side-chats-subagents-waiting-and-background)).
+
+A person who already knows how the wait will end can [settle](workbench-shell.md#layout) the chat.
+The Wait goes on and wakes it as usual, and the chat stays settled when its Agent then only
+finishes. It comes back when it [needs them](../../CONTEXT.md#needs-the-person), such as when CI
+failed and the Agent stopped there, or when the Wait ran out of time and the Agent did not wait
+again.
 
 A chat without a Wait that ends its turn is the person's move: `Needs your reply`. Waiting is not
 blocked; an Agent reports blocked only when a person must act. Waiting tells nobody, so an Agent

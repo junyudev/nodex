@@ -14,7 +14,7 @@ import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeAp
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
 import { getLogger } from "../../main/logging/logger";
 import { StrandedWakes } from "./StrandedWakes";
-import { WaitObserver } from "./WaitObserver";
+import { observationOf, WaitObserver } from "./WaitObserver";
 
 type Model = components["schemas"];
 type ChatWait = Model["ChatWait"];
@@ -56,29 +56,39 @@ export function observationInterval(condition: ChatWait["condition"]): number | 
 
 /**
  * A wake reaches its chat as a notice. Core composes the wake: its first line is the headline
- * people read, such as "Wait over: CI on PR #374", and its whole body is what the Agent receives.
+ * people read, such as "Wait over: CI on PR #374", and its whole body is what the Agent receives. A
+ * bad result adds how it stood, since the Agent's reply may leave out why, such as CI that passed on
+ * a pull request that now conflicts.
  */
 export function wakeNotification(
   wait: ChatWait,
   wake: NonNullable<ChatWait["wake"]>,
 ): AgentHostNotification {
-  const headline = wake.body
-    .split("\n", 1)[0]!
-    .replace(/^Nodex · /, "")
-    .trim();
+  const headline =
+    wake.body
+      .split("\n", 1)[0]!
+      .replace(/^Nodex · /, "")
+      .trim() ||
+    wait.label.trim() ||
+    "Wait ended";
+  const badResult =
+    wait.state === "met" && wait.observation?.failed ? wait.observation.summary : null;
   return {
     source: { kind: "wait", condition: wait.condition.kind },
-    outcome: wakeOutcome(wait.state),
-    summary: headline || wait.label.trim() || "Wait ended",
+    outcome: wakeOutcome(wait),
+    summary: badResult ? `${headline} · ${badResult}` : headline,
     ...(wake.body.trim() === "" ? {} : { detail: wake.body }),
   };
 }
 
-/** Met is done, broken failed, and overdue only says how the condition stood at its deadline. */
-function wakeOutcome(state: ChatWait["state"]): AgentHostNotification["outcome"] {
-  switch (state) {
+/**
+ * Met says how it came out, such as CI that passed or failed. Broken failed, and overdue only says
+ * how the condition stood at its deadline.
+ */
+function wakeOutcome(wait: ChatWait): AgentHostNotification["outcome"] {
+  switch (wait.state) {
     case "met":
-      return "completed";
+      return wait.observation?.failed ? "failed" : "completed";
     case "broken":
       return "failed";
     case "canceled":
@@ -130,7 +140,7 @@ export const make = Effect.gen(function* () {
       kind: "record_observation",
       wait_id: wait.id,
       expected_revision: wait.revision,
-      observation: { observed_at_ms: now, summary: reading.summary },
+      observation: observationOf(reading, now),
       probe: reading.probe,
     });
   });

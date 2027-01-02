@@ -164,6 +164,7 @@ describe("pull request Waits", () => {
       report:
         "1 of 3 checks failed on PR #374 (0fd08d1): app unit x64 https://github.com/o/r/runs/2.",
     });
+    expect(reading.failed).toBe(true);
     expect(reading.settledAtMs).toBe(Date.parse("2026-12-14T13:37:07Z"));
   });
 
@@ -201,9 +202,12 @@ describe("pull request Waits", () => {
           conflicting,
         ),
       );
-    expect(ran("COMPLETED").probe).toMatchObject({
-      report: `${conflict} All 3 checks passed: CI (2), review-bot.`,
+    expect(ran("COMPLETED")).toMatchObject({
+      probe: { report: `${conflict} All 3 checks passed: CI (2), review-bot.` },
+      // The next push still cannot start CI.
+      failed: true,
     });
+    expect(read(response(commit)).failed).toBe(false);
     expect(ran("IN_PROGRESS")).toMatchObject({
       probe: { kind: "pending" },
       summary: "Conflicts with main · 3 of 3 checks finished on 0fd08d1 · workflow still running",
@@ -243,11 +247,11 @@ describe("pull request Waits", () => {
     });
   });
 
-  it("end a checks Wait when the pull request is merged first", () => {
-    expect(read(response({}, { state: "MERGED" })).probe).toMatchObject({
-      kind: "settled",
-      report: "PR #374 was merged.",
-    });
+  it("end a checks Wait when the pull request is merged or closed first", () => {
+    const merged = read(response({}, { state: "MERGED" }));
+    expect(merged.probe).toMatchObject({ kind: "settled", report: "PR #374 was merged." });
+    expect(merged.failed).toBeUndefined();
+    expect(read(response({}, { state: "CLOSED" })).failed).toBe(true);
   });
 
   it("count only reviews submitted after the Wait began", () => {
@@ -262,15 +266,16 @@ describe("pull request Waits", () => {
       read(response({}, { reviews: [review("a", "2026-12-14T12:00:00Z", "APPROVED")] }), "review")
         .probe.kind,
     ).toBe("pending");
-    expect(
-      read(
-        response({}, { reviews: [review("b", "2026-12-14T14:00:00Z", "CHANGES_REQUESTED")] }),
-        "review",
-      ).probe,
-    ).toMatchObject({
-      kind: "settled",
-      key: "b",
-      report: "alice requested changes on PR #374. Review: Looks good",
+    const after = (state: string) =>
+      read(response({}, { reviews: [review("b", "2026-12-14T14:00:00Z", state)] }), "review");
+    expect(after("CHANGES_REQUESTED")).toMatchObject({
+      probe: {
+        kind: "settled",
+        key: "b",
+        report: "alice requested changes on PR #374. Review: Looks good",
+      },
+      failed: true,
     });
+    expect(after("APPROVED").failed).toBe(false);
   });
 });
