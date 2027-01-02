@@ -6553,8 +6553,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("applies only nested disabled plugin overrides to start, fork and cold resume", () =>
-    Effect.gen(function* () {
+  it.effect("sends one nested plugin setting to start, fork and cold resume", () => {
+    return Effect.gen(function* () {
       const nativeThreadId = "native-plugin-scope";
       const preamble = codexReplayPreamble({
         nativeThreadId,
@@ -6567,7 +6567,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       >;
       const overrides = {
         ...CodexAdapterV2.CODEX_THREAD_CONFIG,
-        plugins: { "example.local@market": { enabled: false } },
+        "mcp_servers.node_repl": { enabled: true },
+        plugins: {
+          "browser@nodex-desktop": { enabled: true },
+          "example.local@market": { enabled: false },
+        },
       };
       preamble[3] = {
         ...start,
@@ -6626,6 +6630,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(
       Effect.provideService(ExecutionHost.ExecutionHost, {
         prepareTurn: () => Effect.succeed({}),
+        prepareThread: () =>
+          Effect.succeed({
+            config: {
+              "plugins.browser@nodex-desktop.enabled": true,
+              "mcp_servers.node_repl": { enabled: true },
+            },
+          }),
         openPlugins: () =>
           Effect.succeed({
             revision: Effect.succeed("revision"),
@@ -6644,8 +6655,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
       ),
       Effect.scoped,
-    ),
-  );
+    );
+  });
 
   it.effect("resumes a provider thread without requesting or decoding its history", () =>
     Effect.scoped(
