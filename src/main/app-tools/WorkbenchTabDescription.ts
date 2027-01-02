@@ -25,7 +25,6 @@ export const make = Effect.gen(function* () {
     const { tab, authority } = input;
     const base = {
       tabId: workbenchObservationHandle(input.observationId, "tab", tab.tabId),
-      panelId: tab.panelId,
       groupId: tab.groupId
         ? workbenchObservationHandle(input.observationId, "group", tab.groupId)
         : null,

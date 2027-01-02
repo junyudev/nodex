@@ -1,8 +1,8 @@
 # Page references in chat
 
 The Composer offers each Page selected and visible beside its Session in the content panel as
-message context, and sends none of them until the user includes it. Hidden tabs, collapsed panels,
-the bottom panel and split leaves hidden by maximization offer nothing. Several visible tabs of one
+message context, and sends none of them until the user includes it. Hidden tabs, collapsed panels
+and split leaves hidden by maximization offer nothing. Several visible tabs of one
 Page make one offer; their selected Block identities are combined without duplicates.
 
 An offer is a dashed chip showing the live Page title and the number of selected Blocks. Clicking it

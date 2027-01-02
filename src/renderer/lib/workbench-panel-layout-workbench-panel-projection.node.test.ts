@@ -45,7 +45,6 @@ describe("workbench panel projection", () => {
     const common = {
       sessionId: "session-1",
       projectId: "project-1",
-      panelId: "right" as const,
       leafId: "right-leaf",
       stateKey: 0,
     };
@@ -162,7 +161,7 @@ describe("workbench panel projection", () => {
       rightActiveTabId: durable.id,
     });
     const tabs = auxiliaryTabs();
-    const key = makeWorkbenchSessionPanelSlotKey(session.id, "right", "right-leaf");
+    const key = makeWorkbenchSessionPanelSlotKey(session.id, "right-leaf");
     return {
       session,
       previewTabsByPanel: {},
@@ -230,7 +229,7 @@ describe("workbench panel projection", () => {
   describe("workbench panel projection", () => {
     test("keeps render order independent from active priority", () => {
       const base = input();
-      const key = makeWorkbenchSessionPanelSlotKey(base.session.id, "right", "right-leaf");
+      const key = makeWorkbenchSessionPanelSlotKey(base.session.id, "right-leaf");
       const model = buildSessionPanelRenderModel({
         ...base,
         previewTabsByPanel: { [key]: preview() },
@@ -348,7 +347,7 @@ describe("workbench panel projection", () => {
           session,
           sideChatTabsBySession: { [session.id]: [side] },
           sideChatActiveTabByPanel: {
-            [makeWorkbenchSessionPanelSlotKey(session.id, "right")]: side.id,
+            [makeWorkbenchSessionPanelSlotKey(session.id)]: side.id,
           },
           mcpAppTabsBySession: {},
           mcpAppActiveTabByPanel: {},
@@ -364,11 +363,11 @@ describe("workbench panel projection", () => {
           imageEditorActiveTabByPanel: {},
         }),
       );
-      expect(model.activeTabIdsByPanelLeaf.right["right-leaf"]).toBe("first");
-      expect(model.activeTabIdsByPanelLeaf.right["right-leaf-2"]).toBe("side");
+      expect(model.activeTabIdsByLeaf["right-leaf"]).toBe("first");
+      expect(model.activeTabIdsByLeaf["right-leaf-2"]).toBe("side");
     });
 
-    test("presents a renderer-only tab whose group closed in its panel's active group", () => {
+    test("presents a renderer-only tab whose group closed in the active group", () => {
       const durable = makeTestWorkbenchTab({ id: "durable", kind: "browser" });
       const session = makeTestWorkbenchSession({ tabs: [durable], rightActiveTabId: durable.id });
       const side = { ...auxiliaryTabs().side, leafId: "closed-leaf" };
@@ -376,7 +375,7 @@ describe("workbench panel projection", () => {
         ...durableOnlyInput(session),
         sideChatTabsBySession: { [session.id]: [side] },
       });
-      expect(model.renderableTabsByPanelLeaf.right["right-leaf"]?.map((tab) => tab.id)).toEqual([
+      expect(model.renderableTabsByLeaf["right-leaf"]?.map((tab) => tab.id)).toEqual([
         "durable",
         "side",
       ]);
@@ -389,8 +388,8 @@ describe("workbench panel projection", () => {
       });
       const session = makeTestWorkbenchSession({ tabs: [durable] });
       expect(
-        getRenderablePanelPreviewTab(session, "right", "right-leaf", {
-          [makeWorkbenchSessionPanelSlotKey(session.id, "right", "right-leaf")]: {
+        getRenderablePanelPreviewTab(session, "right-leaf", {
+          [makeWorkbenchSessionPanelSlotKey(session.id, "right-leaf")]: {
             ...durable,
             preview: true,
             previewInstanceId: "preview-instance",
@@ -400,27 +399,17 @@ describe("workbench panel projection", () => {
     });
 
     test("projects collapsed/full-width and visible Browser lifecycle", () => {
-      const rightBrowser = makeTestWorkbenchTab({
-        id: "right-browser",
-        kind: "browser",
-      });
-      const bottomBrowser = makeTestWorkbenchTab({
-        id: "bottom-browser",
-        kind: "browser",
-        panelId: "bottom",
-      });
+      const shown = makeTestWorkbenchTab({ id: "shown", kind: "browser" });
+      const covered = makeTestWorkbenchTab({ id: "covered", kind: "browser" });
       const session = makeTestWorkbenchSession({
-        tabs: [rightBrowser, bottomBrowser],
+        tabs: [shown, covered],
+        rightActiveTabId: shown.id,
         rightFullWidth: true,
-        bottomCollapsed: true,
       });
       const model = buildSessionPanelRenderModel(durableOnlyInput(session));
       expect(model.rightPanelFullWidth).toBe(true);
-      expect(model.browserRetentionTabs.map((tab) => tab.id)).toEqual([
-        "right-browser",
-        "bottom-browser",
-      ]);
-      expect([...model.visibleBrowserTabIds]).toEqual(["right-browser"]);
+      expect(model.browserRetentionTabs.map((tab) => tab.id)).toEqual(["shown", "covered"]);
+      expect([...model.visibleBrowserTabIds]).toEqual(["shown"]);
     });
 
     test("keeps image Canvas width owned by the panel instead of deriving it from tab config", () => {
@@ -493,18 +482,8 @@ describe("workbench panel projection", () => {
       const model = buildSessionPanelRenderModel(durableOnlyInput(session));
 
       expect([...model.visibleBrowserTabIds]).toEqual([]);
-      expect([
-        ...collectMountedBrowserTabIds(session, model, {
-          right: true,
-          bottom: false,
-        }),
-      ]).toEqual(["right-browser"]);
-      expect([
-        ...collectMountedBrowserTabIds(session, model, {
-          right: false,
-          bottom: false,
-        }),
-      ]).toEqual([]);
+      expect([...collectMountedBrowserTabIds(session, model, true)]).toEqual(["right-browser"]);
+      expect([...collectMountedBrowserTabIds(session, model, false)]).toEqual([]);
     });
 
     test("collects only Page IDs visible in open panel leaves", () => {
@@ -529,36 +508,33 @@ describe("workbench panel projection", () => {
 });
 
 describe("workbench panel slot keys", () => {
-  test("encodes panel and leaf slots and only decodes matching scope", () => {
+  test("encodes leaf slots and only decodes them for their own Session", () => {
     const ownerKey = makeWorkbenchSessionPanelOwnerKey("session:one");
-    expect(makeWorkbenchPanelSlotKey(ownerKey, "right")).toBe(`${ownerKey}:right`);
-    const key = makeWorkbenchSessionPanelSlotKey("session:one", "bottom", "leaf:two");
-    expect(key).toBe(`${ownerKey}:bottom:leaf:two`);
-    expect(resolveWorkbenchPanelSlotLeafId(key, "session:one", "bottom")).toBe("leaf:two");
-    expect(resolveWorkbenchPanelSlotLeafId(key, "session:other", "bottom")).toBeNull();
-    expect(resolveWorkbenchPanelSlotLeafId(key, "session:one", "right")).toBeNull();
+    expect(makeWorkbenchPanelSlotKey(ownerKey)).toBe(ownerKey);
+    const key = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:two");
+    expect(resolveWorkbenchPanelSlotLeafId(key, "session:one")).toBe("leaf:two");
+    expect(resolveWorkbenchPanelSlotLeafId(key, "session:other")).toBeNull();
     expect(
       resolveWorkbenchPanelSlotLeafId(
-        makeWorkbenchSessionPanelSlotKey("session:one", "bottom"),
+        makeWorkbenchSessionPanelSlotKey("session:one"),
         "session:one",
-        "bottom",
       ),
     ).toBeNull();
   });
 
   test("preserves object identity on no-op and removes only requested keys", () => {
     const current = {
-      right: "right-tab",
-      bottom: "bottom-tab",
+      first: "first-tab",
+      second: "second-tab",
       other: "other-tab",
     };
     expect(clearTransientPanelSelection(current, "missing")).toBe(current);
 
-    const next = clearTransientPanelSelection(current, "right", "bottom");
+    const next = clearTransientPanelSelection(current, "first", "second");
     expect(next).toEqual({ other: "other-tab" });
     expect(current).toEqual({
-      right: "right-tab",
-      bottom: "bottom-tab",
+      first: "first-tab",
+      second: "second-tab",
       other: "other-tab",
     });
   });

@@ -180,10 +180,10 @@ export function appendTestPanelLeafTab(
 }
 
 export function appendTestPanelLayoutTab(
-  layout: ProjectSession["panels"]["right"]["layout"],
+  layout: ProjectSession["panel"]["layout"],
   leafId: string,
   tabId: string,
-): ProjectSession["panels"]["right"]["layout"] {
+): ProjectSession["panel"]["layout"] {
   return {
     ...layout,
     root: appendTestPanelLeafTab(layout.root, leafId, tabId),
@@ -193,10 +193,10 @@ export function appendTestPanelLayoutTab(
 }
 
 export function activateTestPanelLayout(
-  layout: ProjectSession["panels"]["right"]["layout"],
+  layout: ProjectSession["panel"]["layout"],
   leafId: string | undefined,
   tabId: string | null | undefined,
-): ProjectSession["panels"]["right"]["layout"] {
+): ProjectSession["panel"]["layout"] {
   const activeLeafId = leafId ?? firstPanelLeafId(layout.root);
   const root = updatePanelLeafActiveTab(layout.root, activeLeafId, tabId);
   return {
@@ -207,30 +207,19 @@ export function activateTestPanelLayout(
   };
 }
 
-export function makePanels(
+export function makePanel(
   options: {
-    rightTabIds?: string[];
-    rightActiveTabId?: string | null;
-    rightCollapsed?: boolean;
-    rightFullWidth?: boolean;
-    bottomTabIds?: string[];
-    bottomActiveTabId?: string | null;
-    bottomCollapsed?: boolean;
+    tabIds?: string[];
+    activeTabId?: string | null;
+    collapsed?: boolean;
+    fullWidth?: boolean;
   } = {},
-): ProjectSession["panels"] {
-  const rightTabIds = options.rightTabIds ?? [];
-  const bottomTabIds = options.bottomTabIds ?? [];
+): ProjectSession["panel"] {
+  const tabIds = options.tabIds ?? [];
   return {
-    right: {
-      collapsed: options.rightCollapsed ?? false,
-      layout: makePanelLayout(rightTabIds, options.rightActiveTabId ?? rightTabIds[0] ?? null),
-      size: { widthPx: 600, fullWidth: options.rightFullWidth ?? false },
-    },
-    bottom: {
-      collapsed: options.bottomCollapsed ?? true,
-      layout: makePanelLayout(bottomTabIds, options.bottomActiveTabId ?? bottomTabIds[0] ?? null),
-      size: { heightPx: 280 },
-    },
+    collapsed: options.collapsed ?? false,
+    layout: makePanelLayout(tabIds, options.activeTabId ?? tabIds[0] ?? null),
+    size: { widthPx: 600, fullWidth: options.fullWidth ?? false },
   };
 }
 
@@ -238,14 +227,7 @@ export type SessionTabFixtureCommon = Pick<WorkbenchTabProjection, "id" | "title
   Partial<
     Pick<
       WorkbenchTabProjection,
-      | "sessionId"
-      | "projectId"
-      | "panelId"
-      | "order"
-      | "stateKey"
-      | "state"
-      | "createdAt"
-      | "updatedAt"
+      "sessionId" | "projectId" | "order" | "stateKey" | "state" | "createdAt" | "updatedAt"
     >
   >;
 export type SessionTabFixtureConfiguration =
@@ -268,7 +250,7 @@ export type SessionFixtureOverrides = Omit<Partial<ProjectSession>, "tabs"> & {
   tabs?: SessionTabInput[];
   rightCollapsed?: boolean;
   rightFullWidth?: boolean;
-  rightLayout?: ProjectSession["panels"]["right"]["layout"];
+  rightLayout?: ProjectSession["panel"]["layout"];
 };
 
 export function fillDbViewFixtureConfig(
@@ -292,7 +274,6 @@ export function makeSessionTab(overrides: SessionTabInput): WorkbenchTabProjecti
   const base = {
     sessionId: "session:alpha:database-view",
     projectId: "alpha",
-    panelId: "right",
     order: 0,
     stateKey: 0,
     state: {},
@@ -300,14 +281,7 @@ export function makeSessionTab(overrides: SessionTabInput): WorkbenchTabProjecti
     updatedAt: "2026-06-07T00:00:00.000Z",
   } satisfies Pick<
     WorkbenchTabProjection,
-    | "sessionId"
-    | "projectId"
-    | "panelId"
-    | "order"
-    | "stateKey"
-    | "state"
-    | "createdAt"
-    | "updatedAt"
+    "sessionId" | "projectId" | "order" | "stateKey" | "state" | "createdAt" | "updatedAt"
   >;
   const filled =
     overrides.kind === "db_view"
@@ -484,44 +458,31 @@ export function makeSession(overrides: SessionFixtureOverrides = {}): ProjectSes
     makeSessionTab({
       sessionId,
       projectId: tab.projectId ?? projectId ?? "alpha",
-      panelId: tab.panelId ?? (tab.kind === "terminal" ? "bottom" : "right"),
       order: index,
       ...tab,
     }),
   );
-  const rightTabIds = tabs.filter((tab) => tab.panelId === "right").map((tab) => tab.id);
-  const bottomTabIds = tabs.filter((tab) => tab.panelId === "bottom").map((tab) => tab.id);
-  const basePanels =
-    overrides.panels ??
-    makePanels({
-      rightTabIds,
-      rightActiveTabId:
-        rightLayout?.root.type === "leaf" ? rightLayout.root.activeTabId : (rightTabIds[0] ?? null),
-      rightCollapsed: rightCollapsed ?? false,
+  const tabIds = tabs.map((tab) => tab.id);
+  const basePanel =
+    overrides.panel ??
+    makePanel({
+      tabIds,
+      activeTabId:
+        rightLayout?.root.type === "leaf" ? rightLayout.root.activeTabId : (tabIds[0] ?? null),
+      collapsed: rightCollapsed ?? false,
       // A collapsed panel outside full view hides its tabs; full view with Chat selected is opt-in.
-      rightFullWidth:
+      fullWidth:
         rightFullWidth ??
         (rightCollapsed ? false : (sessionOverrides.pinned ?? databaseViewStarter)),
-      bottomTabIds,
-      bottomActiveTabId: bottomTabIds[0] ?? null,
-      bottomCollapsed: bottomTabIds.length === 0,
     });
-  const panels = rightLayout
-    ? {
-        ...basePanels,
-        right: {
-          ...basePanels.right,
-          layout: rightLayout,
-        },
-      }
-    : basePanels;
+  const panel = rightLayout ? { ...basePanel, layout: rightLayout } : basePanel;
   return {
     id: sessionId,
     projectId,
     noThreadFallbackTitle,
     displayTitle,
     activityAt: fixtureSessionActivityAt(0),
-    panels,
+    panel,
     thread,
     executionRef: thread ? { runtimeId: "runtime:test", threadId: thread.threadId } : null,
     tabs,
@@ -604,8 +565,7 @@ export function makeSessionViewFixture(session: ProjectSession): WorkbenchSessio
     version: WORKBENCH_SESSION_VIEW_VERSION,
     sessionId: session.id,
     tabsById,
-    panels: session.panels,
-    lastFocusedPanelId: null,
+    panel: session.panel,
     touchedAt: session.updatedAt,
   };
 }
@@ -653,29 +613,9 @@ export function makeBlankSession(overrides: SessionFixtureOverrides = {}): Proje
   return makeSession({
     id: "session:alpha:blank",
     title: "New thread",
-    panels: makePanels({ rightCollapsed: true }),
+    panel: makePanel({ collapsed: true }),
     thread: null,
     tabs: [],
-    ...overrides,
-  });
-}
-
-export function makeBottomPanelTerminalSession(
-  overrides: SessionFixtureOverrides = {},
-): ProjectSession {
-  return makeSession({
-    id: "session:alpha:terminal",
-    title: "Terminal",
-    rightCollapsed: true,
-    tabs: [
-      {
-        id: "terminal-tab",
-        kind: "terminal",
-        title: "Terminal",
-        panelId: "bottom",
-        config: { terminalSessionId: "terminal" },
-      },
-    ],
     ...overrides,
   });
 }

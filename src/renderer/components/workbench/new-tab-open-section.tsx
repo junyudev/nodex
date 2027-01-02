@@ -50,10 +50,7 @@ import {
   type NewTabTool,
   type NewTabToolKind,
 } from "@/lib/workbench-new-tab-model";
-import {
-  getPanelNewTabAction,
-  resolvePanelActionShortcutLabel,
-} from "@/lib/workbench-panel-actions";
+import { resolvePanelActionShortcutLabel } from "@/lib/workbench-panel-actions";
 import {
   PANEL_TOOL_KEYCAP_CLASS,
   TOOLBAR_BUTTON_BASE_CLASS,
@@ -69,14 +66,12 @@ export interface NewTabShortcutBinding {
 }
 
 export interface NewTabOpenSectionProps {
-  /** The tools this New tab's Scene and panel offer, in capability order. */
+  /** The tools this New tab's Scene offers, in capability order. */
   readonly tools: readonly NewTabTool[];
   readonly shortcuts: NewTabShortcutBinding;
   readonly isMac: boolean;
   readonly commandKeymapState?: CommandKeymapState | null;
   readonly onSelect: (tool: NewTabTool) => void;
-  /** Present when Terminal can also open in the bottom panel. */
-  readonly bottomTerminal: { readonly shortcut: string | null; readonly onOpen: () => void } | null;
 }
 
 export const NEW_TAB_SECTION_HEADING_CLASS = "text-sm font-medium text-token-text-secondary";
@@ -109,7 +104,6 @@ export function NewTabOpenSection({
   isMac,
   commandKeymapState,
   onSelect,
-  bottomTerminal,
 }: NewTabOpenSectionProps) {
   const intl = useIntl();
   const headingId = useId();
@@ -126,7 +120,7 @@ export function NewTabOpenSection({
   if (!shortcuts.ready) return null;
   const { preference, update } = shortcuts;
   const layout = resolveNewTabShortcutLayout(tools, preference);
-  if (layout.tools.length === 0 && !bottomTerminal) return null;
+  if (layout.tools.length === 0) return null;
   const customizing = mode === "customize";
   const pinnedKinds = new Set(layout.pinned.map((tool) => tool.kind));
   const shortcutFor = (tool: NewTabTool) =>
@@ -205,7 +199,6 @@ export function NewTabOpenSection({
               tools={layout.tools}
               pinnedKinds={pinnedKinds}
               shortcutFor={shortcutFor}
-              bottomTerminal={bottomTerminal}
               canReset={preference !== null}
               onSelect={(tool) => {
                 // Open the surface after the menu returns focus so the surface keeps it.
@@ -221,7 +214,6 @@ export function NewTabOpenSection({
                 update(null);
                 setMode("tiles");
               }}
-              onClose={() => setMode("tiles")}
             />
           </NodexPopover>
         )}
@@ -291,27 +283,22 @@ function ShortcutMenu({
   tools,
   pinnedKinds,
   shortcutFor,
-  bottomTerminal,
   canReset,
   onSelect,
   onTogglePin,
   onCustomize,
   onReset,
-  onClose,
 }: {
   readonly tools: readonly NewTabTool[];
   readonly pinnedKinds: ReadonlySet<NewTabToolKind>;
   readonly shortcutFor: (tool: NewTabTool) => string | null;
-  readonly bottomTerminal: NewTabOpenSectionProps["bottomTerminal"];
   readonly canReset: boolean;
   readonly onSelect: (tool: NewTabTool) => void;
   readonly onTogglePin: (kind: NewTabToolKind) => void;
   readonly onCustomize: () => void;
   readonly onReset: () => void;
-  readonly onClose: () => void;
 }) {
   const intl = useIntl();
-  const TerminalIcon = getPanelNewTabAction("terminal").Icon;
   // Arrow keys move between the menu's actions; Tab still reaches each pin toggle.
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -391,38 +378,6 @@ function ShortcutMenu({
             </div>
           );
         })}
-        {bottomTerminal ? (
-          <button
-            type="button"
-            data-new-tab-menu-action=""
-            className={cn(
-              MENU_ROW_BUTTON_CLASS,
-              "group pe-[calc(var(--padding-row-x)+1.75rem)] hover:bg-token-list-hover-background focus-visible:bg-token-list-hover-background",
-            )}
-            onClick={() => {
-              onClose();
-              bottomTerminal.onOpen();
-            }}
-          >
-            <NodexMenuRowContent
-              leading={<TerminalIcon className="icon-xs" />}
-              trailing={
-                bottomTerminal.shortcut ? (
-                  <ShortcutKeycaps
-                    aria-hidden
-                    keys={[bottomTerminal.shortcut]}
-                    className={cn(PANEL_TOOL_KEYCAP_CLASS, "ms-2")}
-                  />
-                ) : null
-              }
-            >
-              {intl.formatMessage({
-                id: "workbench.newTabOpenSection.openBottomTerminal",
-                defaultMessage: "Open bottom terminal",
-              })}
-            </NodexMenuRowContent>
-          </button>
-        ) : null}
       </div>
       <NodexDropdownSeparator />
       <MenuCommand icon={<SlidersHorizontal />} onClick={onCustomize}>

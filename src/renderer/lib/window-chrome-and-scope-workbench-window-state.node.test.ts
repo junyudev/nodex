@@ -157,7 +157,6 @@ describe("WorkbenchWindowState", () => {
       skilled,
       CUSTOMIZE_SCENE_OWNER,
       createWorkbenchSceneSurface(customize, {
-        panelId: "right",
         surface: {
           id: "skill-tab",
           kind: "skill",
@@ -465,7 +464,6 @@ describe("WorkbenchWindowState", () => {
       owner,
       (previous) =>
         createWorkbenchSceneSurface(previous ?? materializeInitialWorkbenchScene(owner), {
-          panelId: "right",
           surface: {
             id: "page:one",
             kind: "page_stage",
@@ -502,7 +500,7 @@ describe("WorkbenchWindowState", () => {
 
   test("back and forward restore the Scene snapshot atomically", () => {
     const owner = { kind: "session", sessionId: "session:alpha" } as const;
-    const scene = patchWorkbenchScenePanel(materializeInitialWorkbenchScene(owner), "right", {
+    const scene = patchWorkbenchScenePanel(materializeInitialWorkbenchScene(owner), {
       collapsed: false,
     });
     const sceneKey = makeWorkbenchSceneKey(owner);
@@ -516,21 +514,20 @@ describe("WorkbenchWindowState", () => {
       scenesByOwnerKey: { [sceneKey]: scene },
     });
     const collapsed = updateWorkbenchScene(initial, owner, (current) =>
-      patchWorkbenchScenePanel(current!, "right", { collapsed: true }),
+      patchWorkbenchScenePanel(current!, { collapsed: true }),
     );
 
-    expect(collapsed.scenesByOwnerKey[sceneKey]?.panels.right.collapsed).toBe(true);
+    expect(collapsed.scenesByOwnerKey[sceneKey]?.panel.collapsed).toBe(true);
     const back = navigateBackInWorkbenchWindow(collapsed);
-    expect(back.scenesByOwnerKey[sceneKey]?.panels.right.collapsed).toBe(false);
+    expect(back.scenesByOwnerKey[sceneKey]?.panel.collapsed).toBe(false);
     const forward = navigateForwardInWorkbenchWindow(back);
-    expect(forward.scenesByOwnerKey[sceneKey]?.panels.right.collapsed).toBe(true);
+    expect(forward.scenesByOwnerKey[sceneKey]?.panel.collapsed).toBe(true);
   });
 
   test("asking for the state a Scene is already in changes nothing, including Forward", () => {
-    const owner = { kind: "project", projectId: "alpha" } as const;
+    const owner = { kind: "session", sessionId: "session:alpha" } as const;
     const sceneKey = makeWorkbenchSceneKey(owner);
     const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-      panelId: "right",
       surface: {
         id: "page:one",
         kind: "page_stage",
@@ -540,15 +537,15 @@ describe("WorkbenchWindowState", () => {
         state: null,
       },
     });
-    const leafId = scene.panels.right.layout.activeLeafId;
+    const leafId = scene.panel.layout.activeLeafId;
     const focus = (state: ReturnType<typeof createWorkbenchWindowState>) =>
       updateWorkbenchScene(state, owner, (current) =>
-        activateWorkbenchSceneSurface(current!, "right", leafId),
+        activateWorkbenchSceneSurface(current!, leafId),
       );
     const focused = focus(
       createWorkbenchWindowState({
         ...createDefaultWorkbenchLayoutSnapshot(),
-        location: { kind: "project", projectId: "alpha" },
+        location: { kind: "session", sessionId: "session:alpha", projectContextId: "alpha" },
         scenesByOwnerKey: { [sceneKey]: scene },
       }),
     );
@@ -558,13 +555,13 @@ describe("WorkbenchWindowState", () => {
       updateWorkbenchSceneAndNavigate(
         focused,
         owner,
-        (current) => activateWorkbenchSceneSurface(current!, "right", leafId),
+        (current) => activateWorkbenchSceneSurface(current!, leafId),
         focused.location as WorkbenchSceneLocation,
       ),
     ).toBe(focused);
 
     const collapsed = updateWorkbenchScene(focused, owner, (current) =>
-      patchWorkbenchScenePanel(current!, "right", { collapsed: true }),
+      patchWorkbenchScenePanel(current!, { collapsed: true }),
     );
     const back = navigateBackInWorkbenchWindow(collapsed);
     expect(back.history.forwardStack).toHaveLength(1);

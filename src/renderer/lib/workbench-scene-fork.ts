@@ -12,7 +12,6 @@ import {
   type WorkbenchSceneSnapshot,
   type WorkbenchSurfaceDescriptor,
 } from "../../shared/workbench-scene";
-import type { WorkbenchPanelId } from "../../shared/workbench-session-view";
 import { createSecureRuntimeId } from "../../shared/secure-runtime-id";
 import { normalizeWorkspaceFilesTabState } from "../features/workspace-files/workspace-file-types";
 
@@ -29,8 +28,6 @@ interface ForkContext {
   readonly relocate: (path: string) => string;
   readonly createId: WorkbenchSceneIdentityFactory["createId"];
 }
-
-const PANEL_IDS = ["right", "bottom"] as const satisfies readonly WorkbenchPanelId[];
 
 function stateRecord(state: unknown): Record<string, unknown> | null {
   return state && typeof state === "object" && !Array.isArray(state)
@@ -144,15 +141,13 @@ function forkSurface(
 }
 
 function hasPanelSurfaces(scene: WorkbenchSceneSnapshot): boolean {
-  return PANEL_IDS.some(
-    (panelId) => flattenWorkbenchPanelTabIds(scene.panels[panelId].layout).length > 0,
-  );
+  return flattenWorkbenchPanelTabIds(scene.panel.layout).length > 0;
 }
 
 /**
- * The side panel a fork starts with: its source chat's, arranged the same way, keeping what the fork
- * can use. A tab that cannot follow leaves its group as if it were closed, and a panel left with no
- * tab closes.
+ * The panel a fork starts with: its source chat's, arranged the same way, keeping what the fork can
+ * use. A tab that cannot follow leaves its group as if it were closed, and a panel left with no tab
+ * closes.
  */
 export function forkWorkbenchSessionScene(
   source: WorkbenchSceneSnapshot,
@@ -172,19 +167,17 @@ export function forkWorkbenchSessionScene(
 
   const forkedById = new Map<string, WorkbenchSurfaceDescriptor>();
   const fileKeys = new Set<string>();
-  for (const panelId of PANEL_IDS) {
-    for (const surfaceId of flattenWorkbenchPanelTabIds(source.panels[panelId].layout)) {
-      const surface = source.panelSurfacesById[surfaceId];
-      const forked = surface ? forkSurface(surface, context) : null;
-      if (!forked) continue;
-      // Two paths can land on one file in the worktree; the fork shows it once.
-      if (forked.kind === "files") {
-        const key = workbenchFilesResourceKey(forked.config);
-        if (fileKeys.has(key)) continue;
-        fileKeys.add(key);
-      }
-      forkedById.set(surfaceId, forked);
+  for (const surfaceId of flattenWorkbenchPanelTabIds(source.panel.layout)) {
+    const surface = source.panelSurfacesById[surfaceId];
+    const forked = surface ? forkSurface(surface, context) : null;
+    if (!forked) continue;
+    // Two paths can land on one file in the worktree; the fork shows it once.
+    if (forked.kind === "files") {
+      const key = workbenchFilesResourceKey(forked.config);
+      if (fileKeys.has(key)) continue;
+      fileKeys.add(key);
     }
+    forkedById.set(surfaceId, forked);
   }
 
   let scene = source;
@@ -196,22 +189,14 @@ export function forkWorkbenchSessionScene(
     identityFactory,
   );
 
-  for (const panelId of PANEL_IDS) {
-    if (flattenWorkbenchPanelTabIds(scene.panels[panelId].layout).length > 0) continue;
-    scene = patchWorkbenchScenePanel(scene, panelId, {
-      collapsed: true,
-      ...(panelId === "right" ? { size: { fullWidth: false } } : {}),
-    });
-  }
-  const focused = scene.lastFocusedPanelId;
-  return focused && scene.panels[focused].collapsed
-    ? { ...scene, lastFocusedPanelId: null }
-    : scene;
+  return hasPanelSurfaces(scene)
+    ? scene
+    : patchWorkbenchScenePanel(scene, { collapsed: true, size: { fullWidth: false } });
 }
 
 /**
  * The Scene a fork should take on in this window, or null when it keeps its own. Only a fork with
- * nothing in its panels yet inherits, so a repeated or late request never replaces tabs that were
+ * nothing in its panel yet inherits, so a repeated or late request never replaces tabs that were
  * opened in the fork meanwhile.
  */
 export function inheritForkedWorkbenchScene(

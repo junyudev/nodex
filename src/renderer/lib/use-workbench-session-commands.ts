@@ -61,11 +61,7 @@ import { listenForAppShortcuts, matchesKeyboardActionCommand } from "./keyboard-
 import { copySessionConversationMarkdown } from "./session-conversation-markdown";
 import { resolveSessionMarkdownExport, resolveSessionExecution } from "./session-execution";
 import { resolveCodexRendererCommandPlatform } from "./codex-window-runtime";
-import { getDefaultPanelIdForTabKind } from "./workbench-panel-actions";
-import {
-  resolveLeafIdForPanelTab,
-  resolveSessionPanelActiveLeafId,
-} from "./workbench-panel-placement";
+import { resolveSessionPanelActiveLeafId } from "./workbench-panel-placement";
 import {
   makeBackgroundAgentPanelTabId,
   makeProcessOutputPanelTabId,
@@ -130,7 +126,6 @@ import type {
   CodexComposerIntent,
   CodexEvent,
   CodexPromptInput,
-  PanelId,
   Project,
   ProjectSession as ProjectSessionDomain,
   WorkbenchTabCreateInput,
@@ -219,7 +214,7 @@ function chatPageRequest(page: ShowPagesInChatInput["pages"][number]): Workbench
 type ProjectSession = WorkbenchSessionRenderProjection;
 type PanelLifecycle = Pick<
   ReturnType<typeof useWorkbenchPanelLifecycle>,
-  "ensureActivePanelOpenWithoutRefresh" | "setActivePanelTab"
+  "ensureActivePanelOpenWithoutRefresh" | "selectPanelTab"
 >;
 type PanelOpeners = Pick<ReturnType<typeof useWorkbenchPanelOpeners>, "openWorkspaceFileTab">;
 
@@ -492,7 +487,7 @@ export function useWorkbenchSessionCommands({
   const subagentSelectionRequestRef = useRef(0);
   const runtimeNavigationRequestRef = useRef(0);
   const { pendingProcessOutputOpen } = controller;
-  const { ensureActivePanelOpenWithoutRefresh, setActivePanelTab } = lifecycle;
+  const { ensureActivePanelOpenWithoutRefresh, selectPanelTab } = lifecycle;
   const { openWorkspaceFileTab } = panelOpeners;
   const pageOpenInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
 
@@ -696,7 +691,7 @@ export function useWorkbenchSessionCommands({
           const result = await sceneNavigator.presentPanelSurface({
             owner: { kind: "session", sessionId: presentation.domain.id },
             request: chatPageRequest(input),
-            target: { panelId: "right" },
+            target: {},
             mode: "durable",
             navigation: "select-owner",
             isCurrent: isSourceCurrent,
@@ -705,10 +700,10 @@ export function useWorkbenchSessionCommands({
           requirePresentedPage(result);
 
           const projected = presentWorkbenchSession(presentation);
-          panelControllerRef.current.durable.patchPanel(projected, "right", {
+          panelControllerRef.current.durable.patchPanel(projected, {
             collapsed: false,
             size: {
-              ...projected.panels.right.size,
+              ...projected.panel.size,
               fullWidth: false,
             },
           });
@@ -755,7 +750,7 @@ export function useWorkbenchSessionCommands({
       const result = await sceneNavigator.presentPanelSurface({
         owner: { kind: "session", sessionId: input.sessionId },
         request: chatPageRequest(input.page),
-        target: { panelId: "right" },
+        target: {},
         mode: "durable",
         navigation: "select-owner",
       });
@@ -779,7 +774,7 @@ export function useWorkbenchSessionCommands({
         const result = await sceneNavigator.presentPanelSurface({
           owner: { kind: "session", sessionId: input.sessionId },
           request: chatPageRequest(page),
-          target: { panelId: "right" },
+          target: {},
           mode: "durable",
           navigation: "background",
           tab: index === 0 ? "activate" : "background",
@@ -910,9 +905,9 @@ export function useWorkbenchSessionCommands({
       });
       selectSession(session);
       // An unnecessary panel edit would put the provisional Scene in Back history.
-      if (session.panels.right.size.fullWidth) {
-        panelControllerRef.current.durable.patchPanel(session, "right", {
-          size: { ...session.panels.right.size, fullWidth: false },
+      if (session.panel.size.fullWidth) {
+        panelControllerRef.current.durable.patchPanel(session, {
+          size: { ...session.panel.size, fullWidth: false },
         });
       }
       if (focus) focusNewChat(session.id, chooseProject);
@@ -1046,8 +1041,8 @@ export function useWorkbenchSessionCommands({
         { ...text, focusNonce: Date.now() },
       );
       if (options?.revealComposer)
-        panelControllerRef.current.durable.patchPanel(session, "right", {
-          size: { ...session.panels.right.size, fullWidth: false },
+        panelControllerRef.current.durable.patchPanel(session, {
+          size: { ...session.panel.size, fullWidth: false },
         });
       return session;
     },
@@ -1203,23 +1198,14 @@ export function useWorkbenchSessionCommands({
   const createManualTab = useCallback(
     async (
       kind: Exclude<WorkbenchTabProjection["kind"], "db_view">,
-      targetPanelId?: PanelId,
       targetLeafId?: string,
     ): Promise<boolean> => {
       if (!activeSession) return false;
       if (kind === "review" && !activeSession.executionRef && !activeSession.thread) return false;
-      const panelId = targetPanelId ?? getDefaultPanelIdForTabKind(kind);
       if (kind === "review") {
         const existingReviewTab = activeSession.tabs.find((tab) => tab.kind === "review");
         if (existingReviewTab) {
-          await setActivePanelTab(existingReviewTab.panelId, existingReviewTab.id, {
-            leafId: resolveLeafIdForPanelTab(
-              activeSession,
-              existingReviewTab.panelId,
-              existingReviewTab.id,
-            ),
-            openPanel: true,
-          });
+          await selectPanelTab(existingReviewTab.id);
           return true;
         }
       }
@@ -1228,7 +1214,6 @@ export function useWorkbenchSessionCommands({
 
       const createInput: WorkbenchTabCreateInput = {
         sessionId: activeSession.id,
-        panelId,
         ...(targetLeafId ? { targetLeafId } : {}),
         ...(draft.kind === "terminal" && "terminalSessionId" in draft.config
           ? { clientTabId: makeClientTerminalTabId(draft.config.terminalSessionId) }
@@ -1238,16 +1223,13 @@ export function useWorkbenchSessionCommands({
 
       const createdTab = await createSessionViewTab(createInput);
       if (!createdTab) return false;
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
       requestTerminalFocus(createdTab);
       return true;
     },
-    [activeSession, createSessionViewTab, ensureActivePanelOpenWithoutRefresh, setActivePanelTab],
+    [activeSession, createSessionViewTab, ensureActivePanelOpenWithoutRefresh, selectPanelTab],
   );
-  const activateReviewTab = useCallback(
-    () => createManualTab("review", "right"),
-    [createManualTab],
-  );
+  const activateReviewTab = useCallback(() => createManualTab("review"), [createManualTab]);
 
   const openSubagentsPanelTab = useCallback(
     async (
@@ -1262,8 +1244,7 @@ export function useWorkbenchSessionCommands({
       const normalizedRootThreadId = rootThreadId.trim();
       const selectedThreadId = subagent?.conversationId.trim() || null;
       if (!normalizedRootThreadId || selectedThreadId === normalizedRootThreadId) return false;
-      const panelId = "right" as const;
-      const leafId = resolveSessionPanelActiveLeafId(sourceSession, panelId);
+      const leafId = resolveSessionPanelActiveLeafId(sourceSession);
       const tabId = makeSubagentsPanelTabId(normalizedRootThreadId);
       const requestSequence = ++subagentSelectionRequestRef.current;
       const routeTab = (input: {
@@ -1279,7 +1260,6 @@ export function useWorkbenchSessionCommands({
         id: tabId,
         sessionId: sourceSession.id,
         projectId,
-        panelId,
         leafId,
         rootThreadId: normalizedRootThreadId,
         ...input,
@@ -1341,7 +1321,7 @@ export function useWorkbenchSessionCommands({
         }),
       );
       panelControllerRef.current.updatePanelCollapsedOverrides((current) => {
-        const slotKey = makeWorkbenchSessionPanelSlotKey(sourceSession.id, panelId);
+        const slotKey = makeWorkbenchSessionPanelSlotKey(sourceSession.id);
         return {
           ...current,
           [slotKey]: false,
@@ -1349,7 +1329,7 @@ export function useWorkbenchSessionCommands({
       });
       const panelOpen =
         sourceSession.id === activeSession?.id
-          ? ensureActivePanelOpenWithoutRefresh(panelId).catch(() => undefined)
+          ? ensureActivePanelOpenWithoutRefresh().catch(() => undefined)
           : Promise.resolve();
       if (!selectedThreadId) {
         await panelOpen;
@@ -1523,8 +1503,7 @@ export function useWorkbenchSessionCommands({
         id: makeBackgroundAgentPanelTabId(subagent.conversationId),
         sessionId: sourceSession.id,
         projectId: sourceSession.projectId,
-        panelId: "right",
-        leafId: resolveSessionPanelActiveLeafId(sourceSession, "right"),
+        leafId: resolveSessionPanelActiveLeafId(sourceSession),
         threadId: subagent.conversationId,
         title: subagent.displayName,
         stateKey: Date.now(),
@@ -1532,14 +1511,13 @@ export function useWorkbenchSessionCommands({
       };
       panelControllerRef.current.upsertEphemeralTab(tab);
       panelControllerRef.current.updatePanelCollapsedOverrides((current) => {
-        const slotKey = makeWorkbenchSessionPanelSlotKey(sourceSession.id, "right");
+        const slotKey = makeWorkbenchSessionPanelSlotKey(sourceSession.id);
         return {
           ...current,
           [slotKey]: false,
         };
       });
-      if (sourceSession.id === activeSession?.id)
-        await ensureActivePanelOpenWithoutRefresh("right");
+      if (sourceSession.id === activeSession?.id) await ensureActivePanelOpenWithoutRefresh();
       return true;
     },
     [
@@ -1827,15 +1805,13 @@ export function useWorkbenchSessionCommands({
     async (target: ProcessOutputPanelTarget): Promise<boolean> => {
       if (!activeSession?.thread || activeSession.thread.threadId !== target.threadId) return false;
 
-      const panelId = "right" as const;
-      const leafId = resolveSessionPanelActiveLeafId(activeSession, panelId);
+      const leafId = resolveSessionPanelActiveLeafId(activeSession);
       const tabId = makeProcessOutputPanelTabId(target.threadId, target.itemId);
       const tab: ProcessOutputPanelTab = {
         processOutputPanel: true,
         id: tabId,
         sessionId: activeSession.id,
         projectId: activeSession.projectId,
-        panelId,
         leafId,
         threadId: target.threadId,
         turnId: target.turnId ?? null,
@@ -1849,13 +1825,13 @@ export function useWorkbenchSessionCommands({
 
       panelControllerRef.current.upsertEphemeralTab(tab);
       panelControllerRef.current.updatePanelCollapsedOverrides((current) => {
-        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id, panelId);
+        const slotKey = makeWorkbenchSessionPanelSlotKey(activeSession.id);
         return {
           ...current,
           [slotKey]: false,
         };
       });
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
       return true;
     },
     [activeSession, ensureActivePanelOpenWithoutRefresh],
@@ -1907,7 +1883,6 @@ export function useWorkbenchSessionCommands({
         cwd: target.cwd,
         path: target.path,
         title: target.title,
-        panelId: "right",
         workspaceRoot: target.workspaceRoot,
         ...(target.line
           ? {

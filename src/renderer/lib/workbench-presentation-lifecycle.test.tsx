@@ -64,9 +64,7 @@ function boardFixture() {
     state: null,
   } satisfies WorkbenchSurfaceDescriptor;
   const { owner } = fixture(sceneOwner);
-  owner.setScene(sceneOwner, (scene) =>
-    createWorkbenchSceneSurface(scene!, { panelId: "right", surface: board }),
-  );
+  owner.setScene(sceneOwner, (scene) => createWorkbenchSceneSurface(scene!, { surface: board }));
   return { owner, sceneOwner, surface: board };
 }
 
@@ -134,7 +132,6 @@ describe("Workbench rendered presentation lifetime", () => {
     const { owner, sceneOwner, store } = fixture({ kind: "library" });
     owner.setScene(sceneOwner, (scene) =>
       createWorkbenchSceneSurface(scene!, {
-        panelId: "right",
         surface: {
           id: "page-tab",
           kind: "page_stage",

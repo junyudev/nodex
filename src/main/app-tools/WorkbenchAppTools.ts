@@ -310,9 +310,7 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
               ? parsed.data.groupId
               : undefined;
           const tabs = record.observation.tabs.filter(
-            (tab) =>
-              (!parsed.data.panelId || tab.panelId === parsed.data.panelId) &&
-              (!groupId || (tab.groupId && handle("group", tab.groupId) === groupId)),
+            (tab) => !groupId || (tab.groupId && handle("group", tab.groupId) === groupId),
           );
           const page = readWorkbenchObservationPage(tabs, {
             ...parsed.data,
@@ -334,10 +332,10 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
             24 * 1024,
           );
         }
-        const groups = record.observation.groups.filter(
-          (group) => !parsed.data.panelId || group.panelId === parsed.data.panelId,
-        );
-        const page = readWorkbenchObservationPage(groups, { ...parsed.data, kind: "groups" });
+        const page = readWorkbenchObservationPage(record.observation.groups, {
+          ...parsed.data,
+          kind: "groups",
+        });
         if (!page) return toolFailure("invalid_cursor");
         return toolSuccess(
           {
@@ -345,7 +343,6 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
             ...page,
             items: page.items.map((group) => ({
               groupId: handle("group", group.groupId),
-              panelId: group.panelId,
               focused: group.focused,
               visible: group.visible,
               tabCount: group.tabIds.length,

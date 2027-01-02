@@ -9,7 +9,7 @@ import {
   type KeyboardActionEventLike,
   type KeyboardActionPolicy,
 } from "./keyboard-action-runtime";
-import { decodeNewTabShortcutPreferences } from "./workbench-new-tab-shortcuts";
+import { decodeNewTabShortcutPreference } from "./workbench-new-tab-shortcuts";
 
 describe("application menubar keyboard", () => {
   const idle = { altPending: false, focused: false, open: false };
@@ -256,63 +256,44 @@ describe("keyboard action runtime", () => {
   });
 });
 
-describe("decodeNewTabShortcutPreferences", () => {
-  const bottom = { order: ["files", "terminal"], pinned: [] };
+describe("decodeNewTabShortcutPreference", () => {
+  const arrangement = { order: ["side_chat", "new_page"], pinned: ["review"] };
 
-  test("keeps a valid arrangement for each panel, including an empty pin set", () => {
-    const value = {
-      right: { order: ["side_chat", "new_page", "review"], pinned: ["review", "side_chat"] },
-      bottom,
-    };
+  test("keeps a valid arrangement, including an empty pin set", () => {
+    expect(decodeNewTabShortcutPreference(arrangement)).toEqual(arrangement);
+    const unpinned = { ...arrangement, pinned: [] };
+    expect(decodeNewTabShortcutPreference(unpinned)).toEqual(unpinned);
+  });
 
-    expect(decodeNewTabShortcutPreferences(value)).toEqual(value);
+  test("keeps an arrangement saved for the side panel and drops one for the former bottom panel", () => {
+    const bottom = { order: ["files", "terminal"], pinned: [] };
+    expect(decodeNewTabShortcutPreference({ right: arrangement, bottom })).toEqual(arrangement);
+    expect(decodeNewTabShortcutPreference({ bottom })).toBeNull();
   });
 
   test("keeps the first occurrence of each recognized New tab tool", () => {
     expect(
-      decodeNewTabShortcutPreferences({
-        right: {
-          order: ["browser", "files", 3, "files", "unknown", "app:notes/list", "new_page", "app:"],
-          pinned: ["terminal", null, "browser", "terminal", "new_page", "unknown", "page_stage"],
-        },
+      decodeNewTabShortcutPreference({
+        order: ["browser", "files", 3, "files", "unknown", "app:notes/list", "new_page", "app:"],
+        pinned: ["terminal", null, "browser", "terminal", "new_page", "unknown", "page_stage"],
       }),
     ).toEqual({
-      right: { order: ["files", "app:notes/list", "new_page"], pinned: ["terminal", "new_page"] },
+      order: ["files", "app:notes/list", "new_page"],
+      pinned: ["terminal", "new_page"],
     });
   });
 
-  test.each([[null], [false], ["right"], [[]]])(
-    "defaults both panels for a malformed root (%j)",
-    (value) => {
-      expect(decodeNewTabShortcutPreferences(value)).toEqual({});
-    },
-  );
-
   test.each([
     [null],
+    [false],
+    ["right"],
     [[]],
+    [{}],
     [{ order: ["files"] }],
     [{ pinned: ["files"] }],
     [{ order: "files", pinned: [] }],
     [{ order: [], pinned: {} }],
-  ])("defaults only the malformed panel (%j)", (right) => {
-    expect(decodeNewTabShortcutPreferences({ right, bottom })).toEqual({ bottom });
-  });
-
-  test("ignores unknown and inherited panel keys", () => {
-    const value = Object.assign(Object.create({ right: bottom }), { left: bottom, bottom });
-
-    expect(decodeNewTabShortcutPreferences(value)).toEqual({ bottom });
-  });
-
-  test("defaults an unreadable panel without losing the other panel", () => {
-    const value = {
-      get right() {
-        throw new Error("Unreadable preference");
-      },
-      bottom,
-    };
-
-    expect(decodeNewTabShortcutPreferences(value)).toEqual({ bottom });
+  ])("defaults a malformed arrangement (%j)", (value) => {
+    expect(decodeNewTabShortcutPreference(value)).toBeNull();
   });
 });

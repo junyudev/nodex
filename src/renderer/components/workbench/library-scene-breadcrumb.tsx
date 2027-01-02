@@ -25,22 +25,17 @@ export function activeLibrarySceneSurface(
   scene: WorkbenchSceneSnapshot | null,
 ): WorkbenchSurfaceDescriptor | null {
   if (!scene || scene.owner.kind !== "library") return null;
-  const preferredPanelId = scene.lastFocusedPanelId ?? "right";
-  const panelIds =
-    preferredPanelId === "right" ? (["right", "bottom"] as const) : (["bottom", "right"] as const);
-  for (const panelId of panelIds) {
-    const panel = scene.panels[panelId];
-    if (panel.collapsed) continue;
-    const leaves = listWorkbenchPanelLeaves(panel.layout);
-    const orderedLeaves = [
-      ...leaves.filter((leaf) => leaf.id === panel.layout.activeLeafId),
-      ...leaves.filter((leaf) => leaf.id !== panel.layout.activeLeafId),
-    ];
-    for (const leaf of orderedLeaves) {
-      if (!leaf.activeTabId) continue;
-      const surface = scene.panelSurfacesById[leaf.activeTabId];
-      if (surface) return surface;
-    }
+  const { panel } = scene;
+  if (panel.collapsed) return null;
+  const leaves = listWorkbenchPanelLeaves(panel.layout);
+  const orderedLeaves = [
+    ...leaves.filter((leaf) => leaf.id === panel.layout.activeLeafId),
+    ...leaves.filter((leaf) => leaf.id !== panel.layout.activeLeafId),
+  ];
+  for (const leaf of orderedLeaves) {
+    if (!leaf.activeTabId) continue;
+    const surface = scene.panelSurfacesById[leaf.activeTabId];
+    if (surface) return surface;
   }
   return null;
 }

@@ -1010,11 +1010,11 @@ describe("ThreadFloatingSummaryPanel", () => {
   });
 
   test("lists closed side chats past the first four and reads older ones on demand", async () => {
-    const opened: (string | null)[] = [];
+    const opened: string[] = [];
     let loadMoreCount = 0;
     const actions = {
-      onOpenSummarySideChatRow: (input: { rowId: string; panelId: string | null }) => {
-        opened.push(input.panelId);
+      onOpenSummarySideChatRow: ({ rowId }) => {
+        opened.push(rowId);
       },
       onLoadMoreSummarySideChats: () => {
         loadMoreCount += 1;
@@ -1044,7 +1044,7 @@ describe("ThreadFloatingSummaryPanel", () => {
       await Promise.resolve();
     });
     fireEvent.click(view.getByRole("button", { name: "Question 6" }));
-    expect(opened).toEqual([null]);
+    expect(opened).toEqual(["sidechat-session:5"]);
     fireEvent.click(view.getByRole("button", { name: "Show more" }));
     expect(loadMoreCount).toBe(1);
   });
@@ -1070,7 +1070,6 @@ describe("ThreadFloatingSummaryPanel", () => {
             faviconUrl: null,
             isAgentWorking: true,
             isMaterialized: false,
-            leafId: null,
           },
         ]}
         actions={

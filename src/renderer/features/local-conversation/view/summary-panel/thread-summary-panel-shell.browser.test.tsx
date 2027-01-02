@@ -82,7 +82,7 @@ function Popover({ paneWidth = 600, zoom = 1 }: { paneWidth?: number; zoom?: num
         data-app-shell-main-content-layout="thread-edge-scroll"
         style={{ position: "absolute", left: 100, top: 48, width: paneWidth, height: 550 }}
       />
-      <div data-panel-tab-row="right:test" style={{ position: "absolute", right: 0, top: 0 }}>
+      <div data-panel-tab-row="test" style={{ position: "absolute", right: 0, top: 0 }}>
         <button>Review tab</button>
       </div>
       <button style={{ position: "absolute", bottom: 0 }}>Outside action</button>

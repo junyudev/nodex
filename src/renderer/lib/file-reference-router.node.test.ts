@@ -135,7 +135,6 @@ describe("file reference router", () => {
       hostId: "local",
       path: "/workspace/project/src/index.ts",
       title: "index.ts",
-      panelId: "right",
       mode: "preview",
       workspaceRoot: "/workspace/project",
       location: { line: 19, column: 4 },

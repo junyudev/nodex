@@ -1,7 +1,4 @@
-import {
-  isWorkbenchCustomizeItemKind,
-  type WorkbenchDbViewSurfaceConfig,
-} from "../../shared/workbench-scene";
+import type { WorkbenchDbViewSurfaceConfig } from "../../shared/workbench-scene";
 import { defineMessage, defineMessages, getIntl } from "@/lib/i18n";
 import type { ComponentType } from "react";
 import {
@@ -33,7 +30,7 @@ import {
   resolveWorkbenchPanelCapabilities,
   type WorkbenchPanelActionKind,
 } from "@/lib/workbench-panel-capabilities";
-import type { PanelId, Project, WorkbenchTabKind, WorkbenchTabProjection } from "@/lib/types";
+import type { Project, WorkbenchTabKind } from "@/lib/types";
 
 export type PanelNewTabActionKind = WorkbenchPanelActionKind;
 
@@ -46,8 +43,6 @@ export type PanelActionShortcut =
 
 export interface PanelNewTabAction {
   kind: PanelNewTabActionKind;
-  defaultPanelId: PanelId;
-  targetPanelIds?: readonly PanelId[];
   label: string;
   readonly aliases?: readonly string[];
   description: string;
@@ -107,7 +102,6 @@ export const PROJECT_TASKS_DESCRIPTION = defineMessage({
 
 export const PROJECT_TASKS_ACTION: PanelNewTabAction = {
   kind: "db_view",
-  defaultPanelId: "right",
   get label() {
     return getIntl().formatMessage(PANEL_TOOL_TITLE_MESSAGES.projectTasks);
   },
@@ -128,8 +122,6 @@ export const PROJECT_TASKS_ACTION: PanelNewTabAction = {
 export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   {
     kind: "agents",
-    defaultPanelId: "right",
-    targetPanelIds: ["right", "bottom"],
     get label() {
       return getIntl().formatMessage(AERIAL_VIEW_TITLE);
     },
@@ -143,8 +135,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "files",
-    defaultPanelId: "right",
-    targetPanelIds: ["right", "bottom"],
     get label() {
       return getIntl().formatMessage(PANEL_TOOL_TITLE_MESSAGES.files);
     },
@@ -160,8 +150,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "side_chat",
-    defaultPanelId: "right",
-    targetPanelIds: ["right", "bottom"],
     get label() {
       return getIntl().formatMessage({
         id: "lib.workbenchPanelActions.sideChat.label",
@@ -180,8 +168,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "browser",
-    defaultPanelId: "right",
-    targetPanelIds: ["right", "bottom"],
     get label() {
       return getIntl().formatMessage({
         id: "lib.workbenchPanelActions.browser.label",
@@ -200,8 +186,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "review",
-    defaultPanelId: "right",
-    targetPanelIds: ["right"],
     get label() {
       return getIntl().formatMessage(PANEL_TOOL_TITLE_MESSAGES.review);
     },
@@ -217,8 +201,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "terminal",
-    defaultPanelId: "bottom",
-    targetPanelIds: ["right", "bottom"],
     get label() {
       return getIntl().formatMessage(PANEL_TOOL_TITLE_MESSAGES.terminal);
     },
@@ -234,7 +216,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "new_page",
-    defaultPanelId: "right",
     get label() {
       return getIntl().formatMessage({
         id: "lib.workbenchPanelActions.newPage.label",
@@ -251,7 +232,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "db_view",
-    defaultPanelId: "right",
     get label() {
       return getIntl().formatMessage(PANEL_TOOL_TITLE_MESSAGES.database);
     },
@@ -265,7 +245,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "page_stage",
-    defaultPanelId: "right",
     get label() {
       return getIntl().formatMessage({
         id: "lib.workbenchPanelActions.page.label",
@@ -282,7 +261,6 @@ export const PANEL_NEW_TAB_ACTIONS: PanelNewTabAction[] = [
   },
   {
     kind: "canvas_stage",
-    defaultPanelId: "right",
     get label() {
       return getIntl().formatMessage({
         id: "lib.workbenchPanelActions.canvas.label",
@@ -310,10 +288,6 @@ export function getPanelNewTabAction(kind: PanelNewTabActionKind): PanelNewTabAc
   throw new Error(`Missing panel action presentation for ${kind}`);
 }
 
-export function isPanelActionTargetAllowed(action: PanelNewTabAction, panelId: PanelId): boolean {
-  return action.targetPanelIds?.includes(panelId) ?? action.defaultPanelId === panelId;
-}
-
 export function isWorkbenchTabKind(
   kind: PanelNewTabActionKind,
 ): kind is Exclude<PanelNewTabActionKind, "side_chat" | "new_page"> {
@@ -323,13 +297,11 @@ export function isWorkbenchTabKind(
 export function filterAvailablePanelActions(
   actions: readonly PanelNewTabAction[],
   tabs: readonly { readonly kind: WorkbenchTabKind | "conversation" | "inbox" | "customize" }[],
-  panelId: PanelId,
   owner: Parameters<typeof resolveWorkbenchPanelCapabilities>[0]["owner"],
 ): PanelNewTabAction[] {
   const actionsByKind = new Map(actions.map((action) => [action.kind, action]));
   // An owner's Home (a Session's conversation, a Project's Inbox) is never a new-tab choice.
   const capabilities = resolveWorkbenchPanelCapabilities({
-    panelId,
     owner,
     existingTabKinds: tabs.flatMap((tab) =>
       tab.kind === "conversation" || tab.kind === "inbox" || tab.kind === "customize"
@@ -339,9 +311,7 @@ export function filterAvailablePanelActions(
   });
   return capabilities.availableActionKinds.flatMap((kind) => {
     const action = actionsByKind.get(kind);
-    if (!action) return [];
-    if (!isPanelActionTargetAllowed(action, panelId)) return [];
-    return [action];
+    return action ? [action] : [];
   });
 }
 
@@ -393,16 +363,4 @@ export function matchesPanelActionShortcut(
   return (
     action.commandId !== undefined && matchesKeyboardActionCommand(event, keymap, action.commandId)
   );
-}
-
-export function getDefaultPanelIdForTabKind(kind: WorkbenchTabProjection["kind"]): PanelId {
-  if (
-    kind === "image_editor" ||
-    kind === "page_file" ||
-    isWorkbenchCustomizeItemKind(kind) ||
-    kind === "plugin_app" ||
-    kind === "github_thread"
-  )
-    return "right";
-  return getPanelNewTabAction(kind).defaultPanelId;
 }

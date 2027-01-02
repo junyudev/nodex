@@ -169,7 +169,6 @@ test("splitting a preview beside Home keeps the focused Home control mounted", a
       <div style={{ width: 800, height: 400 }}>
         <PanelGroupTree
           sessionId="customize"
-          panelId="right"
           layout={{
             version: 2,
             activeLeafId: split ? preview.id : home.id,

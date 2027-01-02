@@ -75,7 +75,6 @@ describe("WorkbenchLayoutSnapshotSchema", () => {
   test("round-trips Session side and full view with Chat selected without a version change", () => {
     const scene = patchWorkbenchScenePanel(
       materializeInitialWorkbenchScene({ kind: "session", sessionId: "session-1" }),
-      "right",
       { side: "left", collapsed: true, size: { fullWidth: true } },
     );
     const layout = {
@@ -345,8 +344,8 @@ describe("WorkbenchLayoutSnapshotV5Schema", () => {
         },
       }),
     ]);
-    expect(scene?.panels).toEqual(legacyView.panels);
-    expect(scene?.panels.right.size.fullWidth).toBe(true);
+    expect(scene?.panel).toEqual(legacyView.panel);
+    expect(scene?.panel.size.fullWidth).toBe(true);
     expect(WorkbenchLayoutSnapshotV5Schema.parse(migrated)).toEqual(migrated);
   });
 
@@ -391,8 +390,7 @@ describe("WorkbenchLayoutSnapshotV5Schema", () => {
         state: null,
       },
       panelSurfacesById: {},
-      panels: createEmptyWorkbenchSessionView("legacy").panels,
-      lastFocusedPanelId: null,
+      panel: createEmptyWorkbenchSessionView("legacy").panel,
       composerOverlay: { visible: true },
       agentDock: {
         binding: { kind: "new" },
@@ -494,7 +492,7 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
         view: "board" as const,
       },
     };
-    const rightRoot = seed.panels.right.layout.root;
+    const rightRoot = seed.panel.layout.root;
     if (rightRoot.type !== "leaf") throw new Error("Expected one right leaf");
     const scene = {
       ...seed,
@@ -525,17 +523,14 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
           state: null,
         },
       },
-      panels: {
-        ...seed.panels,
-        right: {
-          ...seed.panels.right,
-          layout: {
-            ...seed.panels.right.layout,
-            root: {
-              ...rightRoot,
-              tabIds: [primary.id, "legacy-project-page", "legacy-browser"],
-              activeTabId: "legacy-project-page",
-            },
+      panel: {
+        ...seed.panel,
+        layout: {
+          ...seed.panel.layout,
+          root: {
+            ...rightRoot,
+            tabIds: [primary.id, "legacy-project-page", "legacy-browser"],
+            activeTabId: "legacy-project-page",
           },
         },
       },
@@ -710,7 +705,6 @@ describe("WorkbenchLayoutSnapshotSchema v14", () => {
     const current = createWorkbenchSceneSurface(
       materializeInitialWorkbenchScene(LIBRARY_SCENE_OWNER),
       {
-        panelId: "right",
         surface,
       },
     );

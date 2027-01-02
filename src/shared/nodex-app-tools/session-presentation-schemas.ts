@@ -31,7 +31,6 @@ export const sessionPresentationSchemas = {
   open_in_nodex: z.strictObject({
     ...common,
     sessionId: identity.optional(),
-    placement: z.enum(["right", "bottom"]).default("right"),
     target: z.discriminatedUnion("kind", [
       z.strictObject({
         kind: z.literal("file"),

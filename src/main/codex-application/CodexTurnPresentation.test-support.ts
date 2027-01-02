@@ -8,7 +8,7 @@ export const testSubmitPresentation: WorkbenchSubmitPresentation = {
   sceneOwner: { kind: "library" },
   presentationRevision: 7,
   selectedTabs: [],
-  focusedTarget: { tabId: "tab-page", panelId: "right", groupId: "group-a" },
+  focusedTarget: { tabId: "tab-page", groupId: "group-a" },
 };
 
 export const makeTestTurnPresentation = make.pipe(

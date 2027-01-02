@@ -270,11 +270,11 @@ describe("command keybindings", () => {
   });
 
   test("does not restore fallback labels for explicitly unassigned commands", () => {
-    const state = createCommandKeymapState({ toggleBottomPanel: [] }, "macOS");
+    const state = createCommandKeymapState({ toggleTerminal: [] }, "macOS");
     const runtimeFallback = resolveRuntimePlatform() === "macOS" ? "⌘J" : "Ctrl+J";
 
-    expect(formatCommandShortcutLabel(state, "toggleBottomPanel", "CmdOrCtrl+J")).toBeUndefined();
-    expect(formatCommandShortcutLabel(undefined, "toggleBottomPanel", "CmdOrCtrl+J")).toBe(
+    expect(formatCommandShortcutLabel(state, "toggleTerminal", "CmdOrCtrl+J")).toBeUndefined();
+    expect(formatCommandShortcutLabel(undefined, "toggleTerminal", "CmdOrCtrl+J")).toBe(
       runtimeFallback,
     );
   });
@@ -640,7 +640,7 @@ describe("command keybindings", () => {
     expect(byId.get("searchPages")?.title).toBe("Search Pages");
     expect(byId.get("searchFiles")?.title).toBe("Search files");
     expect(byId.get("openCommandMenu")?.title).toBe("Open command palette");
-    expect(byId.get("toggleTerminal")?.title).toBe("Open terminal tab");
+    expect(byId.get("toggleTerminal")?.title).toBe("Toggle terminal");
     expect(byId.get("searchChats")?.available).toBe(true);
     expect(byId.get("searchFiles")?.available).toBe(true);
     expect(byId.get("toggleBrowserPanel")?.available).toBe(false);

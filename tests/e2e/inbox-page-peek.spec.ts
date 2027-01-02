@@ -31,8 +31,8 @@ test("opens a message's Page beside its Inbox and lists the Inbox Database in Sp
       });
       await page.setViewportSize({ width: 1440, height: 860 });
 
-      // Each tab group of the selected Scene's right stack has its own tab row in the title row.
-      const groups = () => page.locator('[data-panel-tab-row^="right:"]').filter({ visible: true });
+      // Each tab group of the selected Scene's panel has its own tab row in the title row.
+      const groups = () => page.locator("[data-panel-tab-row]").filter({ visible: true });
       const openPage = (pageId: string) =>
         openInboxMessagePage(page.locator(`[data-inbox-page-id="${pageId}"]`));
       const peekTab = () => groups().nth(1).getByRole("tab");

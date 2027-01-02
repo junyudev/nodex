@@ -19,7 +19,6 @@ import {
   type WorkbenchSceneSnapshot,
   type WorkbenchSurfaceDescriptor,
 } from "../../shared/workbench-scene";
-import type { PanelId } from "../../shared/types";
 import { buildSessionPanelRenderModel } from "./workbench-panel-projection";
 import { makeWorkbenchPanelSlotKey } from "./workbench-panel-slot-key";
 import { isTransientPanelTab, type ProjectSessionRenderableTab } from "./workbench-panel-tab-model";
@@ -42,12 +41,10 @@ type TabDescription = Pick<
   "tabId" | "protected" | "persisted" | "preview" | "surface" | "auxiliary"
 >;
 type PanelProjection = {
-  readonly panels: WorkbenchSceneSnapshot["panels"];
-  readonly collapsed: Readonly<Record<PanelId, boolean>>;
-  readonly tabsByLeaf: Readonly<
-    Record<PanelId, Readonly<Record<string, readonly TabDescription[]>>>
-  >;
-  readonly selectedTabsByLeaf: Readonly<Record<PanelId, Readonly<Record<string, string | null>>>>;
+  readonly panel: WorkbenchSceneSnapshot["panel"];
+  readonly collapsed: boolean;
+  readonly tabsByLeaf: Readonly<Record<string, readonly TabDescription[]>>;
+  readonly selectedTabsByLeaf: Readonly<Record<string, string | null>>;
 };
 
 function selectedSceneOwner(state: WorkbenchWindowPresentationState): WorkbenchSceneOwner | null {
@@ -148,21 +145,19 @@ function sessionPanelProjection(
     scene,
   );
   const model = buildSessionPanelRenderModel({ ...state.ephemeralPanels, session });
-  const describePanel = (panelId: PanelId) =>
-    Object.fromEntries(
-      Object.entries(model.renderableTabsByPanelLeaf[panelId]).map(([leafId, tabs]) => [
+  return {
+    panel: scene.panel,
+    collapsed: model.rightPanelCollapsed,
+    tabsByLeaf: Object.fromEntries(
+      Object.entries(model.renderableTabsByLeaf).map(([leafId, tabs]) => [
         leafId,
         tabs.flatMap((tab) => {
           const description = sessionTabDescription(scene, tab);
           return description ? [description] : [];
         }),
       ]),
-    );
-  return {
-    panels: scene.panels,
-    collapsed: { right: model.rightPanelCollapsed, bottom: model.bottomPanelCollapsed },
-    tabsByLeaf: { right: describePanel("right"), bottom: describePanel("bottom") },
-    selectedTabsByLeaf: model.activeTabIdsByPanelLeaf,
+    ),
+    selectedTabsByLeaf: model.activeTabIdsByLeaf,
   };
 }
 
@@ -176,9 +171,14 @@ function ownedPanelProjection(
     state.ephemeralPanels.tabOrderByPanelGroup,
   );
   const ownerKey = makeWorkbenchSceneKey(scene.owner);
-  const describePanel = (panelId: PanelId) =>
-    Object.fromEntries(
-      listWorkbenchPanelLeaves(projected.scene.panels[panelId].layout).map((leaf) => [
+  const leaves = listWorkbenchPanelLeaves(projected.scene.panel.layout);
+  return {
+    panel: projected.scene.panel,
+    collapsed:
+      state.ephemeralPanels.panelCollapsedOverrides[makeWorkbenchPanelSlotKey(ownerKey)] ??
+      scene.panel.collapsed,
+    tabsByLeaf: Object.fromEntries(
+      leaves.map((leaf) => [
         leaf.id,
         leaf.tabIds.flatMap((tabId) => {
           const surface = resolveWorkbenchSceneSurface(projected.scene, tabId);
@@ -196,44 +196,23 @@ function ownedPanelProjection(
           ];
         }),
       ]),
-    );
-  const selectedTabs = (panelId: PanelId) =>
-    Object.fromEntries(
-      listWorkbenchPanelLeaves(projected.scene.panels[panelId].layout).map((leaf) => [
-        leaf.id,
-        leaf.activeTabId,
-      ]),
-    );
-  return {
-    panels: projected.scene.panels,
-    collapsed: {
-      right:
-        state.ephemeralPanels.panelCollapsedOverrides[
-          makeWorkbenchPanelSlotKey(ownerKey, "right")
-        ] ?? scene.panels.right.collapsed,
-      bottom:
-        state.ephemeralPanels.panelCollapsedOverrides[
-          makeWorkbenchPanelSlotKey(ownerKey, "bottom")
-        ] ?? scene.panels.bottom.collapsed,
-    },
-    tabsByLeaf: { right: describePanel("right"), bottom: describePanel("bottom") },
-    selectedTabsByLeaf: { right: selectedTabs("right"), bottom: selectedTabs("bottom") },
+    ),
+    selectedTabsByLeaf: Object.fromEntries(leaves.map((leaf) => [leaf.id, leaf.activeTabId])),
   };
 }
 
-function describeSplits(
-  node: WorkbenchPanelNode,
-  panelId: PanelId,
-): { readonly groupIds: string[]; readonly splits: WorkbenchRendererObservation["splits"] } {
+function describeSplits(node: WorkbenchPanelNode): {
+  readonly groupIds: string[];
+  readonly splits: WorkbenchRendererObservation["splits"];
+} {
   if (node.type === "leaf") return { groupIds: [node.id], splits: [] };
-  const first = describeSplits(node.first, panelId);
-  const second = describeSplits(node.second, panelId);
+  const first = describeSplits(node.first);
+  const second = describeSplits(node.second);
   return {
     groupIds: [...first.groupIds, ...second.groupIds],
     splits: [
       {
         branchId: node.id,
-        panelId,
         direction: node.direction,
         ratio: node.ratio,
         firstGroupIds: first.groupIds,
@@ -262,64 +241,42 @@ export function readWorkbenchAgentContext(
       : ownedPanelProjection(state, scene);
   const groups: WorkbenchRendererObservation["groups"] = [];
   const tabs: WorkbenchObservedTab[] = [];
-  const panels: WorkbenchRendererObservation["panels"] = [];
-  const splits: WorkbenchRendererObservation["splits"] = [];
-  for (const panelId of ["right", "bottom"] as const) {
-    const panel = projection.panels[panelId];
-    const collapsed = projection.collapsed[panelId];
-    panels.push({
-      panelId,
-      ...(panel.side === undefined ? {} : { side: panel.side }),
-      collapsed,
-      activeGroupId: panel.layout.activeLeafId,
-      maximizedGroupId: panel.layout.maximizedLeafId ?? null,
-      size: { ...panel.size },
+  const { panel, collapsed } = projection;
+  const focus = state.focusedPanelGroup;
+  for (const leaf of listWorkbenchPanelLeaves(panel.layout)) {
+    const groupTabs = projection.tabsByLeaf[leaf.id] ?? [];
+    const activeTabId = projection.selectedTabsByLeaf[leaf.id] ?? null;
+    const selectedTabId = groupTabs.some((tab) => tab.tabId === activeTabId) ? activeTabId : null;
+    const visible =
+      mounted &&
+      !collapsed &&
+      (!panel.layout.maximizedLeafId || panel.layout.maximizedLeafId === leaf.id);
+    groups.push({
+      groupId: leaf.id,
+      tabIds: groupTabs.map((tab) => tab.tabId),
+      selectedTabId,
+      focused: visible && focus?.ownerKey === ownerKey && focus.leafId === leaf.id,
+      visible,
     });
-    splits.push(...describeSplits(panel.layout.root, panelId).splits);
-    for (const leaf of listWorkbenchPanelLeaves(panel.layout)) {
-      const groupTabs = projection.tabsByLeaf[panelId][leaf.id] ?? [];
-      const activeTabId = projection.selectedTabsByLeaf[panelId][leaf.id] ?? null;
-      const selectedTabId = groupTabs.some((tab) => tab.tabId === activeTabId) ? activeTabId : null;
-      const visible =
-        mounted &&
-        !collapsed &&
-        (!panel.layout.maximizedLeafId || panel.layout.maximizedLeafId === leaf.id);
-      const focus = state.focusedPanelGroup;
-      groups.push({
+    tabs.push(
+      ...groupTabs.map((tab) => ({
+        ...tab,
         groupId: leaf.id,
-        panelId,
-        tabIds: groupTabs.map((tab) => tab.tabId),
-        selectedTabId,
-        focused:
-          visible &&
-          focus?.ownerKey === ownerKey &&
-          focus.panelId === panelId &&
-          focus.leafId === leaf.id,
-        visible,
-      });
-      tabs.push(
-        ...groupTabs.map((tab) => ({
-          ...tab,
-          panelId,
-          groupId: leaf.id,
-          selected: tab.tabId === selectedTabId,
-          visible: visible && tab.tabId === selectedTabId,
-        })),
-      );
-    }
+        selected: tab.tabId === selectedTabId,
+        visible: visible && tab.tabId === selectedTabId,
+      })),
+    );
   }
   if (scene.owner.kind === "session" && scene.primary) {
-    const rightFullWidth =
-      !projection.collapsed.right && projection.panels.right.size.fullWidth === true;
+    const contentOnly = !collapsed && panel.size.fullWidth === true;
     tabs.unshift({
       tabId: scene.primary.id,
-      panelId: null,
       groupId: null,
       protected: true,
       persisted: true,
       preview: false,
       selected: true,
-      visible: mounted && !rightFullWidth,
+      visible: mounted && !contentOnly,
       surface: surfaceReference(scene.primary),
       auxiliary: null,
     });
@@ -328,7 +285,6 @@ export function readWorkbenchAgentContext(
   const focusedTarget = focusedGroup?.selectedTabId
     ? {
         tabId: focusedGroup.selectedTabId,
-        panelId: focusedGroup.panelId,
         groupId: focusedGroup.groupId,
       }
     : null;
@@ -354,8 +310,14 @@ export function readWorkbenchAgentContext(
       };
     }),
     groups,
-    panels,
-    splits,
+    panel: {
+      ...(panel.side === undefined ? {} : { side: panel.side }),
+      collapsed,
+      activeGroupId: panel.layout.activeLeafId,
+      maximizedGroupId: panel.layout.maximizedLeafId ?? null,
+      size: { ...panel.size },
+    },
+    splits: describeSplits(panel.layout.root).splits,
   };
 }
 

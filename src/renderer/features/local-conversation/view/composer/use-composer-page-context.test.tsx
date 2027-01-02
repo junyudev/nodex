@@ -25,7 +25,6 @@ function setup() {
   const store = createMaitaiStore();
   const sceneOwner = { kind: "session", sessionId: "s" } as const;
   const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(sceneOwner), {
-    panelId: "right",
     surface: {
       id: "page-tab",
       kind: "page_stage",

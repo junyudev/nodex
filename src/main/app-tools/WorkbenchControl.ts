@@ -40,10 +40,9 @@ export const make = Effect.gen(function* () {
       record.observation.tabs.find(
         (tab) => workbenchObservationHandle(record.observationId, "tab", tab.tabId) === handle,
       );
-    const groupFor = (handle: string, panelId: "right" | "bottom") =>
+    const groupFor = (handle: string) =>
       record.observation.groups.find(
         (group) =>
-          group.panelId === panelId &&
           workbenchObservationHandle(record.observationId, "group", group.groupId) === handle,
       );
     const allowedTab = Effect.fn("WorkbenchControl.allowedTab")(function* (handle: string) {
@@ -66,7 +65,7 @@ export const make = Effect.gen(function* () {
       }
       if (input.name === "open_tab") {
         const args = schemas.open_tab.parse(input.arguments);
-        const group = groupFor(args.groupId, args.panelId);
+        const group = groupFor(args.groupId);
         if (!group) return null;
         const surface = yield* openTarget({
           target: args.target,
@@ -75,19 +74,16 @@ export const make = Effect.gen(function* () {
           authority,
           callId: input.caller.callId,
         });
-        return surface
-          ? { kind: "open_tab", panelId: args.panelId, groupId: group.groupId, surface }
-          : null;
+        return surface ? { kind: "open_tab", groupId: group.groupId, surface } : null;
       }
       if (input.name === "move_tab") {
         const args = schemas.move_tab.parse(input.arguments);
-        const group = groupFor(args.groupId, args.panelId);
+        const group = groupFor(args.groupId);
         const tab = yield* allowedTab(args.tabId);
         return group && tab
           ? {
               kind: "move_tab",
               tabId: tab.tabId,
-              panelId: args.panelId,
               groupId: group.groupId,
               index: args.index,
               splitSide: args.splitSide,
@@ -103,28 +99,22 @@ export const make = Effect.gen(function* () {
       if (accessible.some((tab) => tab === null)) return null;
       if (input.name === "reorder_tabs") {
         const args = schemas.reorder_tabs.parse(input.arguments);
-        const group = groupFor(args.groupId, args.panelId);
+        const group = groupFor(args.groupId);
         const tabs = args.tabIds.map(tabFor);
-        if (
-          !group ||
-          tabs.some((tab) => !tab || tab.groupId !== group.groupId || tab.panelId !== group.panelId)
-        )
-          return null;
+        if (!group || tabs.some((tab) => tab?.groupId !== group.groupId)) return null;
         return {
           kind: "reorder_tabs",
-          panelId: args.panelId,
           groupId: group.groupId,
           tabIds: tabs.map((tab) => tab!.tabId),
         };
       }
       if (input.name === "split_tab_group") {
         const args = schemas.split_tab_group.parse(input.arguments);
-        const group = groupFor(args.groupId, args.panelId);
+        const group = groupFor(args.groupId);
         const tab = args.tabId ? tabFor(args.tabId) : undefined;
         if (!group || (args.tabId && !tab)) return null;
         return {
           kind: "split_group",
-          panelId: args.panelId,
           groupId: group.groupId,
           side: args.side,
           tabId: tab?.tabId,
@@ -132,20 +122,15 @@ export const make = Effect.gen(function* () {
       }
       if (input.name === "merge_tab_group") {
         const args = schemas.merge_tab_group.parse(input.arguments);
-        const group = groupFor(args.groupId, args.panelId);
-        return group
-          ? { kind: "merge_group", panelId: args.panelId, groupId: group.groupId }
-          : null;
+        const group = groupFor(args.groupId);
+        return group ? { kind: "merge_group", groupId: group.groupId } : null;
       }
       if (input.name === "set_panel_state") {
         const args = schemas.set_panel_state.parse(input.arguments);
-        const maximized = args.maximizedGroupId
-          ? groupFor(args.maximizedGroupId, args.panelId)
-          : null;
+        const maximized = args.maximizedGroupId ? groupFor(args.maximizedGroupId) : null;
         if (args.maximizedGroupId && !maximized) return null;
         return {
           kind: "set_panel_state",
-          panelId: args.panelId,
           side: args.side,
           collapsed: args.collapsed,
           size: args.size,

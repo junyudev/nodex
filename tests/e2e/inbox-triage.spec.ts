@@ -154,7 +154,7 @@ test("preserves capture and filing decisions while Project counts share the acti
         // A message's Page opens beside the Library Inbox, which stays in view.
         await openInboxMessagePage(firstRow);
         // Each tab group has its own tab row in the window's title row.
-        const groups = page.locator('[data-panel-tab-row^="right:"]').filter({ visible: true });
+        const groups = page.locator("[data-panel-tab-row]").filter({ visible: true });
         await expect(groups).toHaveCount(2);
         await expect(groups.nth(1).getByRole("tab", { selected: true })).toContainText(
           "Research compact navigation",

@@ -19,8 +19,8 @@ be read beside the chat that was changing it.
 `customize` is a window-local singleton Scene owner, like `inbox`. Its Home is a `customize`
 surface naming the Customize page it shows: Instructions, Skills or the plugin directory with its
 browse state. Customize's sidebar changes what the Home shows; the Home obeys the Inbox Home
-invariants: it is the first, non-closable tab of the full-width right stack and never moves to the
-bottom panel. The Scene owns no Agent Dock and no floating composer.
+invariants: it is the first, non-closable tab of the full-width right stack and never moves. The
+Scene owns no Agent Dock and no floating composer.
 
 Every item a Customize page lists is a panel surface of its own: `instruction`, `system_prompt`,
 `instruction_file`, `skill`, `plugin`, and `agent_instructions` for what one Agent receives. A

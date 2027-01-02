@@ -349,7 +349,6 @@ describe("WindowSessionState", () => {
         sessionId: "project-session-1",
       } as const;
       const sessionScene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-        panelId: "right",
         surface: {
           id: "database-surface",
           kind: "db_view",
@@ -528,7 +527,6 @@ describe("WindowSessionState", () => {
         sessionId: "project-session-1",
       } as const;
       const sessionScene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-        panelId: "right",
         surface: {
           id: "database-surface",
           kind: "db_view",
@@ -581,7 +579,6 @@ describe("WindowSessionState", () => {
       state.attachWindow(2, clone.id);
       const cloneScene = clone.layout.scenesByOwnerKey[sceneKey]!;
       const divergentScene = createWorkbenchSceneSurface(cloneScene, {
-        panelId: "bottom",
         surface: {
           id: "clone-only-tab",
           kind: "page_stage",
@@ -642,7 +639,6 @@ describe("WindowSessionState", () => {
             : { kind: "session" as const, sessionId: location.sessionId };
         const sceneKey = makeWorkbenchSceneKey(owner);
         const sourceScene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-          panelId: "right",
           surface: {
             id: "source-browser",
             kind: "browser",
@@ -669,9 +665,8 @@ describe("WindowSessionState", () => {
         expect(clone.layout.location).toEqual(location);
         const scene = clone.layout.scenesByOwnerKey[sceneKey]!;
         expect(scene.owner).toEqual(owner);
-        expect(scene.lastFocusedPanelId).toBe("right");
-        expect(scene.panels.right.collapsed).toBe(false);
-        const activeId = getWorkbenchPanelActiveLeaf(scene.panels.right.layout).activeTabId!;
+        expect(scene.panel.collapsed).toBe(false);
+        const activeId = getWorkbenchPanelActiveLeaf(scene.panel.layout).activeTabId!;
         const activeSurface = scene.panelSurfacesById[activeId];
         expect(activeSurface?.kind).toBe("browser");
         if (activeSurface?.kind !== "browser") throw new Error("Expected an active Browser");
@@ -724,20 +719,18 @@ describe("WindowSessionState", () => {
         } as const;
         const sessionScene = createWorkbenchSceneSurface(
           materializeInitialWorkbenchScene(sessionOwner),
-          { panelId: "right", surface: existing },
+          { surface: existing },
         );
         // The Project's existing tab starts hidden behind a maximized group.
         const projectScene =
           routingContext.kind === "project"
             ? createWorkbenchSceneSurface(materializeInitialWorkbenchScene(routingContext), {
-                panelId: "right",
                 surface: existing,
               })
             : null;
         const splitScene = projectScene
           ? splitWorkbenchSceneLeaf(projectScene, {
-              panelId: "right",
-              leafId: projectScene.panels.right.layout.activeLeafId,
+              leafId: projectScene.panel.layout.activeLeafId,
               side: "right",
               surfaceId: existing.id,
             })
@@ -745,8 +738,7 @@ describe("WindowSessionState", () => {
         const maximizedScene =
           splitScene && projectScene
             ? maximizeWorkbenchSceneLeaf(splitScene, {
-                panelId: "right",
-                leafId: projectScene.panels.right.layout.activeLeafId,
+                leafId: projectScene.panel.layout.activeLeafId,
               })
             : null;
         const saved = state.saveLayout(1, {
@@ -777,9 +769,8 @@ describe("WindowSessionState", () => {
         );
         const scene = clone.layout.scenesByOwnerKey[sceneKey]!;
         expect(scene.owner).toEqual(routingContext);
-        expect(scene.lastFocusedPanelId).toBe("right");
-        const activeLeaf = getWorkbenchPanelActiveLeaf(scene.panels.right.layout);
-        const { maximizedLeafId } = scene.panels.right.layout;
+        const activeLeaf = getWorkbenchPanelActiveLeaf(scene.panel.layout);
+        const { maximizedLeafId } = scene.panel.layout;
         expect(maximizedLeafId ?? activeLeaf.id).toBe(activeLeaf.id);
         const activeId = activeLeaf.activeTabId!;
         expect(activeId).not.toBe(existing.id);
@@ -812,7 +803,7 @@ describe("WindowSessionState", () => {
 
       expect(clone.layout.location).toEqual(location);
       const scene = clone.layout.scenesByOwnerKey[makeWorkbenchSceneKey(location)]!;
-      const activeId = getWorkbenchPanelActiveLeaf(scene.panels.right.layout).activeTabId!;
+      const activeId = getWorkbenchPanelActiveLeaf(scene.panel.layout).activeTabId!;
       expect(scene.panelSurfacesById[activeId]).toMatchObject({
         kind: "browser",
         config: { url: "https://example.com/" },
@@ -973,7 +964,6 @@ describe("WindowSessionState", () => {
         databaseViewId: null,
       });
       view = createWorkbenchSessionViewTab(view, {
-        panelId: "right",
         tab: {
           id: "browser-tab",
           kind: "browser",

@@ -5,9 +5,8 @@ import { z } from "zod";
 import { toolInputSchema } from "./tool-input-schema";
 
 const identity = z.string().min(1).max(512);
-const panelId = z.enum(["right", "bottom"]);
 const base = { observationId: z.string().uuid(), idempotencyKey: idempotencyKeySchema.optional() };
-const group = { panelId, groupId: identity };
+const group = { groupId: identity };
 const side = z.enum(["left", "right", "up", "down"]);
 const openTarget = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("page"), pageId: identity }),
@@ -59,14 +58,12 @@ export const workbenchControlSchemas = {
   set_panel_state: z
     .strictObject({
       ...base,
-      panelId,
       side: z.enum(["left", "right"]).optional(),
       collapsed: z.boolean().optional(),
       maximizedGroupId: identity.nullable().optional(),
       size: z
         .strictObject({
           widthPx: z.number().finite().min(180).max(8_192).optional(),
-          heightPx: z.number().finite().min(120).max(8_192).optional(),
           fullWidth: z.boolean().optional(),
         })
         .optional(),
@@ -92,7 +89,7 @@ const descriptions: Record<keyof typeof workbenchControlSchemas, string> = {
     "Split a group at an edge, optionally moving an observed tab into the new group.",
   merge_tab_group: "Merge a group with its sibling.",
   set_panel_state:
-    "Collapse, resize or maximize a panel. For a Session's right panel, side places it left or right and fullWidth chooses split view or content only.",
+    "Collapse, resize or maximize the content panel. In a Session, side places it left or right and fullWidth chooses split view or content only.",
 };
 export const workbenchControlToolCatalog: readonly Tool[] = Object.entries(
   workbenchControlSchemas,

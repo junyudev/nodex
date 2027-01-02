@@ -816,7 +816,7 @@ describe("nfm editor undo", () => {
         sideMenu: false as const,
         tableHandles: false as const,
         onEditorViewMount: () => {
-          editorSession.restoreSelection(localEditor);
+          editorSession.restoreSelection(localEditor, () => true);
         },
         onEditorViewUnmount: () => {
           editorSession.captureSelection(localEditor);

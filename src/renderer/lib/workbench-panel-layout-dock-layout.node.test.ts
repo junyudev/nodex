@@ -27,12 +27,7 @@ import { makeTestWorkbenchSession } from "@/components/workbench/workbench-testk
 describe("resolveWorkbenchPanelCapabilities", () => {
   it("offers only Agents in the Library Inbox's content panel", () => {
     const owner = { kind: "inbox" } as const;
-    expect(
-      resolveWorkbenchPanelCapabilities({ owner, panelId: "right" }).availableActionKinds,
-    ).toEqual(["agents"]);
-    expect(
-      resolveWorkbenchPanelCapabilities({ owner, panelId: "bottom" }).availableActionKinds,
-    ).toEqual([]);
+    expect(resolveWorkbenchPanelCapabilities({ owner }).availableActionKinds).toEqual(["agents"]);
   });
 });
 
@@ -100,7 +95,7 @@ describe("workbench panel preview", () => {
     test("pins and cold-restores a host-qualified remote file with a trailing filename space", () => {
       const session = makeTestWorkbenchSession();
       const hostId = "remote-ssh-discovered:win";
-      const preview = makePreviewWorkspaceFileTab(session, "right", {
+      const preview = makePreviewWorkspaceFileTab(session, {
         hostId,
         cwd: "C:/repo",
         leafId: "right-leaf",
@@ -109,7 +104,7 @@ describe("workbench panel preview", () => {
         workspaceRoot: "C:/repo",
         state: { pendingReveal: { line: 8 } },
       });
-      const pinned = makePinnedPreviewTabCreateInput(session, "right", "right-leaf", preview);
+      const pinned = makePinnedPreviewTabCreateInput(session, "right-leaf", preview);
       expect(preview.id).toBe(`file:${hostId}:C:/repo/a.ts `);
       if (pinned.kind !== "files") throw new Error("Expected Files pin");
       const config = parseWorkbenchProjectionTabConfig("files", pinned.config);
@@ -117,7 +112,6 @@ describe("workbench panel preview", () => {
       const scene = createWorkbenchSceneSurface(
         materializeInitialWorkbenchScene({ kind: "session", sessionId: session.id }),
         {
-          panelId: "right",
           surface: {
             id: preview.id,
             kind: "files",
@@ -190,25 +184,25 @@ describe("workbench panel preview", () => {
       const session = makeTestWorkbenchSession();
       const draft = makeWorkbenchTabProjectionDraft(session, "browser");
       if (!draft) throw new Error("Browser draft should be available");
-      const first = makePreviewWorkbenchTabProjection(session, "right", draft);
-      const replacement = makePreviewWorkbenchTabProjection(session, "right", draft);
+      const first = makePreviewWorkbenchTabProjection(session, draft);
+      const replacement = makePreviewWorkbenchTabProjection(session, draft);
       expect(replacement.id).not.toBe(first.id);
-      expect(
-        makePinnedPreviewTabCreateInput(session, "bottom", "another-group", first).clientTabId,
-      ).toBe(first.id);
+      expect(makePinnedPreviewTabCreateInput(session, "another-group", first).clientTabId).toBe(
+        first.id,
+      );
       expect(replacement.browserTabId).not.toBe(first.browserTabId);
     });
 
     test("reuses canonical file identity across groups", () => {
       const session = makeTestWorkbenchSession();
-      const first = makePreviewWorkspaceFileTab(session, "right", {
+      const first = makePreviewWorkspaceFileTab(session, {
         cwd: "/workspace",
         leafId: "leaf-1",
         path: "src/a.ts",
         title: "a.ts",
         workspaceRoot: "/workspace",
       });
-      const differentLeaf = makePreviewWorkspaceFileTab(session, "right", {
+      const differentLeaf = makePreviewWorkspaceFileTab(session, {
         cwd: "/workspace",
         leafId: "leaf-2",
         path: "src/a.ts",
@@ -222,7 +216,6 @@ describe("workbench panel preview", () => {
           ...first,
           stateKey: 4,
           state: { pendingReveal: { line: 20 } },
-          panelId: "bottom",
         }),
       ).toBe(true);
       expect(sameWorkbenchPreviewInstance(first, differentLeaf)).toBe(false);
@@ -231,7 +224,7 @@ describe("workbench panel preview", () => {
 
     test("carries a file reference reveal location into preview state", () => {
       const session = makeTestWorkbenchSession();
-      const preview = makePreviewWorkspaceFileTab(session, "right", {
+      const preview = makePreviewWorkspaceFileTab(session, {
         cwd: "/workspace",
         leafId: "leaf-1",
         path: "/workspace/src/a.ts",
@@ -247,14 +240,14 @@ describe("workbench panel preview", () => {
 
     test("creates new Page preview identity and preserves it on promotion", () => {
       const session = makeTestWorkbenchSession();
-      const first = makePreviewPageStageTab(session, "right", {
+      const first = makePreviewPageStageTab(session, {
         pageId: "page-1",
       });
-      const replacement = makePreviewPageStageTab(session, "right", {
+      const replacement = makePreviewPageStageTab(session, {
         pageId: "page-1",
       });
       expect(replacement.id).not.toBe(first.id);
-      expect(makePinnedPreviewTabCreateInput(session, "right", "right-leaf", first)).toMatchObject({
+      expect(makePinnedPreviewTabCreateInput(session, "right-leaf", first)).toMatchObject({
         clientTabId: first.id,
         kind: "page_stage",
       });
@@ -264,10 +257,8 @@ describe("workbench panel preview", () => {
       const session = makeTestWorkbenchSession();
       const browserDraft = makeWorkbenchTabProjectionDraft(session, "browser");
       if (!browserDraft) throw new Error("Browser draft should exist");
-      const browser = makePreviewWorkbenchTabProjection(session, "right", browserDraft);
-      expect(
-        makePinnedPreviewTabCreateInput(session, "right", "right-leaf", browser),
-      ).toMatchObject({
+      const browser = makePreviewWorkbenchTabProjection(session, browserDraft);
+      expect(makePinnedPreviewTabCreateInput(session, "right-leaf", browser)).toMatchObject({
         browserTabId: browser.browserTabId,
         config: {
           browserStorageId: `browser:${browser.browserTabId}`,
@@ -277,7 +268,6 @@ describe("workbench panel preview", () => {
 
       const projectlessFile = makePreviewWorkspaceFileTab(
         makeTestWorkbenchSession({ projectId: null }),
-        "right",
         {
           cwd: "/workspace",
           leafId: "right-leaf",
@@ -286,19 +276,19 @@ describe("workbench panel preview", () => {
           workspaceRoot: "/workspace",
         },
       );
-      expect(
-        makePinnedPreviewTabCreateInput(session, "right", "right-leaf", projectlessFile),
-      ).toMatchObject({
-        clientTabId: projectlessFile.id,
-        config: { projectId: "project-1" },
-      });
+      expect(makePinnedPreviewTabCreateInput(session, "right-leaf", projectlessFile)).toMatchObject(
+        {
+          clientTabId: projectlessFile.id,
+          config: { projectId: "project-1" },
+        },
+      );
     });
   });
 
   test("pinning a Page File retains its exact identity and requested group position", () => {
     const session = makeTestWorkbenchSession({ projectId: null });
     const preview = {
-      ...makePreviewWorkbenchTabProjection(session, "bottom", {
+      ...makePreviewWorkbenchTabProjection(session, {
         kind: "page_file",
         title: "report.html",
         config: {
@@ -310,7 +300,7 @@ describe("workbench panel preview", () => {
       }),
       previewTargetIndex: 1,
     };
-    expect(makePinnedPreviewTabCreateInput(session, "bottom", "leaf", preview)).toMatchObject({
+    expect(makePinnedPreviewTabCreateInput(session, "leaf", preview)).toMatchObject({
       kind: "page_file",
       clientTabId: preview.id,
       targetLeafId: "leaf",

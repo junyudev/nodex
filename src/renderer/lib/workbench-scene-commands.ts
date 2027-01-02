@@ -31,7 +31,6 @@ import {
   createWorkbenchSceneSurface,
   getWorkbenchSurfaceReuseKey,
   isWorkbenchScenePanelSurfaceAllowed,
-  isWorkbenchAgentsPanelAllowed,
   makeWorkbenchSceneKey,
   materializeInitialWorkbenchScene,
   maximizeWorkbenchSceneLeaf,
@@ -48,7 +47,6 @@ import {
   type WorkbenchSurfaceDescriptor,
   type WorkbenchSceneSurfaceRemoveOptions,
 } from "../../shared/workbench-scene";
-import type { PanelId } from "../../shared/types";
 import type { WorkbenchSceneLocation } from "../../shared/workbench-layout";
 import { readWorkbenchAgentContext } from "./workbench-agent-context";
 import { inheritForkedWorkbenchScene } from "./workbench-scene-fork";
@@ -58,7 +56,7 @@ import {
   type WorkbenchEphemeralPanelState,
 } from "./workbench-ephemeral-panel-state";
 import { makeWorkbenchPanelSlotKey } from "./workbench-panel-slot-key";
-import { getPanelTabPlacement, isPanelTabClosable } from "./workbench-panel-tab-model";
+import { isPanelTabClosable } from "./workbench-panel-tab-model";
 import { resolvePanelTabCloseReplacement } from "./panel-tab-close-routing";
 import type { WorkbenchPanelTabOpenerState } from "./workbench-panel-tab-opener-state";
 import {
@@ -97,7 +95,6 @@ export interface WorkbenchSceneCommandLifecycle {
   ) => void;
   readonly getOpenerState?: (
     sceneOwner: WorkbenchSceneOwner,
-    panelId: PanelId,
     groupId: string,
   ) => WorkbenchPanelTabOpenerState;
   /** Saves pending content or confirms disposal; cancellation leaves the tab intact without an error. */
@@ -121,8 +118,8 @@ const reject = (code: WorkbenchCommandError): never => {
 };
 const sameOrder = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((id, index) => id === right[index]);
-const panelSlot = (sceneOwner: WorkbenchSceneOwner, panelId: PanelId, groupId?: string) =>
-  makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(sceneOwner), panelId, groupId);
+const panelSlot = (sceneOwner: WorkbenchSceneOwner, groupId?: string) =>
+  makeWorkbenchPanelSlotKey(makeWorkbenchSceneKey(sceneOwner), groupId);
 
 function removeKeys<Value>(
   record: Readonly<Record<string, Value>>,
@@ -151,11 +148,8 @@ function resolveTab(
         )
         .find((tab) => tab.id === tabId) ?? null)
     : null;
-  const slotKey =
-    observed.panelId && observed.groupId
-      ? panelSlot(scene.owner, observed.panelId, observed.groupId)
-      : null;
-  const fallbackKey = observed.panelId ? panelSlot(scene.owner, observed.panelId) : null;
+  const slotKey = observed.groupId ? panelSlot(scene.owner, observed.groupId) : null;
+  const fallbackKey = observed.groupId ? panelSlot(scene.owner) : null;
   const preview =
     (slotKey ? state.ephemeralPanels.previewTabsByPanel[slotKey] : undefined) ??
     (fallbackKey ? state.ephemeralPanels.previewTabsByPanel[fallbackKey] : undefined);
@@ -169,14 +163,8 @@ function resolveTab(
   return { observed, surface, auxiliary };
 }
 
-function requireGroup(
-  observation: WorkbenchRendererObservation,
-  panelId: PanelId,
-  groupId: string,
-) {
-  const group = observation.groups.find(
-    (candidate) => candidate.panelId === panelId && candidate.groupId === groupId,
-  );
+function requireGroup(observation: WorkbenchRendererObservation, groupId: string) {
+  const group = observation.groups.find((candidate) => candidate.groupId === groupId);
   if (!group) return reject("group_not_found");
   return group;
 }
@@ -184,16 +172,7 @@ function requireGroup(
 function requireMovable(tab: WorkbenchCommandTab) {
   if (tab.observed.protected) reject("protected_primary");
   if (tab.auxiliary && !isPanelTabClosable(tab.auxiliary)) reject("invalid_placement");
-  if (!tab.observed.panelId || !tab.observed.groupId) reject("invalid_placement");
-}
-
-/** Moves and splits follow the same placement the tab strip offers as drag targets. */
-function requirePlacement(owner: WorkbenchSceneOwner, tab: WorkbenchCommandTab, panelId: PanelId) {
-  requireMovable(tab);
-  if (tab.surface?.kind === "agents" && !isWorkbenchAgentsPanelAllowed(owner, panelId))
-    reject("invalid_placement");
-  if (tab.auxiliary && !getPanelTabPlacement(tab.auxiliary).includes(panelId))
-    reject("invalid_placement");
+  if (!tab.observed.groupId) reject("invalid_placement");
 }
 
 function clearPreview(
@@ -201,9 +180,9 @@ function clearPreview(
   sceneOwner: WorkbenchSceneOwner,
   tab: WorkbenchCommandTab,
 ) {
-  const { panelId, groupId, tabId } = tab.observed;
-  if (!panelId || !groupId || !tab.observed.preview || tab.auxiliary) return ephemeral;
-  const keys = [panelSlot(sceneOwner, panelId, groupId), panelSlot(sceneOwner, panelId)];
+  const { groupId, tabId } = tab.observed;
+  if (!groupId || !tab.observed.preview || tab.auxiliary) return ephemeral;
+  const keys = [panelSlot(sceneOwner, groupId), panelSlot(sceneOwner)];
   const previewTabsByPanel = removeKeys(
     ephemeral.previewTabsByPanel,
     keys.filter((key) => ephemeral.previewTabsByPanel[key]?.id === tabId),
@@ -223,18 +202,11 @@ function selectTab(
   sceneOwner: WorkbenchSceneOwner,
   tab: WorkbenchCommandTab,
 ): WorkbenchEphemeralPanelState {
-  const { panelId, groupId, tabId } = tab.observed;
-  if (
-    !panelId ||
-    !groupId ||
-    sceneOwner.kind !== "session" ||
-    (tab.observed.preview && !tab.auxiliary)
-  )
+  const { groupId, tabId } = tab.observed;
+  if (!groupId || sceneOwner.kind !== "session" || (tab.observed.preview && !tab.auxiliary))
     return ephemeral;
   if (tab.surface?.kind === "agents") {
-    const nextOverrides = removeKeys(ephemeral.panelCollapsedOverrides, [
-      panelSlot(sceneOwner, panelId),
-    ]);
+    const nextOverrides = removeKeys(ephemeral.panelCollapsedOverrides, [panelSlot(sceneOwner)]);
     if (nextOverrides !== ephemeral.panelCollapsedOverrides)
       ephemeral = { ...ephemeral, panelCollapsedOverrides: nextOverrides };
   }
@@ -243,7 +215,7 @@ function selectTab(
   );
   return reduceWorkbenchEphemeralPanelState(ephemeral, {
     type: "select-slot",
-    slotKeys: [panelSlot(sceneOwner, panelId, groupId), panelSlot(sceneOwner, panelId)],
+    slotKeys: [panelSlot(sceneOwner, groupId), panelSlot(sceneOwner)],
     activeField: fields?.[1] ?? null,
     tabId: fields ? tabId : null,
     sessionId: sceneOwner.sessionId,
@@ -256,13 +228,7 @@ function removeAuxiliary(
   sceneOwner: WorkbenchSceneOwner,
   tab: WorkbenchCommandTab,
 ): WorkbenchEphemeralPanelState {
-  if (
-    sceneOwner.kind !== "session" ||
-    !tab.auxiliary ||
-    !tab.observed.panelId ||
-    !tab.observed.groupId
-  )
-    return ephemeral;
+  if (sceneOwner.kind !== "session" || !tab.auxiliary || !tab.observed.groupId) return ephemeral;
   const fields = auxiliaryFields.find(([field]) =>
     ephemeral[field][sceneOwner.sessionId]?.some(
       (candidate) => candidate.id === tab.observed.tabId,
@@ -275,10 +241,7 @@ function removeAuxiliary(
     activeField: fields[1],
     sessionId: sceneOwner.sessionId,
     tabId: tab.observed.tabId,
-    slotKeys: [
-      panelSlot(sceneOwner, tab.observed.panelId, tab.observed.groupId),
-      panelSlot(sceneOwner, tab.observed.panelId),
-    ],
+    slotKeys: [panelSlot(sceneOwner, tab.observed.groupId), panelSlot(sceneOwner)],
     ...("planKey" in tab.auxiliary ? { planKey: tab.auxiliary.planKey } : {}),
   });
 }
@@ -287,7 +250,6 @@ function moveTransient(
   ephemeral: WorkbenchEphemeralPanelState,
   sceneOwner: WorkbenchSceneOwner,
   tab: WorkbenchCommandTab,
-  panelId: PanelId,
   groupId: string,
 ): WorkbenchEphemeralPanelState {
   if (tab.auxiliary && sceneOwner.kind === "session") {
@@ -296,25 +258,25 @@ function moveTransient(
       const source = ephemeral[field][sceneOwner.sessionId];
       if (!source?.some((item) => item.id === tab.observed.tabId)) continue;
       const moved = source.map((item) =>
-        item.id === tab.observed.tabId ? { ...item, panelId, leafId: groupId } : item,
+        item.id === tab.observed.tabId ? { ...item, leafId: groupId } : item,
       );
       Object.assign(next, { [field]: { ...ephemeral[field], [sceneOwner.sessionId]: moved } });
       next[activeField] = removeKeys(ephemeral[activeField], [
-        panelSlot(sceneOwner, tab.observed.panelId!, tab.observed.groupId!),
-        panelSlot(sceneOwner, tab.observed.panelId!),
+        panelSlot(sceneOwner, tab.observed.groupId!),
+        panelSlot(sceneOwner),
       ]);
     }
-    return selectTab(next, sceneOwner, { ...tab, observed: { ...tab.observed, panelId, groupId } });
+    return selectTab(next, sceneOwner, { ...tab, observed: { ...tab.observed, groupId } });
   }
-  const oldKey = panelSlot(sceneOwner, tab.observed.panelId!, tab.observed.groupId!);
-  const fallbackKey = panelSlot(sceneOwner, tab.observed.panelId!);
-  const nextKey = panelSlot(sceneOwner, panelId, groupId);
+  const oldKey = panelSlot(sceneOwner, tab.observed.groupId!);
+  const fallbackKey = panelSlot(sceneOwner);
+  const nextKey = panelSlot(sceneOwner, groupId);
   const preview = ephemeral.previewTabsByPanel[oldKey] ?? ephemeral.previewTabsByPanel[fallbackKey];
   const next = clearPreview(ephemeral, sceneOwner, tab);
   if (sceneOwner.kind === "session" && preview?.id === tab.observed.tabId) {
     return {
       ...next,
-      previewTabsByPanel: { ...next.previewTabsByPanel, [nextKey]: { ...preview, panelId } },
+      previewTabsByPanel: { ...next.previewTabsByPanel, [nextKey]: preview },
     };
   }
   if (!tab.surface) return reject("tab_not_found");
@@ -351,12 +313,11 @@ export interface WorkbenchSceneCommandOptions {
 
 function pageFileInsertionIndex(
   scene: WorkbenchSceneSnapshot,
-  panelId: PanelId,
   groupId: string,
   surface: WorkbenchSurfaceDescriptor,
 ): number | undefined {
   if (surface.kind !== "page_file") return undefined;
-  const ids = findWorkbenchPanelLeaf(scene.panels[panelId].layout, groupId)?.tabIds ?? [];
+  const ids = findWorkbenchPanelLeaf(scene.panel.layout, groupId)?.tabIds ?? [];
   const index = ids.findIndex((id) => {
     const source = resolveWorkbenchSceneSurface(scene, id);
     return source?.kind === "page_stage" && source.config.pageId === surface.config.pageId;
@@ -393,74 +354,64 @@ export function prepareWorkbenchSceneCommand(
   const closing: WorkbenchCommandTab[] = [];
   let tabId: string | null = null;
   let groupId: string | null = "groupId" in command ? command.groupId : null;
-  const closePreviewInGroup = (panelId: PanelId, leafId: string, exceptId?: string) => {
+  const closePreviewInGroup = (leafId: string, exceptId?: string) => {
     const preview = observation.tabs.find(
-      (tab) =>
-        tab.panelId === panelId &&
-        tab.groupId === leafId &&
-        tab.preview &&
-        tab.surface &&
-        tab.tabId !== exceptId,
+      (tab) => tab.groupId === leafId && tab.preview && tab.surface && tab.tabId !== exceptId,
     );
     if (!preview) return;
     const resolved = resolveTab(state, initialScene, preview.tabId);
     closing.push(resolved);
     ephemeralPanels = clearPreview(ephemeralPanels, sceneOwner, resolved);
   };
-  // Scene pruning sees only durable membership, so name every group in either panel that still
-  // presents a tab.
+  // Scene pruning sees only durable membership, so name every group that still presents a tab.
   const occupiedGroupIds = (leavingTabId: string) =>
     observation.groups
       .filter((group) => group.tabIds.some((id) => id !== leavingTabId))
       .map((group) => group.groupId);
   // A tab leaving its group's only slot cannot split that group; it would only rename it.
   const insertGroupBeside = (
-    panelId: PanelId,
     target: WorkbenchRendererObservation["groups"][number],
     side: WorkbenchPanelSplitSide,
     tab: WorkbenchCommandTab | null,
   ) => {
     if (tab?.observed.groupId === target.groupId && target.tabIds.length <= 1)
       return reject("invalid_placement");
-    const inserted = insertWorkbenchSceneLeaf(scene, { panelId, leafId: target.groupId, side });
+    const inserted = insertWorkbenchSceneLeaf(scene, { leafId: target.groupId, side });
     if (!inserted.leafId) return reject("invalid_placement");
     scene = inserted.scene;
     return inserted.leafId;
   };
   // Every move lands in an existing group, and the group it leaves closes once it has no tabs.
-  const placeTab = (tab: WorkbenchCommandTab, panelId: PanelId, targetGroupId: string) => {
-    const sourcePanelId = tab.observed.panelId!;
+  const placeTab = (tab: WorkbenchCommandTab, targetGroupId: string) => {
     const sourceGroupId = tab.observed.groupId!;
     const occupied = occupiedGroupIds(tab.observed.tabId);
     if (tab.observed.persisted) {
       scene = moveWorkbenchSceneSurface(scene, {
         surfaceId: tab.observed.tabId,
-        targetPanelId: panelId,
         targetLeafId: targetGroupId,
         preserveEmptyLeafIds: [...occupied, targetGroupId],
       });
       // The moved tab is shown in its new group, ahead of any renderer-only tab selected there.
       ephemeralPanels = selectTab(ephemeralPanels, sceneOwner, {
         ...tab,
-        observed: { ...tab.observed, panelId, groupId: targetGroupId },
+        observed: { ...tab.observed, groupId: targetGroupId },
       });
       return;
     }
-    ephemeralPanels = moveTransient(ephemeralPanels, sceneOwner, tab, panelId, targetGroupId);
+    ephemeralPanels = moveTransient(ephemeralPanels, sceneOwner, tab, targetGroupId);
     if (sourceGroupId !== targetGroupId && !occupied.includes(sourceGroupId))
-      scene = mergeWorkbenchSceneLeaf(scene, { panelId: sourcePanelId, leafId: sourceGroupId });
-    scene = activateWorkbenchSceneSurface(scene, panelId, targetGroupId);
+      scene = mergeWorkbenchSceneLeaf(scene, { leafId: sourceGroupId });
+    scene = activateWorkbenchSceneSurface(scene, targetGroupId);
   };
-  const reorderGroup = (panelId: PanelId, leafId: string, ids: readonly string[]) => {
+  const reorderGroup = (leafId: string, ids: readonly string[]) => {
     const durableIds = ids.filter((id) => resolveWorkbenchSceneSurface(scene, id));
-    const oldIds = findWorkbenchPanelLeaf(scene.panels[panelId].layout, leafId)?.tabIds ?? [];
+    const oldIds = findWorkbenchPanelLeaf(scene.panel.layout, leafId)?.tabIds ?? [];
     if (!sameOrder(oldIds, durableIds))
       scene = reorderWorkbenchSceneSurfaces(scene, {
-        panelId,
         leafId,
         orderedSurfaceIds: durableIds,
       });
-    const key = panelSlot(sceneOwner, panelId, leafId);
+    const key = panelSlot(sceneOwner, leafId);
     if (ids.length !== durableIds.length) {
       ephemeralPanels = {
         ...ephemeralPanels,
@@ -474,7 +425,7 @@ export function prepareWorkbenchSceneCommand(
   };
 
   if (command.kind === "open_tab") {
-    requireGroup(observation, command.panelId, command.groupId);
+    requireGroup(observation, command.groupId);
     let surface = {
       ...command.surface,
       id:
@@ -493,16 +444,12 @@ export function prepareWorkbenchSceneCommand(
       surface = { ...surface, config: canonicalWorkbenchFilesConfig(surface.config) };
     if (!WorkbenchSurfaceDescriptorSchema.safeParse(surface).success)
       return reject("invalid_command");
-    if (
-      !isWorkbenchScenePanelSurfaceAllowed(sceneOwner, surface) ||
-      (surface.kind === "agents" && !isWorkbenchAgentsPanelAllowed(sceneOwner, command.panelId))
-    )
+    if (!isWorkbenchScenePanelSurfaceAllowed(sceneOwner, surface))
       return reject("invalid_placement");
     const reuseKey = getWorkbenchSurfaceReuseKey(surface);
     const canReuse = (tab: WorkbenchRendererObservation["tabs"][number]) =>
       tab.surface &&
-      (!options.open?.reuseInTargetGroup ||
-        (tab.panelId === command.panelId && tab.groupId === command.groupId)) &&
+      (!options.open?.reuseInTargetGroup || tab.groupId === command.groupId) &&
       getWorkbenchSurfaceReuseKey({ ...tab.surface, stateKey: 0, state: null }) === reuseKey;
     const existing =
       reuseKey === null
@@ -525,7 +472,6 @@ export function prepareWorkbenchSceneCommand(
       surface = preview.surface!;
       ephemeralPanels = clearPreview(ephemeralPanels, sceneOwner, preview);
       scene = createWorkbenchSceneSurface(scene, {
-        panelId: matchingPreview.panelId!,
         targetLeafId: matchingPreview.groupId!,
         targetIndex: observation.groups
           .find((group) => group.groupId === matchingPreview.groupId)
@@ -547,7 +493,6 @@ export function prepareWorkbenchSceneCommand(
       surface.kind === "page_file"
         ? observation.tabs.find(
             (tab) =>
-              tab.panelId === command.panelId &&
               tab.groupId === command.groupId &&
               tab.surface?.kind === "page_stage" &&
               surface.kind === "page_file" &&
@@ -558,21 +503,18 @@ export function prepareWorkbenchSceneCommand(
       const source = resolveTab(state, initialScene, sourcePage.tabId);
       if (source.surface)
         scene = createWorkbenchSceneSurface(scene, {
-          panelId: command.panelId,
           targetLeafId: command.groupId,
           surface: source.surface,
         });
       ephemeralPanels = clearPreview(ephemeralPanels, sceneOwner, source);
     }
     if (options.open?.presentation !== "background")
-      closePreviewInGroup(command.panelId, command.groupId, sourcePage?.tabId);
+      closePreviewInGroup(command.groupId, sourcePage?.tabId);
     scene = createWorkbenchSceneSurface(scene, {
-      panelId: command.panelId,
       targetLeafId: command.groupId,
       presentation: options.open?.presentation,
       targetIndex:
-        options.open?.targetIndex ??
-        pageFileInsertionIndex(scene, command.panelId, command.groupId, surface),
+        options.open?.targetIndex ?? pageFileInsertionIndex(scene, command.groupId, surface),
       surface,
     });
     if (!resolveWorkbenchSceneSurface(scene, surface.id)) return reject("invalid_placement");
@@ -587,7 +529,7 @@ export function prepareWorkbenchSceneCommand(
       const index = ids.indexOf(relativeSourceId);
       if (index >= 0) {
         ids.splice(index + 1, 0, surface.id);
-        reorderGroup(command.panelId, command.groupId, ids);
+        reorderGroup(command.groupId, ids);
       }
     }
     if (options.open?.presentation === "background")
@@ -595,7 +537,6 @@ export function prepareWorkbenchSceneCommand(
     ephemeralPanels = selectTab(ephemeralPanels, sceneOwner, {
       observed: {
         tabId,
-        panelId: command.panelId,
         groupId: command.groupId,
         protected: false,
         persisted: true,
@@ -612,34 +553,32 @@ export function prepareWorkbenchSceneCommand(
     const tab = resolveTab(state, scene, command.tabId);
     tabId = tab.observed.tabId;
     groupId = tab.observed.groupId;
-    if (!tab.observed.panelId || !groupId)
-      return { scene, ephemeralPanels, closing, tabId, groupId };
-    closePreviewInGroup(tab.observed.panelId, groupId, tabId);
+    if (!groupId) return { scene, ephemeralPanels, closing, tabId, groupId };
+    closePreviewInGroup(groupId, tabId);
     ephemeralPanels = selectTab(ephemeralPanels, sceneOwner, tab);
     scene = activateWorkbenchSceneSurface(
       scene,
-      tab.observed.panelId,
       groupId,
       tab.observed.persisted ? tabId : undefined,
     );
-    scene = patchWorkbenchScenePanel(scene, tab.observed.panelId, { collapsed: false });
-    const maximizedLeafId = scene.panels[tab.observed.panelId].layout.maximizedLeafId;
+    scene = patchWorkbenchScenePanel(scene, { collapsed: false });
+    const maximizedLeafId = scene.panel.layout.maximizedLeafId;
     if (tab.surface?.kind === "agents" && maximizedLeafId && maximizedLeafId !== groupId)
-      scene = maximizeWorkbenchSceneLeaf(scene, { panelId: tab.observed.panelId, leafId: null });
+      scene = maximizeWorkbenchSceneLeaf(scene, { leafId: null });
   } else if (command.kind === "close_tab") {
     const tab = resolveTab(state, scene, command.tabId);
     requireMovable(tab);
     closing.push(tab);
     tabId = tab.observed.tabId;
     groupId = tab.observed.groupId;
-    const group = requireGroup(observation, tab.observed.panelId!, groupId!);
+    const group = requireGroup(observation, groupId!);
     const replacementId =
       options.remove?.preferredActiveSurfaceId ??
       resolvePanelTabCloseReplacement({
         tabs: group.tabIds.map((id) => ({ id })),
         activeTabId: group.selectedTabId,
         closingTabId: tabId,
-        openerState: getOpenerState?.(sceneOwner, tab.observed.panelId!, groupId!),
+        openerState: getOpenerState?.(sceneOwner, groupId!),
       });
     if (tab.observed.persisted) {
       scene = removeWorkbenchSceneSurface(scene, tabId, {
@@ -659,45 +598,37 @@ export function prepareWorkbenchSceneCommand(
       ephemeralPanels = selectTab(ephemeralPanels, sceneOwner, replacement);
       if (
         replacement.observed.persisted &&
-        findWorkbenchPanelLeaf(scene.panels[tab.observed.panelId!].layout, groupId!)
-          ?.activeTabId !== replacementId
+        findWorkbenchPanelLeaf(scene.panel.layout, groupId!)?.activeTabId !== replacementId
       )
-        scene = activateWorkbenchSceneSurface(
-          scene,
-          tab.observed.panelId!,
-          groupId!,
-          replacementId,
-        );
+        scene = activateWorkbenchSceneSurface(scene, groupId!, replacementId);
     }
-    const remainingPanelTabs = observation.tabs.filter(
-      (item) => item.panelId === tab.observed.panelId && item.tabId !== tabId,
-    );
-    if (remainingPanelTabs.length === 0)
-      scene = patchWorkbenchScenePanel(scene, tab.observed.panelId!, { collapsed: true });
+    // The Conversation is observed too, but it lives outside the panel and its groups.
+    if (!observation.tabs.some((item) => item.groupId && item.tabId !== tabId))
+      scene = patchWorkbenchScenePanel(scene, { collapsed: true });
     if (!replacementId && !options.remove?.preserveEmptyLeafIds?.includes(groupId!))
-      scene = mergeWorkbenchSceneLeaf(scene, { panelId: tab.observed.panelId!, leafId: groupId! });
+      scene = mergeWorkbenchSceneLeaf(scene, { leafId: groupId! });
   } else if (command.kind === "move_tab") {
     const tab = resolveTab(state, scene, command.tabId);
-    requirePlacement(sceneOwner, tab, command.panelId);
-    let group = requireGroup(observation, command.panelId, command.groupId);
+    requireMovable(tab);
+    let group = requireGroup(observation, command.groupId);
     if (command.splitSide) {
-      groupId = insertGroupBeside(command.panelId, group, command.splitSide, tab);
+      groupId = insertGroupBeside(group, command.splitSide, tab);
       group = { ...group, groupId, tabIds: [], selectedTabId: null };
     }
     const order = group.tabIds.filter((id) => id !== command.tabId);
     if (command.index > order.length) return reject("invalid_order");
     if (scene.primary && order.includes(scene.primary.id) && command.index === 0)
       return reject("protected_primary");
-    closePreviewInGroup(command.panelId, group.groupId, command.tabId);
+    closePreviewInGroup(group.groupId, command.tabId);
     const removedIds = new Set(closing.map((item) => item.observed.tabId));
     const nextOrder = order.filter((id) => !removedIds.has(id));
     nextOrder.splice(Math.min(command.index, nextOrder.length), 0, command.tabId);
-    placeTab(tab, command.panelId, group.groupId);
-    reorderGroup(command.panelId, group.groupId, nextOrder);
-    scene = patchWorkbenchScenePanel(scene, command.panelId, { collapsed: false });
+    placeTab(tab, group.groupId);
+    reorderGroup(group.groupId, nextOrder);
+    scene = patchWorkbenchScenePanel(scene, { collapsed: false });
     tabId = command.tabId;
   } else if (command.kind === "reorder_tabs") {
-    const group = requireGroup(observation, command.panelId, command.groupId);
+    const group = requireGroup(observation, command.groupId);
     const inputSet = new Set(command.tabIds);
     if (
       inputSet.size !== command.tabIds.length ||
@@ -711,34 +642,30 @@ export function prepareWorkbenchSceneCommand(
       command.tabIds[0] !== scene.primary.id
     )
       return reject("protected_primary");
-    if (!sameOrder(group.tabIds, command.tabIds))
-      reorderGroup(command.panelId, command.groupId, command.tabIds);
+    if (!sameOrder(group.tabIds, command.tabIds)) reorderGroup(command.groupId, command.tabIds);
   } else if (command.kind === "split_group") {
-    const group = requireGroup(observation, command.panelId, command.groupId);
+    const group = requireGroup(observation, command.groupId);
     const tab = command.tabId ? resolveTab(state, scene, command.tabId) : null;
-    if (tab) requirePlacement(sceneOwner, tab, command.panelId);
+    if (tab) requireMovable(tab);
     if (tab && !group.tabIds.includes(tab.observed.tabId)) return reject("invalid_placement");
-    groupId = insertGroupBeside(command.panelId, group, command.side, tab);
+    groupId = insertGroupBeside(group, command.side, tab);
     tabId = tab?.observed.tabId ?? null;
-    if (tab) placeTab(tab, command.panelId, groupId);
+    if (tab) placeTab(tab, groupId);
   } else if (command.kind === "merge_group") {
-    const group = requireGroup(observation, command.panelId, command.groupId);
+    const group = requireGroup(observation, command.groupId);
     if (scene.primary && group.tabIds.includes(scene.primary.id))
       return reject("protected_primary");
-    if (listWorkbenchPanelLeaves(scene.panels[command.panelId].layout).length <= 1)
+    if (listWorkbenchPanelLeaves(scene.panel.layout).length <= 1)
       return reject("invalid_placement");
-    scene = mergeWorkbenchSceneLeaf(scene, { panelId: command.panelId, leafId: command.groupId });
-    groupId = scene.panels[command.panelId].layout.activeLeafId;
-    const target = requireGroup(observation, command.panelId, groupId);
+    scene = mergeWorkbenchSceneLeaf(scene, { leafId: command.groupId });
+    groupId = scene.panel.layout.activeLeafId;
+    const target = requireGroup(observation, groupId);
     const sourceTransient = observation.tabs.filter(
-      (tab) => tab.panelId === command.panelId && tab.groupId === command.groupId && !tab.persisted,
+      (tab) => tab.groupId === command.groupId && !tab.persisted,
     );
     if (
       sourceTransient.some((tab) => tab.preview && tab.surface) &&
-      observation.tabs.some(
-        (tab) =>
-          tab.panelId === command.panelId && tab.groupId === groupId && tab.preview && tab.surface,
-      )
+      observation.tabs.some((tab) => tab.groupId === groupId && tab.preview && tab.surface)
     )
       return reject("invalid_placement");
     for (const tab of sourceTransient)
@@ -746,10 +673,9 @@ export function prepareWorkbenchSceneCommand(
         ephemeralPanels,
         sceneOwner,
         resolveTab(state, initialScene, tab.tabId),
-        command.panelId,
         groupId,
       );
-    reorderGroup(command.panelId, groupId, [...target.tabIds, ...group.tabIds]);
+    reorderGroup(groupId, [...target.tabIds, ...group.tabIds]);
   } else {
     if (
       command.side === undefined &&
@@ -758,58 +684,38 @@ export function prepareWorkbenchSceneCommand(
       (!command.size || Object.keys(command.size).length === 0)
     )
       return reject("invalid_command");
-    if (
-      command.side !== undefined &&
-      (command.panelId !== "right" || sceneOwner.kind !== "session")
-    )
+    if (command.side !== undefined && sceneOwner.kind !== "session")
       return reject("invalid_placement");
     if (
       (sceneOwner.kind === "project" ||
         sceneOwner.kind === "inbox" ||
         sceneOwner.kind === "customize") &&
-      command.panelId === "right" &&
       (command.collapsed === true || command.size?.fullWidth === false)
     )
       return reject("protected_primary");
     if (
       sceneOwner.kind === "library" &&
-      command.panelId === "right" &&
       (command.collapsed === true || command.size?.fullWidth === false)
     )
       return reject("invalid_placement");
-    if (command.maximizedGroupId)
-      requireGroup(observation, command.panelId, command.maximizedGroupId);
-    if (
-      command.panelId === "bottom" &&
-      (command.size?.widthPx !== undefined || command.size?.fullWidth !== undefined)
-    )
-      return reject("invalid_placement");
-    if (command.panelId === "right" && command.size?.heightPx !== undefined)
-      return reject("invalid_placement");
+    if (command.maximizedGroupId) requireGroup(observation, command.maximizedGroupId);
     if (command.side !== undefined || command.collapsed !== undefined || command.size !== undefined)
-      scene = patchWorkbenchScenePanel(scene, command.panelId, {
+      scene = patchWorkbenchScenePanel(scene, {
         ...(command.side === undefined ? {} : { side: command.side }),
         ...(command.collapsed === undefined ? {} : { collapsed: command.collapsed }),
         ...(command.size ? { size: command.size } : {}),
       });
     if (command.maximizedGroupId !== undefined)
       scene = maximizeWorkbenchSceneLeaf(scene, {
-        panelId: command.panelId,
         leafId: command.maximizedGroupId,
       });
-    const next = removeKeys(ephemeralPanels.panelCollapsedOverrides, [
-      panelSlot(sceneOwner, command.panelId),
-    ]);
+    const next = removeKeys(ephemeralPanels.panelCollapsedOverrides, [panelSlot(sceneOwner)]);
     if (next !== ephemeralPanels.panelCollapsedOverrides)
       ephemeralPanels = { ...ephemeralPanels, panelCollapsedOverrides: next };
   }
   const ownerPrefix = `${makeWorkbenchSceneKey(sceneOwner)}:`;
   const retainedGroupKeys = new Set(
-    (["right", "bottom"] as const).flatMap((panelId) =>
-      listWorkbenchPanelLeaves(scene.panels[panelId].layout).map((leaf) =>
-        panelSlot(sceneOwner, panelId, leaf.id),
-      ),
-    ),
+    listWorkbenchPanelLeaves(scene.panel.layout).map((leaf) => panelSlot(sceneOwner, leaf.id)),
   );
   const obsoleteOrderKeys = Object.keys(ephemeralPanels.tabOrderByPanelGroup).filter(
     (key) => key.startsWith(ownerPrefix) && !retainedGroupKeys.has(key),
@@ -900,8 +806,7 @@ export function createWorkbenchSceneCommands(
           input.command.kind === "open_surface"
             ? {
                 kind: "open_tab",
-                panelId: input.command.panelId,
-                groupId: presentationScene!.panels[input.command.panelId].layout.activeLeafId,
+                groupId: presentationScene!.panel.layout.activeLeafId,
                 surface: input.command.surface,
               }
             : input.command.kind === "activate_surface"

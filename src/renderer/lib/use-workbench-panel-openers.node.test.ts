@@ -20,7 +20,7 @@ import {
   type ProjectSessionPreviewTab,
 } from "./workbench-panel-preview";
 import { makeWorkbenchSessionPanelSlotKey } from "./workbench-panel-slot-key";
-import type { WorkbenchTabCreateInput, PanelId } from "./types";
+import type { WorkbenchTabCreateInput } from "./types";
 import type { WorkbenchEphemeralPanelStateUpdate } from "./workbench-ephemeral-panel-state";
 import { describe, expect, test } from "vite-plus/test";
 
@@ -41,7 +41,6 @@ function makeSession(): Pick<WorkbenchSessionRenderProjection, "tabs"> {
         id: "canvas-a",
         sessionId: "session-1",
         projectId: "project-1",
-        panelId: "right",
         kind: "canvas_stage",
         title: "Canvas A",
         order: 0,
@@ -59,7 +58,6 @@ function makeSession(): Pick<WorkbenchSessionRenderProjection, "tabs"> {
         id: "canvas-b",
         sessionId: "session-1",
         projectId: "project-1",
-        panelId: "bottom",
         kind: "canvas_stage",
         title: "Canvas B",
         order: 0,
@@ -114,7 +112,6 @@ describe("image editor panel opening", () => {
       sessionId: "session-1",
       projectId: "project-1",
       threadId: "thread-1",
-      panelId: "right",
       leafId: "right-leaf",
       title: "User attachment",
       tooltip: "User attachment",
@@ -172,19 +169,18 @@ function pageFileHarness() {
   const createTab = vi.fn(async (input: WorkbenchTabCreateInput) => {
     const surface = workbenchSurfaceFromCreateInput(input);
     scene = createWorkbenchSceneSurface(scene, {
-      panelId: input.panelId,
       targetLeafId: input.targetLeafId,
       targetIndex: input.targetIndex,
       surface,
     });
     return readSession().tabs.find((tab) => tab.id === surface.id) ?? null;
   });
-  const setActivePanelTab = vi.fn(async () => {});
-  const pinPreviewTab = vi.fn(async (panelId: PanelId, tabId: string, leafId?: string) => {
-    const key = makeWorkbenchSessionPanelSlotKey(session.id, panelId, leafId);
+  const selectPanelTab = vi.fn(async () => {});
+  const pinPreviewTab = vi.fn(async (tabId: string, leafId?: string) => {
+    const key = makeWorkbenchSessionPanelSlotKey(session.id, leafId);
     const tab = previews[key];
     if (!tab || tab.id !== tabId || !leafId) return;
-    await createTab(makePinnedPreviewTabCreateInput(readSession(), panelId, leafId, tab));
+    await createTab(makePinnedPreviewTabCreateInput(readSession(), leafId, tab));
     delete previews[key];
   });
   const prepareClose = vi.fn(async () => true);
@@ -204,8 +200,8 @@ function pageFileHarness() {
         },
       },
     },
-    lifecycle: { setActivePanelTab, pinPreviewTab },
-    rightPanelFullWidth: false,
+    lifecycle: { selectPanelTab, pinPreviewTab },
+    panelFullWidth: false,
     createTab,
     prepareClose,
   };
@@ -213,7 +209,7 @@ function pageFileHarness() {
     ports,
     createTab,
     prepareClose,
-    setActivePanelTab,
+    selectPanelTab,
     pinPreviewTab,
     get scene() {
       return scene;
@@ -231,18 +227,16 @@ const pageFileInput: OpenPageFileTabInput = {
 };
 
 describe("Page File opening", () => {
-  test("inserts after the source Page and activates the same File across panels", async () => {
+  test("inserts after the source Page and activates the same File wherever it is open", async () => {
     const h = pageFileHarness();
     const page = await h.createTab({
       sessionId: "session",
-      panelId: "bottom",
       kind: "page_stage",
       title: "Page",
       config: { pageId: "page" },
     });
     const sibling = await h.createTab({
       sessionId: "session",
-      panelId: "bottom",
       kind: "page_stage",
       title: "Other",
       config: { pageId: "other" },
@@ -254,15 +248,12 @@ describe("Page File opening", () => {
     };
     expect(await openSessionPageFileTab(input, h.ports)).toBe(true);
     const file = findPageFileTab(h.ports.readSession(), input)!;
-    const leaf = findWorkbenchPanelLeafForTab(h.scene.panels.bottom.layout, page!.id)!;
+    const leaf = findWorkbenchPanelLeafForTab(h.scene.panel.layout, page!.id)!;
     expect(leaf.tabIds).toEqual([page!.id, file.id, sibling!.id]);
     const count = h.createTab.mock.calls.length;
     expect(await openSessionPageFileTab({ ...input, placement: undefined }, h.ports)).toBe(true);
     expect(h.createTab.mock.calls.length).toBe(count);
-    expect(h.setActivePanelTab).toHaveBeenLastCalledWith("bottom", file.id, {
-      leafId: leaf.id,
-      openPanel: true,
-    });
+    expect(h.selectPanelTab).toHaveBeenLastCalledWith(file.id);
   });
   test("reuses a preview, replaces its slot, and pins the current File with the same identity", async () => {
     const h = pageFileHarness();
@@ -309,14 +300,17 @@ describe("Page File opening", () => {
   test("keeps a source preview Page before its File", async () => {
     const h = pageFileHarness();
     const session = h.ports.readSession();
-    const leaf = session.panels.right.layout.activeLeafId;
-    const page = makePreviewWorkbenchTabProjection({ ...session, projectId: "project" }, "right", {
-      kind: "page_stage",
-      title: "Page",
-      config: { pageId: "page" },
-    });
+    const leaf = session.panel.layout.activeLeafId;
+    const page = makePreviewWorkbenchTabProjection(
+      { ...session, projectId: "project" },
+      {
+        kind: "page_stage",
+        title: "Page",
+        config: { pageId: "page" },
+      },
+    );
     h.ports.controller.updatePreviewTabsByPanel({
-      [makeWorkbenchSessionPanelSlotKey(session.id, "right", leaf)]: page,
+      [makeWorkbenchSessionPanelSlotKey(session.id, leaf)]: page,
     });
     expect(
       await openSessionPageFileTab(

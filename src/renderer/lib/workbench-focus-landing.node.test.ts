@@ -45,7 +45,7 @@ describe("Workbench focus landings", () => {
   });
 
   test("restores the recorded destination and leaves an entry with no descriptor alone", () => {
-    const tab = panelTabFocusTarget("project:project", "right", "leaf", "page");
+    const tab = panelTabFocusTarget("project:project", "leaf", "page");
     expect(resolveWorkbenchLanding("restore", project, true, tab)).toEqual(tab);
     expect(resolveWorkbenchLanding("restore", chat, true)).toBeNull();
     expect(

@@ -164,7 +164,6 @@ const commandHandlers: CommandPaletteShellCommandHandlers = {
   openThreadInNewWindow: ignore,
   toggleSidebar: ignore,
   toggleSidePanel: ignore,
-  toggleBottomPanel: ignore,
   toggleFullView: ignore,
   toggleFileTreePanel: ignore,
   toggleGitBlame: ignore,

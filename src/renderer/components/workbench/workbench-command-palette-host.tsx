@@ -55,7 +55,7 @@ import type { RecentPageSession } from "@/lib/use-workbench-profile-preferences"
 import type { WorkbenchNavigationDirection } from "../../../shared/window-navigation";
 import {
   CAPTURE_TO_INBOX_COMMAND_ID,
-  TOGGLE_BOTTOM_PANEL_COMMAND_ID,
+  TOGGLE_TERMINAL_COMMAND_ID,
   TOGGLE_FULL_VIEW_COMMAND_ID,
   TOGGLE_SIDE_PANEL_COMMAND_ID,
   type WorkbenchCommandInvocation,
@@ -145,6 +145,8 @@ interface WorkbenchCommandPaletteHostProps {
   readonly toggleSidebar: () => void;
   readonly openAutomations: () => void;
   readonly openInbox: () => void;
+  /** Whether the Scene on screen, a Project's included, has somewhere to run a Terminal. */
+  readonly canOpenTerminal: boolean;
   readonly openAgentsTab: (() => void) | null;
   /** Creates a Page where the current place's work lives, or null where there is none. */
   readonly newPage: (() => void) | null;
@@ -202,6 +204,7 @@ export function WorkbenchCommandPaletteHost({
   openAutomations,
   openInbox,
   openAgentsTab,
+  canOpenTerminal,
   newPage,
   openLibraryFiles,
   openProcessManager,
@@ -310,7 +313,7 @@ export function WorkbenchCommandPaletteHost({
   const libraryImport = useLibraryImportLauncher();
   const snoozeOptions = useSnoozeOptions();
   const openCustomSnooze = useOpenCustomSnooze();
-  const panelCapabilities = panelCommands.resolveActivePanelCapabilities("right");
+  const panelCapabilities = panelCommands.resolveActivePanelCapabilities();
   const activeLineBlame = useWorkspaceFileActiveLineBlame();
   const commandContext: Omit<CommandPaletteShellCommandContext, "isMac" | "now"> = {
     projectTasks,
@@ -343,6 +346,7 @@ export function WorkbenchCommandPaletteHost({
       ) as CommandPaletteShellCommandContext["panelActionAvailability"]),
       db_view: canOpenProjectView,
       agents: openAgentsTab !== null,
+      terminal: canOpenTerminal,
     },
     canOpenSessionInNewWindow,
     commandKeymapState,
@@ -427,12 +431,6 @@ export function WorkbenchCommandPaletteHost({
         source: "command_palette",
       });
     },
-    toggleBottomPanel: () => {
-      executeWorkbenchCommand({
-        commandId: TOGGLE_BOTTOM_PANEL_COMMAND_ID,
-        source: "command_palette",
-      });
-    },
     toggleFullView: () => {
       executeWorkbenchCommand({
         commandId: TOGGLE_FULL_VIEW_COMMAND_ID,
@@ -441,26 +439,26 @@ export function WorkbenchCommandPaletteHost({
     },
     toggleGitBlame: activeLineBlame.toggle,
     toggleFileTreePanel: () => {
-      void panelCommands.dispatchPanelAction("files", { panelId: "right" });
+      void panelCommands.dispatchPanelAction("files", {});
     },
     openBrowserTab: () => {
-      void panelCommands.dispatchPanelAction("browser", { panelId: "right" });
+      void panelCommands.dispatchPanelAction("browser", {});
     },
     openAgentsTab: () => openAgentsTab?.(),
     openReviewTab: () => {
-      void panelCommands.dispatchPanelAction("review", { panelId: "right" });
+      void panelCommands.dispatchPanelAction("review", {});
     },
     toggleTerminal: () => {
-      void panelCommands.dispatchPanelAction("terminal", {
-        panelId: "bottom",
-        terminalBehavior: "focus_or_create",
+      executeWorkbenchCommand({
+        commandId: TOGGLE_TERMINAL_COMMAND_ID,
+        source: "command_palette",
       });
     },
     openDbViewTab: () => {
-      void panelCommands.dispatchPanelAction("db_view", { panelId: "right" });
+      void panelCommands.dispatchPanelAction("db_view", {});
     },
     openSideChat: () => {
-      void panelCommands.dispatchPanelAction("side_chat", { panelId: "right" });
+      void panelCommands.dispatchPanelAction("side_chat", {});
     },
     findInThread: () => {
       setOpen(false);

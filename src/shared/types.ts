@@ -1022,13 +1022,10 @@ export type WorkspaceFileWriteResult =
   | { outcome: "saved"; mtimeMs: number | null }
   | { outcome: "conflict"; mtimeMs: number | null };
 
-export type PanelId = "right" | "bottom";
-
 interface WorkbenchTabProjectionBase {
   id: string;
   sessionId: string;
   projectId: string | null;
-  panelId: PanelId;
   title: string;
   order: number;
   stateKey: number;
@@ -1352,7 +1349,6 @@ export type ProjectSessionForkResult =
 
 interface WorkbenchTabProjectionCreateBase {
   sessionId: string;
-  panelId: PanelId;
   presentation?: "activate" | "background";
   targetLeafId?: string;
   targetIndex?: number;

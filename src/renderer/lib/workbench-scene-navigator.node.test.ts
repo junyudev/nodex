@@ -108,16 +108,16 @@ function createHarness(
             )
           : [];
       },
-      set(owner, panelId, leafId, surface, targetIndex) {
+      set(owner, leafId, surface, targetIndex) {
         const scene = windowOwner.read().windowState.scenesByOwnerKey[makeWorkbenchSceneKey(owner)];
         if (surface && scene && targetIndex !== undefined)
           windowOwner.dispatchEphemeral({
             type: "update",
             field: "tabOrderByPanelGroup",
             update: (current) =>
-              orderWorkbenchScenePreview(scene, panelId, leafId, surface.id, targetIndex, current),
+              orderWorkbenchScenePreview(scene, leafId, surface.id, targetIndex, current),
           });
-        const key = makeWorkbenchScenePreviewSlotKey(owner, panelId, leafId);
+        const key = makeWorkbenchScenePreviewSlotKey(owner, leafId);
         windowOwner.dispatchEphemeral({
           type: "update",
           field: "previewSurfacesByPanel",
@@ -149,10 +149,7 @@ function createHarness(
             scene,
             state.ephemeralPanels.previewSurfacesByPanel,
             state.ephemeralPanels.tabOrderByPanelGroup,
-          ).map((entry) => [
-            makeWorkbenchScenePreviewSlotKey(scene.owner, entry.panelId, entry.leafId),
-            entry,
-          ]),
+          ).map((entry) => [makeWorkbenchScenePreviewSlotKey(scene.owner, entry.leafId), entry]),
         ),
       );
     },
@@ -175,9 +172,9 @@ describe("WorkbenchSceneNavigator", () => {
       const key = makeWorkbenchSceneKey(owner);
       const initial = materializeInitialWorkbenchScene(owner);
       const home = initial.primary!;
-      const homeLeafId = initial.panels.right.layout.activeLeafId;
+      const homeLeafId = initial.panel.layout.activeLeafId;
       const neighbor = existingSplit
-        ? insertWorkbenchSceneLeaf(initial, { panelId: "right", leafId: homeLeafId, side: "right" })
+        ? insertWorkbenchSceneLeaf(initial, { leafId: homeLeafId, side: "right" })
         : null;
       harness.windowOwner.setScene(owner, () => neighbor?.scene ?? initial);
 
@@ -188,7 +185,7 @@ describe("WorkbenchSceneNavigator", () => {
       expect(tabs).toHaveLength(1);
       const agents = tabs[0]!;
       expect(agents).toMatchObject({ kind: "agents", config: { projectId } });
-      const layout = opened.panels.right.layout;
+      const layout = opened.panel.layout;
       const agentsLeaf = findWorkbenchPanelLeafForTab(layout, agents.id);
       expect(findNearestWorkbenchPanelLeafToRight(layout, homeLeafId)).toBe(agentsLeaf?.id);
       if (neighbor) expect(agentsLeaf?.id).toBe(neighbor.leafId);
@@ -204,7 +201,7 @@ describe("WorkbenchSceneNavigator", () => {
           kind: "page_stage",
           config: { pageId: "page-1" },
         },
-        target: { panelId: "right", leafId: agentsLeaf!.id },
+        target: { leafId: agentsLeaf!.id },
         mode: "durable",
         navigation: "background",
       });
@@ -219,34 +216,33 @@ describe("WorkbenchSceneNavigator", () => {
       expect(
         Object.values(focused.panelSurfacesById).filter((tab) => tab.kind === "agents"),
       ).toEqual([{ ...agents, config: { projectId: "saved" } }]);
-      expect(
-        findWorkbenchPanelLeafForTab(focused.panels.right.layout, agents.id)?.activeTabId,
-      ).toBe(agents.id);
-      expect(listWorkbenchPanelLeaves(focused.panels.right.layout)).toHaveLength(2);
+      expect(findWorkbenchPanelLeafForTab(focused.panel.layout, agents.id)?.activeTabId).toBe(
+        agents.id,
+      );
+      expect(listWorkbenchPanelLeaves(focused.panel.layout)).toHaveLength(2);
     },
   );
 
   test.each([
-    { projectId: "alpha", panelId: "right", options: undefined, expectedScope: "alpha" },
-    { projectId: null, panelId: "right", options: undefined, expectedScope: null },
+    { projectId: "alpha", options: undefined, expectedScope: "alpha" },
+    { projectId: null, options: undefined, expectedScope: null },
     {
       projectId: "alpha",
-      panelId: "bottom",
-      options: { panelId: "bottom", scope: { projectId: null } },
+      options: { scope: { projectId: null } },
       expectedScope: null,
     },
   ] as const)(
-    "opens the Session $panelId panel with scope $expectedScope",
-    async ({ projectId, panelId, options, expectedScope }) => {
+    "opens the Session panel with scope $expectedScope",
+    async ({ projectId, options, expectedScope }) => {
       const harness = createHarness();
       const owner = { kind: "session", sessionId: "chat" } as const;
-      const scene = patchWorkbenchScenePanel(materializeInitialWorkbenchScene(owner), panelId, {
+      const scene = patchWorkbenchScenePanel(materializeInitialWorkbenchScene(owner), {
         collapsed: true,
       });
       harness.windowOwner.setScene(owner, () => scene);
       expect(await openOrFocusAgentsTab(harness.navigator, scene, projectId, options)).toBe(true);
       const opened = harness.scenes[makeWorkbenchSceneKey(owner)]!;
-      const panel = opened.panels[panelId];
+      const panel = opened.panel;
       expect(panel.collapsed).toBe(false);
       const tabId = listWorkbenchPanelLeaves(panel.layout)[0]?.activeTabId;
       expect(opened.panelSurfacesById[tabId!]).toMatchObject({
@@ -271,7 +267,7 @@ describe("WorkbenchSceneNavigator", () => {
     const input = {
       owner,
       request: { kind: "page_stage", config: { pageId: "roadmap" } },
-      target: { panelId: "right" },
+      target: {},
       mode,
       navigation: "select-owner",
     } as const;
@@ -297,7 +293,7 @@ describe("WorkbenchSceneNavigator", () => {
       surfaceId: opened.surfaceId,
     });
     const scene = harness.scenes[makeWorkbenchSceneKey(owner)]!;
-    const layout = scene.panels.right.layout;
+    const layout = scene.panel.layout;
     const sourceGroup =
       mode === "preview"
         ? Object.values(harness.previews).find((entry) => entry.surface.id === source.surfaceId)
@@ -316,7 +312,7 @@ describe("WorkbenchSceneNavigator", () => {
     const page = await harness.navigator.presentPanelSurface({
       owner,
       request: { kind: "page_stage", config: { pageId } },
-      target: { panelId: "right" },
+      target: {},
       mode: "preview",
       navigation: "select-owner",
     });
@@ -336,7 +332,6 @@ describe("WorkbenchSceneNavigator", () => {
       owner,
       request,
       target: {
-        panelId: "right",
         placement: { kind: "adjacent-right", sourceSurfaceId: page.surfaceId },
       },
       mode: "durable",
@@ -347,7 +342,7 @@ describe("WorkbenchSceneNavigator", () => {
     const restored = WorkbenchSceneSnapshotSchema.parse(
       JSON.parse(JSON.stringify(harness.scenes[makeWorkbenchSceneKey(owner)])),
     );
-    const layout = restored.panels.right.layout;
+    const layout = restored.panel.layout;
     const pageGroup = findWorkbenchPanelLeafForTab(layout, page.surfaceId);
     if (!pageGroup) throw new Error("Opening the app lost its Page");
     const appGroup = findWorkbenchPanelLeafForTab(layout, side.surfaceId);
@@ -366,7 +361,7 @@ describe("WorkbenchSceneNavigator", () => {
         },
         titleSnapshot: "Page One",
       },
-      target: { panelId: "right" as const },
+      target: {},
       mode: "durable" as const,
       navigation: "background" as const,
     };
@@ -382,7 +377,7 @@ describe("WorkbenchSceneNavigator", () => {
     });
     const scene = harness.scenes[makeWorkbenchSceneKey(owner)];
     expect(scene.primary?.kind).toBe("inbox");
-    expect(scene.panels.right.collapsed).toBe(false);
+    expect(scene.panel.collapsed).toBe(false);
     expect(Object.values(scene.panelSurfacesById)).toHaveLength(1);
   });
 
@@ -399,7 +394,7 @@ describe("WorkbenchSceneNavigator", () => {
           },
           titleSnapshot: pageId,
         },
-        target: { panelId: "right" as const },
+        target: {},
         mode,
         navigation: "background" as const,
       });
@@ -449,7 +444,7 @@ describe("WorkbenchSceneNavigator", () => {
           pageId: "page:one",
         },
       },
-      target: { panelId: "right" },
+      target: {},
       mode: "preview",
       navigation: "background",
     });
@@ -460,7 +455,6 @@ describe("WorkbenchSceneNavigator", () => {
     expect(
       harness.navigator.clearPreview({
         owner,
-        panelId: entry.panelId,
         leafId: entry.leafId,
         surfaceId: "another-surface",
       }),
@@ -468,7 +462,6 @@ describe("WorkbenchSceneNavigator", () => {
     expect(
       harness.navigator.pinPreview({
         owner,
-        panelId: entry.panelId,
         leafId: entry.leafId,
         surfaceId: result.surfaceId,
       }),
@@ -494,7 +487,7 @@ describe("WorkbenchSceneNavigator", () => {
             kind: "conversation",
             sessionId: "session-1",
           },
-          target: { panelId: "right" },
+          target: {},
           mode: "durable",
           navigation: "background",
         }),
@@ -516,7 +509,7 @@ describe("WorkbenchSceneNavigator", () => {
           kind: "review",
           config: { projectId: "alpha" },
         },
-        target: { panelId: "right" },
+        target: {},
         mode: "durable",
         navigation: "background",
       }),
@@ -537,7 +530,7 @@ describe("WorkbenchSceneNavigator", () => {
           kind: "review",
           config: { projectId: "alpha" },
         },
-        target: { panelId: "right" },
+        target: {},
         mode: "durable",
         navigation: "background",
       }),
@@ -564,7 +557,7 @@ describe("WorkbenchSceneNavigator", () => {
     harness.windowOwner.setScene(initial.owner, initial);
     if (!initial.primary) throw new Error("Expected Project primary");
     const primaryId = initial.primary.id;
-    const sourceLeaf = findWorkbenchPanelLeafForTab(initial.panels.right.layout, primaryId);
+    const sourceLeaf = findWorkbenchPanelLeafForTab(initial.panel.layout, primaryId);
     if (!sourceLeaf) throw new Error("Expected Project Home source leaf");
 
     const presentPage = (pageId: string) =>
@@ -578,7 +571,6 @@ describe("WorkbenchSceneNavigator", () => {
           titleSnapshot: pageId,
         },
         target: {
-          panelId: "right",
           placement: {
             kind: "adjacent-right",
             sourceSurfaceId: primaryId,
@@ -591,31 +583,25 @@ describe("WorkbenchSceneNavigator", () => {
     const first = await presentPage("page:one");
     expect(first).toMatchObject({ status: "presented", reused: false });
     const afterFirst = harness.scenes[ownerKey];
-    const afterFirstLeaves = listWorkbenchPanelLeaves(afterFirst.panels.right.layout);
+    const afterFirstLeaves = listWorkbenchPanelLeaves(afterFirst.panel.layout);
     expect(afterFirstLeaves).toHaveLength(2);
     const firstSurface = Object.values(afterFirst.panelSurfacesById).find(
       (surface) => surface.kind === "page_stage" && surface.config.pageId === "page:one",
     );
     if (!firstSurface) throw new Error("Expected first Page surface");
-    const firstPageLeaf = findWorkbenchPanelLeafForTab(
-      afterFirst.panels.right.layout,
-      firstSurface.id,
-    );
+    const firstPageLeaf = findWorkbenchPanelLeafForTab(afterFirst.panel.layout, firstSurface.id);
     expect(firstPageLeaf?.id).toBe(
-      findNearestWorkbenchPanelLeafToRight(afterFirst.panels.right.layout, sourceLeaf.id),
+      findNearestWorkbenchPanelLeafToRight(afterFirst.panel.layout, sourceLeaf.id),
     );
 
     await presentPage("page:two");
     const afterSecond = harness.scenes[ownerKey];
-    expect(listWorkbenchPanelLeaves(afterSecond.panels.right.layout)).toHaveLength(2);
+    expect(listWorkbenchPanelLeaves(afterSecond.panel.layout)).toHaveLength(2);
     const secondSurface = Object.values(afterSecond.panelSurfacesById).find(
       (surface) => surface.kind === "page_stage" && surface.config.pageId === "page:two",
     );
     if (!secondSurface) throw new Error("Expected second Page surface");
-    const secondPageLeaf = findWorkbenchPanelLeafForTab(
-      afterSecond.panels.right.layout,
-      secondSurface.id,
-    );
+    const secondPageLeaf = findWorkbenchPanelLeafForTab(afterSecond.panel.layout, secondSurface.id);
     expect(secondPageLeaf?.id).toBe(firstPageLeaf?.id);
     expect(secondPageLeaf?.tabIds).toEqual([firstSurface.id, secondSurface.id]);
   });
@@ -633,7 +619,7 @@ describe("WorkbenchSceneNavigator", () => {
     const source = await harness.navigator.presentPanelSurface({
       owner,
       request: request("page:source"),
-      target: { panelId: "right" },
+      target: {},
       mode: "durable",
       navigation: "background",
     });
@@ -642,7 +628,6 @@ describe("WorkbenchSceneNavigator", () => {
       owner,
       request: request("page:distractor"),
       target: {
-        panelId: "right",
         placement: {
           kind: "adjacent-right",
           sourceSurfaceId: source.surfaceId,
@@ -657,7 +642,6 @@ describe("WorkbenchSceneNavigator", () => {
       owner,
       request: request("page:child"),
       target: {
-        panelId: "right",
         placement: {
           kind: "same-group",
           sourceSurfaceId: source.surfaceId,
@@ -669,12 +653,9 @@ describe("WorkbenchSceneNavigator", () => {
     if (child.status !== "presented") throw new Error("Expected child Page");
 
     const scene = harness.scenes.library!;
-    const sourceLeaf = findWorkbenchPanelLeafForTab(scene.panels.right.layout, source.surfaceId);
-    const distractorLeaf = findWorkbenchPanelLeafForTab(
-      scene.panels.right.layout,
-      distractor.surfaceId,
-    );
-    const childLeaf = findWorkbenchPanelLeafForTab(scene.panels.right.layout, child.surfaceId);
+    const sourceLeaf = findWorkbenchPanelLeafForTab(scene.panel.layout, source.surfaceId);
+    const distractorLeaf = findWorkbenchPanelLeafForTab(scene.panel.layout, distractor.surfaceId);
+    const childLeaf = findWorkbenchPanelLeafForTab(scene.panel.layout, child.surfaceId);
     expect(sourceLeaf?.id).not.toBe(distractorLeaf?.id);
     expect(childLeaf?.id).toBe(sourceLeaf?.id);
     expect(childLeaf?.tabIds).toEqual([source.surfaceId, child.surfaceId]);
@@ -693,7 +674,7 @@ describe("WorkbenchSceneNavigator", () => {
     const anchor = await harness.navigator.presentPanelSurface({
       owner,
       request: request("page:anchor"),
-      target: { panelId: "right" },
+      target: {},
       mode: "durable",
       navigation: "background",
     });
@@ -702,7 +683,6 @@ describe("WorkbenchSceneNavigator", () => {
       owner,
       request: request("page:other"),
       target: {
-        panelId: "right",
         placement: { kind: "adjacent-right", sourceSurfaceId: anchor.surfaceId },
       },
       mode: "durable",
@@ -711,14 +691,14 @@ describe("WorkbenchSceneNavigator", () => {
     if (other.status !== "presented") throw new Error("Expected other Page");
     const sceneBeforePreview = harness.scenes.library!;
     const anchorLeaf = findWorkbenchPanelLeafForTab(
-      sceneBeforePreview.panels.right.layout,
+      sceneBeforePreview.panel.layout,
       anchor.surfaceId,
     );
     if (!anchorLeaf) throw new Error("Expected anchor leaf");
     const preview = await harness.navigator.presentPanelSurface({
       owner,
       request: request("page:preview"),
-      target: { panelId: "right", leafId: anchorLeaf.id },
+      target: { leafId: anchorLeaf.id },
       mode: "preview",
       navigation: "background",
     });
@@ -728,7 +708,6 @@ describe("WorkbenchSceneNavigator", () => {
       owner,
       request: request("page:child"),
       target: {
-        panelId: "right",
         placement: { kind: "same-group", sourceSurfaceId: preview.surfaceId },
       },
       mode: "durable",
@@ -737,10 +716,10 @@ describe("WorkbenchSceneNavigator", () => {
     if (child.status !== "presented") throw new Error("Expected child Page");
 
     const scene = harness.scenes.library!;
-    expect(findWorkbenchPanelLeafForTab(scene.panels.right.layout, child.surfaceId)?.id).toBe(
+    expect(findWorkbenchPanelLeafForTab(scene.panel.layout, child.surfaceId)?.id).toBe(
       anchorLeaf.id,
     );
-    expect(findWorkbenchPanelLeafForTab(scene.panels.right.layout, other.surfaceId)?.id).not.toBe(
+    expect(findWorkbenchPanelLeafForTab(scene.panel.layout, other.surfaceId)?.id).not.toBe(
       anchorLeaf.id,
     );
   });
@@ -769,7 +748,7 @@ describe("WorkbenchSceneNavigator", () => {
         },
         titleSnapshot: "Page One",
       },
-      target: { panelId: "right" as const },
+      target: {},
       mode: "durable" as const,
       navigation: "select-owner" as const,
     };
@@ -785,8 +764,8 @@ describe("WorkbenchSceneNavigator", () => {
       surfaceId: first.status === "presented" ? first.surfaceId : "",
     });
     expect(scene.primary?.kind).toBe("conversation");
-    expect(scene.panels.right.collapsed).toBe(false);
-    expect(scene.panels.right.size.fullWidth).toBe(false);
+    expect(scene.panel.collapsed).toBe(false);
+    expect(scene.panel.size.fullWidth).toBe(false);
     expect(Object.values(scene.panelSurfacesById)).toHaveLength(1);
     expect(harness.windowOwner.read().windowState.location).toEqual({
       kind: "session",
@@ -807,7 +786,7 @@ describe("WorkbenchSceneNavigator", () => {
           config: { pageId },
           titleSnapshot: pageId,
         },
-        target: { panelId: "right" },
+        target: {},
         mode: "durable",
         navigation: "background",
         tab,
@@ -816,7 +795,7 @@ describe("WorkbenchSceneNavigator", () => {
     const first = await present("page:first", "activate");
     const second = await present("page:second", "background");
     const scene = harness.scenes[makeWorkbenchSceneKey(owner)];
-    const [leaf] = listWorkbenchPanelLeaves(scene.panels.right.layout);
+    const [leaf] = listWorkbenchPanelLeaves(scene.panel.layout);
 
     expect([first.status, second.status]).toEqual(["presented", "presented"]);
     expect(leaf.tabIds.map((id) => scene.panelSurfacesById[id].titleSnapshot)).toEqual([
@@ -824,7 +803,7 @@ describe("WorkbenchSceneNavigator", () => {
       "page:second",
     ]);
     expect(scene.panelSurfacesById[leaf.activeTabId!].titleSnapshot).toBe("page:first");
-    expect(scene.panels.right.collapsed).toBe(false);
+    expect(scene.panel.collapsed).toBe(false);
     expect(harness.windowOwner.read().windowState.location).toEqual({ kind: "library" });
   });
 
@@ -851,7 +830,7 @@ describe("WorkbenchSceneNavigator", () => {
           },
           titleSnapshot: pageId,
         },
-        target: { panelId: "right" as const },
+        target: {},
         mode: "durable" as const,
         navigation: "select-owner" as const,
       });
@@ -868,44 +847,6 @@ describe("WorkbenchSceneNavigator", () => {
     expect(harness.windowOwner.read().windowState.history.backStack.length).toBeGreaterThan(0);
   });
 
-  test("keeps nested Library navigation with a bottom-panel source", async () => {
-    const harness = createHarness();
-    const owner = { kind: "library" as const };
-    const request = (pageId: string) => ({
-      kind: "page_stage" as const,
-      config: {
-        pageId,
-      },
-      titleSnapshot: pageId,
-    });
-    const first = await harness.navigator.presentPanelSurface({
-      owner,
-      request: request("page:parent"),
-      target: { panelId: "bottom" },
-      mode: "durable",
-      navigation: "background",
-    });
-    if (first.status !== "presented") throw new Error("Expected parent Page");
-
-    const second = await harness.navigator.presentPanelSurface({
-      owner,
-      request: request("page:child"),
-      target: {
-        panelId: "right",
-        placement: { kind: "same-group", sourceSurfaceId: first.surfaceId },
-      },
-      mode: "durable",
-      navigation: "background",
-    });
-    if (second.status !== "presented") throw new Error("Expected child Page");
-
-    const scene = harness.scenes.library!;
-    expect(
-      findWorkbenchPanelLeafForTab(scene.panels.bottom.layout, second.surfaceId)?.tabIds,
-    ).toEqual([first.surfaceId, second.surfaceId]);
-    expect(findWorkbenchPanelLeafForTab(scene.panels.right.layout, second.surfaceId)).toBeNull();
-  });
-
   test("rejects execution-only surfaces in the Library Scene", async () => {
     const harness = createHarness();
     const owner = {
@@ -919,7 +860,7 @@ describe("WorkbenchSceneNavigator", () => {
           kind: "terminal",
           config: {},
         },
-        target: { panelId: "right" },
+        target: {},
         mode: "durable",
         navigation: "background",
       }),
@@ -946,7 +887,6 @@ test("opens host files in Project, Library, and Inbox Scenes without a Session",
         hostId: "remote",
         path: "/work/src/code.ts",
         title: "code.ts",
-        panelId: "bottom",
         workspaceRoot: "/work",
         location: { line: 12, column: 8 },
       },
@@ -954,7 +894,6 @@ test("opens host files in Project, Library, and Inbox Scenes without a Session",
     expect(opened).toBe(true);
     expect(Object.keys(harness.scenes)).toEqual([makeWorkbenchSceneKey(owner)]);
     const preview = Object.values(harness.previews)[0]!;
-    expect(preview.panelId).toBe("bottom");
     expect(preview.surface).toMatchObject({
       kind: "files",
       config: {
@@ -981,7 +920,7 @@ test("reuses a moved GitHub tab across link variants and delivers a fresh reveal
         config: { thread: ref, kind },
         reveal: { kind: "github_thread", ...reveal },
       },
-      target: { panelId: "right" },
+      target: {},
       mode: "durable",
       navigation: "background",
     });
@@ -996,7 +935,6 @@ test("reuses a moved GitHub tab across link variants and delivers a fresh reveal
     owner,
     moveWorkbenchSceneSurface(harness.scenes[key]!, {
       surfaceId: first.surfaceId,
-      targetPanelId: "bottom",
     }),
   );
   expect(await open("https://github.com/org/repo/pull/9/files#r20")).toEqual({
@@ -1006,9 +944,9 @@ test("reuses a moved GitHub tab across link variants and delivers a fresh reveal
   });
   const scene = harness.scenes[key]!;
   expect(Object.keys(scene.panelSurfacesById)).toEqual([first.surfaceId]);
-  expect(
-    findWorkbenchPanelLeafForTab(scene.panels.bottom.layout, first.surfaceId)?.activeTabId,
-  ).toBe(first.surfaceId);
+  expect(findWorkbenchPanelLeafForTab(scene.panel.layout, first.surfaceId)?.activeTabId).toBe(
+    first.surfaceId,
+  );
   const surface = scene.panelSurfacesById[first.surfaceId]!;
   expect(surface).toMatchObject({ config: { kind: "issue" }, state: { view: "overview" } });
   expect(
@@ -1032,7 +970,6 @@ test("reuses a file preview and durable tab while delivering each precise reveal
       input: {
         path: "/work/file.ts",
         title: "file.ts",
-        panelId: "right",
         mode,
         location: { line, column: 3, endLine: line, endColumn: 7 },
       },
@@ -1070,7 +1007,7 @@ test("a failed save or revoked file opening cannot replace the current Scene pre
       owner,
       navigator: harness.navigator,
       projects: [],
-      input: { path, title: path, panelId: "right", isCurrent },
+      input: { path, title: path, isCurrent },
     });
   expect(await open("/work/first.ts")).toBe(true);
   await expect(open("/work/second.ts")).rejects.toThrow("Save pending changes");
@@ -1108,7 +1045,7 @@ describe("Page File Scene navigation", () => {
           config: { pageId: "report" },
           titleSnapshot: "Report",
         },
-        target: { panelId: "bottom" },
+        target: {},
         mode: "durable",
         navigation: "background",
       });
@@ -1119,7 +1056,7 @@ describe("Page File Scene navigation", () => {
           kind: "page_stage",
           config: { pageId: "sibling" },
         },
-        target: { panelId: "bottom" },
+        target: {},
         mode: "durable",
         navigation: "background",
         tab: "background",
@@ -1137,7 +1074,6 @@ describe("Page File Scene navigation", () => {
           },
         },
         target: {
-          panelId: "right" as const,
           placement: { kind: "same-group" as const, sourceSurfaceId: page.surfaceId },
         },
         mode: "preview" as const,
@@ -1152,8 +1088,13 @@ describe("Page File Scene navigation", () => {
         state.ephemeralPanels.previewSurfacesByPanel,
         state.ephemeralPanels.tabOrderByPanelGroup,
       ).scene;
-      const leaf = findWorkbenchPanelLeafForTab(projection.panels.bottom.layout, opened.surfaceId)!;
-      expect(leaf.tabIds).toEqual([page.surfaceId, opened.surfaceId, sibling.surfaceId]);
+      const leaf = findWorkbenchPanelLeafForTab(projection.panel.layout, opened.surfaceId)!;
+      expect(leaf.tabIds).toEqual([
+        ...(scene.primary ? [scene.primary.id] : []),
+        page.surfaceId,
+        opened.surfaceId,
+        sibling.surfaceId,
+      ]);
       expect(scene.panelSurfacesById[page.surfaceId]?.kind).toBe("page_stage");
       expect(scene.panelSurfacesById[opened.surfaceId]).toBeUndefined();
       expect(await h.navigator.presentPanelSurface(input)).toMatchObject({
@@ -1165,9 +1106,9 @@ describe("Page File Scene navigation", () => {
         reused: true,
       });
       const pinned = h.scenes[makeWorkbenchSceneKey(owner)]!;
-      expect(
-        findWorkbenchPanelLeafForTab(pinned.panels.bottom.layout, opened.surfaceId)?.tabIds,
-      ).toEqual(leaf.tabIds);
+      expect(findWorkbenchPanelLeafForTab(pinned.panel.layout, opened.surfaceId)?.tabIds).toEqual(
+        leaf.tabIds,
+      );
       expect(Object.values(h.previews)).toHaveLength(0);
       expect(WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(pinned)))).toEqual(
         pinned,
@@ -1187,7 +1128,7 @@ describe("Page File Scene navigation", () => {
           logicalPath: null,
         },
       },
-      target: { panelId: "right" as const },
+      target: {},
       mode: "preview" as const,
       navigation: "background" as const,
     };
@@ -1218,7 +1159,7 @@ test("renames and retargets a Page File preview before and after pinning", async
         logicalPath: "old.html",
       },
     },
-    target: { panelId: "right" },
+    target: {},
     mode: "preview",
     navigation: "background",
   });
@@ -1241,7 +1182,6 @@ test("renames and retargets a Page File preview before and after pinning", async
   expect(
     h.navigator.pinPreview({
       owner,
-      panelId: preview.panelId,
       leafId: preview.leafId,
       surfaceId: opened.surfaceId,
     }),
@@ -1267,7 +1207,7 @@ test("opening a File from a Page preview pins the source Page first", async () =
       titleSnapshot: "Page",
       config: { pageId: "page" },
     },
-    target: { panelId: "right" },
+    target: {},
     mode: "preview",
     navigation: "background",
   });
@@ -1283,7 +1223,6 @@ test("opening a File from a Page preview pins the source Page first", async () =
       },
     },
     target: {
-      panelId: "right",
       placement: { kind: "same-group", sourceSurfaceId: source.surfaceId },
     },
     mode: "preview",
@@ -1298,9 +1237,10 @@ test("opening a File from a Page preview pins the source Page first", async () =
     state.ephemeralPanels.previewSurfacesByPanel,
     state.ephemeralPanels.tabOrderByPanelGroup,
   ).scene;
-  expect(
-    findWorkbenchPanelLeafForTab(projected.panels.right.layout, result.surfaceId)?.tabIds,
-  ).toEqual([source.surfaceId, result.surfaceId]);
+  expect(findWorkbenchPanelLeafForTab(projected.panel.layout, result.surfaceId)?.tabIds).toEqual([
+    source.surfaceId,
+    result.surfaceId,
+  ]);
 });
 
 test.each([
@@ -1321,7 +1261,7 @@ test.each([
     const input = {
       owner,
       request: { kind: "skill", config, titleSnapshot: "Inspect" },
-      target: { panelId: "right" },
+      target: {},
       mode: "durable",
       navigation: "select-owner",
     } as const;
@@ -1338,9 +1278,9 @@ test.each([
     });
     const scene = WorkbenchSceneSnapshotSchema.parse(harness.scenes[makeWorkbenchSceneKey(owner)]);
     expect(scene.panelSurfacesById[opened.surfaceId]).toMatchObject({ kind: "skill", config });
-    expect(
-      findWorkbenchPanelLeafForTab(scene.panels.right.layout, opened.surfaceId)?.activeTabId,
-    ).toBe(opened.surfaceId);
+    expect(findWorkbenchPanelLeafForTab(scene.panel.layout, opened.surfaceId)?.activeTabId).toBe(
+      opened.surfaceId,
+    );
   },
 );
 
@@ -1352,7 +1292,6 @@ test("replaces Customize previews beside Home, updates and pins the same tab, an
   const location = { kind: "customize", path: "/skills", projectId: "alpha" } as const;
   h.windowOwner.setSceneAndNavigate(owner, () => scene, location);
   const target = {
-    panelId: "right",
     placement: { kind: "adjacent-right", sourceSurfaceId: home.id },
   } as const;
   const base = { owner, target, navigation: "background", mode: "preview" } as const;
@@ -1376,7 +1315,7 @@ test("replaces Customize previews beside Home, updates and pins the same tab, an
   expect(entry?.surface.id).toBe(skill.surfaceId);
   expect(Object.keys(h.previews)).toHaveLength(1);
   expect(Object.values(h.scenes.customize!.panelSurfacesById)).toEqual([]);
-  const layout = h.scenes.customize!.panels.right.layout;
+  const layout = h.scenes.customize!.panel.layout;
   const homeLeaf = findWorkbenchPanelLeafForTab(layout, home.id)!;
   expect(findNearestWorkbenchPanelLeafToRight(layout, homeLeaf.id)).toBe(entry?.leafId);
   const project = () => {
@@ -1414,7 +1353,6 @@ test("replaces Customize previews beside Home, updates and pins the same tab, an
   expect(
     h.navigator.pinPreview({
       owner,
-      panelId: "right",
       leafId: entry!.leafId,
       surfaceId: skill.surfaceId,
     }),
@@ -1430,9 +1368,9 @@ test("replaces Customize previews beside Home, updates and pins the same tab, an
   });
   expect(receipt.error).toBeNull();
   expect(
-    listWorkbenchPanelLeaves(h.scenes.customize!.panels.right.layout).map((leaf) => leaf.tabIds),
+    listWorkbenchPanelLeaves(h.scenes.customize!.panel.layout).map((leaf) => leaf.tabIds),
   ).toEqual([[home.id]]);
-  expect(h.scenes.customize?.panels.right.size.fullWidth).toBe(true);
+  expect(h.scenes.customize?.panel.size.fullWidth).toBe(true);
   expect(h.windowOwner.read().windowState.location).toEqual(location);
 });
 
@@ -1443,7 +1381,7 @@ test("opens Agent instructions durably beside a Session conversation", async () 
   const result = await h.navigator.presentPanelSurface({
     owner,
     request: { kind: "agent_instructions", config },
-    target: { panelId: "right" },
+    target: {},
     mode: "durable",
     navigation: "background",
   });
@@ -1453,6 +1391,6 @@ test("opens Agent instructions durably beside a Session conversation", async () 
     kind: "agent_instructions",
     config,
   });
-  expect(findWorkbenchPanelLeafForTab(scene.panels.right.layout, result.surfaceId)).not.toBeNull();
+  expect(findWorkbenchPanelLeafForTab(scene.panel.layout, result.surfaceId)).not.toBeNull();
   expect(h.previews).toEqual({});
 });

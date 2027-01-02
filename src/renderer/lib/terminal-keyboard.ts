@@ -47,7 +47,7 @@ export function handleKey({
   platform,
   clipboard,
   onNewTerminalTab,
-  isBottomPanelToggle,
+  isTerminalToggle,
   onPaste,
   clearSession,
   sendText,
@@ -57,14 +57,14 @@ export function handleKey({
   platform: CodexRendererOs;
   clipboard?: Pick<Clipboard, "readText" | "writeText">;
   onNewTerminalTab?: () => void;
-  isBottomPanelToggle?: (event: KeyboardEvent) => boolean;
+  isTerminalToggle?: (event: KeyboardEvent) => boolean;
   onPaste: () => boolean;
   clearSession: () => void;
   sendText: (data: string) => void;
 }): boolean {
   if (event.type !== "keydown") return true;
-  // Kept out of the PTY and left unused, so that in Electron the application menu acts on it.
-  if (isBottomPanelToggle?.(event)) return false;
+  // Kept out of the PTY and left unused, so that the Workbench acts on it.
+  if (isTerminalToggle?.(event)) return false;
   if (onNewTerminalTab && metaOnly(event, ["t"])) {
     consume(event);
     onNewTerminalTab();

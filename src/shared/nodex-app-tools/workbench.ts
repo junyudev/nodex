@@ -49,7 +49,6 @@ export const WORKBENCH_OBSERVATION_MAX_TABS = 4_096;
 
 const identity = z.string().min(1).max(512);
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const panelId = z.enum(["right", "bottom"]);
 
 export const WorkbenchWindowReferenceSchema = z
   .object({
@@ -67,7 +66,6 @@ export type WorkbenchSceneReference = z.infer<typeof WorkbenchSceneReferenceSche
 export const WorkbenchFocusedTargetSchema = z
   .object({
     tabId: WorkbenchSurfaceIdSchema,
-    panelId: panelId.nullable(),
     groupId: identity.nullable(),
   })
   .strict();
@@ -218,7 +216,6 @@ export type WorkbenchSurfaceReference = z.infer<typeof WorkbenchSurfaceReference
 export const WorkbenchObservedTabSchema = z
   .object({
     tabId: WorkbenchSurfaceIdSchema,
-    panelId: panelId.nullable(),
     groupId: identity.nullable(),
     protected: z.boolean(),
     persisted: z.boolean(),
@@ -274,7 +271,6 @@ export type PresentationAnchor = WorkbenchSubmitPresentation & {
 export const WorkbenchObservedGroupSchema = z
   .object({
     groupId: identity,
-    panelId,
     tabIds: z.array(WorkbenchSurfaceIdSchema).max(WORKBENCH_OBSERVATION_MAX_TABS),
     selectedTabId: identity.nullable(),
     focused: z.boolean(),
@@ -284,7 +280,6 @@ export const WorkbenchObservedGroupSchema = z
 
 export const WorkbenchObservedPanelSchema = z
   .object({
-    panelId,
     side: z.enum(["left", "right"]).optional(),
     collapsed: z.boolean(),
     activeGroupId: identity,
@@ -292,7 +287,6 @@ export const WorkbenchObservedPanelSchema = z
     size: z
       .object({
         widthPx: z.number().finite().nonnegative().optional(),
-        heightPx: z.number().finite().nonnegative().optional(),
         fullWidth: z.boolean().optional(),
       })
       .strict(),
@@ -302,7 +296,6 @@ export const WorkbenchObservedPanelSchema = z
 export const WorkbenchObservedSplitSchema = z
   .object({
     branchId: identity,
-    panelId,
     direction: z.enum(["horizontal", "vertical"]),
     ratio: z.number().finite().min(0.15).max(0.85),
     firstGroupIds: z.array(identity).max(512),
@@ -322,7 +315,7 @@ export const WorkbenchRendererObservationSchema = z
     availability: z.enum(["available", "partial"]).optional(),
     omittedTabCount: z.number().int().nonnegative().optional(),
     groups: z.array(WorkbenchObservedGroupSchema).max(512),
-    panels: z.array(WorkbenchObservedPanelSchema).length(2),
+    panel: WorkbenchObservedPanelSchema,
     splits: z.array(WorkbenchObservedSplitSchema).max(510),
   })
   .strict()
@@ -343,10 +336,7 @@ export const WorkbenchRendererObservationSchema = z
     for (const group of observation.groups) {
       if (
         new Set(group.tabIds).size !== group.tabIds.length ||
-        group.tabIds.some(
-          (id) =>
-            tabs.get(id)?.groupId !== group.groupId || tabs.get(id)?.panelId !== group.panelId,
-        )
+        group.tabIds.some((id) => tabs.get(id)?.groupId !== group.groupId)
       )
         context.addIssue({
           code: "custom",

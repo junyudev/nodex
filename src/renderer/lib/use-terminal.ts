@@ -3,7 +3,7 @@ import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { observeCodexDocumentAppearance } from "./codex-theme-variant";
 import { matchesKeyboardEventToCommand } from "../../shared/command-keybindings";
-import { TOGGLE_BOTTOM_PANEL_COMMAND_ID } from "../../shared/workbench-commands";
+import { TOGGLE_TERMINAL_COMMAND_ID } from "../../shared/workbench-commands";
 import { resolveCodexRendererOs } from "./codex-window-runtime";
 import { useFileReferenceRouter } from "./file-reference-router";
 import { registerTerminalFocusTarget } from "./terminal-focus";
@@ -65,8 +65,8 @@ export function useTerminal({
   }));
   const readNewTerminalAction = useEffectEvent(() => onNewTerminalTab);
   const keymap = useResolvedCommandKeymapState();
-  const isBottomPanelToggle = useEffectEvent((event: KeyboardEvent) =>
-    matchesKeyboardEventToCommand(event, keymap, TOGGLE_BOTTOM_PANEL_COMMAND_ID),
+  const isTerminalToggle = useEffectEvent((event: KeyboardEvent) =>
+    matchesKeyboardEventToCommand(event, keymap, TOGGLE_TERMINAL_COMMAND_ID),
   );
   const normalizedCwd = cwd.trim();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -120,7 +120,7 @@ export function useTerminal({
         platform,
         clipboard: platform === "darwin" ? undefined : navigator.clipboard,
         onNewTerminalTab: readNewTerminalAction(),
-        isBottomPanelToggle,
+        isTerminalToggle,
         onPaste: () => markUser(),
         clearSession: () => terminalSessionStore.clearSession(terminalId),
         sendText: (data) => terminalSessionStore.write(terminalId, data, "user"),

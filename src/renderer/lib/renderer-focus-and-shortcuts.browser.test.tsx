@@ -33,7 +33,9 @@ import {
   activateWorkbenchSceneSurface,
   makeWorkbenchSceneKey,
   materializeInitialWorkbenchScene,
+  patchWorkbenchScenePanel,
   splitWorkbenchSceneLeaf,
+  type WorkbenchSceneOwner,
   type WorkbenchSceneSnapshot,
 } from "../../shared/workbench-scene";
 import { createDefaultWorkbenchLayoutSnapshot } from "../../shared/workbench-layout";
@@ -45,6 +47,10 @@ import {
 } from "./maitai/maitai-store";
 import { readWorkbenchAgentContext } from "./workbench-agent-context";
 import { beginWorkbenchFocus, mayTakeWorkbenchFocus } from "./workbench-focus-landing";
+import { createWorkbenchSceneCommands } from "./workbench-scene-commands";
+import { registerTerminalFocusTarget } from "./terminal-focus";
+import type { ExecuteWorkbenchUiCommand } from "./use-workbench-scene-commands";
+import { useWorkbenchTerminalToggle } from "./use-workbench-terminal-toggle";
 import { getWorkbenchWindowOwner } from "./workbench-window-owner";
 import { embedPage, enterEmbeddedPage, hearEmbeddedPages } from "../test/embedded-page";
 import "../globals.css";
@@ -613,9 +619,6 @@ describe("closing menus", () => {
 });
 
 describe("changing tabs", () => {
-  const sceneOwner = { kind: "library" } as const;
-  const sceneKey = makeWorkbenchSceneKey(sceneOwner);
-
   /** The field of a tab. That of a New tab takes the keyboard on its own when it appears. */
   function TabField({ name }: { readonly name: string }) {
     const field = useRef<HTMLInputElement>(null);
@@ -626,27 +629,48 @@ describe("changing tabs", () => {
     return <input ref={field} aria-label={name} />;
   }
 
+  function TerminalField({ id }: { readonly id: string }) {
+    const field = useRef<HTMLInputElement>(null);
+    useEffect(() => registerTerminalFocusTarget(id, () => field.current?.focus()), [id]);
+    return (
+      <div data-codex-terminal>
+        <input ref={field} aria-label={`In ${id}`} />
+      </div>
+    );
+  }
+
   /** A Scene whose tabs each show one field, as the panel groups of the Workbench lay them out. */
-  function createTabs(...tabIds: string[]) {
+  function createTabs(
+    tabIds: readonly string[],
+    sceneOwner: Extract<WorkbenchSceneOwner, { kind: "library" | "session" }> = { kind: "library" },
+  ) {
+    const sceneKey = makeWorkbenchSceneKey(sceneOwner);
     const store = createMaitaiStore();
     const scene = tabIds.reduce<WorkbenchSceneSnapshot>(
       (current, id) =>
         createWorkbenchSceneSurface(current, {
-          panelId: "right",
           surface: {
             id,
-            kind: "page_stage",
             titleSnapshot: id,
-            config: { pageId: id },
             state: null,
             stateKey: 0,
+            ...(id === "terminal"
+              ? {
+                  kind: "terminal",
+                  config: {
+                    terminalSessionId: id,
+                    context: { kind: "session", sessionId: "chat" },
+                  },
+                }
+              : { kind: "page_stage", config: { pageId: id } }),
           },
         }),
       materializeInitialWorkbenchScene(sceneOwner),
     );
     const owner = getWorkbenchWindowOwner(createScopeHandle(getMaitaiRootView(store)), {
       ...createDefaultWorkbenchLayoutSnapshot(),
-      location: sceneOwner,
+      location:
+        sceneOwner.kind === "session" ? { ...sceneOwner, projectContextId: null } : sceneOwner,
       scenesByOwnerKey: { [sceneKey]: scene },
     });
     owner.initialize();
@@ -657,9 +681,9 @@ describe("changing tabs", () => {
           <input aria-label="Message" />
           {readWorkbenchAgentContext(state, sceneOwner)
             ?.groups.filter((group) => group.visible)
-            .map(({ panelId, groupId, tabIds, selectedTabId }) => (
-              <aside key={groupId} data-app-shell-focus-area={`${panelId}-panel`}>
-                <div data-panel-tab-row={`${panelId}:${groupId}`}>
+            .map(({ groupId, tabIds, selectedTabId }) => (
+              <aside key={groupId} data-app-shell-focus-area="right-panel">
+                <div data-panel-tab-row={groupId}>
                   {tabIds.map((id) => (
                     <span key={id} data-panel-tab-owner={sceneKey} data-panel-tab-id={id}>
                       <button
@@ -679,7 +703,11 @@ describe("changing tabs", () => {
                   id={`panel-${selectedTabId}`}
                   data-panel-tab-owner={sceneKey}
                 >
-                  <TabField name={`In ${selectedTabId}`} />
+                  {selectedTabId === "terminal" ? (
+                    <TerminalField id={selectedTabId} />
+                  ) : (
+                    <TabField name={`In ${selectedTabId}`} />
+                  )}
                 </div>
               </aside>
             ))}
@@ -690,18 +718,18 @@ describe("changing tabs", () => {
       act(() =>
         owner.keepKeyboardInSight(sceneOwner, async () => {
           owner.setScene(sceneOwner, (current = scene) =>
-            update(current, current.panels.right.layout.activeLeafId),
+            update(current, current.panel.layout.activeLeafId),
           );
         }),
       );
-    return { Tabs, change, dispose: () => disposeMaitaiStore(store) };
+    return { Tabs, owner, sceneOwner, change, dispose: () => disposeMaitaiStore(store) };
   }
 
   test("keeps the keyboard with what someone sees", async () => {
-    const { Tabs, change, dispose } = createTabs("notes", "plan");
+    const { Tabs, change, dispose } = createTabs(["notes", "plan"]);
     const view = render(<Tabs />);
     const show = (tabId: string) =>
-      change((scene, leafId) => activateWorkbenchSceneSurface(scene, "right", leafId, tabId));
+      change((scene, leafId) => activateWorkbenchSceneSurface(scene, leafId, tabId));
     const enter = (name: string) => act(() => view.getByRole("textbox", { name }).focus());
     const tab = (name: string) => view.getByRole("tab", { name });
     try {
@@ -716,7 +744,6 @@ describe("changing tabs", () => {
       enter("In notes");
       await change((scene, leafId) =>
         splitWorkbenchSceneLeaf(scene, {
-          panelId: "right",
           leafId,
           side: "right",
           surfaceId: "notes",
@@ -736,10 +763,10 @@ describe("changing tabs", () => {
   });
 
   test("a New tab takes the keyboard when it is opened, not from a tab that moves away", async () => {
-    const { Tabs, change, dispose } = createTabs("new", "plan");
+    const { Tabs, change, dispose } = createTabs(["new", "plan"]);
     const view = render(<Tabs />);
     const show = (tabId: string) =>
-      change((scene, leafId) => activateWorkbenchSceneSurface(scene, "right", leafId, tabId));
+      change((scene, leafId) => activateWorkbenchSceneSurface(scene, leafId, tabId));
     const tab = (name: string) => view.getByRole("tab", { name });
     try {
       act(() => view.getByRole("textbox", { name: "In plan" }).focus());
@@ -751,7 +778,6 @@ describe("changing tabs", () => {
       act(() => tab("plan").focus());
       await change((scene, leafId) =>
         splitWorkbenchSceneLeaf(scene, {
-          panelId: "right",
           leafId,
           side: "right",
           surfaceId: "plan",
@@ -761,6 +787,88 @@ describe("changing tabs", () => {
       expect(view.getByRole("textbox", { name: "In new" })).toBeVisible();
     } finally {
       view.unmount();
+      dispose();
+    }
+  });
+
+  test("the Terminal shortcut takes the keyboard to the Terminal and back", async () => {
+    const { Tabs, owner, sceneOwner, change, dispose } = createTabs(["terminal", "notes"], {
+      kind: "session",
+      sessionId: "chat",
+    });
+    const release = owner.registerPersistenceCommit(async (snapshot) => ({
+      ...snapshot,
+      sessionId: "window",
+      layoutRevision: 1,
+    }));
+    const executor = createWorkbenchSceneCommands(owner, {
+      prepareClose: async () => true,
+      close: async () => undefined,
+    });
+    let operation = 0;
+    const executeSceneCommand: ExecuteWorkbenchUiCommand = (commandOwner, command) =>
+      owner.keepKeyboardInSight(commandOwner, () =>
+        executor.execute({
+          sceneOwner: commandOwner,
+          command,
+          operationId: `operation-${++operation}`,
+          expectedPresentationRevision: owner.read().presentationRevision,
+        }),
+      );
+    let press = async () => {};
+    function Workbench() {
+      press = useWorkbenchTerminalToggle({
+        sceneOwner,
+        windowOwner: owner,
+        executeSceneCommand,
+        openTerminal: async () => undefined,
+        keepPreview: () => undefined,
+      });
+      return <Tabs />;
+    }
+    await change((scene) => patchWorkbenchScenePanel(scene, { collapsed: true }));
+    const view = render(<Workbench />);
+    const field = (name: string) => view.queryByRole("textbox", { name });
+    const focused = (element: () => HTMLElement | null) =>
+      waitFor(() => {
+        expect(element()).not.toBeNull();
+        expect(document.activeElement).toBe(element());
+      });
+    try {
+      // The panel opens for the Terminal and closes with it.
+      act(() => field("Message")!.focus());
+      await act(() => press());
+      await focused(() => field("In terminal"));
+      await act(() => press());
+      await focused(() => field("Message"));
+      expect(field("In terminal")).toBeNull();
+
+      // Over a Page, the Page comes back in its place.
+      await change((scene, leafId) =>
+        patchWorkbenchScenePanel(activateWorkbenchSceneSurface(scene, leafId, "notes"), {
+          collapsed: false,
+        }),
+      );
+      act(() => field("In notes")!.focus());
+      await act(() => press());
+      await focused(() => field("In terminal"));
+      await act(() => press());
+      await focused(() => view.getByRole("tab", { name: "notes" }));
+      expect(field("In notes")).toBeVisible();
+
+      // In a split of its own it stays, and only the keyboard moves.
+      await change((scene, leafId) =>
+        splitWorkbenchSceneLeaf(scene, { leafId, side: "down", surfaceId: "terminal" }),
+      );
+      act(() => field("Message")!.focus());
+      await act(() => press());
+      await focused(() => field("In terminal"));
+      await act(() => press());
+      await focused(() => field("Message"));
+      expect(field("In terminal")).toBeVisible();
+    } finally {
+      view.unmount();
+      release();
       dispose();
     }
   });

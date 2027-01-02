@@ -1,5 +1,4 @@
 import { getIntl } from "@/lib/i18n";
-import type { PanelId } from "../../../lib/types";
 import type { ThreadSummaryPanelBrowserRow } from "../thread-stage-types";
 import {
   makeBrowserSidebarTabKey,
@@ -18,8 +17,6 @@ export interface ThreadSummaryPanelBrowserRowInput {
   url?: string | null;
   faviconUrl?: string | null;
   isAgentWorking?: boolean;
-  panelId?: PanelId;
-  leafId?: string | null;
 }
 
 export interface ThreadSummaryPanelWorkbenchBrowserSource {
@@ -29,13 +26,10 @@ export interface ThreadSummaryPanelWorkbenchBrowserSource {
   configTitle?: string | null;
   url?: string | null;
   faviconUrl?: string | null;
-  panelId: PanelId;
-  leafId?: string | null;
 }
 
 export interface ThreadSummaryPanelBrowserRowsInput {
-  rightTabs: readonly ThreadSummaryPanelWorkbenchBrowserSource[];
-  bottomTabs: readonly ThreadSummaryPanelWorkbenchBrowserSource[];
+  panelTabs: readonly ThreadSummaryPanelWorkbenchBrowserSource[];
   pendingTabs: readonly ThreadSummaryPanelWorkbenchBrowserSource[];
   runtimeTabs: readonly BrowserUseTabState[];
   snapshots: readonly BrowserSidebarTabSnapshot[];
@@ -65,14 +59,11 @@ export function buildThreadSummaryPanelBrowserRow(
     faviconUrl: faviconUrl.length > 0 ? faviconUrl : null,
     isAgentWorking: input.isAgentWorking === true,
     isMaterialized: input.workbenchTabId !== null && input.workbenchTabId !== undefined,
-    panelId: input.panelId,
-    leafId: input.leafId ?? null,
   };
 }
 
 export function buildThreadSummaryPanelBrowserRows({
-  rightTabs,
-  bottomTabs,
+  panelTabs,
   pendingTabs,
   runtimeTabs,
   snapshots,
@@ -105,13 +96,11 @@ export function buildThreadSummaryPanelBrowserRows({
           activeBrowserUseTabId,
           source.browserTabId,
         ),
-        panelId: source.panelId,
-        leafId: source.leafId,
       }),
     );
   };
 
-  for (const source of [...rightTabs, ...bottomTabs, ...pendingTabs]) {
+  for (const source of [...panelTabs, ...pendingTabs]) {
     appendWorkbenchSource(source);
   }
   for (const runtime of runtimeTabs) {

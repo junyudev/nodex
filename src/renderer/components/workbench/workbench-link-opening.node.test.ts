@@ -74,13 +74,7 @@ function fixture(owner: WorkbenchSceneOwner = { kind: "session", sessionId: "ses
   const tabs: { browserTabId: string; url: string; pendingUrl?: string }[] = [];
   let agentActiveTabId: string | undefined;
   const openWindow = vi.fn(async () => true);
-  const add = (
-    id: string,
-    committed = url,
-    pendingUrl?: string,
-    panelId: "right" | "bottom" = "right",
-    browserTabId = id,
-  ) => {
+  const add = (id: string, committed = url, pendingUrl?: string, browserTabId = id) => {
     const surface: WorkbenchSurfaceDescriptor = {
       id,
       kind: "browser",
@@ -89,7 +83,7 @@ function fixture(owner: WorkbenchSceneOwner = { kind: "session", sessionId: "ses
       state: null,
       stateKey: 0,
     };
-    updateScene((scene) => createWorkbenchSceneSurface(scene, { panelId, surface }));
+    updateScene((scene) => createWorkbenchSceneSurface(scene, { surface }));
     tabs.push({ browserTabId, url: committed, pendingUrl });
   };
   const navigator = createWorkbenchSceneNavigator(
@@ -116,7 +110,7 @@ function fixture(owner: WorkbenchSceneOwner = { kind: "session", sessionId: "ses
   });
   const active = () => {
     const scene = readScene();
-    const panel = scene.panels.right;
+    const panel = scene.panel;
     return findWorkbenchPanelLeafForTab(
       panel.layout,
       Object.keys(scene.panelSurfacesById).at(-1) ?? "",
@@ -165,7 +159,7 @@ describe("Workbench link presentation", () => {
     const initial = f.active();
     await f.open(request({ disposition: "new-background-tab" }));
     expect(f.active()).toBe(initial);
-    expect(f.scene().panels.right.collapsed).toBe(false);
+    expect(f.scene().panel.collapsed).toBe(false);
     expect(Object.keys(f.scene().panelSurfacesById)).toHaveLength(2);
     await f.open(request({ disposition: "new-tab" }));
     expect(f.active()).not.toBe(initial);
@@ -174,26 +168,15 @@ describe("Workbench link presentation", () => {
   it("reveals an initially collapsed panel for background links", async () => {
     const f = fixture();
     await f.open(request({ disposition: "new-background-tab" }));
-    expect(f.scene().panels.right.collapsed).toBe(false);
+    expect(f.scene().panel.collapsed).toBe(false);
     expect(f.active()).toBeTruthy();
   });
   it("projects full view and split onto the owning Browser panel", async () => {
     const f = fixture();
     await f.open(request({ presentationIntent: "full-width" }));
-    expect(f.scene().panels.right.size.fullWidth).toBe(true);
+    expect(f.scene().panel.size.fullWidth).toBe(true);
     await f.open(request({ presentationIntent: "split" }));
-    expect(f.scene().panels.right.size.fullWidth).toBe(false);
-    expect(Object.keys(f.scene().panelSurfacesById)).toHaveLength(1);
-  });
-  it("brings a matching bottom-panel Browser into the right panel for full view", async () => {
-    const f = fixture();
-    f.add("bottom", url, undefined, "bottom");
-    await f.open(request({ presentationIntent: "full-width" }));
-    expect(findWorkbenchPanelLeafForTab(f.scene().panels.bottom.layout, "bottom")).toBeNull();
-    expect(findWorkbenchPanelLeafForTab(f.scene().panels.right.layout, "bottom")?.activeTabId).toBe(
-      "bottom",
-    );
-    expect(f.scene().panels.right.size.fullWidth).toBe(true);
+    expect(f.scene().panel.size.fullWidth).toBe(false);
     expect(Object.keys(f.scene().panelSurfacesById)).toHaveLength(1);
   });
   it("uses detached windows without creating an extra tab", async () => {
@@ -206,68 +189,66 @@ describe("Workbench link presentation", () => {
     { kind: "session", sessionId: "session-a" },
     { kind: "project", projectId: "project-a" },
   ] as const) {
-    for (const panelId of ["right", "bottom"] as const) {
-      const cases = [
-        { page: "in front", disposition: "new-tab", covered: true },
-        { page: "in front", disposition: "new-background-tab", covered: false },
-        { page: "behind another tab", disposition: "new-tab", covered: false },
-        { page: "in a hidden panel", disposition: "new-tab", covered: false },
-        { page: "under Settings", disposition: "new-tab", covered: false },
-      ] as const;
-      // A project's right panel holds its main view and stays open.
-      const alwaysOpen = owner.kind === "project" && panelId === "right";
-      it.each(cases.filter(({ page }) => !alwaysOpen || page !== "in a hidden panel"))(
-        `opens the $disposition of a page $page after it in the ${owner.kind}'s ${panelId} panel (covers it: $covered)`,
-        async ({ page, disposition, covered }) => {
-          const f = fixture(owner);
-          f.add("before", "https://before.example/", undefined, panelId);
-          f.add("opener", url, undefined, panelId, "opener-runtime");
-          f.add("last", "https://last.example/", undefined, panelId);
-          if (page !== "behind another tab") await f.show("opener");
-          if (page === "in a hidden panel")
-            f.windowOwner.setScene(owner, (scene) =>
-              patchWorkbenchScenePanel(scene!, panelId, { collapsed: true }),
-            );
-          if (page === "under Settings")
-            f.windowOwner.openRoute({ kind: "settings", path: "/browser" });
-          const before = findWorkbenchPanelLeafForTab(f.scene().panels[panelId].layout, "opener")!;
-          const existingIds = new Set(Object.keys(f.scene().panelSurfacesById));
-          const { collapsed } = f.scene().panels[panelId];
-          const location = f.windowState().windowState.location;
-
-          expect(
-            await f.open(request({ source: "manual", initiator: "window_open", disposition }), {
-              browserTabId: "opener-runtime",
-            }),
-          ).toBe(true);
-
-          const scene = f.scene();
-          const child = Object.values(scene.panelSurfacesById).find(
-            (surface) => !existingIds.has(surface.id),
-          )!;
-          const leaf = findWorkbenchPanelLeafForTab(scene.panels[panelId].layout, child.id)!;
-          expect(leaf.id).toBe(before.id);
-          expect(leaf.tabIds).toEqual(
-            before.tabIds.flatMap((id) => (id === "opener" ? [id, child.id] : [id])),
+    const cases = [
+      { page: "in front", disposition: "new-tab", covered: true },
+      { page: "in front", disposition: "new-background-tab", covered: false },
+      { page: "behind another tab", disposition: "new-tab", covered: false },
+      { page: "in a hidden panel", disposition: "new-tab", covered: false },
+      { page: "under Settings", disposition: "new-tab", covered: false },
+    ] as const;
+    // A project's panel holds its main view and stays open.
+    const alwaysOpen = owner.kind === "project";
+    it.each(cases.filter(({ page }) => !alwaysOpen || page !== "in a hidden panel"))(
+      `opens the $disposition of a page $page after it in the ${owner.kind}'s panel (covers it: $covered)`,
+      async ({ page, disposition, covered }) => {
+        const f = fixture(owner);
+        f.add("before", "https://before.example/");
+        f.add("opener", url, undefined, "opener-runtime");
+        f.add("last", "https://last.example/");
+        if (page !== "behind another tab") await f.show("opener");
+        if (page === "in a hidden panel")
+          f.windowOwner.setScene(owner, (scene) =>
+            patchWorkbenchScenePanel(scene!, { collapsed: true }),
           );
-          expect(leaf.activeTabId).toBe(covered ? child.id : before.activeTabId);
-          expect(child.kind === "browser" && child.config.browserTabId).not.toBe("opener-runtime");
-          expect(scene.panels[panelId].collapsed).toBe(collapsed);
-          expect(f.windowState().windowState.location).toEqual(location);
-          if (!covered)
-            expect(leaf.mruTabIds.filter((id) => id !== child.id)).toEqual(before.mruTabIds);
-        },
-      );
-    }
+        if (page === "under Settings")
+          f.windowOwner.openRoute({ kind: "settings", path: "/browser" });
+        const before = findWorkbenchPanelLeafForTab(f.scene().panel.layout, "opener")!;
+        const existingIds = new Set(Object.keys(f.scene().panelSurfacesById));
+        const { collapsed } = f.scene().panel;
+        const location = f.windowState().windowState.location;
+
+        expect(
+          await f.open(request({ source: "manual", initiator: "window_open", disposition }), {
+            browserTabId: "opener-runtime",
+          }),
+        ).toBe(true);
+
+        const scene = f.scene();
+        const child = Object.values(scene.panelSurfacesById).find(
+          (surface) => !existingIds.has(surface.id),
+        )!;
+        const leaf = findWorkbenchPanelLeafForTab(scene.panel.layout, child.id)!;
+        expect(leaf.id).toBe(before.id);
+        expect(leaf.tabIds).toEqual(
+          before.tabIds.flatMap((id) => (id === "opener" ? [id, child.id] : [id])),
+        );
+        expect(leaf.activeTabId).toBe(covered ? child.id : before.activeTabId);
+        expect(child.kind === "browser" && child.config.browserTabId).not.toBe("opener-runtime");
+        expect(scene.panel.collapsed).toBe(collapsed);
+        expect(f.windowState().windowState.location).toEqual(location);
+        if (!covered)
+          expect(leaf.mruTabIds.filter((id) => id !== child.id)).toEqual(before.mruTabIds);
+      },
+    );
   }
   it("shows the tab an Agent has the page for already", async () => {
     const f = fixture();
-    f.add("opener", url, undefined, "right", "opener-runtime");
+    f.add("opener", url, undefined, "opener-runtime");
     await f.open(request({ disposition: "new-tab" }), {
       browserTabId: "opener-runtime",
       openedTabId: "browser-use:child",
     });
-    const shown = f.observe().tabs.find((tab) => tab.visible && tab.panelId);
+    const shown = f.observe().tabs.find((tab) => tab.visible && tab.groupId);
     expect(f.scene().panelSurfacesById[shown!.tabId]?.config).toEqual({
       browserTabId: "browser-use:child",
       browserStorageId: "browser:use:browser-use:child",
@@ -287,7 +268,6 @@ describe("Workbench link presentation", () => {
             sideChat: true,
             id: "side-chat",
             sessionId: "session-a",
-            panelId: "right",
             leafId: groupId!,
             parentThreadId: "parent",
             parentNavigationPath: "session:session-a",
@@ -308,7 +288,7 @@ describe("Workbench link presentation", () => {
   });
   it("opens a Browser request in a detached window without adding a tab", async () => {
     const f = fixture();
-    f.add("opener", url, undefined, "bottom", "opener-runtime");
+    f.add("opener", url, undefined, "opener-runtime");
     const before = f.scene();
     expect(
       await f.open(request({ presentationIntent: "new-window" }), {

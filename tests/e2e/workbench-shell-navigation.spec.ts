@@ -465,12 +465,9 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
           );
           if (process.platform === "darwin") {
             const probe = buildNativePointerProbe();
-            const bottomToggle = page.getByRole("button", {
-              name: "Toggle bottom panel",
-              exact: true,
-            });
-            const toggleBox = await bottomToggle.boundingBox();
-            if (!toggleBox) throw new Error("Missing bottom panel toggle");
+            const hideSidebar = page.getByRole("button", { name: "Hide sidebar", exact: true });
+            const toggleBox = await hideSidebar.boundingBox();
+            if (!toggleBox) throw new Error("Missing sidebar toggle");
             const toggleCenter = {
               x: toggleBox.x + toggleBox.width / 2,
               y: toggleBox.y + toggleBox.height / 2,
@@ -481,7 +478,9 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
               probe,
               toggleCenter,
             );
-            await expect(bottomToggle).toHaveAttribute("aria-pressed", "true");
+            await expect(
+              page.getByRole("button", { name: "Show sidebar", exact: true }),
+            ).toBeVisible();
             const nativeEmptyTitlebar = await clickThroughNativeWindow(nativeWindow, page, probe, {
               x: 720,
               y: 22,
@@ -494,13 +493,13 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
               probe,
               toggleCenter,
             );
-            await expect(bottomToggle).toHaveAttribute("aria-pressed", "false");
+            await expect(hideSidebar).toBeVisible();
             claim(
               "AppKit clicks reach titlebar controls, empty titlebar drags, and an inactive window takes the first click",
               {
-                toggle: { reachedRenderer: true, target: "Toggle bottom panel" },
+                toggle: { reachedRenderer: true, target: "Hide sidebar" },
                 emptyTitlebar: { reachedRenderer: false, target: null },
-                inactiveFirstClick: { reachedRenderer: true, target: "Toggle bottom panel" },
+                inactiveFirstClick: { reachedRenderer: true, target: "Show sidebar" },
               },
               {
                 toggle: nativeToggle,

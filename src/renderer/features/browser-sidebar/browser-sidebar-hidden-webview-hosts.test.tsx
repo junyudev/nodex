@@ -353,7 +353,6 @@ const browserTab = {
   sessionId: "session-1",
   browserTabId: "tab-browser",
   projectId: "alpha",
-  panelId: "right",
   kind: "browser",
   title: "Browser",
   order: 0,

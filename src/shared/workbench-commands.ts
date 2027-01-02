@@ -2,7 +2,7 @@ import type { BrowserSidebarTabIdentity } from "./browser-sidebar";
 import type { InboxScope } from "./inbox";
 import type { CommandId } from "./command-keybindings";
 
-export const TOGGLE_BOTTOM_PANEL_COMMAND_ID = "toggleBottomPanel";
+export const TOGGLE_TERMINAL_COMMAND_ID = "toggleTerminal";
 export const TOGGLE_SIDE_PANEL_COMMAND_ID = "toggleSidePanel";
 export const TOGGLE_FULL_VIEW_COMMAND_ID = "toggleFullView";
 export const CAPTURE_TO_INBOX_COMMAND_ID = "captureToInbox";
@@ -18,7 +18,7 @@ export type WorkbenchCommandId = Extract<
   | "chooseNewChatProject"
   | "openBrowserTab"
   | "closeTab"
-  | typeof TOGGLE_BOTTOM_PANEL_COMMAND_ID
+  | typeof TOGGLE_TERMINAL_COMMAND_ID
   | typeof TOGGLE_SIDE_PANEL_COMMAND_ID
   | typeof TOGGLE_FULL_VIEW_COMMAND_ID
   | typeof CAPTURE_TO_INBOX_COMMAND_ID

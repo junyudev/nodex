@@ -17,7 +17,6 @@ export interface WorkbenchLibraryContentOptions {
   readonly blockId?: string;
   readonly titleSnapshot?: string;
   readonly placement?: WorkbenchSurfaceRelativePlacement;
-  readonly targetPanelId?: "right";
   readonly mode?: "durable" | "preview";
   readonly tab?: "activate" | "background";
   readonly isCurrent?: () => boolean;
@@ -101,7 +100,6 @@ export function createWorkbenchNodexReferenceRouter(
         presented = await owners.presentLibraryContent(target, {
           ...options,
           owner,
-          targetPanelId: "right",
         });
       return presented;
     },

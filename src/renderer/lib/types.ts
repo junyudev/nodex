@@ -64,7 +64,6 @@ export type {
   WorkspaceFileRequest,
   WorkspaceFileTextReadInput,
   WorkspaceFileWriteResult,
-  PanelId,
   WorkbenchPanelLayout,
   WorkbenchPanelState,
   WorkbenchPanelNode,

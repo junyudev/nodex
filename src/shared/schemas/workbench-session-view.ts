@@ -25,6 +25,12 @@ import {
   WORKBENCH_SESSION_VIEW_MAX_TABS,
   WORKBENCH_SESSION_VIEW_VERSION,
 } from "../workbench-session-view";
+import {
+  activateWorkbenchPanelLeaf,
+  flattenWorkbenchPanelTabIds,
+  getWorkbenchPanelActiveLeaf,
+  insertWorkbenchPanelTabInBackground,
+} from "../workbench-panel-layout";
 import { WorkbenchReviewConfigSchema } from "./workbench-review";
 import { WorkbenchImageEditorSurfaceConfigSchema } from "./workbench-image-editor";
 import { WorkbenchSideChatSurfaceConfigSchema } from "./workbench-side-chat";
@@ -121,12 +127,42 @@ export const WorkbenchPanelStateSchema = z
     size: z
       .object({
         widthPx: z.number().finite().positive().optional(),
-        heightPx: z.number().finite().positive().optional(),
         fullWidth: z.boolean().optional(),
       })
       .strict(),
   })
   .strict() satisfies z.ZodType<WorkbenchPanelState>;
+
+/** Layouts once kept a second panel below the first, sized by its height. */
+const StoredPanelPairSchema = z
+  .object({
+    right: WorkbenchPanelStateSchema,
+    bottom: WorkbenchPanelStateSchema.extend({
+      size: z.looseObject({}),
+    }),
+  })
+  .strict();
+
+/**
+ * Reads a layout stored with a right and a bottom panel as one panel. The bottom tabs join the end
+ * of the active group: the selected tab, and whether the panel is open, stay as the person left
+ * them. Anything that is not such a pair is returned untouched for the strict schema to judge.
+ */
+export function foldStoredPanelPair(value: Record<string, unknown>): Record<string, unknown> {
+  const pair = StoredPanelPairSchema.safeParse(value.panels);
+  if (!pair.success) return value;
+  const { panels: _panels, lastFocusedPanelId: _lastFocusedPanelId, ...rest } = value;
+  const { right, bottom } = pair.data;
+  const wasEmpty = flattenWorkbenchPanelTabIds(right.layout).length === 0;
+  let layout: WorkbenchPanelLayout = flattenWorkbenchPanelTabIds(bottom.layout).reduce(
+    (current, tabId) => insertWorkbenchPanelTabInBackground(current, { tabId }),
+    right.layout,
+  );
+  const bottomTabId = getWorkbenchPanelActiveLeaf(bottom.layout).activeTabId;
+  if (wasEmpty && bottomTabId)
+    layout = activateWorkbenchPanelLeaf(layout, layout.activeLeafId, bottomTabId);
+  return { ...rest, panel: { ...right, layout } };
+}
 
 const WorkbenchDbViewTabConfigSchema = z
   .object({
@@ -318,8 +354,10 @@ function migrateWorkbenchSessionView(value: unknown): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return value;
   }
-  const record = value as Record<string, unknown>;
-  if (record.version === WORKBENCH_SESSION_VIEW_VERSION) return value;
+  const stored = value as Record<string, unknown>;
+  if (stored.version === WORKBENCH_SESSION_VIEW_VERSION) return value;
+  const record = foldStoredPanelPair(stored);
+  if (record.version === 4) return { ...record, version: WORKBENCH_SESSION_VIEW_VERSION };
   if (record.version !== 1 && record.version !== 2 && record.version !== 3) {
     return value;
   }
@@ -381,13 +419,7 @@ export const WorkbenchSessionViewSnapshotSchema = z.preprocess(
       version: z.literal(WORKBENCH_SESSION_VIEW_VERSION),
       sessionId: z.string().min(1),
       tabsById: z.record(tabIdSchema, WorkbenchSessionViewTabSchema),
-      panels: z
-        .object({
-          right: WorkbenchPanelStateSchema,
-          bottom: WorkbenchPanelStateSchema,
-        })
-        .strict(),
-      lastFocusedPanelId: z.enum(["right", "bottom"]).nullable(),
+      panel: WorkbenchPanelStateSchema,
       touchedAt: z.iso.datetime(),
     })
     .strict()

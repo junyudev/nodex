@@ -57,13 +57,13 @@ test("native Workbench tools arrange, read and safely edit the exact Page", asyn
                     '// @exec: {"yield_time_ms": 60000, "max_output_tokens": 18000}',
                     'const unwrap = r => { const v = typeof r === "string" ? JSON.parse(r) : r; return v.structuredContent ?? (v.content ? JSON.parse(v.content[0].text) : v); };',
                     "const initial = unwrap(await app.get_session_context({})); text({initial});",
-                    'const groups = unwrap(await app.list_tab_groups({observationId:initial.presentation.observationId})); const group = groups.items.find(g=>g.panelId === "right");',
-                    `text({opened:unwrap(await app.open_tab({observationId:initial.presentation.observationId,panelId:"right",groupId:group.groupId,target:{kind:"page",pageId:${JSON.stringify(pageId)}}}))});`,
+                    "const groups = unwrap(await app.list_tab_groups({observationId:initial.presentation.observationId})); const group = groups.items[0];",
+                    `text({opened:unwrap(await app.open_tab({observationId:initial.presentation.observationId,groupId:group.groupId,target:{kind:"page",pageId:${JSON.stringify(pageId)}}}))});`,
                     'const nextContext = unwrap(await app.get_session_context({mode:"refresh"})); const nextGroups = unwrap(await app.list_tab_groups({observationId:nextContext.presentation.observationId}));',
-                    `text({openedSecond:unwrap(await app.open_tab({observationId:nextContext.presentation.observationId,panelId:"right",groupId:nextGroups.items.find(g=>g.panelId === "right").groupId,target:{kind:"page",pageId:${JSON.stringify(secondPageId)}}}))});`,
+                    `text({openedSecond:unwrap(await app.open_tab({observationId:nextContext.presentation.observationId,groupId:nextGroups.items[0].groupId,target:{kind:"page",pageId:${JSON.stringify(secondPageId)}}}))});`,
                     'const refreshed = unwrap(await app.get_session_context({mode:"refresh"})); const tabs = unwrap(await app.list_session_tabs({observationId:refreshed.presentation.observationId})); text({tabs});',
                     `const page = tabs.items.find(t=>t.pageId === ${JSON.stringify(pageId)});`,
-                    'text({split:unwrap(await app.split_tab_group({observationId:refreshed.presentation.observationId,panelId:"right",groupId:page.groupId,tabId:page.tabId,side:"right"}))});',
+                    'text({split:unwrap(await app.split_tab_group({observationId:refreshed.presentation.observationId,groupId:page.groupId,tabId:page.tabId,side:"right"}))});',
                     'const final = unwrap(await app.get_session_context({mode:"refresh"})); text({final});',
                     "const finalTabs = unwrap(await app.list_session_tabs({observationId:final.presentation.observationId})); const primary = finalTabs.items.find(t=>t.protected);",
                     "text({protectedClose:unwrap(await app.close_tab({observationId:final.presentation.observationId,tabId:primary.tabId}))});",
@@ -95,7 +95,7 @@ test("native Workbench tools arrange, read and safely edit the exact Page", asyn
               ]),
             });
             expect(records.find((record) => record.final)?.final).toMatchObject({
-              presentation: { groupCount: 3 },
+              presentation: { groupCount: 2 },
             });
             expect(records.find((record) => record.protectedClose)?.protectedClose).toMatchObject({
               error: { code: "protected_primary" },

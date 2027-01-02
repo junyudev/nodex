@@ -1,28 +1,23 @@
-import type { PanelId, WorkbenchPanelSplitSide } from "@/lib/types";
+import type { WorkbenchPanelSplitSide } from "@/lib/types";
 
 export type PanelGroupBodyDropZone = "center" | WorkbenchPanelSplitSide;
 
 export type PanelTabDragData = Record<string | symbol, unknown> & {
   type: "project-session-panel-tab";
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
   tabId: string;
-  /** The panels the tab may be placed in; every drop target in another panel declines it. */
-  placement: readonly PanelId[];
 };
 
 export type PanelTabRowDropData = Record<string | symbol, unknown> & {
   type: "project-session-panel-tab-row";
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
 };
 
 export type PanelGroupBodyDropData = Record<string | symbol, unknown> & {
   type: "project-session-panel-body";
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
   tabCount: number;
 };
@@ -30,14 +25,12 @@ export type PanelGroupBodyDropData = Record<string | symbol, unknown> & {
 export type PanelTabDropIntent =
   | {
       kind: "tab-row";
-      panelId: PanelId;
       leafId: string;
       targetIndex: number;
       markerLeft: number;
     }
   | {
       kind: "body";
-      panelId: PanelId;
       leafId: string;
       zone: PanelGroupBodyDropZone;
     };
@@ -52,14 +45,12 @@ export type PanelTabDropCommit =
   | {
       kind: "move";
       tabId: string;
-      targetPanelId: PanelId;
       targetLeafId: string;
       targetIndex?: number;
     }
   | {
       kind: "split";
       tabId: string;
-      targetPanelId: PanelId;
       targetLeafId: string;
       side: WorkbenchPanelSplitSide;
     };
@@ -85,17 +76,14 @@ const DEFAULT_EMPTY_ROW_MARKER_LEFT = 4;
 
 export function buildPanelTabDragData(input: {
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
   tabId: string;
-  placement: readonly PanelId[];
 }): PanelTabDragData {
   return { type: PANEL_TAB_DRAG_TYPE, ...input };
 }
 
 export function buildPanelTabRowDropData(input: {
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
 }): PanelTabRowDropData {
   return { type: PANEL_TAB_ROW_DROP_TYPE, ...input };
@@ -103,7 +91,6 @@ export function buildPanelTabRowDropData(input: {
 
 export function buildPanelGroupBodyDropData(input: {
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
   tabCount: number;
 }): PanelGroupBodyDropData {
@@ -116,24 +103,17 @@ export function isPanelTabDragData(
   return (
     value.type === PANEL_TAB_DRAG_TYPE &&
     typeof value.sessionId === "string" &&
-    isPanelId(value.panelId) &&
     typeof value.leafId === "string" &&
-    typeof value.tabId === "string" &&
-    Array.isArray(value.placement) &&
-    value.placement.every(isPanelId)
+    typeof value.tabId === "string"
   );
 }
 
-/** A group accepts a dragged tab from its own Session when the tab may be placed in its panel. */
+/** A group accepts a dragged tab from its own Session. */
 export function canPanelGroupAcceptTabDrag(
   value: Record<string | symbol, unknown>,
-  target: { sessionId: string; panelId: PanelId },
+  target: { sessionId: string },
 ): boolean {
-  return (
-    isPanelTabDragData(value) &&
-    value.sessionId === target.sessionId &&
-    value.placement.includes(target.panelId)
-  );
+  return isPanelTabDragData(value) && value.sessionId === target.sessionId;
 }
 
 export function isPanelTabRowDropData(
@@ -142,7 +122,6 @@ export function isPanelTabRowDropData(
   return (
     value.type === PANEL_TAB_ROW_DROP_TYPE &&
     typeof value.sessionId === "string" &&
-    isPanelId(value.panelId) &&
     typeof value.leafId === "string"
   );
 }
@@ -153,7 +132,6 @@ export function isPanelGroupBodyDropData(
   return (
     value.type === PANEL_BODY_DROP_TYPE &&
     typeof value.sessionId === "string" &&
-    isPanelId(value.panelId) &&
     typeof value.leafId === "string" &&
     typeof value.tabCount === "number"
   );
@@ -168,9 +146,7 @@ export function resolvePanelGroupBodyDropZoneForSource(input: {
   target: PanelGroupBodyDropData;
   zone: PanelGroupBodyDropZone;
 }): PanelGroupBodyDropZone | null {
-  const ownGroup =
-    input.source.panelId === input.target.panelId && input.source.leafId === input.target.leafId;
-  if (!ownGroup) return input.zone;
+  if (input.source.leafId !== input.target.leafId) return input.zone;
   return input.zone === "center" || input.target.tabCount <= 1 ? null : input.zone;
 }
 
@@ -245,7 +221,7 @@ export function resolvePanelTabDropCommit(
   intent: PanelTabDropIntent,
 ): PanelTabDropCommit | null {
   if (intent.kind === "tab-row") {
-    if (source.panelId === intent.panelId && source.leafId === intent.leafId) {
+    if (source.leafId === intent.leafId) {
       return {
         kind: "reorder",
         leafId: intent.leafId,
@@ -257,18 +233,16 @@ export function resolvePanelTabDropCommit(
     return {
       kind: "move",
       tabId: source.tabId,
-      targetPanelId: intent.panelId,
       targetLeafId: intent.leafId,
       targetIndex: intent.targetIndex,
     };
   }
 
   if (intent.zone === "center") {
-    if (source.panelId === intent.panelId && source.leafId === intent.leafId) return null;
+    if (source.leafId === intent.leafId) return null;
     return {
       kind: "move",
       tabId: source.tabId,
-      targetPanelId: intent.panelId,
       targetLeafId: intent.leafId,
     };
   }
@@ -276,12 +250,7 @@ export function resolvePanelTabDropCommit(
   return {
     kind: "split",
     tabId: source.tabId,
-    targetPanelId: intent.panelId,
     targetLeafId: intent.leafId,
     side: intent.zone,
   };
-}
-
-function isPanelId(value: unknown): value is PanelId {
-  return value === "right" || value === "bottom";
 }

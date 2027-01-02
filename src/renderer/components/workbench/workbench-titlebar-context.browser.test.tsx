@@ -88,7 +88,6 @@ test("pane titlebar tracks scaled resize and movement without reserving content 
   expect(host.contains(button)).toBe(true);
   expect(pane.contains(button)).toBe(false);
   expect(resolveFocusedPanelTabCycleScope(button)).toEqual({
-    panelId: "right",
     leafId: "leaf:editor",
   });
   await act(async () => {

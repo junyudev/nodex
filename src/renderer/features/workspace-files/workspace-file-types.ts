@@ -1,4 +1,4 @@
-import type { PanelId, WorkbenchTabProjection, WorkspaceFileMetadata } from "@/lib/types";
+import type { WorkbenchTabProjection, WorkspaceFileMetadata } from "@/lib/types";
 import type { WorkspaceFileGitSource } from "./workspace-file-git-model";
 
 export interface WorkspaceFilesDraftState {
@@ -146,7 +146,6 @@ function isValidRevealLocation(value: unknown): value is WorkspaceFileRevealLoca
 
 export type WorkspaceFilesTab = Omit<WorkbenchTabProjection, "projectId" | "config" | "state"> & {
   projectId: string | null;
-  panelId: PanelId;
   preview?: true;
   state: WorkspaceFilesTabState;
   config: {

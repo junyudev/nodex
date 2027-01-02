@@ -921,7 +921,6 @@ export function DbViewSessionTab({
                   icon: CanvasIcon,
                   onSelect: () => {
                     void onOpenCanvasStage(projectId, primaryCanvasBlockId(projectId), "Canvas", {
-                      targetPanelId: tab.panelId,
                       targetLeafId,
                     });
                   },

@@ -26,7 +26,6 @@ import {
   getWorkbenchPanelTopRightLeafId,
 } from "../../../shared/workbench-panel-layout";
 import type {
-  PanelId,
   WorkbenchPanelLayout,
   WorkbenchPanelNode,
   WorkbenchPanelSplitSide,
@@ -59,7 +58,6 @@ const PANEL_GROUP_RATIO_ACK_EPSILON = 0.000_001;
 
 interface PanelGroupTreeProps {
   sessionId: string;
-  panelId: PanelId;
   layout: WorkbenchPanelLayout;
   tabItemsByLeafId: Record<string, AppShellTabItem[]>;
   activeTabIdsByLeafId: Record<string, string | null>;
@@ -67,7 +65,6 @@ interface PanelGroupTreeProps {
   renderAfterTabs?: (leafId: string) => ReactNode;
   renderAfterList?: (leafId: string) => ReactNode;
   headerStartInsetPx?: number;
-  headerEndInsetPx?: number;
   /** A fixed tab leading the top-left group, such as a full-view Session's Chat. */
   leadingTab?: AppShellLeadingTab;
   /** Every group lists its tabs but selects and presents none, as while the Chat is selected. */
@@ -80,9 +77,7 @@ interface PanelGroupTreeProps {
   onReorderTab: (leafId: string, tabId: string, targetIndex: number) => void;
   onMoveTab: (
     tabId: string,
-    targetPanelId: PanelId,
-    /** The panel's active group when nobody chose one. */
-    targetLeafId?: string,
+    targetLeafId: string,
     targetIndex?: number,
     splitTarget?: { leafId: string; side: WorkbenchPanelSplitSide },
   ) => void;
@@ -94,7 +89,6 @@ interface PanelGroupTreeProps {
 
 export function PanelGroupTree({
   sessionId,
-  panelId,
   layout,
   tabItemsByLeafId,
   activeTabIdsByLeafId,
@@ -102,7 +96,6 @@ export function PanelGroupTree({
   renderAfterTabs,
   renderAfterList,
   headerStartInsetPx,
-  headerEndInsetPx,
   leadingTab,
   contentConcealed = false,
   activeLeafRef,
@@ -135,11 +128,11 @@ export function PanelGroupTree({
       },
       onDrag: ({ source, location }) => {
         if (!isPanelTabDragData(source.data)) return;
-        updatePreviewIntent(source.data, location, panelId, setPreviewIntent);
+        updatePreviewIntent(source.data, location, setPreviewIntent);
       },
       onDropTargetChange: ({ source, location }) => {
         if (!isPanelTabDragData(source.data)) return;
-        updatePreviewIntent(source.data, location, panelId, setPreviewIntent);
+        updatePreviewIntent(source.data, location, setPreviewIntent);
       },
       onDrop: ({ source, location }) => {
         if (!isPanelTabDragData(source.data)) {
@@ -148,7 +141,7 @@ export function PanelGroupTree({
         }
         const intent = resolvePanelTabDropIntent(source.data, location);
         clearDragState();
-        if (!intent || intent.panelId !== panelId) return;
+        if (!intent) return;
         const commit = resolvePanelTabDropCommit(source.data, intent);
         if (!commit) return;
         if (commit.kind === "reorder") {
@@ -156,16 +149,16 @@ export function PanelGroupTree({
           return;
         }
         if (commit.kind === "move") {
-          onMoveTab(commit.tabId, commit.targetPanelId, commit.targetLeafId, commit.targetIndex);
+          onMoveTab(commit.tabId, commit.targetLeafId, commit.targetIndex);
           return;
         }
-        onMoveTab(commit.tabId, commit.targetPanelId, commit.targetLeafId, undefined, {
+        onMoveTab(commit.tabId, commit.targetLeafId, undefined, {
           leafId: commit.targetLeafId,
           side: commit.side,
         });
       },
     });
-  }, [onMoveTab, onReorderTab, panelId, sessionId]);
+  }, [onMoveTab, onReorderTab, sessionId]);
 
   const maximizedLeafId = layout.maximizedLeafId ?? null;
   const maximizedLeaf = maximizedLeafId ? findWorkbenchPanelLeaf(layout, maximizedLeafId) : null;
@@ -173,22 +166,19 @@ export function PanelGroupTree({
   const rootNode = maximizedLeaf ?? layout.root;
   const headerStartInsetLeafId =
     headerStartInsetPx && headerStartInsetPx > 0 ? getWorkbenchPanelTopLeftLeafId(rootNode) : null;
-  const headerEndInsetLeafId =
-    headerEndInsetPx && headerEndInsetPx > 0 ? getWorkbenchPanelTopRightLeafId(rootNode) : null;
   const afterListLeafId = renderAfterList ? getWorkbenchPanelTopRightLeafId(rootNode) : null;
   const leadingTabLeafId = leadingTab ? getWorkbenchPanelTopLeftLeafId(rootNode) : null;
   return (
     <div
-      data-panel-group-tree={panelId}
+      data-panel-group-tree
       className="h-full min-h-0 w-full overflow-hidden bg-token-main-surface-primary"
     >
       {/* Keep the first group mounted when the first split adds a sibling beside it. */}
       <PanelGroupSplit
         sessionId={sessionId}
-        panelId={panelId}
         branch={rootNode.type === "split" ? rootNode : null}
         first={rootNode.type === "split" ? rootNode.first : rootNode}
-        titlebar={panelId === "right"}
+        titlebar
         activeLeafId={activeLeafId}
         activeDragId={activeDragId}
         previewIntent={previewIntent}
@@ -199,8 +189,6 @@ export function PanelGroupTree({
         renderAfterList={renderAfterList}
         headerStartInsetPx={headerStartInsetPx}
         headerStartInsetLeafId={headerStartInsetLeafId}
-        headerEndInsetPx={headerEndInsetPx}
-        headerEndInsetLeafId={headerEndInsetLeafId}
         afterListLeafId={afterListLeafId}
         leadingTab={leadingTab}
         leadingTabLeafId={leadingTabLeafId}
@@ -212,7 +200,6 @@ export function PanelGroupTree({
         onDirectCloseTab={onDirectCloseTab}
         onPinTab={onPinTab}
         onReorderTab={onReorderTab}
-        onMoveTab={onMoveTab}
         onSplitGroup={onSplitGroup}
         onFocusGroup={onFocusGroup}
         onActivateGroup={onActivateGroup}
@@ -225,13 +212,11 @@ export function PanelGroupTree({
 function updatePreviewIntent(
   source: PanelTabDragData,
   location: DragLocationHistory,
-  panelId: PanelId,
   setPreviewIntent: Dispatch<SetStateAction<PanelTabDropIntent | null>>,
 ) {
   const nextIntent = resolvePanelTabDropIntent(source, location);
-  const scopedIntent = nextIntent?.panelId === panelId ? nextIntent : null;
   setPreviewIntent((currentIntent) =>
-    arePanelTabDropIntentsEqual(currentIntent, scopedIntent) ? currentIntent : scopedIntent,
+    arePanelTabDropIntentsEqual(currentIntent, nextIntent) ? currentIntent : nextIntent,
   );
 }
 
@@ -251,7 +236,7 @@ function resolvePanelTabDropIntent(
       rowScrollLeft: rowElement.scrollLeft,
       tabRects,
     });
-    if (source.panelId === rowRecord.data.panelId && source.leafId === rowRecord.data.leafId) {
+    if (source.leafId === rowRecord.data.leafId) {
       const tabIds = tabRects.map((tabRect) => tabRect.id);
       const normalizedIndex = resolveSameLeafInsertionIndex({
         tabIds,
@@ -262,7 +247,6 @@ function resolvePanelTabDropIntent(
     }
     return {
       kind: "tab-row",
-      panelId: rowRecord.data.panelId,
       leafId: rowRecord.data.leafId,
       targetIndex: insertion.targetIndex,
       markerLeft: insertion.markerLeft,
@@ -291,7 +275,6 @@ function resolvePanelTabDropIntent(
 
   return {
     kind: "body",
-    panelId: bodyRecord.data.panelId,
     leafId: bodyRecord.data.leafId,
     zone,
   };
@@ -324,8 +307,7 @@ function arePanelTabDropIntentsEqual(
   if (currentIntent === nextIntent) return true;
   if (!currentIntent || !nextIntent) return false;
   if (currentIntent.kind !== nextIntent.kind) return false;
-  if (currentIntent.panelId !== nextIntent.panelId || currentIntent.leafId !== nextIntent.leafId)
-    return false;
+  if (currentIntent.leafId !== nextIntent.leafId) return false;
   if (currentIntent.kind === "tab-row" && nextIntent.kind === "tab-row") {
     return (
       currentIntent.targetIndex === nextIntent.targetIndex &&
@@ -340,7 +322,6 @@ function arePanelTabDropIntentsEqual(
 
 function PanelGroupNode(props: {
   sessionId: string;
-  panelId: PanelId;
   node: WorkbenchPanelNode;
   titlebar: boolean;
   activeLeafId: string;
@@ -353,8 +334,6 @@ function PanelGroupNode(props: {
   renderAfterList?: (leafId: string) => ReactNode;
   headerStartInsetPx?: number;
   headerStartInsetLeafId: string | null;
-  headerEndInsetPx?: number;
-  headerEndInsetLeafId: string | null;
   afterListLeafId: string | null;
   leadingTab?: AppShellLeadingTab;
   leadingTabLeafId: string | null;
@@ -367,14 +346,6 @@ function PanelGroupNode(props: {
   onDirectCloseTab?: (leafId: string, tabId: string) => void;
   onPinTab?: (leafId: string, tabId: string) => void;
   onReorderTab: (leafId: string, tabId: string, targetIndex: number) => void;
-  onMoveTab: (
-    tabId: string,
-    targetPanelId: PanelId,
-    /** The panel's active group when nobody chose one. */
-    targetLeafId?: string,
-    targetIndex?: number,
-    splitTarget?: { leafId: string; side: WorkbenchPanelSplitSide },
-  ) => void;
   onSplitGroup: (leafId: string, side: WorkbenchPanelSplitSide, tabId?: string) => void;
   onFocusGroup?: (leafId: string) => void;
   onActivateGroup: (leafId: string, tabId?: string | null) => void;
@@ -472,7 +443,6 @@ function PanelGroupSplit({
 
 function PanelGroupLeaf({
   sessionId,
-  panelId,
   leaf,
   titlebar,
   activeLeafId,
@@ -485,8 +455,6 @@ function PanelGroupLeaf({
   renderAfterList,
   headerStartInsetPx,
   headerStartInsetLeafId,
-  headerEndInsetPx,
-  headerEndInsetLeafId,
   afterListLeafId,
   leadingTab: treeLeadingTab,
   leadingTabLeafId,
@@ -497,7 +465,6 @@ function PanelGroupLeaf({
   onCloseTab,
   onDirectCloseTab,
   onPinTab,
-  onMoveTab,
   onSplitGroup,
   onFocusGroup,
   onActivateGroup,
@@ -511,7 +478,6 @@ function PanelGroupLeaf({
   const afterTabs = renderAfterTabs?.(leaf.id) ?? null;
   const afterList = leaf.id === afterListLeafId ? (renderAfterList?.(leaf.id) ?? null) : null;
   const leafHeaderStartInsetPx = leaf.id === headerStartInsetLeafId ? headerStartInsetPx : 0;
-  const leafHeaderEndInsetPx = leaf.id === headerEndInsetLeafId ? headerEndInsetPx : 0;
   // Tabs that follow the window's titlebar controls start after a short navigation divider.
   const resolvedBeforeList =
     leafHeaderStartInsetPx && leafHeaderStartInsetPx > 0 ? (
@@ -567,8 +533,7 @@ function PanelGroupLeaf({
           tabs={tabs}
           activeTabId={activeTabId}
           leadingTab={leadingTab}
-          panelId={`${panelId}:${leaf.id}`}
-          controllerId={`session-${sessionId}-${panelId}-${leaf.id}`}
+          controllerId={`session-${sessionId}-${leaf.id}`}
           onSelect={(tabId) => {
             markContextualKeyboardActionPresentationActive(tabId);
             onSelectTab(leaf.id, tabId);
@@ -578,15 +543,11 @@ function PanelGroupLeaf({
             onDirectCloseTab ? (tabId) => onDirectCloseTab(leaf.id, tabId) : undefined
           }
           onPinTab={onPinTab ? (tabId) => onPinTab(leaf.id, tabId) : undefined}
-          onMoveTab={(tabId, targetPanelId) =>
-            onMoveTab(tabId, targetPanelId === "bottom" ? "bottom" : "right")
-          }
           onSplitTab={
             tabs.length > 1 ? (tabId, side) => onSplitGroup(leaf.id, side, tabId) : undefined
           }
           panelTabDnd={{
             sessionId,
-            panelId,
             leafId: leaf.id,
             activeDragId,
             previewIntent,
@@ -599,7 +560,6 @@ function PanelGroupLeaf({
             tabs.length === 0 ? (
               <PanelGroupEmptyBody
                 sessionId={sessionId}
-                panelId={panelId}
                 leafId={leaf.id}
                 previewIntent={previewIntent}
               >
@@ -607,7 +567,6 @@ function PanelGroupLeaf({
               </PanelGroupEmptyBody>
             ) : undefined
           }
-          headerEndInsetPx={leafHeaderEndInsetPx}
           headerHeight="toolbar"
         />
       ) : (
@@ -615,28 +574,14 @@ function PanelGroupLeaf({
           <PanelGroupEmptyHeader
             titlebar={titlebar}
             sessionId={sessionId}
-            panelId={panelId}
             leafId={leaf.id}
             activeDragId={activeDragId}
             previewIntent={previewIntent}
             beforeList={resolvedBeforeList}
             afterTabs={afterTabs}
             afterList={afterList}
-          >
-            {leafHeaderEndInsetPx && leafHeaderEndInsetPx > 0 ? (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none h-full shrink-0"
-                style={{ width: leafHeaderEndInsetPx }}
-              />
-            ) : null}
-          </PanelGroupEmptyHeader>
-          <PanelGroupEmptyBody
-            sessionId={sessionId}
-            panelId={panelId}
-            leafId={leaf.id}
-            previewIntent={previewIntent}
-          >
+          />
+          <PanelGroupEmptyBody sessionId={sessionId} leafId={leaf.id} previewIntent={previewIntent}>
             {renderEmptyLeaf(leaf.id)}
           </PanelGroupEmptyBody>
         </div>
@@ -723,34 +668,26 @@ function PanelGroupSash({
 
 function PanelGroupEmptyHeader({
   sessionId,
-  panelId,
   leafId,
   activeDragId,
   previewIntent,
   beforeList,
   afterTabs,
   afterList,
-  children,
   titlebar,
 }: {
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
   activeDragId: string | null;
   previewIntent: PanelTabDropIntent | null;
   beforeList?: ReactNode;
   afterTabs: ReactNode;
   afterList?: ReactNode;
-  children: ReactNode;
   titlebar: boolean;
 }) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const tabRowPreview =
-    previewIntent?.kind === "tab-row" &&
-    previewIntent.panelId === panelId &&
-    previewIntent.leafId === leafId
-      ? previewIntent
-      : null;
+    previewIntent?.kind === "tab-row" && previewIntent.leafId === leafId ? previewIntent : null;
 
   useEffect(() => {
     const element = rowRef.current;
@@ -758,11 +695,11 @@ function PanelGroupEmptyHeader({
 
     return dropTargetForElements({
       element,
-      canDrop: ({ source }) => canPanelGroupAcceptTabDrag(source.data, { sessionId, panelId }),
+      canDrop: ({ source }) => canPanelGroupAcceptTabDrag(source.data, { sessionId }),
       getIsSticky: () => true,
-      getData: () => buildPanelTabRowDropData({ sessionId, panelId, leafId }),
+      getData: () => buildPanelTabRowDropData({ sessionId, leafId }),
     });
-  }, [leafId, panelId, sessionId]);
+  }, [leafId, sessionId]);
 
   return (
     <WorkbenchPaneTitlebar enabled={titlebar}>
@@ -779,7 +716,7 @@ function PanelGroupEmptyHeader({
         ) : null}
         <div
           ref={rowRef}
-          data-panel-tab-row={`${panelId}:${leafId}`}
+          data-panel-tab-row={leafId}
           className="relative isolate flex h-full min-w-0 flex-1 items-center [contain:layout_paint]"
         >
           {afterTabs ? (
@@ -796,7 +733,6 @@ function PanelGroupEmptyHeader({
             {afterList}
           </div>
         ) : null}
-        {children}
       </div>
     </WorkbenchPaneTitlebar>
   );
@@ -804,13 +740,11 @@ function PanelGroupEmptyHeader({
 
 function PanelGroupEmptyBody({
   sessionId,
-  panelId,
   leafId,
   previewIntent,
   children,
 }: {
   sessionId: string;
-  panelId: PanelId;
   leafId: string;
   previewIntent: PanelTabDropIntent | null;
   children: ReactNode;
@@ -823,11 +757,11 @@ function PanelGroupEmptyBody({
 
     return dropTargetForElements({
       element,
-      canDrop: ({ source }) => canPanelGroupAcceptTabDrag(source.data, { sessionId, panelId }),
+      canDrop: ({ source }) => canPanelGroupAcceptTabDrag(source.data, { sessionId }),
       getIsSticky: () => true,
-      getData: () => buildPanelGroupBodyDropData({ sessionId, panelId, leafId, tabCount: 0 }),
+      getData: () => buildPanelGroupBodyDropData({ sessionId, leafId, tabCount: 0 }),
     });
-  }, [leafId, panelId, sessionId]);
+  }, [leafId, sessionId]);
 
   return (
     <div ref={bodyRef} className="relative min-h-0 flex-1">

@@ -57,7 +57,6 @@ function tab(terminalSessionId: string | null): ProcessOutputPanelTab {
     id: "output",
     sessionId: "session",
     projectId: null,
-    panelId: "right",
     threadId: "thread",
     turnId: null,
     itemId: "command",

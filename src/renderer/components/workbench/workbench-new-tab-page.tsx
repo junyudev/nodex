@@ -66,9 +66,7 @@ import {
   TOOLBAR_BUTTON_BASE_CLASS,
   TOOLBAR_BUTTON_GHOST_CLASS,
 } from "@/lib/workbench-toolbar-control-styles";
-import type { PanelId } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { formatCommandShortcutLabel } from "../../../shared/command-keybindings";
 import type { LibraryRouteTarget } from "../../../shared/library-module";
 import type { WorkbenchSurfaceReference } from "../../../shared/nodex-app-tools/workbench";
 import {
@@ -457,10 +455,9 @@ export function WorkbenchBrowserSidebarPanel(
   > & {
     readonly owner: WorkbenchSceneOwner;
     readonly surfaceId: string;
-    readonly panelId: PanelId;
   },
 ) {
-  const { owner, surfaceId, panelId, ...props } = binding;
+  const { owner, surfaceId, ...props } = binding;
   const searchDraft = useNewTabSearch(owner, surfaceId);
   return (
     <WorkbenchNewTabAddressContext.Provider value={binding}>
@@ -472,7 +469,6 @@ export function WorkbenchBrowserSidebarPanel(
           <WorkbenchNewTabSurface
             owner={owner}
             surfaceId={surfaceId}
-            panelId={panelId}
             search={search}
             suggestions={suggestions}
           >
@@ -487,7 +483,6 @@ export function WorkbenchBrowserSidebarPanel(
 const WorkbenchNewTabAddressContext = createContext<{
   readonly owner: WorkbenchSceneOwner;
   readonly surfaceId: string;
-  readonly panelId: PanelId;
 } | null>(null);
 
 const WORKBENCH_ADDRESS_SUGGESTIONS: BrowserAddressSuggestionsSource = {
@@ -535,7 +530,7 @@ export function useWorkbenchNewTabAddressSuggestions(
     matchesTabs ? windowOwner.subscribe : subscribeToNothing,
     windowOwner.read,
   );
-  const context = binding && port ? port.resolveOwnerContext(binding.owner, binding.panelId) : null;
+  const context = binding && port ? port.resolveOwnerContext(binding.owner) : null;
   const offered = useNewTabTools(context);
   const results = useSpaceContentResults({
     query: workspaceQuery ?? "",
@@ -674,21 +669,19 @@ export function useWorkbenchNewTabAddressSuggestions(
 export function WorkbenchNewTabSurface({
   owner,
   surfaceId,
-  panelId,
   search,
   suggestions,
   children,
 }: {
   readonly owner: WorkbenchSceneOwner;
   readonly surfaceId: string;
-  readonly panelId: PanelId;
   readonly search: ReactNode;
   readonly suggestions: BrowserNewTabSuggestions;
   readonly children?: ReactNode;
 }) {
   const port = useWorkbenchNewTabPort();
-  const shortcuts = useNewTabShortcutPreference(panelId);
-  const context = port?.resolveOwnerContext(owner, panelId) ?? null;
+  const shortcuts = useNewTabShortcutPreference();
+  const context = port?.resolveOwnerContext(owner) ?? null;
   const tools = useNewTabTools(context);
   const open = (intent: WorkbenchNewTabIntent) => {
     if (port) void port.open({ owner, surfaceId, intent });
@@ -705,16 +698,6 @@ export function WorkbenchNewTabSurface({
             isMac={port.isMac}
             commandKeymapState={port.commandKeymapState}
             onSelect={(tool) => open(openingTool(tool))}
-            bottomTerminal={
-              context.canOpenBottomTerminal
-                ? {
-                    shortcut:
-                      formatCommandShortcutLabel(port.commandKeymapState, "toggleBottomPanel") ??
-                      null,
-                    onOpen: () => void port.openBottomTerminal(owner),
-                  }
-                : null
-            }
           />
         ) : null
       }

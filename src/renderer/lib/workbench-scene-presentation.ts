@@ -5,9 +5,7 @@ import {
 import { listWorkbenchPanelLeaves } from "../../shared/workbench-panel-layout";
 import { createSecureRuntimeId } from "../../shared/secure-runtime-id";
 import type {
-  PanelId,
   ProjectSession,
-  WorkbenchPanelState,
   WorkbenchTabCreateInput,
   WorkbenchTabProjection,
   WorkbenchTabUpdateInput,
@@ -77,42 +75,39 @@ export function presentWorkbenchSessionPanelsWithScene(
     throw new Error(`Scene does not belong to Session ${session.id}`);
   }
   const timestamp = scene.touchedAt;
-  const tabs = (["right", "bottom"] as const).flatMap((panelId) =>
-    listWorkbenchPanelLeaves(scene.panels[panelId].layout)
-      .flatMap((leaf) => leaf.tabIds)
-      .map((surfaceId, order) => {
-        const surface = scene.panelSurfacesById[surfaceId];
-        if (
-          !surface ||
-          surface.kind === "conversation" ||
-          surface.kind === "inbox" ||
-          surface.kind === "customize"
-        )
-          return null;
-        const base = {
-          id: surface.id,
-          sessionId: session.id,
-          projectId: resourceProjectId(session, surface),
-          panelId,
-          title: surface.titleSnapshot,
-          order,
-          stateKey: surface.stateKey,
-          state: surface.state,
-          createdAt: timestamp,
-          updatedAt: timestamp,
-          kind: surface.kind,
-          config: projectionConfig(surface),
-        };
-        return surface.kind === "browser"
-          ? { ...base, browserTabId: surface.config.browserTabId }
-          : { ...base, browserTabId: null };
-      })
-      .filter((tab): tab is WorkbenchTabProjection => Boolean(tab)),
-  );
+  const tabs = listWorkbenchPanelLeaves(scene.panel.layout)
+    .flatMap((leaf) => leaf.tabIds)
+    .map((surfaceId, order) => {
+      const surface = scene.panelSurfacesById[surfaceId];
+      if (
+        !surface ||
+        surface.kind === "conversation" ||
+        surface.kind === "inbox" ||
+        surface.kind === "customize"
+      )
+        return null;
+      const base = {
+        id: surface.id,
+        sessionId: session.id,
+        projectId: resourceProjectId(session, surface),
+        title: surface.titleSnapshot,
+        order,
+        stateKey: surface.stateKey,
+        state: surface.state,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        kind: surface.kind,
+        config: projectionConfig(surface),
+      };
+      return surface.kind === "browser"
+        ? { ...base, browserTabId: surface.config.browserTabId }
+        : { ...base, browserTabId: null };
+    })
+    .filter((tab): tab is WorkbenchTabProjection => Boolean(tab));
   return {
     id: session.id,
     ...(session.projectId === undefined ? {} : { projectId: session.projectId }),
-    panels: scene.panels as Record<PanelId, WorkbenchPanelState>,
+    panel: scene.panel,
     tabs,
   };
 }

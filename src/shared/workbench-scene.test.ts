@@ -26,7 +26,6 @@ import {
   migrateWorkbenchSceneV2ToV4,
   migrateWorkbenchSceneV3ToV4,
   migrateWorkbenchSceneV4ToV5,
-  moveWorkbenchSceneSurface,
   normalizeWorkbenchScene,
   patchWorkbenchScenePanel,
   inboxSurface,
@@ -118,8 +117,7 @@ function sceneV2Fields(
         toLegacySurface(surface),
       ]),
     ),
-    panels: scene.panels,
-    lastFocusedPanelId: scene.lastFocusedPanelId,
+    panel: scene.panel,
     touchedAt: scene.touchedAt,
   };
 }
@@ -183,9 +181,9 @@ describe("WorkbenchScene", () => {
       kind: "conversation",
       config: { sessionId: "session-1" },
     });
-    expect(project.panels.right.collapsed).toBe(false);
-    expect(project.panels.right.size.fullWidth).toBe(true);
-    expect(project.panels.right.layout.root).toMatchObject({
+    expect(project.panel.collapsed).toBe(false);
+    expect(project.panel.size.fullWidth).toBe(true);
+    expect(project.panel.layout.root).toMatchObject({
       type: "leaf",
       tabIds: [protectedPrimary(project).id],
       activeTabId: protectedPrimary(project).id,
@@ -193,16 +191,15 @@ describe("WorkbenchScene", () => {
     expect(project.composerOverlay).toEqual({ visible: true });
     expect(session.composerOverlay).toEqual({ visible: true });
     expect(project.agentDock).toMatchObject({ binding: { kind: "new" } });
-    expect(session.panels.right.collapsed).toBe(true);
+    expect(session.panel.collapsed).toBe(true);
     expect(session.agentDock).toBeNull();
-    expect(project.panels.bottom.collapsed).toBe(true);
     expect(makeWorkbenchSceneKey(project.owner)).toBe("project:project-1");
     expect(makeWorkbenchSceneKey(session.owner)).toBe("session:session-1");
     const library = materializeInitialWorkbenchScene(LIBRARY_SCENE_OWNER);
     expect(library.primary).toBeNull();
     expect(library.panelSurfacesById).toEqual({});
-    expect(library.panels.right.collapsed).toBe(false);
-    expect(library.panels.right.size.fullWidth).toBe(true);
+    expect(library.panel.collapsed).toBe(false);
+    expect(library.panel.size.fullWidth).toBe(true);
     expect(library.composerOverlay.visible).toBe(false);
     expect(library.agentDock).toBeNull();
     expect(makeWorkbenchSceneKey(library.owner)).toBe("library");
@@ -234,7 +231,7 @@ describe("WorkbenchScene", () => {
     const home = protectedPrimary(inbox);
     expect(makeWorkbenchSceneKey(inbox.owner)).toBe("inbox");
     expect(home).toEqual(inboxSurface(home.id, LIBRARY_INBOX));
-    expect(inbox.panels.right.layout.root).toMatchObject({ type: "leaf", tabIds: [home.id] });
+    expect(inbox.panel.layout.root).toMatchObject({ type: "leaf", tabIds: [home.id] });
     expect(inbox.composerOverlay.visible).toBe(false);
     expect(inbox.agentDock).toBeNull();
 
@@ -246,17 +243,15 @@ describe("WorkbenchScene", () => {
       stateKey: 0,
       state: null,
     };
-    const withPage = createWorkbenchSceneSurface(inbox, { panelId: "right", surface: libraryPage });
-    expect(withPage.panels.right.layout.root).toMatchObject({
+    const withPage = createWorkbenchSceneSurface(inbox, { surface: libraryPage });
+    expect(withPage.panel.layout.root).toMatchObject({
       tabIds: [home.id, "library-page"],
     });
     expect(WorkbenchSceneSnapshotSchema.parse(withPage)).toEqual(withPage);
 
     // Only Library content opens beside the Library Inbox.
-    expect(
-      createWorkbenchSceneSurface(inbox, { panelId: "right", surface: browserSurface() }),
-    ).toBe(inbox);
-    // The Inbox Home cannot be closed or sent to the bottom panel.
+    expect(createWorkbenchSceneSurface(inbox, { surface: browserSurface() })).toBe(inbox);
+    // The Inbox Home cannot be closed.
     expect(removeWorkbenchSceneSurface(withPage, home.id)).toBe(withPage);
     expect(
       WorkbenchSceneSnapshotSchema.safeParse({
@@ -273,7 +268,6 @@ describe("WorkbenchScene", () => {
         identityFactory: identityFactory("library"),
       }),
       {
-        panelId: "right",
         surface: {
           id: "library-page",
           kind: "page_stage",
@@ -295,22 +289,108 @@ describe("WorkbenchScene", () => {
     expect(WorkbenchSceneSnapshotSchema.parse(savedLibrary)).toEqual(library);
   });
 
+  describe("a saved bottom panel", () => {
+    const terminal = (id: string): WorkbenchSurfaceDescriptor => ({
+      id,
+      kind: "terminal",
+      titleSnapshot: "Terminal",
+      config: {
+        terminalSessionId: `${id}:shell`,
+        context: { kind: "session", sessionId: "session-1" },
+      },
+      stateKey: 0,
+      state: null,
+    });
+    const leaf = (id: string, tabIds: string[], activeTabId = tabIds[0] ?? null) => ({
+      version: 2,
+      root: { id, type: "leaf", tabIds, activeTabId, mruTabIds: activeTabId ? [activeTabId] : [] },
+      activeLeafId: id,
+      mruLeafIds: [id],
+      maximizedLeafId: null,
+    });
+    const saved = (input: {
+      readonly right: string[];
+      readonly bottom: string[];
+      readonly bottomActive?: string;
+      readonly rightCollapsed: boolean;
+    }) => {
+      const { panel: _panel, ...scene } = materializeInitialWorkbenchScene(
+        { kind: "session", sessionId: "session-1" },
+        { identityFactory: identityFactory("session") },
+      );
+      return {
+        ...scene,
+        version: 11,
+        panelSurfacesById: Object.fromEntries(
+          [...input.right, ...input.bottom].map((id) => [
+            id,
+            id.startsWith("shell") ? terminal(id) : browserSurface(id),
+          ]),
+        ),
+        panels: {
+          right: {
+            collapsed: input.rightCollapsed,
+            size: { widthPx: 480, fullWidth: false },
+            layout: leaf("right-leaf", input.right),
+          },
+          bottom: {
+            collapsed: false,
+            size: { heightPx: 280 },
+            layout: leaf("bottom-leaf", input.bottom, input.bottomActive),
+          },
+        },
+        lastFocusedPanelId: "bottom",
+      };
+    };
+
+    test("moves its tabs behind the content tabs, keeping what shows and the shells they run", () => {
+      const migrated = WorkbenchSceneSnapshotSchema.parse(
+        saved({ right: ["page-a"], bottom: ["shell-1", "shell-2"], rightCollapsed: true }),
+      );
+
+      expect(migrated.version).toBe(WORKBENCH_SCENE_VERSION);
+      expect(migrated.panel).toMatchObject({ collapsed: true, size: { widthPx: 480 } });
+      expect(migrated.panel.layout.root).toMatchObject({
+        tabIds: ["page-a", "shell-1", "shell-2"],
+        activeTabId: "page-a",
+      });
+      expect(migrated.panelSurfacesById["shell-2"]).toEqual(terminal("shell-2"));
+      expect(migrated).not.toHaveProperty("panels");
+      expect(WorkbenchSceneSnapshotSchema.parse(migrated)).toEqual(migrated);
+    });
+
+    test("leaves its own tab selected when the content panel was empty", () => {
+      const migrated = WorkbenchSceneSnapshotSchema.parse(
+        saved({
+          right: [],
+          bottom: ["shell-1", "shell-2"],
+          bottomActive: "shell-2",
+          rightCollapsed: true,
+        }),
+      );
+
+      expect(migrated.panel.collapsed).toBe(true);
+      expect(migrated.panel.layout.root).toMatchObject({
+        tabIds: ["shell-1", "shell-2"],
+        activeTabId: "shell-2",
+      });
+    });
+  });
+
   test("owns each panel surface exactly once and never allows closing primary", () => {
     const initial = projectScene();
     const withBrowser = createWorkbenchSceneSurface(initial, {
-      panelId: "right",
       surface: browserSurface(),
     });
 
     expect(withBrowser.panelSurfacesById["browser-surface"]).toEqual(browserSurface());
-    expect(withBrowser.panels.right.layout.root).toMatchObject({
+    expect(withBrowser.panel.layout.root).toMatchObject({
       type: "leaf",
       tabIds: [protectedPrimary(initial).id, "browser-surface"],
     });
     expect(WorkbenchSceneSnapshotSchema.parse(withBrowser)).toEqual(withBrowser);
     expect(
       createWorkbenchSceneSurface(withBrowser, {
-        panelId: "bottom",
         surface: browserSurface(),
       }),
     ).toBe(withBrowser);
@@ -326,13 +406,12 @@ describe("WorkbenchScene", () => {
       inboxSurface(protectedPrimary(migrated).id, projectInbox("project-1")),
     );
     expect(migrated.primary?.id).toBe(saved.primary?.id);
-    expect(migrated.panels).toEqual(saved.panels);
+    expect(migrated.panel).toEqual(saved.panel);
     // A current Project Scene keeps only its Inbox as Home; a Database View is an ordinary tab.
     expect(WorkbenchSceneSnapshotSchema.safeParse(databaseHome(projectScene())).success).toBe(
       false,
     );
     const withBoard = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "right",
       surface: projectDatabase("board"),
     });
     expect(WorkbenchSceneSnapshotSchema.parse(withBoard)).toEqual(withBoard);
@@ -378,7 +457,6 @@ describe("WorkbenchScene", () => {
       state: null,
     };
     const durable = createWorkbenchSceneSurface(session, {
-      panelId: "right",
       surface: imageSurface as WorkbenchSurfaceDescriptor,
     });
 
@@ -415,7 +493,6 @@ describe("WorkbenchScene", () => {
       identityFactory: identityFactory("library"),
     });
     const withPage = createWorkbenchSceneSurface(pages, {
-      panelId: "right",
       surface: {
         id: "library-page",
         kind: "page_stage",
@@ -439,11 +516,9 @@ describe("WorkbenchScene", () => {
 
   test("keeps Scene close selection at the active tab's physical index", () => {
     const withMiddle = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "right",
       surface: browserSurface("middle-browser"),
     });
     const withRight = createWorkbenchSceneSurface(withMiddle, {
-      panelId: "right",
       surface: {
         id: "right-page",
         kind: "page_stage",
@@ -455,17 +530,12 @@ describe("WorkbenchScene", () => {
         state: null,
       },
     });
-    const leafId = withRight.panels.right.layout.activeLeafId;
-    const middleActive = activateWorkbenchSceneSurface(
-      withRight,
-      "right",
-      leafId,
-      "middle-browser",
-    );
+    const leafId = withRight.panel.layout.activeLeafId;
+    const middleActive = activateWorkbenchSceneSurface(withRight, leafId, "middle-browser");
 
     const removed = removeWorkbenchSceneSurface(middleActive, "middle-browser");
 
-    expect(getWorkbenchPanelActiveLeaf(removed.panels.right.layout).activeTabId).toBe("right-page");
+    expect(getWorkbenchPanelActiveLeaf(removed.panel.layout).activeTabId).toBe("right-page");
   });
 
   test("collects Page presence only from visible active Scene tabs", () => {
@@ -480,21 +550,22 @@ describe("WorkbenchScene", () => {
       state: null,
     };
     const withPage = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "bottom",
       surface: pageSurface,
     });
 
     expect([...collectWorkbenchScenePresentedPageIds(withPage)]).toEqual(["page:visible"]);
 
     const withBackgroundPage = createWorkbenchSceneSurface(withPage, {
-      panelId: "bottom",
       surface: browserSurface(),
     });
     expect([...collectWorkbenchScenePresentedPageIds(withBackgroundPage)]).toEqual([]);
 
-    const collapsed = patchWorkbenchScenePanel(withPage, "bottom", {
-      collapsed: true,
-    });
+    const session = createWorkbenchSceneSurface(
+      materializeInitialWorkbenchScene({ kind: "session", sessionId: "session-1" }),
+      { surface: pageSurface },
+    );
+    expect([...collectWorkbenchScenePresentedPageIds(session)]).toEqual(["page:visible"]);
+    const collapsed = patchWorkbenchScenePanel(session, { collapsed: true });
     expect([...collectWorkbenchScenePresentedPageIds(collapsed)]).toEqual([]);
   });
 
@@ -519,7 +590,7 @@ describe("WorkbenchScene", () => {
         ];
       }),
     );
-    const root = seed.panels.right.layout.root;
+    const root = seed.panel.layout.root;
     if (root.type !== "leaf") throw new Error("Expected one right panel leaf");
     const legacy: WorkbenchSceneSnapshotV4 = {
       ...seed,
@@ -537,17 +608,14 @@ describe("WorkbenchScene", () => {
         },
       },
       panelSurfacesById: surfaces,
-      panels: {
-        ...seed.panels,
-        right: {
-          ...seed.panels.right,
-          layout: {
-            ...seed.panels.right.layout,
-            root: {
-              ...root,
-              tabIds: ["library-root", ...Object.keys(surfaces)],
-              activeTabId: "library-root",
-            },
+      panel: {
+        ...seed.panel,
+        layout: {
+          ...seed.panel.layout,
+          root: {
+            ...root,
+            tabIds: ["library-root", ...Object.keys(surfaces)],
+            activeTabId: "library-root",
           },
         },
       },
@@ -561,14 +629,14 @@ describe("WorkbenchScene", () => {
       WORKBENCH_SCENE_MAX_PANEL_SURFACES,
     );
     expect(migrated.panelSurfacesById["library-root"]).toBeDefined();
-    expect(flattenWorkbenchPanelTabIds(migrated.panels.right.layout)).toContain("library-root");
+    expect(flattenWorkbenchPanelTabIds(migrated.panel.layout)).toContain("library-root");
     expect(WorkbenchSceneSnapshotSchema.parse(migrated)).toEqual(migrated);
   });
 
   test("keeps Pages from a legacy Resource Scene and drops Browser tabs", () => {
     const seed = projectScene();
     const primary = protectedPrimary(seed);
-    const root = seed.panels.right.layout.root;
+    const root = seed.panel.layout.root;
     if (root.type !== "leaf") throw new Error("Expected one right panel leaf");
     const legacy: WorkbenchSceneSnapshotV4 = {
       ...seed,
@@ -598,17 +666,14 @@ describe("WorkbenchScene", () => {
         },
         browser: browserSurface("browser"),
       },
-      panels: {
-        ...seed.panels,
-        right: {
-          ...seed.panels.right,
-          layout: {
-            ...seed.panels.right.layout,
-            root: {
-              ...root,
-              tabIds: ["library-root", "project-page", "browser"],
-              activeTabId: "project-page",
-            },
+      panel: {
+        ...seed.panel,
+        layout: {
+          ...seed.panel.layout,
+          root: {
+            ...root,
+            tabIds: ["library-root", "project-page", "browser"],
+            activeTabId: "project-page",
           },
         },
       },
@@ -619,14 +684,14 @@ describe("WorkbenchScene", () => {
     const migrated = migrateWorkbenchSceneV4ToV5(legacy);
 
     expect(Object.keys(migrated.panelSurfacesById)).toEqual(["library-root", "project-page"]);
-    expect(flattenWorkbenchPanelTabIds(migrated.panels.right.layout)).toEqual([
+    expect(flattenWorkbenchPanelTabIds(migrated.panel.layout)).toEqual([
       "library-root",
       "project-page",
     ]);
     expect(WorkbenchSceneSnapshotSchema.parse(migrated)).toEqual(migrated);
   });
 
-  test("rejects owner-root primary mismatches and duplicate placement", () => {
+  test("rejects owner-root primary mismatches and tabs without a surface", () => {
     const project = projectScene();
     const mismatched = {
       ...project,
@@ -635,41 +700,34 @@ describe("WorkbenchScene", () => {
     expect(() => WorkbenchSceneSnapshotSchema.parse(mismatched)).toThrow();
 
     const withBrowser = createWorkbenchSceneSurface(project, {
-      panelId: "right",
       surface: browserSurface(),
     });
-    const duplicated = {
+    const orphaned = {
       ...withBrowser,
-      panels: {
-        ...withBrowser.panels,
-        bottom: {
-          ...withBrowser.panels.bottom,
-          layout: withBrowser.panels.right.layout,
-        },
-      },
+      panelSurfacesById: {},
     };
-    expect(() => WorkbenchSceneSnapshotSchema.parse(duplicated)).toThrow();
+    expect(() => WorkbenchSceneSnapshotSchema.parse(orphaned)).toThrow();
   });
 
   test.each(["left", "right"] as const)(
     "retains Session content on the %s through schema, normalization and cloning",
     (side) => {
       const initial = materializeInitialWorkbenchScene({ kind: "session", sessionId: "session-1" });
-      expect(initial.panels.right).not.toHaveProperty("side");
-      const placed = patchWorkbenchScenePanel(initial, "right", { side });
+      expect(initial.panel).not.toHaveProperty("side");
+      const placed = patchWorkbenchScenePanel(initial, { side });
       const restored = normalizeWorkbenchScene(WorkbenchSceneSnapshotSchema.parse(placed));
       const cloned = cloneWorkbenchSceneLayoutForNewWindow(
         { scenesByOwnerKey: { "session:session-1": restored } },
         identityFactory("side-clone"),
       ).scenesByOwnerKey["session:session-1"]!;
 
-      expect(restored.panels.right.side).toBe(side);
-      expect(cloned.panels.right.side).toBe(side);
+      expect(restored.panel.side).toBe(side);
+      expect(cloned.panel.side).toBe(side);
       expect(WorkbenchSceneSnapshotSchema.parse(cloned)).toEqual(cloned);
       expect(
         WorkbenchSceneSnapshotSchema.safeParse({
           ...placed,
-          panels: { ...placed.panels, right: { ...placed.panels.right, side: "up" } },
+          panel: { ...placed.panel, side: "up" },
         }).success,
       ).toBe(false);
     },
@@ -685,20 +743,16 @@ describe("WorkbenchScene", () => {
       const initial = materializeInitialWorkbenchScene(owner);
       const restored = normalizeWorkbenchScene({
         ...initial,
-        panels: {
-          right: { ...initial.panels.right, side: "left" },
-          bottom: { ...initial.panels.bottom, side: "right" },
-        },
+        panel: { ...initial.panel, side: "left" },
       });
-      const patched = patchWorkbenchScenePanel(restored, "right", {
+      const patched = patchWorkbenchScenePanel(restored, {
         side: "left",
         collapsed: true,
       });
 
-      expect(restored.panels.right).not.toHaveProperty("side");
-      expect(restored.panels.bottom).not.toHaveProperty("side");
-      expect(patched.panels.right).not.toHaveProperty("side");
-      expect(patched.panels.right).toMatchObject({ collapsed: false, size: { fullWidth: true } });
+      expect(restored.panel).not.toHaveProperty("side");
+      expect(patched.panel).not.toHaveProperty("side");
+      expect(patched.panel).toMatchObject({ collapsed: false, size: { fullWidth: true } });
       expect(WorkbenchSceneSnapshotSchema.parse(patched)).toEqual(patched);
     },
   );
@@ -707,82 +761,72 @@ describe("WorkbenchScene", () => {
     "collapse and reopen preserve fullWidth=%s for a Session",
     (fullWidth) => {
       const initial = materializeInitialWorkbenchScene({ kind: "session", sessionId: "session-1" });
-      const open = patchWorkbenchScenePanel(initial, "right", {
+      const open = patchWorkbenchScenePanel(initial, {
         collapsed: false,
         size: { fullWidth },
       });
-      const collapsed = patchWorkbenchScenePanel(open, "right", { collapsed: true });
+      const collapsed = patchWorkbenchScenePanel(open, { collapsed: true });
       const restored = normalizeWorkbenchScene(WorkbenchSceneSnapshotSchema.parse(collapsed));
-      const reopened = patchWorkbenchScenePanel(restored, "right", { collapsed: false });
+      const reopened = patchWorkbenchScenePanel(restored, { collapsed: false });
 
-      expect(restored.panels.right).toMatchObject({ collapsed: true, size: { fullWidth } });
-      expect(reopened.panels.right).toMatchObject({ collapsed: false, size: { fullWidth } });
-      const hidden = patchWorkbenchScenePanel(reopened, "right", {
+      expect(restored.panel).toMatchObject({ collapsed: true, size: { fullWidth } });
+      expect(reopened.panel).toMatchObject({ collapsed: false, size: { fullWidth } });
+      const hidden = patchWorkbenchScenePanel(reopened, {
         collapsed: true,
         size: { fullWidth: false },
       });
-      expect(hidden.panels.right).toMatchObject({ collapsed: true, size: { fullWidth: false } });
+      expect(hidden.panel).toMatchObject({ collapsed: true, size: { fullWidth: false } });
     },
   );
 
   test("keeps a Project right surface stack open and full width", () => {
     const project = projectScene();
-    const maximized = patchWorkbenchScenePanel(project, "right", {
+    const maximized = patchWorkbenchScenePanel(project, {
       collapsed: false,
       size: { fullWidth: true },
     });
-    const collapsed = patchWorkbenchScenePanel(maximized, "right", {
+    const collapsed = patchWorkbenchScenePanel(maximized, {
       collapsed: true,
     });
 
-    expect(maximized.panels.right.size.fullWidth).toBe(true);
-    expect(collapsed.panels.right.collapsed).toBe(false);
-    expect(collapsed.panels.right.size.fullWidth).toBe(true);
+    expect(maximized.panel.size.fullWidth).toBe(true);
+    expect(collapsed.panel.collapsed).toBe(false);
+    expect(collapsed.panel.size.fullWidth).toBe(true);
   });
 
   test("a Project keeps the group the person activates beside its Home group", () => {
     const withBrowser = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "right",
       surface: browserSurface(),
     });
-    const homeLeafId = withBrowser.panels.right.layout.activeLeafId;
+    const homeLeafId = withBrowser.panel.layout.activeLeafId;
     const split = splitWorkbenchSceneLeaf(withBrowser, {
-      panelId: "right",
       leafId: homeLeafId,
       side: "right",
       surfaceId: "browser-surface",
     });
-    const siblingLeafId = listWorkbenchPanelLeaves(split.panels.right.layout).find(
+    const siblingLeafId = listWorkbenchPanelLeaves(split.panel.layout).find(
       (leaf) => leaf.id !== homeLeafId,
     )!.id;
 
-    const home = activateWorkbenchSceneSurface(split, "right", homeLeafId);
-    const sibling = activateWorkbenchSceneSurface(home, "right", siblingLeafId);
+    const home = activateWorkbenchSceneSurface(split, homeLeafId);
+    const sibling = activateWorkbenchSceneSurface(home, siblingLeafId);
 
-    expect(home.panels.right.layout.activeLeafId).toBe(homeLeafId);
-    expect(sibling.panels.right.layout.activeLeafId).toBe(siblingLeafId);
-    expect(sibling.panels.right.layout.root).toMatchObject({
+    expect(home.panel.layout.activeLeafId).toBe(homeLeafId);
+    expect(sibling.panel.layout.activeLeafId).toBe(siblingLeafId);
+    expect(sibling.panel.layout.root).toMatchObject({
       first: { tabIds: [protectedPrimary(split).id] },
     });
   });
 
   test("protects the Project root surface through panel mutations", () => {
     const initial = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "right",
       surface: browserSurface(),
     });
-    const rootLeafId = initial.panels.right.layout.activeLeafId;
+    const rootLeafId = initial.panel.layout.activeLeafId;
 
     expect(removeWorkbenchSceneSurface(initial, protectedPrimary(initial).id)).toBe(initial);
     expect(
-      moveWorkbenchSceneSurface(initial, {
-        surfaceId: protectedPrimary(initial).id,
-        targetPanelId: "bottom",
-      }),
-    ).toBe(initial);
-    expect(
       splitWorkbenchSceneLeaf(initial, {
-        panelId: "right",
         leafId: rootLeafId,
         side: "right",
         surfaceId: protectedPrimary(initial).id,
@@ -790,17 +834,15 @@ describe("WorkbenchScene", () => {
     ).toBe(initial);
     expect(
       mergeWorkbenchSceneLeaf(initial, {
-        panelId: "right",
         leafId: rootLeafId,
       }),
     ).toBe(initial);
 
     const reordered = reorderWorkbenchSceneSurfaces(initial, {
-      panelId: "right",
       leafId: rootLeafId,
       orderedSurfaceIds: ["browser-surface", protectedPrimary(initial).id],
     });
-    expect(reordered.panels.right.layout.root).toMatchObject({
+    expect(reordered.panel.layout.root).toMatchObject({
       type: "leaf",
       tabIds: [protectedPrimary(initial).id, "browser-surface"],
     });
@@ -809,7 +851,7 @@ describe("WorkbenchScene", () => {
 
   test("migrates an active Project Conversation surface into Agent Dock", () => {
     const current = databaseHome(projectScene());
-    if (current.panels.right.layout.root.type !== "leaf") {
+    if (current.panel.layout.root.type !== "leaf") {
       throw new Error("Expected a single Project root leaf");
     }
     const withoutDock = sceneV2Fields(current);
@@ -826,20 +868,17 @@ describe("WorkbenchScene", () => {
           state: null,
         },
       },
-      panels: {
-        ...current.panels,
-        right: {
-          ...current.panels.right,
-          collapsed: true,
-          size: { ...current.panels.right.size, fullWidth: false },
-          layout: {
-            ...current.panels.right.layout,
-            root: {
-              ...current.panels.right.layout.root,
-              tabIds: ["conversation-1"],
-              activeTabId: "conversation-1",
-              mruTabIds: ["conversation-1"],
-            },
+      panel: {
+        ...current.panel,
+        collapsed: true,
+        size: { ...current.panel.size, fullWidth: false },
+        layout: {
+          ...current.panel.layout,
+          root: {
+            ...current.panel.layout.root,
+            tabIds: ["conversation-1"],
+            activeTabId: "conversation-1",
+            mruTabIds: ["conversation-1"],
           },
         },
       },
@@ -917,7 +956,6 @@ describe("WorkbenchScene", () => {
   test("removes the v5 synthetic Database layout from Scene identity", () => {
     const board = projectDatabase("board");
     const current = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "right",
       surface: board,
     });
     const legacy = {
@@ -962,7 +1000,6 @@ describe("WorkbenchScene", () => {
   ])("a saved Browser tab keeps the size its page was tried at ($deviceToolbar)", (input) => {
     const browser = browserSurface();
     const scene = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "right",
       surface: browser,
     });
     const restored = WorkbenchSceneSnapshotSchema.parse({
@@ -986,7 +1023,6 @@ describe("WorkbenchScene", () => {
         composerOverlay: { visible: false },
       },
       {
-        panelId: "right",
         surface: browserSurface(),
       },
     );
@@ -1016,7 +1052,6 @@ describe("WorkbenchScene", () => {
 
   test("keeps Project runtime surfaces but refuses Session-only Review", () => {
     const withTerminal = createWorkbenchSceneSurface(projectScene(), {
-      panelId: "bottom",
       surface: {
         id: "terminal-surface",
         kind: "terminal",
@@ -1030,7 +1065,6 @@ describe("WorkbenchScene", () => {
       },
     });
     const withReview = createWorkbenchSceneSurface(withTerminal, {
-      panelId: "right",
       surface: {
         id: "review-surface",
         kind: "review",
@@ -1068,22 +1102,19 @@ describe("WorkbenchScene", () => {
           state: null,
         },
       },
-      panels: {
-        ...scene.panels,
-        right: {
-          ...scene.panels.right,
-          layout: moveWorkbenchPanelTab(scene.panels.right.layout, {
-            tabId: reviewId,
-            targetLeafId: scene.panels.right.layout.activeLeafId,
-          }),
-        },
+      panel: {
+        ...scene.panel,
+        layout: moveWorkbenchPanelTab(scene.panel.layout, {
+          tabId: reviewId,
+          targetLeafId: scene.panel.layout.activeLeafId,
+        }),
       },
     };
 
     const recovered = WorkbenchSceneSnapshotSchema.parse(invalidPersistedScene);
 
     expect(recovered.panelSurfacesById[reviewId]).toBeUndefined();
-    expect(flattenWorkbenchPanelTabIds(recovered.panels.right.layout)).not.toContain(reviewId);
+    expect(flattenWorkbenchPanelTabIds(recovered.panel.layout)).not.toContain(reviewId);
     expect(recovered.primary).toEqual(scene.primary);
   });
 
@@ -1145,7 +1176,6 @@ describe("WorkbenchScene", () => {
       },
     );
     const withReview = createWorkbenchSceneSurface(session, {
-      panelId: "right",
       surface: {
         id: "review-session",
         kind: "review",
@@ -1159,9 +1189,7 @@ describe("WorkbenchScene", () => {
     expect(enforceWorkbenchSessionReviewEligibility(withReview, true)).toBe(withReview);
     const eligible = enforceWorkbenchSessionReviewEligibility(withReview, false);
     expect(eligible.panelSurfacesById["review-session"]).toBeUndefined();
-    expect(flattenWorkbenchPanelTabIds(eligible.panels.right.layout)).not.toContain(
-      "review-session",
-    );
+    expect(flattenWorkbenchPanelTabIds(eligible.panel.layout)).not.toContain("review-session");
     expect(eligible.touchedAt).toBe(withReview.touchedAt);
   });
 });
@@ -1170,7 +1198,6 @@ test("cloning a window preserves canonical file resources and gives their groups
   const scene = materializeInitialWorkbenchScene({ kind: "session", sessionId: "session" });
   const id = "file:local:/workspace/file.ts";
   const original = createWorkbenchSceneSurface(scene, {
-    panelId: "right",
     surface: {
       id,
       kind: "files",
@@ -1190,9 +1217,7 @@ test("cloning a window preserves canonical file resources and gives their groups
     scenesByOwnerKey: { "session:session": original },
   }).scenesByOwnerKey["session:session"];
   expect(cloned.panelSurfacesById[id]).toEqual(original.panelSurfacesById[id]);
-  expect(cloned.panels.right.layout.activeLeafId).not.toBe(
-    original.panels.right.layout.activeLeafId,
-  );
+  expect(cloned.panel.layout.activeLeafId).not.toBe(original.panel.layout.activeLeafId);
   expect(WorkbenchSceneSnapshotSchema.safeParse(cloned).success).toBe(true);
 });
 
@@ -1213,14 +1238,10 @@ test("Library and Inbox host files survive save, restore, move, and window cloni
         path: "/work/file.ts",
       },
     };
-    const opened = createWorkbenchSceneSurface(scene, { panelId: "right", surface });
-    const moved = moveWorkbenchSceneSurface(opened, {
-      surfaceId: surface.id,
-      targetPanelId: "bottom",
-    });
-    const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(moved)));
+    const opened = createWorkbenchSceneSurface(scene, { surface });
+    const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(opened)));
     expect(restored.panelSurfacesById[surface.id]).toEqual(surface);
-    expect(flattenWorkbenchPanelTabIds(restored.panels.bottom.layout)).toContain(surface.id);
+    expect(flattenWorkbenchPanelTabIds(restored.panel.layout)).toContain(surface.id);
     const key = makeWorkbenchSceneKey(owner);
     const cloned = cloneWorkbenchSceneLayoutForNewWindow({ scenesByOwnerKey: { [key]: restored } })
       .scenesByOwnerKey[key]!;
@@ -1229,7 +1250,6 @@ test("Library and Inbox host files survive save, restore, move, and window cloni
     );
     expect(
       createWorkbenchSceneSurface(scene, {
-        panelId: "right",
         surface: { ...surface, config: { ...surface.config, projectId: "unrelated" } },
       }),
     ).toBe(scene);
@@ -1251,7 +1271,7 @@ describe("Page File surfaces", () => {
     },
   };
   test.each(["session", "project", "library", "inbox"] as const)(
-    "round-trips Page Files in both panels of a %s Scene",
+    "round-trips Page Files in a %s Scene",
     (kind) => {
       const owner =
         kind === "session"
@@ -1259,16 +1279,13 @@ describe("Page File surfaces", () => {
           : kind === "project"
             ? { kind, projectId: "project" }
             : { kind };
-      for (const panelId of ["right", "bottom"] as const) {
-        const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-          panelId,
-          surface,
-        });
-        const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(scene)));
-        expect(restored.panelSurfacesById[surface.id]).toEqual(surface);
-        expect(flattenWorkbenchPanelTabIds(restored.panels[panelId].layout)).toContain(surface.id);
-        expect(normalizeWorkbenchScene(restored).panelSurfacesById[surface.id]).toEqual(surface);
-      }
+      const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
+        surface,
+      });
+      const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(scene)));
+      expect(restored.panelSurfacesById[surface.id]).toEqual(surface);
+      expect(flattenWorkbenchPanelTabIds(restored.panel.layout)).toContain(surface.id);
+      expect(normalizeWorkbenchScene(restored).panelSurfacesById[surface.id]).toEqual(surface);
     },
   );
   test("uses Page and File identity across title and path changes", () => {
@@ -1321,11 +1338,10 @@ test("restores a Skill locator and keeps its selection when cloning the Scene", 
     stateKey: 0,
   } as const;
   const initial = materializeInitialWorkbenchScene(owner);
-  const created = createWorkbenchSceneSurface(initial, { panelId: "right", surface });
+  const created = createWorkbenchSceneSurface(initial, { surface });
   const scene = activateWorkbenchSceneSurface(
     created,
-    "right",
-    created.panels.right.layout.activeLeafId!,
+    created.panel.layout.activeLeafId!,
     surface.id,
   );
   const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(scene)));
@@ -1344,7 +1360,7 @@ test("restores a Skill locator and keeps its selection when cloning the Scene", 
     { scenesByOwnerKey: { [key]: restored } },
     identityFactory("clone"),
   ).scenesByOwnerKey[key]!;
-  const selected = getWorkbenchPanelActiveLeaf(clone.panels.right.layout)?.activeTabId;
+  const selected = getWorkbenchPanelActiveLeaf(clone.panel.layout)?.activeTabId;
   expect(selected).not.toBe(surface.id);
   expect(clone.panelSurfacesById[selected!]).toMatchObject({
     kind: "skill",
@@ -1368,7 +1384,7 @@ test("round trips a Project's plugin file tab with its host-qualified target", (
       file: { hostId: "local", path: "/workspace/notes.fieldnote" },
     },
   } satisfies WorkbenchSurfaceDescriptor;
-  const next = createWorkbenchSceneSurface(scene, { panelId: "right", surface });
+  const next = createWorkbenchSceneSurface(scene, { surface });
   const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(next)));
   expect(restored.panelSurfacesById[surface.id]).toEqual(surface);
   expect(
@@ -1397,7 +1413,7 @@ test("round trips a thread app and rejects binding it to another chat", () => {
       sessionId: "chat",
     },
   } satisfies WorkbenchSurfaceDescriptor;
-  const next = createWorkbenchSceneSurface(scene, { panelId: "right", surface });
+  const next = createWorkbenchSceneSurface(scene, { surface });
   const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(next)));
   expect(restored.panelSurfacesById[surface.id]).toEqual(surface);
   expect(
@@ -1433,17 +1449,13 @@ test("migrates legacy Page and File routes without collapsing adjacent copies", 
     stateKey: 0,
     state: null,
   } as const;
-  const scene = createWorkbenchSceneSurface(projectScene(), { panelId: "right", surface: first });
-  const right = splitWorkbenchSceneLeaf(
-    createWorkbenchSceneSurface(scene, { panelId: "right", surface: second }),
-    {
-      panelId: "right",
-      side: "right",
-      leafId: scene.panels.right.layout.activeLeafId,
-      surfaceId: second.id,
-    },
-  );
-  const current = createWorkbenchSceneSurface(right, { panelId: "right", surface: file });
+  const scene = createWorkbenchSceneSurface(projectScene(), { surface: first });
+  const right = splitWorkbenchSceneLeaf(createWorkbenchSceneSurface(scene, { surface: second }), {
+    side: "right",
+    leafId: scene.panel.layout.activeLeafId,
+    surfaceId: second.id,
+  });
+  const current = createWorkbenchSceneSurface(right, { surface: file });
   const legacy = {
     ...current,
     version: 10,
@@ -1461,7 +1473,7 @@ test("migrates legacy Page and File routes without collapsing adjacent copies", 
   };
   const restored = WorkbenchSceneSnapshotSchema.parse(legacy);
   expect(restored).toEqual(current);
-  const leaves = listWorkbenchPanelLeaves(restored.panels.right.layout);
+  const leaves = listWorkbenchPanelLeaves(restored.panel.layout);
   expect(leaves.find((leaf) => leaf.tabIds.includes(first.id))?.id).not.toBe(
     leaves.find((leaf) => leaf.tabIds.includes(second.id))?.id,
   );
@@ -1522,32 +1534,23 @@ test("protects the Customize Home and restores and clones its item tabs", () => 
     false,
   );
   const withItems = [instruction, file, plugin].reduce(
-    (scene, surface) => createWorkbenchSceneSurface(scene, { panelId: "right", surface }),
+    (scene, surface) => createWorkbenchSceneSurface(scene, { surface }),
     original,
   );
-  expect(withItems.panels.right).toMatchObject({ collapsed: false, size: { fullWidth: true } });
-  expect(flattenWorkbenchPanelTabIds(withItems.panels.right.layout)[0]).toBe(home.id);
+  expect(withItems.panel).toMatchObject({ collapsed: false, size: { fullWidth: true } });
+  expect(flattenWorkbenchPanelTabIds(withItems.panel.layout)[0]).toBe(home.id);
   expect(removeWorkbenchSceneSurface(withItems, home.id)).toBe(withItems);
-  expect(
-    moveWorkbenchSceneSurface(withItems, {
-      surfaceId: home.id,
-      targetPanelId: "bottom",
-    }),
-  ).toBe(withItems);
   const malformed = {
     ...withItems,
-    panels: {
-      right: {
-        ...withItems.panels.right,
-        layout: {
-          ...withItems.panels.right.layout,
-          root: {
-            ...getWorkbenchPanelActiveLeaf(withItems.panels.right.layout),
-            tabIds: [file.id, home.id, instruction.id, plugin.id],
-          },
+    panel: {
+      ...withItems.panel,
+      layout: {
+        ...withItems.panel.layout,
+        root: {
+          ...getWorkbenchPanelActiveLeaf(withItems.panel.layout),
+          tabIds: [file.id, home.id, instruction.id, plugin.id],
         },
       },
-      bottom: withItems.panels.bottom,
     },
   };
   expect(WorkbenchSceneSnapshotSchema.safeParse(malformed).success).toBe(false);

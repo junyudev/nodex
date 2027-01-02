@@ -282,7 +282,6 @@
   },
   "open_tab": {
     "observationId": "00000000-0000-4000-8000-000000000001",
-    "panelId": "right",
     "groupId": "value",
     "target": {
       "kind": "page",
@@ -299,31 +298,26 @@
   },
   "move_tab": {
     "observationId": "00000000-0000-4000-8000-000000000001",
-    "panelId": "right",
     "groupId": "value",
     "tabId": "value",
     "index": 1
   },
   "reorder_tabs": {
     "observationId": "00000000-0000-4000-8000-000000000001",
-    "panelId": "right",
     "groupId": "value",
     "tabIds": []
   },
   "split_tab_group": {
     "observationId": "00000000-0000-4000-8000-000000000001",
-    "panelId": "right",
     "groupId": "value",
     "side": "left"
   },
   "merge_tab_group": {
     "observationId": "00000000-0000-4000-8000-000000000001",
-    "panelId": "right",
     "groupId": "value"
   },
   "set_panel_state": {
     "observationId": "00000000-0000-4000-8000-000000000001",
-    "panelId": "right",
     "collapsed": true
   },
   "navigate_to_session": {

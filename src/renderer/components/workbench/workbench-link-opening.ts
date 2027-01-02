@@ -90,11 +90,11 @@ export function createWorkbenchLinkPresenter(port: {
             surface?.kind === "browser" && surface.config.browserTabId === page.browserTabId,
         )
       : undefined;
-    if (page && !opener?.panelId) return false;
+    if (page && !opener?.groupId) return false;
     const { presentationIntent, url } = request;
     if (presentationIntent === "new-window") return await port.openWindow(url);
 
-    if (opener?.panelId) {
+    if (opener?.groupId) {
       const inBackground = request.disposition === "new-background-tab" || !opener.visible;
       const opened = await port.navigator.presentPanelSurface({
         owner,
@@ -111,7 +111,6 @@ export function createWorkbenchLinkPresenter(port: {
           },
         },
         target: {
-          panelId: opener.panelId,
           placement: { kind: "same-group", sourceSurfaceId: opener.tabId },
           afterSource: true,
         },
@@ -133,7 +132,7 @@ export function createWorkbenchLinkPresenter(port: {
     const result = await port.navigator.presentPanelSurface({
       owner,
       request: { kind: "browser", config: open?.config ?? { url } },
-      target: { panelId: "right", bringOpenTab: presentationIntent !== undefined },
+      target: {},
       mode: "durable",
       navigation: "background",
       tab: inBackground ? "background" : "activate",
@@ -141,12 +140,12 @@ export function createWorkbenchLinkPresenter(port: {
     if (result.status !== "presented") return false;
     if (!inBackground && !presentationIntent) return true;
     port.windowOwner.setScene(owner, (current = materializeInitialWorkbenchScene(owner)) =>
-      patchWorkbenchScenePanel(current, "right", {
+      patchWorkbenchScenePanel(current, {
         collapsed: false,
         ...(presentationIntent
           ? {
               size: {
-                ...current.panels.right.size,
+                ...current.panel.size,
                 fullWidth: presentationIntent === "full-width",
               },
             }

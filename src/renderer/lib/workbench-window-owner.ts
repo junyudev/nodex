@@ -5,7 +5,6 @@ import type { ChatSearchReveal } from "./chat-search-reveal";
 import type { WorkbenchPendingSurfaceReveal } from "./workbench-surface-reveal";
 import { resolveAutomationsRouteState } from "./workbench-automations-routes";
 import type { BrowserSidebarTabSnapshot } from "../../shared/browser-sidebar";
-import type { PanelId } from "../../shared/types";
 import {
   createDefaultWorkbenchLayoutSnapshot,
   sameWorkbenchLocation,
@@ -82,7 +81,6 @@ import { placeInLayout } from "./browser-page-place";
 
 export interface WorkbenchFocusedPanelGroup {
   readonly ownerKey: string;
-  readonly panelId: PanelId;
   readonly leafId: string;
 }
 
@@ -192,7 +190,7 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
           inbox,
           current.ephemeralPanels.previewSurfacesByPanel,
           current.ephemeralPanels.tabOrderByPanelGroup,
-        ).scene.panels.right.layout
+        ).scene.panel.layout
       : null;
     const activeLeaf = layout
       ? (findWorkbenchPanelLeaf(layout, layout.maximizedLeafId) ??
@@ -223,7 +221,7 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
     const readGroups = () =>
       (readWorkbenchAgentContext(read(), sceneOwner)?.groups ?? [])
         .filter((group) => group.visible)
-        .map((group) => ({ ...group, isHere: `${group.panelId}:${group.groupId}` === from.row }));
+        .map((group) => ({ ...group, isHere: group.groupId === from.row }));
     const findElsewhere = () =>
       readGroups().find((group) => group.selectedTabId === from.tabId && !group.isHere);
     const isContent = placeInLayout(origin).closest("[role='tabpanel']") !== null;
@@ -237,11 +235,9 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
     if (!shown || !tabId) return result;
     if (shown.isHere && (isContent ? tabId === from.tabId : shown.tabIds.includes(from.tabId)))
       return result;
-    focusLanding.request(
-      panelTabFocusTarget(from.ownerKey, shown.panelId, shown.groupId, tabId),
-      focus,
-      { standIn: true },
-    );
+    focusLanding.request(panelTabFocusTarget(from.ownerKey, shown.groupId, tabId), focus, {
+      standIn: true,
+    });
     if (isContent && shown.isHere) onCovered?.(tabId);
     return result;
   };
@@ -376,9 +372,7 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       const previous = current.focusedPanelGroup;
       if (
         previous === focus ||
-        (previous?.ownerKey === focus?.ownerKey &&
-          previous?.panelId === focus?.panelId &&
-          previous?.leafId === focus?.leafId)
+        (previous?.ownerKey === focus?.ownerKey && previous?.leafId === focus?.leafId)
       )
         return current;
       return { ...current, focusedPanelGroup: focus };

@@ -13,7 +13,6 @@ export const workbenchObservationHandle = (
 export interface WorkbenchPageInput {
   readonly observationId: string;
   readonly kind: "tabs" | "groups";
-  readonly panelId?: "right" | "bottom";
   readonly groupId?: string;
   readonly cursor?: string;
   readonly limit: number;
@@ -30,14 +29,7 @@ export const readWorkbenchObservationPage = <Item>(
   readonly total: number;
 } | null => {
   const key = createHash("sha256")
-    .update(
-      JSON.stringify([
-        input.observationId,
-        input.kind,
-        input.panelId ?? null,
-        input.groupId ?? null,
-      ]),
-    )
+    .update(JSON.stringify([input.observationId, input.kind, input.groupId ?? null]))
     .digest("hex");
   const prefix = `wb1:${key}:`;
   const encoded = input.cursor?.startsWith(prefix) ? input.cursor.slice(prefix.length) : null;

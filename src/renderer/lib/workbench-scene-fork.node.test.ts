@@ -78,36 +78,33 @@ const threadApp = surface("app", "plugin_app", {
   sessionId: "source",
 });
 
-/** Right: [page, file, outside file, terminal] beside [browser, side chat*]; bottom: [review]. */
+/** [page, file, outside file, terminal, app, review] beside [browser, side chat*]. */
 function workingScene(): WorkbenchSceneSnapshot {
   const factory = identities();
   let scene = materializeInitialWorkbenchScene(SOURCE, { identityFactory: factory });
-  for (const tab of [page, file, outsideFile, terminal, drivenBrowser, sideChat, threadApp])
-    scene = createWorkbenchSceneSurface(scene, { panelId: "right", surface: tab });
-  const leafId = scene.panels.right.layout.activeLeafId;
+  for (const tab of [page, file, outsideFile, terminal, drivenBrowser, sideChat, threadApp, review])
+    scene = createWorkbenchSceneSurface(scene, { surface: tab });
+  const leafId = scene.panel.layout.activeLeafId;
   scene = splitWorkbenchSceneLeaf(scene, {
-    panelId: "right",
     leafId,
     side: "right",
     surfaceId: drivenBrowser.id,
     identityFactory: factory,
   });
-  const besideId = findWorkbenchPanelLeafForTab(scene.panels.right.layout, drivenBrowser.id)!.id;
+  const besideId = findWorkbenchPanelLeafForTab(scene.panel.layout, drivenBrowser.id)!.id;
   scene = createWorkbenchSceneSurface(scene, {
-    panelId: "right",
     targetLeafId: besideId,
     surface: surface("side-chat-2", "side_chat", { sessionId: "side-child-2" }),
   });
-  scene = activateWorkbenchSceneSurface(scene, "right", besideId, "side-chat-2");
-  scene = createWorkbenchSceneSurface(scene, { panelId: "bottom", surface: review });
-  return patchWorkbenchScenePanel(scene, "right", {
+  scene = activateWorkbenchSceneSurface(scene, besideId, "side-chat-2");
+  return patchWorkbenchScenePanel(scene, {
     collapsed: false,
     size: { widthPx: 720, fullWidth: true },
   });
 }
 
-function tabsOf(scene: WorkbenchSceneSnapshot, panelId: "right" | "bottom") {
-  return listWorkbenchPanelLeaves(scene.panels[panelId].layout).map((leaf) =>
+function tabsOf(scene: WorkbenchSceneSnapshot) {
+  return listWorkbenchPanelLeaves(scene.panel.layout).map((leaf) =>
     leaf.tabIds.map((id) => scene.panelSurfacesById[id]!),
   );
 }
@@ -125,15 +122,16 @@ describe("forking a chat's side panel", () => {
     expect(fork.owner).toEqual({ kind: "session", sessionId: "fork" });
     expect(fork.primary).toMatchObject({ kind: "conversation", config: { sessionId: "fork" } });
 
-    const [first, beside] = tabsOf(fork, "right");
+    const [first, beside] = tabsOf(fork);
     expect(first!.map((tab) => tab.kind)).toEqual([
       "page_stage",
       "files",
       "files",
       "terminal",
       "plugin_app",
+      "review",
     ]);
-    const [forkPage, forkFile, forkOutside, forkTerminal, forkApp] = first!;
+    const [forkPage, forkFile, forkOutside, forkTerminal, forkApp, forkReview] = first!;
     expect(forkPage!.config).toEqual(page.config);
     expect(forkFile).toMatchObject({
       id: "file:local:/worktrees/fork/repo/src/a.ts",
@@ -156,6 +154,7 @@ describe("forking a chat's side panel", () => {
     });
     expect(forkTerminal!.config).not.toMatchObject({ terminalSessionId: "terminal-source" });
     expect(forkApp!.config).toMatchObject({ kind: "thread", sessionId: "fork" });
+    expect(forkReview!.state).toBeNull();
 
     // The side chat belongs to the source; its group selects the Browser as if it were closed.
     expect(beside!.map((tab) => tab.kind)).toEqual(["browser"]);
@@ -164,12 +163,10 @@ describe("forking a chat's side panel", () => {
     expect(forkBrowser.config).not.toHaveProperty("browserUseSource");
     expect(forkBrowser.config).not.toMatchObject({ browserTabId: "browser-source" });
     expect(forkBrowser.config).not.toMatchObject({ browserStorageId: "storage-source" });
-    const besideLeaf = findWorkbenchPanelLeafForTab(fork.panels.right.layout, forkBrowser.id)!;
+    const besideLeaf = findWorkbenchPanelLeafForTab(fork.panel.layout, forkBrowser.id)!;
     expect(besideLeaf.activeTabId).toBe(forkBrowser.id);
 
-    expect(tabsOf(fork, "bottom")).toEqual([[expect.objectContaining({ kind: "review" })]]);
-    expect(tabsOf(fork, "bottom")[0]![0]!.state).toBeNull();
-    expect(fork.panels.right).toMatchObject({
+    expect(fork.panel).toMatchObject({
       collapsed: false,
       size: { widthPx: 720, fullWidth: true },
     });
@@ -177,11 +174,11 @@ describe("forking a chat's side panel", () => {
     // No tab, group or runtime identity is shared with the source except a file's own path key.
     const sourceIds = new Set([
       ...Object.keys(source.panelSurfacesById),
-      ...listWorkbenchPanelLeaves(source.panels.right.layout).map((leaf) => leaf.id),
+      ...listWorkbenchPanelLeaves(source.panel.layout).map((leaf) => leaf.id),
     ]);
     for (const id of [
       ...Object.keys(fork.panelSurfacesById).filter((id) => !id.startsWith("file:")),
-      ...listWorkbenchPanelLeaves(fork.panels.right.layout).map((leaf) => leaf.id),
+      ...listWorkbenchPanelLeaves(fork.panel.layout).map((leaf) => leaf.id),
     ])
       expect(sourceIds.has(id)).toBe(false);
   });
@@ -196,25 +193,15 @@ describe("forking a chat's side panel", () => {
     expect(files.map((tab) => tab.config)).toEqual([file.config, outsideFile.config]);
   });
 
-  test("a panel left with nothing closes and gives up focus", () => {
-    let source = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(SOURCE), {
-      panelId: "bottom",
-      surface: sideChat,
-    });
-    source = createWorkbenchSceneSurface(source, { panelId: "right", surface: page });
-    source = activateWorkbenchSceneSurface(
-      source,
-      "bottom",
-      source.panels.bottom.layout.activeLeafId,
-      sideChat.id,
+  test("a panel left with nothing closes", () => {
+    const source = patchWorkbenchScenePanel(
+      createWorkbenchSceneSurface(materializeInitialWorkbenchScene(SOURCE), { surface: sideChat }),
+      { collapsed: false, size: { fullWidth: true } },
     );
-    expect(source.lastFocusedPanelId).toBe("bottom");
 
     const fork = forkWorkbenchSessionScene(source, { targetSessionId: "fork", relocation: null });
-    expect(flattenWorkbenchPanelTabIds(fork.panels.bottom.layout)).toEqual([]);
-    expect(fork.panels.bottom.collapsed).toBe(true);
-    expect(fork.lastFocusedPanelId).toBeNull();
-    expect(fork.panels.right.collapsed).toBe(false);
+    expect(flattenWorkbenchPanelTabIds(fork.panel.layout)).toEqual([]);
+    expect(fork.panel).toMatchObject({ collapsed: true, size: { fullWidth: false } });
   });
 
   test("only a fork with no tabs of its own in the window takes on the source's", () => {
@@ -224,7 +211,7 @@ describe("forking a chat's side panel", () => {
     expect(inheritForkedWorkbenchScene(source, undefined, input)).not.toBeNull();
     expect(inheritForkedWorkbenchScene(source, fresh, input)).not.toBeNull();
 
-    const opened = createWorkbenchSceneSurface(fresh, { panelId: "right", surface: page });
+    const opened = createWorkbenchSceneSurface(fresh, { surface: page });
     expect(inheritForkedWorkbenchScene(source, opened, input)).toBeNull();
     expect(inheritForkedWorkbenchScene(undefined, undefined, input)).toBeNull();
     expect(

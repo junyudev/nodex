@@ -84,6 +84,7 @@ import {
   type ConvergencePage,
 } from "./support/editor-scenario";
 import { launchTestElectron } from "../../scripts/testing/launch-electron";
+import { terminalInput, toggleTerminal } from "./support/terminal";
 
 async function expectClosingSideMenuToBeInert({
   page,
@@ -1956,9 +1957,7 @@ test.describe("parallel functional Electron smoke", () => {
       expect(repeatedSessions[0]?.id).toBe(firstSessionId);
       expect(repeatedSessions[0]?.thread).toBeNull();
 
-      const bottomPanelToggle = page.getByRole("button", { name: "Toggle bottom panel" });
-      await bottomPanelToggle.click();
-      await expect(bottomPanelToggle).toHaveAttribute("aria-pressed", "true");
+      await toggleTerminal({ application: harness.application, page });
       const terminalSurface = page.locator(".xterm-screen").last();
       await expect(terminalSurface).toBeVisible();
       const terminalRows = page.locator(".xterm-rows").last();
@@ -1966,8 +1965,7 @@ test.describe("parallel functional Electron smoke", () => {
         .poll(async () => (await terminalRows.textContent())?.trim() ?? "", { timeout: 30_000 })
         .not.toBe("");
       await terminalSurface.click();
-      const terminalInput = page.getByRole("textbox", { name: "Terminal input" });
-      await expect(terminalInput).toBeFocused();
+      await expect(terminalInput(page)).toBeFocused();
       await page.keyboard.type("pwd", { delay: 20 });
       await page.keyboard.press("Enter");
       await expect

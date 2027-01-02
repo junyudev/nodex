@@ -43,17 +43,12 @@ const FEATURE_OF_SURFACE: Partial<Record<WorkbenchSurfaceKind, Feature>> = {
 
 /** Adoption counts what a person is looking at, not tabs a window opens by default. */
 export function recordPresentedSurfaces(scene: WorkbenchSceneSnapshot | null): void {
-  if (!scene) return;
-  for (const panel of Object.values(scene.panels)) {
-    if (panel.collapsed) continue;
-    const { activeTabId } = getWorkbenchPanelActiveLeaf(panel.layout);
-    const surface =
-      activeTabId === scene.primary?.id
-        ? scene.primary
-        : scene.panelSurfacesById[activeTabId ?? ""];
-    const feature = surface && FEATURE_OF_SURFACE[surface.kind];
-    if (feature) recordFeatureUsed(feature);
-  }
+  if (!scene || scene.panel.collapsed) return;
+  const { activeTabId } = getWorkbenchPanelActiveLeaf(scene.panel.layout);
+  const surface =
+    activeTabId === scene.primary?.id ? scene.primary : scene.panelSurfacesById[activeTabId ?? ""];
+  const feature = surface && FEATURE_OF_SURFACE[surface.kind];
+  if (feature) recordFeatureUsed(feature);
 }
 
 export function resetReportedFeaturesForTests(): void {

@@ -173,7 +173,7 @@ so a concurrent handoff either waits for that fork or makes the stale fork fail 
 
 A Side chat is an excluded-history fork for a focused question, attached to the
 chat it came from. It inherits the parent workspace identity and exact execution
-host, opens in a right/bottom panel tab, and is excluded from durable Chat
+host, opens in a panel tab, and is excluded from durable Chat
 navigation. An Agent Runtime side chat remains attached until it is opened as a
 chat, or until it or its source is deleted. Closing its tab keeps it, and the source's
 summary reopens it. **Open as chat** turns an idle side chat into a regular chat with the

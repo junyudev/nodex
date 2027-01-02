@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   buildSideChatParentNavigationPath,
-  getPanelTabPlacement,
   isAutomationPanelTab,
   isBackgroundAgentPanelTab,
   isImageEditorPanelTab,
@@ -52,7 +51,6 @@ describe("workbench panel tab model", () => {
       id: discriminant,
       sessionId: "session-1",
       projectId: "project-1",
-      panelId: "right",
       title: discriminant,
       stateKey: 0,
     } as unknown as ProjectSessionRenderableTab;
@@ -113,7 +111,6 @@ describe("workbench panel tab model", () => {
         sideChat: true,
         id: "side-chat",
         sessionId: "session-1",
-        panelId: "right",
         parentThreadId: "parent",
         parentNavigationPath: "path",
         threadId: null,
@@ -125,27 +122,6 @@ describe("workbench panel tab model", () => {
       expect(isPanelTabClosable({ ...sideChat, status: "ready" })).toBe(true);
       expect(isPanelTabClosable({ ...sideChat, status: "expired" })).toBe(true);
       expect(isPanelTabClosable({ ...sideChat, status: "failed" })).toBe(true);
-    });
-
-    test("places durable tabs and conversations anywhere, and right-panel tools in the right panel", () => {
-      expect(
-        getPanelTabPlacement(makeTestWorkbenchTab({ id: "browser", kind: "browser" })),
-      ).toEqual(["right", "bottom"]);
-      expect(getPanelTabPlacement(transient("mcpApp"))).toEqual(["right", "bottom"]);
-      expect(
-        getPanelTabPlacement({ ...(transient("sideChat") as SideChatPanelTab), status: "ready" }),
-      ).toEqual(["right", "bottom"]);
-      for (const discriminant of [
-        "planPanel",
-        "automationPanel",
-        "backgroundAgent",
-        "subagentsPanel",
-        "processOutputPanel",
-      ])
-        expect(getPanelTabPlacement(transient(discriminant))).toEqual(["right"]);
-      expect(
-        getPanelTabPlacement({ ...(transient("sideChat") as SideChatPanelTab), status: "loading" }),
-      ).toEqual([]);
     });
 
     test("limits root composer overlay eligibility to durable surfaces", () => {
@@ -250,7 +226,6 @@ describe("workbench panel tab model", () => {
         id: "subagents:root",
         sessionId: "session-1",
         projectId: "project-1",
-        panelId: "right",
         rootThreadId: "root",
         selectedThreadId: "child",
         selectedDisplayName: "Child",
@@ -310,7 +285,6 @@ describe("workbench panel tab model", () => {
         id: "subagents:root-1",
         sessionId: "session-1",
         projectId: "project-1",
-        panelId: "right",
         rootThreadId: "root-1",
         selectedThreadId: "child-deleted",
         selectedDisplayName: "Deleted child",
@@ -605,11 +579,9 @@ describe("workbench panel tab shortcut", () => {
       },
     });
     const withFirst = createWorkbenchSceneSurface(initial, {
-      panelId: "right",
       surface: pageSurface("first"),
     });
     return createWorkbenchSceneSurface(withFirst, {
-      panelId: "right",
       surface: pageSurface("second"),
     });
   }
@@ -620,15 +592,15 @@ describe("workbench panel tab shortcut", () => {
       (owner) => {
         const scene = sceneWithTwoPageSurfaces(owner);
         const leaf = Object.values(
-          scene.panels.right.layout.root.type === "leaf"
-            ? { [scene.panels.right.layout.root.id]: scene.panels.right.layout.root }
+          scene.panel.layout.root.type === "leaf"
+            ? { [scene.panel.layout.root.id]: scene.panel.layout.root }
             : {},
         )[0];
-        if (!leaf) throw new Error("Expected a right-panel leaf");
+        if (!leaf) throw new Error("Expected one panel leaf");
 
-        const active = activateWorkbenchSceneSurface(scene, "right", leaf.id, "first");
+        const active = activateWorkbenchSceneSurface(scene, leaf.id, "first");
         const projection = buildWorkbenchScenePanelTabShortcutProjection(active);
-        const items = projection.right.itemsByLeafId[leaf.id] ?? [];
+        const items = projection.itemsByLeafId[leaf.id] ?? [];
 
         const expectedIds =
           owner.kind === "project" ? ["test:surface", "first", "second"] : ["first", "second"];
@@ -636,7 +608,7 @@ describe("workbench panel tab shortcut", () => {
         expect(items.map((item) => item.closable)).toEqual(
           owner.kind === "project" ? [false, true, true] : [true, true],
         );
-        expect(projection.right.activeTabIdsByLeafId[leaf.id]).toBe("first");
+        expect(projection.activeTabIdsByLeafId[leaf.id]).toBe("first");
       },
     );
   });

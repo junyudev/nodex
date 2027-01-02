@@ -43,7 +43,6 @@ import {
 } from "@/components/ui/context-menu";
 import { canShowNativeContextMenu, showNativeContextMenu } from "@/lib/native-context-menu";
 import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
-import type { PanelId } from "@/lib/types";
 import type { NativeContextMenuItem } from "../../../shared/native-context-menu";
 import { cn } from "@/lib/utils";
 import { WorkbenchPaneTitlebar } from "./workbench-titlebar-context";
@@ -67,6 +66,7 @@ import {
 import { resolveAppShellTabLocationDetails } from "./app-shell-tab-location";
 import {
   AppShellTabMenuProvider,
+  isAppShellTabMovable,
   useAppShellTabMenu,
   type AppShellTabContextMenuActionItem,
   type AppShellTabContextMenuItem,
@@ -115,10 +115,10 @@ export interface AppShellTabItem {
   preview?: boolean;
   pinBehavior?: "automatic" | "disabled";
   /**
-   * The panels this tab may be dragged, moved, or split into. Omitted keeps it in place, as for a
-   * protected primary or a remote side chat that is still starting.
+   * Whether the tab may be dragged or split into another group. A protected primary or a remote
+   * side chat that is still starting keeps its place.
    */
-  placement?: readonly PanelId[];
+  movable?: boolean;
   isLabel?: boolean;
   disabled?: boolean;
   titleLabel?: string | ((title: string) => string);
@@ -312,17 +312,14 @@ interface AppShellTabsProps {
   /** `null` selects none of `tabs`, as while a selected leading tab presents elsewhere. */
   activeTabId: string | null;
   leadingTab?: AppShellLeadingTab;
-  panelId?: string;
   controllerId?: string;
   onSelect: (tabId: string) => void;
   onCloseTab?: (tabId: string) => void;
   onDirectCloseTab?: (tabId: string) => void;
   onPinTab?: (tabId: string) => void;
-  onMoveTab?: (tabId: string, targetPanelId: string) => void;
   onSplitTab?: (tabId: string, side: AppShellTabSplitSide) => void;
   panelTabDnd?: {
     sessionId: string;
-    panelId: PanelId;
     leafId: string;
     activeDragId: string | null;
     previewIntent: PanelTabDropIntent | null;
@@ -334,7 +331,6 @@ interface AppShellTabsProps {
   bodyOverlay?: ReactNode;
   /** Shown while no tab or selected leading tab presents a body, as for a group without tabs. */
   emptyBody?: ReactNode;
-  headerEndInsetPx?: number;
   headerHeight?: "pane" | "toolbar";
   titlebar?: boolean;
   className?: string;
@@ -394,13 +390,11 @@ export function AppShellTabs({
   tabs,
   activeTabId,
   leadingTab,
-  panelId,
   controllerId = "pages",
   onSelect,
   onCloseTab,
   onDirectCloseTab,
   onPinTab,
-  onMoveTab,
   onSplitTab,
   panelTabDnd,
   beforeList,
@@ -409,7 +403,6 @@ export function AppShellTabs({
   afterList,
   bodyOverlay,
   emptyBody,
-  headerEndInsetPx = 0,
   headerHeight = "pane",
   titlebar = false,
   className,
@@ -437,12 +430,10 @@ export function AppShellTabs({
     : -1;
   const tabRowPreview =
     panelTabDnd?.previewIntent?.kind === "tab-row" &&
-    panelTabDnd.previewIntent.panelId === panelTabDnd.panelId &&
     panelTabDnd.previewIntent.leafId === panelTabDnd.leafId
       ? panelTabDnd.previewIntent
       : null;
   const dndSessionId = panelTabDnd?.sessionId;
-  const dndPanelId = panelTabDnd?.panelId;
   const dndLeafId = panelTabDnd?.leafId;
   const tabCount = tabs.length;
   if (tabs.length > retainedTabCount) {
@@ -485,23 +476,21 @@ export function AppShellTabs({
   }, []);
 
   useEffect(() => {
-    if (!dndSessionId || !dndPanelId || !dndLeafId) return undefined;
+    if (!dndSessionId || !dndLeafId) return undefined;
     const element = tabRowRef.current;
     if (!element) return undefined;
 
     return dropTargetForElements({
       element,
-      canDrop: ({ source }) =>
-        canPanelGroupAcceptTabDrag(source.data, { sessionId: dndSessionId, panelId: dndPanelId }),
+      canDrop: ({ source }) => canPanelGroupAcceptTabDrag(source.data, { sessionId: dndSessionId }),
       getIsSticky: () => true,
       getData: () =>
         buildPanelTabRowDropData({
           sessionId: dndSessionId,
-          panelId: dndPanelId,
           leafId: dndLeafId,
         }),
     });
-  }, [dndLeafId, dndPanelId, dndSessionId]);
+  }, [dndLeafId, dndSessionId]);
 
   useEffect(() => {
     const element = tabRowRef.current;
@@ -592,24 +581,22 @@ export function AppShellTabs({
   }
 
   useEffect(() => {
-    if (!dndSessionId || !dndPanelId || !dndLeafId) return undefined;
+    if (!dndSessionId || !dndLeafId) return undefined;
     const element = bodyRef.current;
     if (!element) return undefined;
 
     return dropTargetForElements({
       element,
-      canDrop: ({ source }) =>
-        canPanelGroupAcceptTabDrag(source.data, { sessionId: dndSessionId, panelId: dndPanelId }),
+      canDrop: ({ source }) => canPanelGroupAcceptTabDrag(source.data, { sessionId: dndSessionId }),
       getIsSticky: () => true,
       getData: () =>
         buildPanelGroupBodyDropData({
           sessionId: dndSessionId,
-          panelId: dndPanelId,
           leafId: dndLeafId,
           tabCount,
         }),
     });
-  }, [dndLeafId, dndPanelId, dndSessionId, tabCount]);
+  }, [dndLeafId, dndSessionId, tabCount]);
 
   const closeTab = (tabId: string) => {
     onCloseTab?.(tabId);
@@ -642,17 +629,15 @@ export function AppShellTabs({
         key={`panel:${tab.id}`}
         tab={tab}
         panelId={panelId}
-        controllerId={panelTabDnd?.panelId ?? controllerId}
+        controllerId={controllerId}
         panelTabOwner={dndSessionId}
         dataTabId={dataTabId}
         bodyOverlay={bodyOverlay}
         menu={{
           tabs,
-          controllerId,
           isActive: true,
           onClose: tab.closable ? closeTab : undefined,
           onPin: tab.preview && tab.pinBehavior !== "disabled" ? pinTab : undefined,
-          onMove: onMoveTab,
           onSplit: onSplitTab,
         }}
         onPointerDownCapture={pinPreviewTabFromPanelEvent}
@@ -697,7 +682,6 @@ export function AppShellTabs({
               onCloseModeExit={exitTabCloseMode}
               onTabNodeChange={registerTabNode}
               onPin={tab.preview && tab.pinBehavior !== "disabled" ? pinTab : undefined}
-              onMove={onMoveTab}
               onSplit={onSplitTab}
               reducedMotion={Boolean(reducedMotion)}
             />
@@ -709,10 +693,7 @@ export function AppShellTabs({
 
   return (
     <NodexTooltipProvider>
-      <div
-        data-app-shell-panel-id={panelId}
-        className={cn("flex h-full min-h-0 flex-col bg-token-main-surface-primary", className)}
-      >
+      <div className={cn("flex h-full min-h-0 flex-col bg-token-main-surface-primary", className)}>
         <WorkbenchPaneTitlebar enabled={titlebar}>
           <div
             className={cn(
@@ -738,9 +719,7 @@ export function AppShellTabs({
               ) : null}
               <div
                 ref={tabRowRef}
-                data-panel-tab-row={
-                  panelTabDnd ? `${panelTabDnd.panelId}:${panelTabDnd.leafId}` : undefined
-                }
+                data-panel-tab-row={panelTabDnd?.leafId}
                 data-app-shell-tab-close-mode={lockedTabWidthPx !== null ? "true" : undefined}
                 data-app-shell-tab-edge-fade={resolveTabRowEdgeFade(
                   leftEdgeClipped,
@@ -778,13 +757,6 @@ export function AppShellTabs({
               <div role="presentation" className="my-auto flex shrink-0 items-center">
                 {afterList}
               </div>
-            ) : null}
-            {headerEndInsetPx > 0 ? (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none h-full shrink-0"
-                style={{ width: headerEndInsetPx }}
-              />
             ) : null}
           </div>
         </WorkbenchPaneTitlebar>
@@ -977,7 +949,6 @@ function AppShellTabChrome({
   onCloseModeExit,
   onTabNodeChange,
   onPin,
-  onMove,
   onSplit,
   reducedMotion,
 }: {
@@ -1001,7 +972,6 @@ function AppShellTabChrome({
   onCloseModeExit: () => void;
   onTabNodeChange: (tabId: string, element: HTMLDivElement | null) => void;
   onPin?: (tabId: string) => void;
-  onMove?: (tabId: string, targetPanelId: string) => void;
   onSplit?: (tabId: string, side: AppShellTabSplitSide) => void;
   reducedMotion: boolean;
 }) {
@@ -1088,11 +1058,9 @@ function AppShellTabChrome({
   const menu = useAppShellTabMenu({
     tab,
     tabs,
-    controllerId,
     isActive,
     onClose,
     onPin,
-    onMove,
     onSplit,
   });
   const closeCurrentTabFromDirectInteraction = () => {
@@ -1111,16 +1079,14 @@ function AppShellTabChrome({
     isDragging,
   });
   const dndSessionId = panelTabDnd?.sessionId;
-  const dndPanelId = panelTabDnd?.panelId;
   const dndLeafId = panelTabDnd?.leafId;
-  const placement = tab.isLabel === true ? undefined : tab.placement;
-  const movable = Boolean(placement && placement.length > 0);
+  const movable = isAppShellTabMovable(tab);
   const isDraggable = Boolean(panelTabDnd) && movable;
   const flexSizing = buildAppShellTabFlexSizing(lockedWidthPx);
 
   useEffect(() => {
-    if (!dndSessionId || !dndPanelId || !dndLeafId) return undefined;
-    if (!placement || placement.length === 0) return undefined;
+    if (!dndSessionId || !dndLeafId) return undefined;
+    if (!movable) return undefined;
     const element = tabRef.current;
     if (!element) return undefined;
 
@@ -1134,10 +1100,8 @@ function AppShellTabChrome({
       getInitialData: () =>
         buildPanelTabDragData({
           sessionId: dndSessionId,
-          panelId: dndPanelId,
           leafId: dndLeafId,
           tabId: tab.id,
-          placement,
         }),
       onGenerateDragPreview: ({ location, nativeSetDragImage, source }) => {
         setCustomNativeDragPreview({
@@ -1160,7 +1124,7 @@ function AppShellTabChrome({
         blurActiveElementWithin(element);
       },
     });
-  }, [dndLeafId, dndPanelId, dndSessionId, onCloseModeExit, placement, tab.id]);
+  }, [dndLeafId, dndSessionId, movable, onCloseModeExit, tab.id]);
 
   const chrome = (
     <motion.div

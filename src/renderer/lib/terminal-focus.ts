@@ -1,12 +1,12 @@
 import {
   beginWorkbenchFocus,
   canReceiveWorkbenchFocus,
+  isInWorkbenchOverlay,
   readWorkbenchFocusedElement,
   workbenchPanelContainsFocus,
   type WorkbenchFocusAttempt,
 } from "./workbench-focus-landing";
 import { classifyKeyboardActionPath } from "./keyboard-action-runtime";
-import type { PanelId } from "./types";
 
 const TERMINAL_SURFACE_SELECTOR = "[data-codex-terminal]";
 /**
@@ -31,7 +31,8 @@ function readTerminalId(surface: TerminalSurfaceLike | null | undefined): string
 }
 
 function focusTerminal(focus: () => void, ownerDocument: Document): void {
-  if (ownerDocument.activeElement?.closest("[role='dialog']")) return;
+  // A palette that is closing still holds the keyboard while it fades, and no longer needs it.
+  if (ownerDocument.activeElement?.closest("[role='dialog']:not([data-closed])")) return;
   focus();
 }
 
@@ -87,39 +88,57 @@ export function terminalHoldsFocus(
   return surface?.contains(ownerDocument.activeElement) === true;
 }
 
-/** Records what the cursor left to enter a Terminal, so hiding the Terminal can return to it. */
+/**
+ * Records what the cursor left to enter a Terminal, so leaving the Terminal can return to it. A
+ * press beside every field leaves the earlier place, as the cursor was not at work there.
+ */
 export function rememberFocusBeforeTerminal(previous: HTMLElement | null): void {
   if (!previous || previous.closest(TERMINAL_SURFACE_SELECTOR)) return;
+  if (isInWorkbenchOverlay(previous)) return;
   // What has the cursor inside an embedded page is known only to that page.
   const embeddedPage = previous.localName === "webview";
   if (embeddedPage || classifyKeyboardActionPath([previous]) === "editable")
     focusBeforeTerminal = previous;
 }
 
+/** Someone asks for a Terminal from `origin`, which is where the cursor belongs afterwards. */
+export function beginTerminalVisit(origin: HTMLElement | null): void {
+  focusBeforeTerminal = origin?.closest(TERMINAL_SURFACE_SELECTOR) ? null : origin;
+}
+
 /**
- * Returns the cursor to where the user was working when a panel hides, falling back to the Scene's
- * composer. A cursor already outside the panel stays put, as there is nothing to hand back.
+ * Returns the cursor from a Terminal to where it was before, as long as that still shows. Call it
+ * before changing what shows, so that nothing that appears takes the cursor for itself.
+ */
+export function returnFocusFromTerminal(
+  options: { readonly panelHides: boolean },
+  ownerDocument: Document = document,
+): boolean {
+  pendingRequest?.end();
+  const active = readWorkbenchFocusedElement(ownerDocument);
+  if (!active?.closest(TERMINAL_SURFACE_SELECTOR)) return false;
+  const previous = focusBeforeTerminal;
+  focusBeforeTerminal = null;
+  if (!canReceiveWorkbenchFocus(previous)) return false;
+  if (options.panelHides && workbenchPanelContainsFocus(previous)) return false;
+  previous.focus({ preventScroll: true });
+  return ownerDocument.activeElement === previous;
+}
+
+/**
+ * Returns the cursor to where the user was working when the content panel hides, falling back to
+ * the Scene's composer. A cursor already outside the panel stays put, as there is nothing to hand
+ * back.
  */
 export function returnFocusFromPanel(
-  panelId: PanelId,
   fallback: (attempt: WorkbenchFocusAttempt) => void,
   ownerDocument: Document = document,
 ): void {
-  pendingRequest?.end();
   const active = readWorkbenchFocusedElement(ownerDocument);
-  if (active && !workbenchPanelContainsFocus(panelId, active)) return;
-
+  if (active && !workbenchPanelContainsFocus(active)) return;
+  if (returnFocusFromTerminal({ panelHides: true }, ownerDocument)) return;
   const attempt = beginWorkbenchFocus(ownerDocument);
-  const previous = focusBeforeTerminal;
-  focusBeforeTerminal = null;
   requestAnimationFrame(() => {
-    if (attempt.moved()) return;
-    if (
-      panelId === "bottom" &&
-      canReceiveWorkbenchFocus(previous) &&
-      !workbenchPanelContainsFocus(panelId, previous)
-    )
-      previous.focus({ preventScroll: true });
-    else fallback(attempt);
+    if (!attempt.moved()) fallback(attempt);
   });
 }

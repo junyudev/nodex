@@ -105,7 +105,7 @@ export const make = Effect.gen(function* () {
       command =
         "existingTabId" in opening
           ? { kind: "activate_surface", tabId: opening.existingTabId }
-          : { kind: "open_surface", panelId: args.placement, ...opening };
+          : { kind: "open_surface", ...opening };
     }
     if (!(yield* context.isCurrent)) return toolFailure("authority_unavailable");
     const result = yield* bridge.request(window, {

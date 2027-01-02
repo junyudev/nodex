@@ -42,7 +42,6 @@ function frame({
         layout={{
           appShellMainContentLayout: layout,
           rightPanelTargetWidth: motionValue(panelWidth),
-          bottomPanelHeight: motionValue(0),
           rightPanel: {
             mounted: panelWidth > 0,
             open: panelWidth > 0,
@@ -51,18 +50,9 @@ function frame({
             animatedSize: motionValue(panelWidth),
             content: sidePanel ?? <div>Side panel</div>,
           },
-          bottomPanel: {
-            mounted: false,
-            open: false,
-            opacity: motionValue(0),
-            animatedSize: motionValue(0),
-            content: null,
-          },
         }}
         chrome={{
-          bottomPanelGlobalHeaderControls: null,
           resizeRightPanel: vi.fn(),
-          resizeBottomPanel: vi.fn(),
         }}
       />
     </div>

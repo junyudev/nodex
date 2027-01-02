@@ -110,7 +110,7 @@ test("native Workbench observations keep two windows independent and preserve th
                 `const firstTarget = discovery.presentation.candidates.find(target => target.windowSessionId === ${JSON.stringify(firstWindowId)}); const secondTarget = discovery.presentation.candidates.find(target => target.windowSessionId === ${JSON.stringify(secondWindowId)});`,
                 'if (!firstTarget || !secondTarget) throw new Error("Both window candidates are required");',
                 "const context = async target => unwrap(await app.get_session_context({target}));",
-                'const openPage = async (target, pageId) => { const observed = await context(target); const groups = unwrap(await app.list_tab_groups({observationId:observed.presentation.observationId})); return unwrap(await app.open_tab({observationId:observed.presentation.observationId,panelId:"right",groupId:groups.items.find(group => group.panelId === "right").groupId,target:{kind:"page",pageId}})); };',
+                'const openPage = async (target, pageId) => { const observed = await context(target); const groups = unwrap(await app.list_tab_groups({observationId:observed.presentation.observationId})); return unwrap(await app.open_tab({observationId:observed.presentation.observationId,groupId:groups.items[0].groupId,target:{kind:"page",pageId}})); };',
                 `text({openedOriginal:await openPage(firstTarget, ${JSON.stringify(originalPageId)})});`,
                 `text({openedReplacement:await openPage(firstTarget, ${JSON.stringify(replacementPageId)})});`,
                 `text({openedOther:await openPage(secondTarget, ${JSON.stringify(otherWindowPageId)})});`,

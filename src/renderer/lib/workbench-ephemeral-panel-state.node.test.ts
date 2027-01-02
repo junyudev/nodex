@@ -11,7 +11,7 @@ import {
 
 describe("Workbench ephemeral panel state", () => {
   test("functional updates are committed through one aggregate", () => {
-    const slot = makeWorkbenchSessionPanelSlotKey("session:one", "right", "leaf:right");
+    const slot = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:right");
     const initial = createWorkbenchEphemeralPanelState();
     const next = reduceWorkbenchEphemeralPanelState(initial, {
       type: "update",
@@ -40,13 +40,12 @@ describe("Workbench ephemeral panel state", () => {
   });
 
   test("a settled side chat keeps the group, order, and selection it has when it settles", () => {
-    const moved = makeWorkbenchSessionPanelSlotKey("session:one", "bottom", "leaf:bottom");
-    const opened = makeWorkbenchSessionPanelSlotKey("session:one", "right", "leaf:right");
+    const moved = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:bottom");
+    const opened = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:right");
     const pending = {
       sideChat: true as const,
       id: "sidechat-session-loading:parent:1",
       sessionId: "session:one",
-      panelId: "bottom" as const,
       leafId: "leaf:bottom",
       parentThreadId: "parent",
       parentNavigationPath: "",
@@ -69,7 +68,7 @@ describe("Workbench ephemeral panel state", () => {
     });
 
     expect(next.sideChatTabsBySession["session:one"]).toMatchObject([
-      { id: "sidechat-session:child", status: "ready", panelId: "bottom", leafId: "leaf:bottom" },
+      { id: "sidechat-session:child", status: "ready", leafId: "leaf:bottom" },
     ]);
     expect(next.sideChatActiveTabByPanel).toEqual({
       [moved]: "sidechat-session:child",
@@ -91,11 +90,11 @@ describe("Workbench ephemeral panel state", () => {
   });
 
   test("session pruning removes every family and slot-keyed override", () => {
-    const oneRightLeaf = makeWorkbenchSessionPanelSlotKey("session:one", "right", "leaf:right");
-    const twoRightLeaf = makeWorkbenchSessionPanelSlotKey("session:two", "right", "leaf:right");
-    const oneBottomLeaf = makeWorkbenchSessionPanelSlotKey("session:one", "bottom", "leaf:bottom");
-    const oneRight = makeWorkbenchSessionPanelSlotKey("session:one", "right");
-    const twoRight = makeWorkbenchSessionPanelSlotKey("session:two", "right");
+    const oneRightLeaf = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:right");
+    const twoRightLeaf = makeWorkbenchSessionPanelSlotKey("session:two", "leaf:right");
+    const oneBottomLeaf = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:bottom");
+    const oneRight = makeWorkbenchSessionPanelSlotKey("session:one");
+    const twoRight = makeWorkbenchSessionPanelSlotKey("session:two");
     const initial = {
       ...createWorkbenchEphemeralPanelState(),
       sideChatTabsBySession: {
@@ -163,8 +162,8 @@ describe("Workbench ephemeral panel state", () => {
       projectId: "project:one",
     });
     const pagesOwnerKey = makeWorkbenchSceneKey({ kind: "library" });
-    const projectSlot = makeWorkbenchPanelSlotKey(projectOwnerKey, "right", "leaf:project");
-    const pagesSlot = makeWorkbenchPanelSlotKey(pagesOwnerKey, "right", "leaf:pages");
+    const projectSlot = makeWorkbenchPanelSlotKey(projectOwnerKey, "leaf:project");
+    const pagesSlot = makeWorkbenchPanelSlotKey(pagesOwnerKey, "leaf:pages");
     const initial = {
       ...createWorkbenchEphemeralPanelState(),
       previewSurfacesByPanel: {
@@ -202,8 +201,8 @@ describe("Workbench ephemeral panel state", () => {
   });
 
   test("selecting one family atomically clears competing slot selections", () => {
-    const slot = makeWorkbenchSessionPanelSlotKey("session:one", "right", "leaf:right");
-    const fallback = makeWorkbenchSessionPanelSlotKey("session:one", "right");
+    const slot = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:right");
+    const fallback = makeWorkbenchSessionPanelSlotKey("session:one");
     const initial = {
       ...createWorkbenchEphemeralPanelState(),
       previewTabsByPanel: {
@@ -246,8 +245,8 @@ describe("Workbench ephemeral panel state", () => {
   });
 
   test("removes an image editor tab and clears only its active slots", () => {
-    const slot = makeWorkbenchSessionPanelSlotKey("session:one", "right", "leaf:right");
-    const fallback = makeWorkbenchSessionPanelSlotKey("session:one", "right");
+    const slot = makeWorkbenchSessionPanelSlotKey("session:one", "leaf:right");
+    const fallback = makeWorkbenchSessionPanelSlotKey("session:one");
     const initial = {
       ...createWorkbenchEphemeralPanelState(),
       imageEditorTabsBySession: {

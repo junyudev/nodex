@@ -799,15 +799,6 @@ export const CODEX_COMMAND_REGISTRY = [
     },
   ),
   command(
-    "toggleBottomPanel",
-    "Toggle bottom panel",
-    "Show or hide the bottom panel",
-    120,
-    "app",
-    LOCAL_SHORTCUT,
-    ["CmdOrCtrl+J"],
-  ),
-  command(
     "toggleFullView",
     "Toggle full view",
     "Expand the content panel to fill the window, or return to split view",
@@ -866,12 +857,12 @@ export const CODEX_COMMAND_REGISTRY = [
   ),
   command(
     "toggleTerminal",
-    "Open terminal tab",
-    "Focus or create a terminal tab",
+    "Toggle terminal",
+    "Go to the terminal, or back to what was there before",
     160,
     "app",
-    TERMINAL_SHORTCUT,
-    ["Ctrl+`"],
+    { ...LOCAL_SHORTCUT, runInsideTerminal: true },
+    ["CmdOrCtrl+J", "Ctrl+`"],
   ),
   command(
     "toggleSidebar",
@@ -1526,10 +1517,6 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.navigateForward.title",
     defaultMessage: "Forward",
   },
-  toggleBottomPanel: {
-    id: "command.toggleBottomPanel.title",
-    defaultMessage: "Toggle bottom panel",
-  },
   toggleFullView: {
     id: "command.toggleFullView.title",
     defaultMessage: "Toggle full view",
@@ -1556,7 +1543,7 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
   },
   toggleTerminal: {
     id: "command.toggleTerminal.title",
-    defaultMessage: "Open terminal tab",
+    defaultMessage: "Toggle terminal",
   },
   toggleSidebar: {
     id: "command.toggleSidebar.title",
@@ -1848,10 +1835,6 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
     id: "command.navigateForward.description",
     defaultMessage: "Go forward in the app window history",
   },
-  toggleBottomPanel: {
-    id: "command.toggleBottomPanel.description",
-    defaultMessage: "Show or hide the bottom panel",
-  },
   toggleFullView: {
     id: "command.toggleFullView.description",
     defaultMessage: "Expand the content panel to fill the window, or return to split view",
@@ -1878,7 +1861,7 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   },
   toggleTerminal: {
     id: "command.toggleTerminal.description",
-    defaultMessage: "Focus or create a terminal tab",
+    defaultMessage: "Go to the terminal, or back to what was there before",
   },
   toggleSidebar: {
     id: "command.toggleSidebar.description",

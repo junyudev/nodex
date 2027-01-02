@@ -72,7 +72,7 @@ test("native Database View tools distinguish displayed rows from the effective s
                   [
                     UNWRAP,
                     "const initial=unwrap(await app.get_session_context({})); const groups=unwrap(await app.list_tab_groups({observationId:initial.presentation.observationId}));",
-                    `text({opened:unwrap(await app.open_tab({observationId:initial.presentation.observationId,panelId:"right",groupId:groups.items.find(g=>g.panelId === "right").groupId,target:{kind:"view",viewId:${JSON.stringify(viewId)}}}))});`,
+                    `text({opened:unwrap(await app.open_tab({observationId:initial.presentation.observationId,groupId:groups.items[0].groupId,target:{kind:"view",viewId:${JSON.stringify(viewId)}}}))});`,
                   ].join("\n"),
                   tool!.namespace,
                 ),

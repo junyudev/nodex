@@ -45,7 +45,7 @@ export async function openWorkbenchSceneFile({
         : {}),
       openState: workspaceFileOpenState({ path, showChanges: input.showChanges }),
     },
-    target: { panelId: input.panelId },
+    target: {},
     mode: input.mode ?? "preview",
     navigation: "background",
     isCurrent: input.isCurrent,

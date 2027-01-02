@@ -542,7 +542,6 @@ function NativeSubagentsPanelSessionTab({
     id: `${tab.id}:detail:${tab.selectedThreadId}`,
     sessionId: tab.sessionId,
     projectId: tab.projectId,
-    panelId: tab.panelId,
     leafId: tab.leafId,
     threadId: tab.selectedThreadId,
     title: displayName,

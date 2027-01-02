@@ -4,11 +4,7 @@ import { readWorkbenchAgentContext } from "./workbench-agent-context";
 import { getIntl } from "@/lib/i18n";
 import { handleContentSearchNavigationShortcut } from "@/features/content-search/content-search-keyboard";
 import { resolveCodexRendererCommandPlatform } from "./codex-window-runtime";
-import {
-  classifyKeyboardActionSurface,
-  listenForAppShortcuts,
-  matchesKeyboardActionCommand,
-} from "./keyboard-action-runtime";
+import { listenForAppShortcuts, matchesKeyboardActionCommand } from "./keyboard-action-runtime";
 import {
   useLayoutEffect,
   useCallback,
@@ -19,22 +15,16 @@ import {
 } from "react";
 import { defineRendererCommand, invokePlainCommand } from "./renderer-command";
 import { toast } from "@/components/ui/toast";
-import { requestTerminalFocus, returnFocusFromPanel } from "./terminal-focus";
 import { projectWorkspaceRootOrNull, sessionPanelOwner } from "./workbench-workspace-context";
 import {
   PANEL_NEW_TAB_ACTIONS,
-  getPanelNewTabAction,
   isWorkbenchTabKind,
   isProjectDefaultView,
   matchesPanelActionShortcut,
   type PanelNewTabAction,
   type PanelNewTabActionKind,
 } from "./workbench-panel-actions";
-import {
-  resolveLeafIdForPanelTab,
-  resolveSessionPanelActiveLeafId,
-  resolveSessionPanelActiveTabId,
-} from "./workbench-panel-placement";
+import { resolveLeafIdForPanelTab } from "./workbench-panel-placement";
 import { getRenderablePanelPreviewTab } from "./workbench-panel-projection";
 import { resolveWorkbenchPanelCapabilities } from "./workbench-panel-capabilities";
 import {
@@ -51,10 +41,7 @@ import {
   resolvePanelTabCycleDirection,
   type PanelTabCycleDirection,
 } from "./workbench-panel-tab-cycle";
-import {
-  findWorkbenchPanelLeaf,
-  findWorkbenchPanelLeafForTab,
-} from "../../shared/workbench-panel-layout";
+import { findWorkbenchPanelLeafForTab } from "../../shared/workbench-panel-layout";
 import { resolveBrowserTabTitle } from "../../shared/browser-url";
 import {
   requireWorkbenchBrowserTabProjectionId,
@@ -71,7 +58,7 @@ import {
   createCommandKeymapState,
   type CommandKeymapState,
 } from "../../shared/command-keybindings";
-import type { PanelId, Project, WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
+import type { Project, WorkbenchTabCreateInput, WorkbenchTabProjection } from "./types";
 import type {
   WorkbenchPanelTabShortcutFocus,
   WorkbenchPanelTabShortcutState,
@@ -87,19 +74,14 @@ const reloadBrowserTabCommand = defineRendererCommand({
   protocol: { kind: "returned_value" },
 });
 
-const TERMINAL_ACTION = getPanelNewTabAction("terminal");
-
 type ProjectSession = WorkbenchSessionRenderProjection;
 type PanelLifecycle = Pick<
   ReturnType<typeof useWorkbenchPanelLifecycle>,
   | "activatePanelGroup"
   | "clearPanelPreviewTab"
-  | "closePanelTab"
   | "ensureActivePanelOpenWithoutRefresh"
   | "pinPreviewTab"
   | "selectPanelTab"
-  | "setActivePanelCollapsed"
-  | "setActivePanelTab"
 >;
 type PanelOpeners = Pick<
   ReturnType<typeof useWorkbenchPanelOpeners>,
@@ -114,12 +96,10 @@ interface WorkbenchPanelCommandRouterInput {
   readonly openProjectScenePanelAction: (
     projectId: string,
     action: PanelNewTabActionKind,
-    placement: { panelId: PanelId; leafId?: string },
+    placement: { leafId?: string },
   ) => Promise<boolean>;
   readonly projects: readonly Project[];
   readonly windowSessionId: string;
-  readonly sidePanelOpen: boolean;
-  readonly bottomPanelOpen: boolean;
   readonly controller: WorkbenchPanelController;
   readonly lifecycle: PanelLifecycle;
   readonly panelOpeners: PanelOpeners;
@@ -131,7 +111,6 @@ interface WorkbenchPanelCommandRouterInput {
   readonly openLibraryPage: (
     pageId: string,
     titleSnapshot: string,
-    panelId: PanelId,
     leafId: string,
   ) => Promise<void>;
   readonly openPageStage: (
@@ -143,10 +122,7 @@ interface WorkbenchPanelCommandRouterInput {
   readonly openAgentsTab: import("./workbench-agents-tab").OpenOrFocusAgentsTab;
   readonly commandKeymapState?: CommandKeymapState | null;
   /** Creates a Space Page and opens it in the panel group. */
-  readonly openNewPage: (placement: {
-    readonly panelId: PanelId;
-    readonly leafId?: string;
-  }) => Promise<boolean>;
+  readonly openNewPage: (placement: { readonly leafId?: string }) => Promise<boolean>;
   readonly focusedPanelGroupRef: MutableRefObject<WorkbenchPanelTabShortcutFocus | null>;
   readonly panelTabShortcutStateRef: MutableRefObject<WorkbenchPanelTabShortcutState | null>;
 }
@@ -162,8 +138,6 @@ export function useWorkbenchPanelCommandRouter({
   openProjectScenePanelAction,
   projects,
   windowSessionId,
-  sidePanelOpen,
-  bottomPanelOpen,
   controller,
   lifecycle,
   panelOpeners,
@@ -190,8 +164,7 @@ export function useWorkbenchPanelCommandRouter({
     clearPanelPreviewTab,
     ensureActivePanelOpenWithoutRefresh,
     pinPreviewTab,
-    setActivePanelCollapsed,
-    setActivePanelTab,
+    selectPanelTab,
   } = lifecycle;
   const { openCanvasStage, openSideChat } = panelOpeners;
   const { createManualTab } = sessionCommands;
@@ -200,11 +173,7 @@ export function useWorkbenchPanelCommandRouter({
     async (sourceTab: WorkbenchTabProjection, duplicate: boolean) => {
       if (!activeSession) return;
       const sessionProjectId = activeSession.projectId;
-      const panelId = sourceTab.panelId;
-      const sourceLeaf = findWorkbenchPanelLeafForTab(
-        activeSession.panels[panelId].layout,
-        sourceTab.id,
-      );
+      const sourceLeaf = findWorkbenchPanelLeafForTab(activeSession.panel.layout, sourceTab.id);
       if (!sourceLeaf) return;
       const sourceIndex = sourceLeaf.tabIds.indexOf(sourceTab.id);
       const sourceConfig =
@@ -213,7 +182,6 @@ export function useWorkbenchPanelCommandRouter({
           : { projectId: sessionProjectId };
       const created = await createSessionViewTab({
         sessionId: activeSession.id,
-        panelId,
         targetLeafId: sourceLeaf.id,
         targetIndex: sourceIndex + 1,
         openerTabId: sourceTab.id,
@@ -240,9 +208,9 @@ export function useWorkbenchPanelCommandRouter({
           : { projectId: sessionProjectId },
       });
       if (!created) return;
-      await setActivePanelTab(panelId, created.id, { openPanel: true, leafId: sourceLeaf.id });
+      await selectPanelTab(created.id);
     },
-    [activeSession, createSessionViewTab, setActivePanelTab],
+    [activeSession, createSessionViewTab, selectPanelTab],
   );
 
   const reloadBrowserTab = useCallback(
@@ -258,76 +226,8 @@ export function useWorkbenchPanelCommandRouter({
     [activeSession, windowSessionId],
   );
 
-  const focusOrCreateSessionTerminalTab = useCallback(async () => {
-    if (!activeSession) return;
-    const focusedScope =
-      typeof document === "undefined"
-        ? null
-        : resolveFocusedPanelTabCycleScope(document.activeElement);
-    const targetScope = focusedScope ?? focusedPanelGroupRef.current;
-    const targetPanelId = targetScope?.panelId ?? "bottom";
-    const targetLeafId =
-      targetScope?.leafId ?? resolveSessionPanelActiveLeafId(activeSession, targetPanelId);
-    const targetPanelOpen = targetPanelId === "right" ? sidePanelOpen : bottomPanelOpen;
-    const targetLeaf = findWorkbenchPanelLeaf(
-      activeSession.panels[targetPanelId].layout,
-      targetLeafId,
-    );
-    const activeTabId =
-      targetLeaf?.activeTabId ?? resolveSessionPanelActiveTabId(activeSession, targetPanelId);
-    const activeTab = activeTabId
-      ? (activeSession.tabs.find((tab) => tab.id === activeTabId) ?? null)
-      : null;
-
-    if (targetPanelOpen && activeTab?.kind === "terminal") {
-      returnFocusFromPanel(targetPanelId, (attempt) => landOnScene("composer", attempt));
-      await setActivePanelCollapsed(targetPanelId, true);
-      return;
-    }
-
-    const terminalInTargetLeaf = activeSession.tabs.find(
-      (tab) =>
-        tab.kind === "terminal" &&
-        tab.panelId === targetPanelId &&
-        resolveLeafIdForPanelTab(activeSession, targetPanelId, tab.id) === targetLeafId,
-    );
-    const terminalInTargetPanel = activeSession.tabs.find(
-      (tab) => tab.kind === "terminal" && tab.panelId === targetPanelId,
-    );
-    const existing =
-      terminalInTargetLeaf ??
-      terminalInTargetPanel ??
-      activeSession.tabs.find((tab) => tab.kind === "terminal" && tab.panelId === "bottom") ??
-      activeSession.tabs.find((tab) => tab.kind === "terminal");
-
-    if (existing) {
-      await setActivePanelTab(existing.panelId, existing.id, {
-        openPanel: true,
-        leafId: resolveLeafIdForPanelTab(activeSession, existing.panelId, existing.id),
-      });
-      requestTerminalFocus(existing);
-      return;
-    }
-
-    await createManualTab("terminal", targetPanelId, targetLeafId);
-  }, [
-    activeSession,
-    bottomPanelOpen,
-    createManualTab,
-    focusedPanelGroupRef,
-    landOnScene,
-    setActivePanelCollapsed,
-    setActivePanelTab,
-    sidePanelOpen,
-  ]);
-
   const focusOrCreateDatabaseViewTab = useCallback(
-    async (
-      projectId: string,
-      databaseViewId: string,
-      panelId: PanelId,
-      leafId?: string,
-    ): Promise<boolean> => {
+    async (projectId: string, databaseViewId: string, leafId?: string): Promise<boolean> => {
       if (!activeSession || activeSession.projectId === null) return false;
       const project = projects.find((candidate) => candidate.id === projectId);
       const existing = activeSession.tabs.find((tab) => {
@@ -343,21 +243,12 @@ export function useWorkbenchPanelCommandRouter({
         );
       });
       if (existing) {
-        const existingLeafId = resolveLeafIdForPanelTab(
-          activeSession,
-          existing.panelId,
-          existing.id,
-        );
-        await setActivePanelTab(existing.panelId, existing.id, {
-          leafId: existingLeafId,
-          openPanel: true,
-        });
+        await selectPanelTab(existing.id);
         return true;
       }
 
       await createSessionViewTab({
         sessionId: activeSession.id,
-        panelId,
         targetLeafId: leafId,
         kind: "db_view",
         title: "DB View",
@@ -366,27 +257,23 @@ export function useWorkbenchPanelCommandRouter({
           target: { kind: "database-view", databaseViewId },
         },
       });
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
       return true;
     },
     [
       activeSession,
       createSessionViewTab,
       ensureActivePanelOpenWithoutRefresh,
-      setActivePanelTab,
+      selectPanelTab,
       projects,
     ],
   );
 
   const openPageStageFromPanelPicker = useCallback(
-    async (
-      destination: Extract<PanelDestination, { kind: "page" }>,
-      panelId: PanelId,
-      leafId: string,
-    ) => {
+    async (destination: Extract<PanelDestination, { kind: "page" }>, leafId: string) => {
       if (!activeSession) {
         if (destination.projectId === null) {
-          await openLibraryPage(destination.pageId, destination.titleSnapshot, panelId, leafId);
+          await openLibraryPage(destination.pageId, destination.titleSnapshot, leafId);
         } else {
           openPageStage(destination.projectId, destination.pageId, destination.titleSnapshot);
         }
@@ -396,20 +283,18 @@ export function useWorkbenchPanelCommandRouter({
       const existing = activeSession.tabs.find(
         (tab) =>
           tab.kind === "page_stage" &&
-          tab.panelId === panelId &&
           "pageId" in tab.config &&
           tab.config.pageId === destination.pageId,
       );
       if (existing) {
-        const existingLeafId = resolveLeafIdForPanelTab(activeSession, panelId, existing.id);
-        clearPanelPreviewTab(activeSession.id, panelId, existingLeafId);
-        await setActivePanelTab(panelId, existing.id, { leafId: existingLeafId, openPanel: true });
+        const existingLeafId = resolveLeafIdForPanelTab(activeSession, existing.id);
+        clearPanelPreviewTab(activeSession.id, existingLeafId);
+        await selectPanelTab(existing.id);
         return;
       }
 
       const matchingPreviewTab = getRenderablePanelPreviewTab(
         activeSession,
-        panelId,
         leafId,
         previewTabsByPanel,
       );
@@ -418,13 +303,12 @@ export function useWorkbenchPanelCommandRouter({
         "pageId" in matchingPreviewTab.config &&
         matchingPreviewTab.config.pageId === destination.pageId
       ) {
-        await pinPreviewTab(panelId, matchingPreviewTab.id, leafId);
+        await pinPreviewTab(matchingPreviewTab.id, leafId);
         return;
       }
 
       await createSessionViewTab({
         sessionId: activeSession.id,
-        panelId,
         targetLeafId: leafId,
         kind: "page_stage",
         title: destination.titleSnapshot || destination.pageId,
@@ -433,7 +317,7 @@ export function useWorkbenchPanelCommandRouter({
           titleSnapshot: destination.titleSnapshot || destination.pageId,
         },
       });
-      await ensureActivePanelOpenWithoutRefresh(panelId);
+      await ensureActivePanelOpenWithoutRefresh();
     },
     [
       activeSession,
@@ -444,45 +328,40 @@ export function useWorkbenchPanelCommandRouter({
       openLibraryPage,
       pinPreviewTab,
       previewTabsByPanel,
-      setActivePanelTab,
+      selectPanelTab,
     ],
   );
 
   const openPanelDestinationFromPicker = useCallback(
-    async (destination: PanelDestination, panelId: PanelId, leafId: string) => {
-      await activatePanelGroup(panelId, leafId);
+    async (destination: PanelDestination, leafId: string) => {
+      await activatePanelGroup(leafId);
       if (destination.kind === "db") {
         await focusOrCreateDatabaseViewTab(
           destination.projectId,
           destination.databaseViewId,
-          panelId,
           leafId,
         );
         return;
       }
 
-      await openPageStageFromPanelPicker(destination, panelId, leafId);
+      await openPageStageFromPanelPicker(destination, leafId);
     },
     [activatePanelGroup, openPageStageFromPanelPicker, focusOrCreateDatabaseViewTab],
   );
 
-  const resolveActivePanelCapabilities = useCallback(
-    (panelId: PanelId) => {
-      const project =
-        activeSession?.projectId === null
-          ? null
-          : (projects.find((candidate) => candidate.id === activeSession?.projectId) ?? null);
-      return resolveWorkbenchPanelCapabilities({
-        panelId,
-        owner: activeSession ? sessionPanelOwner(activeSession, project) : null,
-        existingTabKinds: activeSession?.tabs.map((tab) => tab.kind) ?? [],
-      });
-    },
-    [activeSession, projects],
-  );
+  const resolveActivePanelCapabilities = useCallback(() => {
+    const project =
+      activeSession?.projectId === null
+        ? null
+        : (projects.find((candidate) => candidate.id === activeSession?.projectId) ?? null);
+    return resolveWorkbenchPanelCapabilities({
+      owner: activeSession ? sessionPanelOwner(activeSession, project) : null,
+      existingTabKinds: activeSession?.tabs.map((tab) => tab.kind) ?? [],
+    });
+  }, [activeSession, projects]);
 
   const focusOrCreateProjectDbViewTab = useCallback(
-    async (targetPanelId: PanelId, targetLeafId?: string): Promise<boolean> => {
+    async (targetLeafId?: string): Promise<boolean> => {
       if (!activeSession || activeSession.projectId === null) return false;
       const projectId = activeSession.projectId;
       const databaseViewId = resolveProjectDefaultDatabaseViewId(projectId);
@@ -495,12 +374,7 @@ export function useWorkbenchPanelCommandRouter({
         );
         return false;
       }
-      return await focusOrCreateDatabaseViewTab(
-        projectId,
-        databaseViewId,
-        targetPanelId,
-        targetLeafId,
-      );
+      return await focusOrCreateDatabaseViewTab(projectId, databaseViewId, targetLeafId);
     },
     [activeSession, focusOrCreateDatabaseViewTab, resolveProjectDefaultDatabaseViewId],
   );
@@ -509,35 +383,26 @@ export function useWorkbenchPanelCommandRouter({
     async (
       kind: PanelNewTabActionKind,
       options: {
-        panelId?: PanelId;
         leafId?: string;
-        terminalBehavior?: "create" | "focus_or_create";
       } = {},
     ): Promise<boolean> => {
-      const action = PANEL_NEW_TAB_ACTIONS.find((candidate) => candidate.kind === kind);
-      const panelId = options.panelId ?? action?.defaultPanelId ?? "right";
-      if (kind === "db_view" && activeProjectSceneId && panelId === "right") {
+      if (kind === "db_view" && activeProjectSceneId) {
         return await openProjectScenePanelAction(activeProjectSceneId, kind, {
-          panelId,
           leafId: options.leafId,
         });
       }
-      if (!resolveActivePanelCapabilities(panelId).actions[kind].available) return false;
+      if (!resolveActivePanelCapabilities().actions[kind].available) return false;
 
-      if (kind === "agents") return await openAgentsTab({ panelId, leafId: options.leafId });
+      if (kind === "agents") return await openAgentsTab({ leafId: options.leafId });
       if (kind === "side_chat") {
-        await openSideChat({ targetPanelId: panelId, targetLeafId: options.leafId });
+        await openSideChat({ targetLeafId: options.leafId });
         return true;
       }
       if (kind === "new_page") {
-        return await openNewPage({ panelId, leafId: options.leafId });
-      }
-      if (kind === "terminal" && options.terminalBehavior === "focus_or_create") {
-        await focusOrCreateSessionTerminalTab();
-        return true;
+        return await openNewPage({ leafId: options.leafId });
       }
       if (kind === "db_view") {
-        return await focusOrCreateProjectDbViewTab(panelId, options.leafId);
+        return await focusOrCreateProjectDbViewTab(options.leafId);
       }
       if (kind === "canvas_stage") {
         if (!activeSession?.projectId) return false;
@@ -546,14 +411,13 @@ export function useWorkbenchPanelCommandRouter({
           primaryCanvasBlockId(activeSession.projectId),
           "Canvas",
           {
-            targetPanelId: panelId,
             targetLeafId: options.leafId,
           },
         );
       }
       if (!isWorkbenchTabKind(kind)) return false;
       // Browser opens as a durable New tab, never as a preview another open replaces.
-      return await createManualTab(kind, panelId, options.leafId);
+      return await createManualTab(kind, options.leafId);
     },
     [
       activeSession,
@@ -561,7 +425,6 @@ export function useWorkbenchPanelCommandRouter({
       activeProjectSceneId,
       openProjectScenePanelAction,
       focusOrCreateProjectDbViewTab,
-      focusOrCreateSessionTerminalTab,
       openCanvasStage,
       openAgentsTab,
       openNewPage,
@@ -571,12 +434,12 @@ export function useWorkbenchPanelCommandRouter({
   );
 
   const rememberFocusedPanelGroup = useCallback(
-    (panelId: PanelId, leafId: string) => {
+    (leafId: string) => {
       if (!activePanelOwnerKey) {
         focusedPanelGroupRef.current = null;
         return;
       }
-      focusedPanelGroupRef.current = { panelId, leafId, ownerKey: activePanelOwnerKey };
+      focusedPanelGroupRef.current = { leafId, ownerKey: activePanelOwnerKey };
     },
     [activePanelOwnerKey, focusedPanelGroupRef],
   );
@@ -614,7 +477,7 @@ export function useWorkbenchPanelCommandRouter({
 
       const state = panelTabShortcutStateRef.current;
       if (!state) return false;
-      const panelTabs = state.projection[targetScope.panelId];
+      const panelTabs = state.projection;
       if (!(targetScope.leafId in panelTabs.itemsByLeafId)) return false;
 
       const tabs = panelTabs.itemsByLeafId[targetScope.leafId] ?? [];
@@ -622,7 +485,6 @@ export function useWorkbenchPanelCommandRouter({
       const nextTabId = resolveNextPanelTabId(tabs, activeTabId, direction);
       if (nextTabId) {
         const target: WorkbenchPanelTabShortcutTarget = {
-          panelId: targetScope.panelId,
           tabId: nextTabId,
           leafId: targetScope.leafId,
         };
@@ -631,7 +493,7 @@ export function useWorkbenchPanelCommandRouter({
         void Promise.resolve(state.selectTab(target)).then(() => {
           if (windowOwner.read().windowState.location !== location) return;
           focusLanding.request(
-            panelTabFocusTarget(state.ownerKey, target.panelId, target.leafId, target.tabId),
+            panelTabFocusTarget(state.ownerKey, target.leafId, target.tabId),
             focus,
           );
         });
@@ -659,7 +521,7 @@ export function useWorkbenchPanelCommandRouter({
 
       const state = panelTabShortcutStateRef.current;
       if (!state) return false;
-      const panelTabs = state.projection[targetScope.panelId];
+      const panelTabs = state.projection;
       if (!(targetScope.leafId in panelTabs.itemsByLeafId)) return false;
 
       const tabs = panelTabs.itemsByLeafId[targetScope.leafId] ?? [];
@@ -668,21 +530,19 @@ export function useWorkbenchPanelCommandRouter({
       if (activeTab?.closable === true) {
         const focus = beginWorkbenchFocus();
         const location = windowOwner.read().windowState.location;
-        const { panelId, leafId, ownerKey } = targetScope;
+        const { leafId, ownerKey } = targetScope;
         const previous = windowOwner.read();
-        void Promise.resolve(state.closeTab({ panelId, tabId: activeTab.id, leafId })).then(() => {
+        void Promise.resolve(state.closeTab({ tabId: activeTab.id, leafId })).then(() => {
           const next = windowOwner.read();
           if (next === previous || next.windowState.location !== location) return;
           const owner = next.windowState.scenesByOwnerKey[ownerKey]?.owner;
           const group =
             owner &&
             readWorkbenchAgentContext(next, owner)?.groups.find(
-              (candidate) =>
-                candidate.panelId === panelId && candidate.groupId === leafId && candidate.visible,
+              (candidate) => candidate.groupId === leafId && candidate.visible,
             );
           const tabId = group && group.selectedTabId;
-          if (tabId)
-            focusLanding.request(panelTabFocusTarget(ownerKey, panelId, leafId, tabId), focus);
+          if (tabId) focusLanding.request(panelTabFocusTarget(ownerKey, leafId, tabId), focus);
           else landOnScene("composer", focus);
         });
       }
@@ -706,8 +566,10 @@ export function useWorkbenchPanelCommandRouter({
     commandKeymapState ?? createCommandKeymapState({}, resolveCodexRendererCommandPlatform());
 
   const handlePanelNewTabShortcut = (event: KeyboardEvent, keymap: CommandKeymapState): boolean => {
-    const action = PANEL_NEW_TAB_ACTIONS.find((candidate) =>
-      matchesPanelActionShortcut(event, candidate, keymap),
+    // The Terminal shortcut also puts the Terminal away, so the window's commands own it.
+    const action = PANEL_NEW_TAB_ACTIONS.find(
+      (candidate) =>
+        candidate.kind !== "terminal" && matchesPanelActionShortcut(event, candidate, keymap),
     );
     if (!action) return false;
     if (handleContentSearchNavigationShortcut(event, keymap.platform)) return true;
@@ -717,18 +579,15 @@ export function useWorkbenchPanelCommandRouter({
     );
   };
 
-  /** A new Browser tab joins the Browser group it was asked from, otherwise the action's panel. */
+  /** A new Browser tab joins the Browser group it was asked from, otherwise the active group. */
   const openPanelNewTab = (
     action: PanelNewTabAction,
     browserScope: PanelTabCycleScope | null,
   ): boolean => {
-    const panelId = browserScope?.panelId ?? action.defaultPanelId;
     const leafId = browserScope?.leafId;
-    // The Terminal toggle targets a Session Terminal; Project Scenes can create one from New tab.
-    if (action.kind !== "terminal" && activeProjectSceneId) {
+    if (activeProjectSceneId) {
       const project = projects.find((candidate) => candidate.id === activeProjectSceneId);
       const capabilities = resolveWorkbenchPanelCapabilities({
-        panelId,
         owner: {
           kind: "project",
           projectId: activeProjectSceneId,
@@ -736,21 +595,17 @@ export function useWorkbenchPanelCommandRouter({
         },
       });
       if (!capabilities.actions[action.kind].available) return false;
-      void openProjectScenePanelAction(activeProjectSceneId, action.kind, { panelId, leafId });
+      void openProjectScenePanelAction(activeProjectSceneId, action.kind, { leafId });
       return true;
     }
 
-    const capability = resolveActivePanelCapabilities(panelId).actions[action.kind];
+    const capability = resolveActivePanelCapabilities().actions[action.kind];
     if (action.kind === "review" && capability.reason === "singleton_exists") {
-      void createManualTab("review", panelId, leafId);
+      void createManualTab("review", leafId);
       return true;
     }
     if (!capability.available) return false;
-    void dispatchPanelAction(action.kind, {
-      panelId,
-      leafId,
-      terminalBehavior: "focus_or_create",
-    });
+    void dispatchPanelAction(action.kind, { leafId });
     return true;
   };
 
@@ -763,17 +618,11 @@ export function useWorkbenchPanelCommandRouter({
     const close = resolvePanelTabCloseShortcut(event, keymap);
     if (direction || close) {
       const scope = resolveFocusedPanelTabCycleScope(event.target);
-      if (scope) rememberFocusedPanelGroup(scope.panelId, scope.leafId);
+      if (scope) rememberFocusedPanelGroup(scope.leafId);
       if (!scope && !isDocumentLevelShortcutTarget(event.target)) return false;
       return direction ? cycleFocusedPanelTab(direction, scope) : closeFocusedPanelTab(scope);
     }
 
-    return handlePanelNewTabShortcut(event, keymap);
-  });
-
-  const handleTerminalShortcut = useEffectEvent((event: KeyboardEvent): boolean => {
-    if (classifyKeyboardActionSurface(event) !== "terminal") return false;
-    if (!matchesPanelActionShortcut(event, TERMINAL_ACTION, keymap)) return false;
     return handlePanelNewTabShortcut(event, keymap);
   });
 
@@ -782,19 +631,7 @@ export function useWorkbenchPanelCommandRouter({
       if (handlePanelShortcut(event)) event.preventDefault();
     };
 
-    // xterm owns its input. Claim the explicitly reserved toggle before xterm reads it.
-    const onTerminalKeyDown = (event: KeyboardEvent) => {
-      if (!handleTerminalShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-
-    const stopListening = listenForAppShortcuts(keymap.platform, onKeyDown);
-    document.addEventListener("keydown", onTerminalKeyDown, true);
-    return () => {
-      stopListening();
-      document.removeEventListener("keydown", onTerminalKeyDown, true);
-    };
+    return listenForAppShortcuts(keymap.platform, onKeyDown);
   }, [keymap.platform]);
 
   /** Browser commands from a focused page act on the group showing that page. */

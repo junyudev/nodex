@@ -12,8 +12,6 @@ import {
 
 const identity = z.string().min(1).max(512);
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const panelId = z.enum(["right", "bottom"]);
-const groupTarget = { panelId, groupId: identity };
 const [firstSurface, ...otherSurfaces] = WorkbenchSurfaceDescriptorSchema.options.map((schema) =>
   schema.omit({ id: true, state: true, stateKey: true }),
 );
@@ -37,12 +35,11 @@ export const WorkbenchCommandSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("open_surface"),
-    panelId,
     surface: WorkbenchOpenSurfaceSchema,
     reveal: WorkbenchSurfaceRevealSchema.optional(),
   }),
   z
-    .object({ kind: z.literal("open_tab"), ...groupTarget, surface: WorkbenchOpenSurfaceSchema })
+    .object({ kind: z.literal("open_tab"), groupId: identity, surface: WorkbenchOpenSurfaceSchema })
     .strict(),
   z.object({ kind: z.literal("activate_tab"), tabId: WorkbenchSurfaceIdSchema }).strict(),
   z.object({ kind: z.literal("close_tab"), tabId: WorkbenchSurfaceIdSchema }).strict(),
@@ -50,7 +47,7 @@ export const WorkbenchCommandSchema = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("move_tab"),
       tabId: WorkbenchSurfaceIdSchema,
-      ...groupTarget,
+      groupId: identity,
       index: z.number().int().min(0).max(2_048),
       splitSide: z.enum(["left", "right", "up", "down"]).optional(),
     })
@@ -58,30 +55,28 @@ export const WorkbenchCommandSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("reorder_tabs"),
-      ...groupTarget,
+      groupId: identity,
       tabIds: z.array(WorkbenchSurfaceIdSchema).max(2_048),
     })
     .strict(),
   z
     .object({
       kind: z.literal("split_group"),
-      ...groupTarget,
+      groupId: identity,
       side: z.enum(["left", "right", "up", "down"]),
       tabId: WorkbenchSurfaceIdSchema.optional(),
     })
     .strict(),
-  z.object({ kind: z.literal("merge_group"), ...groupTarget }).strict(),
+  z.object({ kind: z.literal("merge_group"), groupId: identity }).strict(),
   z
     .object({
       kind: z.literal("set_panel_state"),
-      panelId,
       side: z.enum(["left", "right"]).optional(),
       collapsed: z.boolean().optional(),
       maximizedGroupId: identity.nullable().optional(),
       size: z
         .object({
           widthPx: z.number().finite().min(180).max(8_192).optional(),
-          heightPx: z.number().finite().min(120).max(8_192).optional(),
           fullWidth: z.boolean().optional(),
         })
         .strict()

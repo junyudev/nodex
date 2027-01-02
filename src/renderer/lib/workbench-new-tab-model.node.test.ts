@@ -34,7 +34,7 @@ describe("New tab shortcut layout", () => {
         "page_stage",
         "canvas_stage",
       ),
-      tools: ["db_view", "new_page", "side_chat", "files", "review", "canvas_stage", "terminal"],
+      tools: ["db_view", "new_page", "side_chat", "files", "terminal", "review", "canvas_stage"],
       pinned: ["db_view", "new_page", "side_chat", "files"],
     },
     {
@@ -48,8 +48,8 @@ describe("New tab shortcut layout", () => {
         "terminal",
         "page_stage",
       ),
-      tools: ["db_view", "new_page", "files", "canvas_stage", "terminal"],
-      pinned: ["db_view", "new_page", "files", "canvas_stage"],
+      tools: ["db_view", "new_page", "files", "terminal", "canvas_stage"],
+      pinned: ["db_view", "new_page", "files", "terminal"],
     },
     {
       scene: "a chat without a Project",
@@ -58,7 +58,7 @@ describe("New tab shortcut layout", () => {
       pinned: ["new_page", "side_chat", "terminal", "files"],
     },
     {
-      scene: "the bottom panel",
+      scene: "a chat with few tools",
       available: actions("terminal", "files", "side_chat", "browser"),
       tools: ["side_chat", "terminal", "files"],
       pinned: ["side_chat", "terminal", "files"],
@@ -158,7 +158,7 @@ describe("New tab shortcut edits", () => {
     const layout = resolveNewTabShortcutLayout(available, null);
     const next = toggleNewTabShortcutPin(layout, null, "review");
 
-    expect(next.order).toEqual(["db_view", "new_page", "side_chat", "files", "review", "terminal"]);
+    expect(next.order).toEqual(["db_view", "new_page", "side_chat", "files", "terminal", "review"]);
     expect(new Set(next.pinned)).toEqual(
       new Set(["db_view", "new_page", "side_chat", "files", "review"]),
     );
@@ -246,7 +246,6 @@ describe("New tab shortcut edits", () => {
 function tab(tabId: string, groupId: string, overrides: Partial<WorkbenchObservedTab> = {}) {
   return {
     tabId,
-    panelId: "right",
     groupId,
     protected: false,
     persisted: true,
@@ -271,15 +270,12 @@ function observe(
 ): WorkbenchRendererObservation {
   return {
     groups: groups.map((group) => ({
-      panelId: "right" as const,
       focused: false,
       visible: true,
       ...group,
       tabIds: [...group.tabIds],
     })),
-    panels: [
-      { panelId: "right", collapsed: false, activeGroupId, maximizedGroupId: null, size: {} },
-    ],
+    panel: { collapsed: false, activeGroupId, maximizedGroupId: null, size: {} },
     tabs,
   } as unknown as WorkbenchRendererObservation;
 }

@@ -103,7 +103,6 @@ function openBrowserInClonedLayout(
   const scene = layout.scenesByOwnerKey[sceneKey] ?? materializeInitialWorkbenchScene(owner);
   const surfaceId = createSecureRuntimeId("surface");
   const nextScene = createWorkbenchSceneSurface(scene, {
-    panelId: "right",
     surface: {
       id: surfaceId,
       kind: "browser",
@@ -151,16 +150,15 @@ function openPageInClonedLayout(
   });
   // The Project's Home group is its canonical active group when the Scene is restored.
   const rootLeaf = scene.primary
-    ? findWorkbenchPanelLeafForTab(scene.panels.right.layout, scene.primary.id)
+    ? findWorkbenchPanelLeafForTab(scene.panel.layout, scene.primary.id)
     : null;
   const reuseKey = getWorkbenchSurfaceReuseKey(surface);
   const existing = Object.values(scene.panelSurfacesById).find(
     (candidate) => getWorkbenchSurfaceReuseKey(candidate) === reuseKey,
   );
   if (existing) {
-    for (const panelId of ["right", "bottom"] as const) {
-      const leaf = findWorkbenchPanelLeafForTab(scene.panels[panelId].layout, existing.id);
-      if (!leaf) continue;
+    const leaf = findWorkbenchPanelLeafForTab(scene.panel.layout, existing.id);
+    if (leaf) {
       const updated =
         page.titleSnapshot === undefined
           ? scene
@@ -168,27 +166,25 @@ function openPageInClonedLayout(
               config: page,
               titleSnapshot: surface.titleSnapshot,
             });
-      if (rootLeaf && (panelId !== "right" || leaf.id !== rootLeaf.id)) {
+      if (rootLeaf && leaf.id !== rootLeaf.id) {
         return withScene(
           moveWorkbenchSceneSurface(updated, {
             surfaceId: existing.id,
-            targetPanelId: "right",
             targetLeafId: rootLeaf.id,
           }),
         );
       }
-      const active = activateWorkbenchSceneSurface(updated, panelId, leaf.id, existing.id);
-      const maximizedLeafId = active.panels[panelId].layout.maximizedLeafId;
+      const active = activateWorkbenchSceneSurface(updated, leaf.id, existing.id);
+      const maximizedLeafId = active.panel.layout.maximizedLeafId;
       return withScene(
         maximizedLeafId && maximizedLeafId !== leaf.id
-          ? maximizeWorkbenchSceneLeaf(active, { panelId, leafId: leaf.id })
+          ? maximizeWorkbenchSceneLeaf(active, { leafId: leaf.id })
           : active,
       );
     }
   }
 
   const next = createWorkbenchSceneSurface(scene, {
-    panelId: "right",
     targetLeafId: rootLeaf?.id,
     surface,
   });

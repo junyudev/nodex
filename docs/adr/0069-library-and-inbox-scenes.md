@@ -28,9 +28,9 @@ Library-routed Page, Database, View, and Canvas surfaces.
 Inbox is now the Home of a Scene, and the Inbox surface names its Inbox by
 scope: the Library Inbox, or one Project's. An Inbox Home obeys the Project
 Home invariants: it is the first, non-closable tab of the full-width right
-stack and never moves to the bottom panel. Beside it the Inbox Scene accepts
-exactly the Library Scene's surfaces. It owns no Agent Dock and no floating
-composer, because the Inbox has its own composer.
+stack and never moves. Beside it the Inbox Scene accepts exactly the Library
+Scene's surfaces. It owns no Agent Dock and no floating composer, because the
+Inbox has its own composer.
 
 Content opened from the Inbox Scene stays in it, in the source tab group.
 Chats still open their own Session Scene. Every entry into the Library Inbox

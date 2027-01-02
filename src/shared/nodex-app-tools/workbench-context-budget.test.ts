@@ -16,7 +16,6 @@ import { WorkbenchSurfaceDescriptorSchema } from "../schemas/workbench-scene";
 
 const tab = (id: string, path = `/workspace/${id}`): WorkbenchObservedTab => ({
   tabId: id,
-  panelId: "right",
   groupId: "right-group",
   protected: false,
   persisted: true,
@@ -42,42 +41,25 @@ const observation = (tabs: WorkbenchObservedTab[]): WorkbenchRendererObservation
   selectedSceneOwner: { kind: "session", sessionId: "session" },
   presentationRevision: 1,
   mounted: true,
-  focusedTarget: { tabId: tabs.at(-1)!.tabId, panelId: "right", groupId: "right-group" },
+  focusedTarget: { tabId: tabs.at(-1)!.tabId, groupId: "right-group" },
   tabs,
   groups: [
     {
       groupId: "right-group",
-      panelId: "right",
       tabIds: tabs.map((item) => item.tabId),
       selectedTabId: tabs.at(-1)!.tabId,
       focused: true,
       visible: true,
     },
     {
-      groupId: "bottom-group",
-      panelId: "bottom",
+      groupId: "empty-group",
       tabIds: [],
       selectedTabId: null,
       focused: false,
       visible: false,
     },
   ],
-  panels: [
-    {
-      panelId: "right",
-      activeGroupId: "right-group",
-      maximizedGroupId: null,
-      collapsed: false,
-      size: {},
-    },
-    {
-      panelId: "bottom",
-      activeGroupId: "bottom-group",
-      maximizedGroupId: null,
-      collapsed: true,
-      size: {},
-    },
-  ],
+  panel: { activeGroupId: "right-group", maximizedGroupId: null, collapsed: false, size: {} },
   splits: [],
 });
 

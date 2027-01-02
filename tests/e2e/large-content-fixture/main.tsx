@@ -117,7 +117,6 @@ function WorkspaceScenario({ markdown }: { readonly markdown: boolean }) {
         sessionId: session.id,
         projectId: project.id,
         browserTabId: null,
-        panelId: "right",
         kind: "files",
         title: path.split("/").at(-1) ?? "Files",
         order: 0,

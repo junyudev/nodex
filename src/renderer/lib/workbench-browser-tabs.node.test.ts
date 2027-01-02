@@ -19,7 +19,6 @@ const project: WorkbenchSceneOwner = { kind: "project", projectId: "alpha" };
 
 function sceneWithTab(owner: WorkbenchSceneOwner, config: Partial<BrowserTab["config"]> = {}) {
   return createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-    panelId: "right",
     surface: {
       id: "tab",
       kind: "browser",

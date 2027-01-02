@@ -37,7 +37,7 @@ export async function showWorkbenchBrowserPage(
       titleSnapshot,
       config: { browserTabId: page.browserTabId, ...config },
     },
-    target: { panelId: "right" },
+    target: {},
     mode: "durable",
     navigation: "select-owner",
   });

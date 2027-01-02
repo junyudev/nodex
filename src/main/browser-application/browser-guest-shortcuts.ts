@@ -20,7 +20,7 @@ const RESERVED_COMMANDS = [
   "focusBrowserAddressBar",
   "openBrowserTab",
   "closeTab",
-  "toggleBottomPanel",
+  "toggleTerminal",
   "toggleSidePanel",
   "toggleFullView",
   "navigateBack",

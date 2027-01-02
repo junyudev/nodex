@@ -317,8 +317,8 @@ Supported actions currently include:
 
 - go back / go forward, and switch to another Space
 - new chat, rename chat, archive chat, pin/unpin chat, and open chat in a new window
-- toggle sidebar, side panel, and bottom panel
-- open Files, Browser, Review, Terminal, and DB View panel tabs
+- toggle sidebar, side panel, and terminal
+- open Files, Browser, Review, and DB View panel tabs
 - open side chat for an attached active chat
 - open settings and keyboard shortcut settings
 

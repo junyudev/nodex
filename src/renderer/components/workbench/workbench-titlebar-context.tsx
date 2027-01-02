@@ -23,7 +23,6 @@ export function WorkbenchTitlebarProvider({
 const PANE_CHROME_SCOPE_ATTRIBUTES = [
   "data-app-shell-focus-area",
   "data-panel-group-leaf-id",
-  "data-app-shell-panel-id",
 ] as const;
 
 /** Keep native shortcut routing attached to the same pane after its chrome is portalled. */

@@ -3,7 +3,7 @@ import type { AppShellLeadingTab, AppShellTabItem } from "./app-shell-tabs";
 import { PanelGroupTree } from "./panel-group-tree";
 import { EmptyRightPane } from "./workbench-panel-controls";
 import type { PanelDestination } from "./panel-destination-picker-model";
-import type { PanelId, Project, WorkbenchPanelLayout, WorkbenchPanelSplitSide } from "@/lib/types";
+import type { Project, WorkbenchPanelLayout, WorkbenchPanelSplitSide } from "@/lib/types";
 import type { CommandKeymapState } from "../../../shared/command-keybindings";
 import type { PanelNewTabAction, PanelNewTabActionKind } from "@/lib/workbench-panel-actions";
 import { WorkbenchPanelNewTabButton } from "./workbench-panel-new-tab-button";
@@ -15,8 +15,7 @@ interface WorkbenchPanelHostCommands {
   readonly reorderTab: (leafId: string, tabId: string, targetIndex: number) => void;
   readonly moveTab: (
     tabId: string,
-    targetPanelId: PanelId,
-    targetLeafId?: string,
+    targetLeafId: string,
     targetIndex?: number,
     splitTarget?: {
       readonly leafId: string;
@@ -34,7 +33,6 @@ interface WorkbenchPanelHostCommands {
 interface WorkbenchPanelHostProps {
   sessionId: string;
   sessionProjectId: string | null;
-  panelId: PanelId;
   layout: WorkbenchPanelLayout;
   tabItemsByLeafId: Record<string, AppShellTabItem[]>;
   activeTabIdsByLeafId: Record<string, string | null>;
@@ -47,7 +45,6 @@ interface WorkbenchPanelHostProps {
   renderAdditionalActions?: (leafId: string) => ReactNode;
   renderAfterList?: (leafId: string) => ReactNode;
   headerStartInsetPx?: number;
-  headerEndInsetPx?: number;
   leadingTab?: AppShellLeadingTab;
   contentConcealed?: boolean;
   activeLeafRef?: Ref<HTMLDivElement>;
@@ -58,7 +55,6 @@ interface WorkbenchPanelHostProps {
 export function WorkbenchPanelHost({
   sessionId,
   sessionProjectId,
-  panelId,
   layout,
   tabItemsByLeafId,
   activeTabIdsByLeafId,
@@ -71,7 +67,6 @@ export function WorkbenchPanelHost({
   renderAdditionalActions,
   renderAfterList,
   headerStartInsetPx,
-  headerEndInsetPx,
   leadingTab,
   contentConcealed,
   activeLeafRef,
@@ -81,7 +76,6 @@ export function WorkbenchPanelHost({
   return (
     <PanelGroupTree
       sessionId={sessionId}
-      panelId={panelId}
       layout={layout}
       tabItemsByLeafId={tabItemsByLeafId}
       activeTabIdsByLeafId={activeTabIdsByLeafId}
@@ -91,7 +85,6 @@ export function WorkbenchPanelHost({
             additionalActions={renderAdditionalActions?.(leafId)}
             actions={availableActions}
             projects={projects}
-            panelId={panelId}
             currentProjectId={sessionProjectId}
             currentProjectDbViewExists={currentProjectDbViewExists}
             isMac={isMac}
@@ -103,7 +96,6 @@ export function WorkbenchPanelHost({
       }
       renderAfterList={renderAfterList}
       headerStartInsetPx={headerStartInsetPx}
-      headerEndInsetPx={headerEndInsetPx}
       leadingTab={leadingTab}
       contentConcealed={contentConcealed}
       activeLeafRef={activeLeafRef}

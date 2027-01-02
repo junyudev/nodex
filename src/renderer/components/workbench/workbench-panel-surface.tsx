@@ -31,7 +31,7 @@ import {
   resolveSessionWorkingFolder,
   sessionPanelOwner,
 } from "@/lib/workbench-workspace-context";
-import type { PanelId, Project, WorkbenchTabProjection } from "@/lib/types";
+import type { Project, WorkbenchTabProjection } from "@/lib/types";
 import type { OpenCanvasStageHandler } from "@/lib/use-workbench-panel-openers";
 import type { OpenPageInNewChatInput, SendPageToChatInput } from "@/lib/page-chat-actions";
 import type { WorkbenchSurfaceUpdatePatch } from "@/lib/workbench-scene-presentation";
@@ -124,7 +124,7 @@ export function WorkbenchTabProjectionPanel({
   onLeavePageStage: (snapshot: PageStageSessionSnapshot) => void;
   onOpenPageTab: OpenPageTabHandler;
   onOpenPageInNewWindow?: OpenPageInNewWindowHandler;
-  onPinPreviewTab?: (panelId: PanelId, tabId: string) => void;
+  onPinPreviewTab?: (tabId: string) => void;
   onOpenPageFile?: import("@/lib/workbench-page-file-opener").OpenPageFileTabHandler;
   onOpenPageInNewChat?: (input: OpenPageInNewChatInput) => Promise<void> | void;
   onOpenRelatedChat?: (sessionId: string) => Promise<void> | void;
@@ -147,7 +147,6 @@ export function WorkbenchTabProjectionPanel({
       readonly owner: WorkbenchSceneOwner;
       readonly sourceSurfaceId: string;
       readonly placement?: import("@/lib/workbench-panel-placement").WorkbenchSurfaceRelativePlacement;
-      readonly targetPanelId: PanelId;
       readonly titleSnapshot?: string;
       readonly blockId?: string;
       readonly mode?: "durable" | "preview";
@@ -159,7 +158,6 @@ export function WorkbenchTabProjectionPanel({
     workspaceRoot?: string | null;
     path: string;
     title: string;
-    panelId: PanelId;
     mode?: "preview" | "durable";
   }) => Promise<unknown>;
   onEnsureDefaultDraftSessionForProject: (
@@ -169,19 +167,17 @@ export function WorkbenchTabProjectionPanel({
   onRefreshSessions: (projectId: string | null) => Promise<WorkbenchSessionRenderProjection[]>;
   onCloseTab: (tabId: string) => Promise<void>;
   onUpdateTab: (tabId: string, patch: WorkbenchSurfaceUpdatePatch) => WorkbenchTabProjection | null;
-  onCreateTerminalTab: (panelId: PanelId, leafId: string) => Promise<void> | void;
+  onCreateTerminalTab: (leafId: string) => Promise<void> | void;
   /** Opens the Session's Review tab; Files offers All changes through it. */
   onActivateReviewTab?: () => Promise<boolean>;
   onSearchInFiles?: () => void;
   renderCustomizeItem?: (tabId: string) => ReactNode;
   onOpenPlugins?: (path: string) => void;
   onOpenPageApp?: (
-    panelId: PanelId,
     sourceSurfaceId: string,
     binding: Extract<PluginAppBinding, { kind: "page" }>,
   ) => void;
   onOpenPluginFile?: (
-    panelId: PanelId,
     sourceSurfaceId: string,
     binding: Extract<PluginAppBinding, { kind: "file" }>,
     title: string,
@@ -237,7 +233,6 @@ export function WorkbenchTabProjectionPanel({
     void onOpenLibraryTarget(target, {
       owner: sceneOwner,
       sourceSurfaceId: tab.id,
-      targetPanelId: tab.panelId,
       placement: { kind: "same-group", sourceSurfaceId: tab.id },
       ...options,
     });
@@ -343,7 +338,7 @@ export function WorkbenchTabProjectionPanel({
             config: { routingContext, target: { kind: "database-view", databaseViewId } },
           });
         }}
-        targetLeafId={resolveLeafIdForPanelTab(activeSession, tab.panelId, tab.id)}
+        targetLeafId={resolveLeafIdForPanelTab(activeSession, tab.id)}
       />
     );
   }
@@ -362,7 +357,7 @@ export function WorkbenchTabProjectionPanel({
         }}
         isActive={isActivePanelTab}
         onClose={() => void onCloseTab(tab.id)}
-        onPinPreview={() => onPinPreviewTab?.(tab.panelId, tab.id)}
+        onPinPreview={() => onPinPreviewTab?.(tab.id)}
         onUpdateConfig={(patch) =>
           updateWorkbenchPageFileConfig(workbenchOwner, sceneOwner, tab.id, patch)
         }
@@ -425,9 +420,7 @@ export function WorkbenchTabProjectionPanel({
         onClose={() => void onCloseTab(tab.id)}
         onOpenPageInNewWindow={onOpenPageInNewWindow}
         onOpenPageFile={onOpenPageFile}
-        onOpenPageApp={
-          onOpenPageApp ? (binding) => onOpenPageApp(tab.panelId, tab.id, binding) : undefined
-        }
+        onOpenPageApp={onOpenPageApp ? (binding) => onOpenPageApp(tab.id, binding) : undefined}
         onOpenPage={(pageId, titleSnapshot, placement, blockId) =>
           presentContentHere({ kind: "page", pageId }, { titleSnapshot, placement, blockId })
         }
@@ -438,7 +431,7 @@ export function WorkbenchTabProjectionPanel({
         onOpenTerminalPanel={
           activeSession.projectId
             ? () => {
-                void onCreateTerminalTab("bottom", activeSession.panels.bottom.layout.activeLeafId);
+                void onCreateTerminalTab(activeSession.panel.layout.activeLeafId);
               }
             : undefined
         }
@@ -466,7 +459,7 @@ export function WorkbenchTabProjectionPanel({
   }
 
   if (tab.kind === "terminal" && "terminalSessionId" in tab.config) {
-    const leafId = resolveLeafIdForPanelTab(activeSession, tab.panelId, tab.id);
+    const leafId = resolveLeafIdForPanelTab(activeSession, tab.id);
     const terminalSessionId = tab.config.terminalSessionId;
     return (
       <SessionWorkingFolder
@@ -481,7 +474,7 @@ export function WorkbenchTabProjectionPanel({
               conversationId={activeSession.thread?.threadId ?? null}
               projectSessionId={activeSession.id}
               onNewTerminalTab={() => {
-                void onCreateTerminalTab(tab.panelId, leafId);
+                void onCreateTerminalTab(leafId);
               }}
             />
           </div>
@@ -521,7 +514,6 @@ export function WorkbenchTabProjectionPanel({
       <WorkbenchBrowserSidebarPanel
         owner={{ kind: "session", sessionId: activeSession.id }}
         surfaceId={tab.id}
-        panelId={tab.panelId}
         tab={tab}
         activeSession={activeSession}
         browserViewScopeId={browserViewScopeId}
@@ -566,7 +558,7 @@ export function WorkbenchTabProjectionPanel({
         onOpenFileTab={onOpenFileTab}
         onOpenPluginFile={
           onOpenPluginFile
-            ? (binding, title) => onOpenPluginFile(tab.panelId, tab.id, binding, title)
+            ? (binding, title) => onOpenPluginFile(tab.id, binding, title)
             : undefined
         }
         onSearchInFiles={onSearchInFiles}
@@ -596,7 +588,6 @@ export function WorkbenchTabProjectionPanel({
       );
     // All changes opens Review, so it is offered only where this Session can show Review.
     const reviewAvailable = resolveWorkbenchPanelCapabilities({
-      panelId: "right",
       owner: sessionPanelOwner(activeSession, project),
     }).actions.review.available;
     if (!onActivateReviewTab || !reviewAvailable) return renderFiles();

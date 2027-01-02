@@ -43,8 +43,7 @@ function makeSession(
   tabs: WorkbenchTabProjection[] = [],
   id = "session-1",
 ): WorkbenchSessionRenderProjection {
-  const rightTabIds = tabs.filter((tab) => tab.panelId === "right").map((tab) => tab.id);
-  const bottomTabIds = tabs.filter((tab) => tab.panelId === "bottom").map((tab) => tab.id);
+  const tabIds = tabs.map((tab) => tab.id);
   return {
     id,
     projectId: "project-1",
@@ -66,31 +65,19 @@ function makeSession(
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     tabs,
-    panels: {
-      right: {
-        collapsed: true,
-        layout: makeWorkbenchPanelLayout(rightTabIds, rightTabIds[0] ?? null, "right-leaf"),
-        size: { widthPx: 600 },
-      },
-      bottom: {
-        collapsed: true,
-        layout: makeWorkbenchPanelLayout(bottomTabIds, bottomTabIds[0] ?? null, "bottom-leaf"),
-        size: { heightPx: 280 },
-      },
+    panel: {
+      collapsed: true,
+      layout: makeWorkbenchPanelLayout(tabIds, tabIds[0] ?? null, "right-leaf"),
+      size: { widthPx: 600 },
     },
   };
 }
 
-function makeBrowserTab(
-  id: string,
-  browserTabId: string,
-  panelId: "right" | "bottom",
-): WorkbenchTabProjection {
+function makeBrowserTab(id: string, browserTabId: string): WorkbenchTabProjection {
   return {
     id,
     sessionId: "session-1",
     projectId: "project-1",
-    panelId,
     title: "Browser",
     order: 0,
     stateKey: 0,
@@ -149,7 +136,6 @@ describe("useBrowserUsePresentationCoordinator", () => {
           id: input.clientTabId ?? "created",
           sessionId: input.sessionId,
           projectId: input.kind === "browser" ? input.config.projectId : "project-1",
-          panelId: input.panelId,
           title: input.title,
           order: 0,
           stateKey: 0,
@@ -161,7 +147,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
           config: input.kind === "browser" ? input.config : { projectId: "project-1" },
         }) as WorkbenchTabProjection,
     );
-    const setActivePanelTab = vi.fn(async () => undefined);
+    const selectPanelTab = vi.fn(async () => undefined);
 
     renderHook(() =>
       useBrowserUsePresentationCoordinator({
@@ -185,7 +171,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
         pinPreviewTab: async () => undefined,
         readScene: () => undefined,
         setActivePanelCollapsed: async () => null,
-        setActivePanelTab,
+        selectPanelTab,
         windowSessionId: "window-1",
       }),
     );
@@ -194,14 +180,10 @@ describe("useBrowserUsePresentationCoordinator", () => {
       expect(createSessionViewTab).toHaveBeenCalledWith(
         expect.objectContaining({
           browserTabId: "browser-use:one",
-          panelId: "right",
         }),
       );
     });
-    expect(setActivePanelTab).toHaveBeenCalledWith("right", "tab:browser-use:browser-use%3Aone", {
-      leafId: "right-leaf",
-      openPanel: true,
-    });
+    expect(selectPanelTab).toHaveBeenCalledWith("tab:browser-use:browser-use%3Aone");
     expect(mocks.consume).toHaveBeenCalledWith("request-1");
   });
 
@@ -250,7 +232,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
         pinPreviewTab: async () => undefined,
         readScene: () => undefined,
         setActivePanelCollapsed: async () => null,
-        setActivePanelTab: async () => undefined,
+        selectPanelTab: async () => undefined,
         windowSessionId: "window-1",
       }),
     );
@@ -261,7 +243,6 @@ describe("useBrowserUsePresentationCoordinator", () => {
     expect(createTab).toHaveBeenCalledWith(
       target,
       expect.objectContaining({
-        panelId: "right",
         tab: expect.objectContaining({
           kind: "browser",
           config: expect.objectContaining({
@@ -270,21 +251,18 @@ describe("useBrowserUsePresentationCoordinator", () => {
         }),
       }),
     );
-    expect(patchPanel).toHaveBeenCalledWith(target, "right", { collapsed: false });
+    expect(patchPanel).toHaveBeenCalledWith(target, { collapsed: false });
     expect(createTab.mock.invocationCallOrder[0]).toBeLessThan(
       select.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );
   });
 
   test("hides an inactive Session Browser without navigating away", async () => {
-    const browserTab = makeBrowserTab("tab-hidden", "browser-use:hidden", "right");
+    const browserTab = makeBrowserTab("tab-hidden", "browser-use:hidden");
     const base = makeSession([browserTab]);
     const target: WorkbenchSessionRenderProjection = {
       ...base,
-      panels: {
-        ...base.panels,
-        right: { ...base.panels.right, collapsed: false },
-      },
+      panel: { ...base.panel, collapsed: false },
     };
     mocks.runtime.presentationRequests = [
       {
@@ -328,13 +306,13 @@ describe("useBrowserUsePresentationCoordinator", () => {
         pinPreviewTab: async () => undefined,
         readScene: () => undefined,
         setActivePanelCollapsed: async () => null,
-        setActivePanelTab: async () => undefined,
+        selectPanelTab: async () => undefined,
         windowSessionId: "window-1",
       }),
     );
 
     await waitFor(() => {
-      expect(patchPanel).toHaveBeenCalledWith(target, "right", { collapsed: true });
+      expect(patchPanel).toHaveBeenCalledWith(target, { collapsed: true });
     });
     expect(select).not.toHaveBeenCalled();
     expect(mocks.invoke).toHaveBeenCalledWith(
@@ -348,7 +326,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
     );
   });
 
-  test("reuses an existing bottom Browser tab and preserves its placement", async () => {
+  test("shows an existing Browser tab instead of opening another", async () => {
     const request: BrowserUsePresentationRequest = {
       browserConversationId: "session-1",
       browserViewScopeId: "window-1",
@@ -362,13 +340,11 @@ describe("useBrowserUsePresentationCoordinator", () => {
     };
     mocks.runtime.presentationRequests = [request, request];
     const createSessionViewTab = vi.fn();
-    const setActivePanelTab = vi.fn(async () => undefined);
+    const selectPanelTab = vi.fn(async () => undefined);
 
     renderHook(() =>
       useBrowserUsePresentationCoordinator({
-        activeSession: makeSession([
-          makeBrowserTab("tab-existing", request.browserTabId, "bottom"),
-        ]),
+        activeSession: makeSession([makeBrowserTab("tab-existing", request.browserTabId)]),
         catalog: {
           findById: () => null,
           prefetch: async () => null,
@@ -388,18 +364,15 @@ describe("useBrowserUsePresentationCoordinator", () => {
         pinPreviewTab: async () => undefined,
         readScene: () => undefined,
         setActivePanelCollapsed: async () => null,
-        setActivePanelTab,
+        selectPanelTab,
         windowSessionId: "window-1",
       }),
     );
 
     await waitFor(() => {
-      expect(setActivePanelTab).toHaveBeenCalledWith("bottom", "tab-existing", {
-        leafId: "bottom-leaf",
-        openPanel: true,
-      });
+      expect(selectPanelTab).toHaveBeenCalledWith("tab-existing");
     });
-    expect(setActivePanelTab).toHaveBeenCalledTimes(1);
+    expect(selectPanelTab).toHaveBeenCalledTimes(1);
     expect(createSessionViewTab).not.toHaveBeenCalled();
   });
 
@@ -441,7 +414,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
         pinPreviewTab: async () => undefined,
         readScene: () => undefined,
         setActivePanelCollapsed: async () => null,
-        setActivePanelTab: async () => undefined,
+        selectPanelTab: async () => undefined,
         windowSessionId: "window-1",
       }),
     );
@@ -467,7 +440,6 @@ describe("useBrowserUsePresentationCoordinator", () => {
           id: input.clientTabId ?? "created",
           sessionId: input.sessionId,
           projectId: "project-1",
-          panelId: input.panelId,
           title: input.title,
           order: 0,
           stateKey: 0,
@@ -479,7 +451,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
           config: input.kind === "browser" ? input.config : { projectId: "project-1" },
         }) as WorkbenchTabProjection,
     );
-    const setActivePanelTab = vi.fn(async () => undefined);
+    const selectPanelTab = vi.fn(async () => undefined);
     const { result } = renderHook(() =>
       useBrowserUsePresentationCoordinator({
         activeSession: makeSession(),
@@ -502,7 +474,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
         pinPreviewTab: async () => undefined,
         readScene: () => undefined,
         setActivePanelCollapsed: async () => null,
-        setActivePanelTab,
+        selectPanelTab,
         windowSessionId: "window-1",
       }),
     );
@@ -516,14 +488,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
         browserTabId: "browser-use:summary",
       }),
     );
-    expect(setActivePanelTab).toHaveBeenCalledWith(
-      "right",
-      "tab:browser-use:browser-use%3Asummary",
-      {
-        leafId: "right-leaf",
-        openPanel: true,
-      },
-    );
+    expect(selectPanelTab).toHaveBeenCalledWith("tab:browser-use:browser-use%3Asummary");
     expect(mocks.consume).not.toHaveBeenCalled();
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
@@ -531,7 +496,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
   test("materializes a released runtime-only page but removes a truly closed shell", async () => {
     const createSessionViewTab = vi.fn();
     const removeTab = vi.fn();
-    const browserTab = makeBrowserTab("tab-browser", "browser-use:lifecycle", "right");
+    const browserTab = makeBrowserTab("tab-browser", "browser-use:lifecycle");
     mocks.runtime.state.tabs = [
       {
         browserConversationId: "session-1",
@@ -586,7 +551,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
           pinPreviewTab: async () => undefined,
           readScene: () => undefined,
           setActivePanelCollapsed: async () => null,
-          setActivePanelTab: async () => undefined,
+          selectPanelTab: async () => undefined,
           windowSessionId: "window-1",
         }),
       { initialProps: { session: makeSession() } },
@@ -651,7 +616,7 @@ describe("useBrowserUsePresentationCoordinator", () => {
         pinPreviewTab: async () => undefined,
         readScene: () => undefined,
         setActivePanelCollapsed: async () => null,
-        setActivePanelTab: async () => undefined,
+        selectPanelTab: async () => undefined,
         windowSessionId: "window-1",
       }),
     );
@@ -668,7 +633,6 @@ describe("useBrowserUsePresentationCoordinator", () => {
     expect(createTab).toHaveBeenCalledWith(
       target,
       expect.objectContaining({
-        panelId: "right",
         presentation: "background",
       }),
     );

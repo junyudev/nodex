@@ -518,7 +518,6 @@ describe("useWorkbenchSessionCatalog", () => {
     });
     const owner = { kind: "session", sessionId: session.id } as const;
     const scene = createWorkbenchSceneSurface(materializeInitialWorkbenchScene(owner), {
-      panelId: "right",
       surface: {
         id: "runtime-review",
         kind: "review",

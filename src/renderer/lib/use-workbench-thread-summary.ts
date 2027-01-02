@@ -35,10 +35,8 @@ import {
   requireWorkbenchBrowserTabProjectionId,
 } from "../../shared/browser-sidebar";
 import { useBrowserSidebarRendererState } from "@/features/browser-sidebar/browser-sidebar-renderer-state-store";
-import type { Automation, PanelId, WorkbenchTabProjection } from "./types";
+import type { Automation, WorkbenchTabProjection } from "./types";
 import type { SideChatPanelTab } from "./workbench-panel-tab-model";
-import { resolveLeafIdForPanelTab } from "./workbench-panel-placement";
-import { resolveWorkbenchPanelSlotLeafId } from "./workbench-panel-slot-key";
 import {
   useCodexAnimatedContentShift,
   type ThreadSummaryPanelLayoutMode,
@@ -50,8 +48,8 @@ import { buildProcessOutputTargetFromSummaryRow } from "./workbench-process-outp
 import { sessionExecutionThreadId } from "./session-execution";
 
 export interface WorkbenchThreadSummaryCommands {
-  readonly selectPanelTab: (panelId: PanelId, tabId: string, leafId?: string) => Promise<void>;
-  readonly setPanelCollapsed: (panelId: PanelId, collapsed: boolean) => Promise<unknown>;
+  readonly selectPanelTab: (tabId: string) => Promise<void>;
+  readonly setPanelCollapsed: (collapsed: boolean) => Promise<unknown>;
   readonly openAutomationSidePanel: (input: ThreadSummaryPanelAutomationOpenInput) => Promise<void>;
   readonly openAutomations: (path: string) => void;
   readonly setAutomationStatus: (
@@ -183,16 +181,7 @@ export function useWorkbenchThreadSummary({
     () => [
       ...buildThreadSummaryPanelSessionSideChatRows({
         open: (activeSession?.tabs ?? []).flatMap((tab) =>
-          tab.kind === "side_chat"
-            ? [
-                {
-                  sessionId: tab.config.sessionId,
-                  title: tab.title,
-                  panelId: tab.panelId,
-                  leafId: resolveLeafIdForPanelTab(activeSession!, tab.panelId, tab.id),
-                },
-              ]
-            : [],
+          tab.kind === "side_chat" ? [{ sessionId: tab.config.sessionId, title: tab.title }] : [],
         ),
         listed: listedSideChats,
         listComplete: !moreSideChats,
@@ -225,7 +214,6 @@ export function useWorkbenchThreadSummary({
       ] ?? null;
     const toSource = (
       tab: Extract<WorkbenchTabProjection, { kind: "browser" }>,
-      leafId: string | null,
     ): ThreadSummaryPanelWorkbenchBrowserSource => ({
       browserTabId: requireWorkbenchBrowserTabProjectionId(tab),
       workbenchTabId: tab.id,
@@ -233,20 +221,14 @@ export function useWorkbenchThreadSummary({
       configTitle: readBrowserConfigTitle(tab),
       url: readBrowserConfigUrl(tab),
       faviconUrl: readBrowserConfigFavicon(tab),
-      panelId: tab.panelId,
-      leafId,
     });
     const durableBrowserTabs = activeSession.tabs.filter(
       (tab): tab is Extract<WorkbenchTabProjection, { kind: "browser" }> => tab.kind === "browser",
     );
-    const browserPreviewTabs = Object.entries(previewTabsByPanel)
-      .filter(([, tab]) => tab.sessionId === activeSession.id && tab.kind === "browser")
-      .map(([key, tab]) =>
-        toSource(
-          tab as Extract<WorkbenchTabProjection, { kind: "browser" }>,
-          resolveWorkbenchPanelSlotLeafId(key, activeSession.id, tab.panelId),
-        ),
-      );
+    const browserPreviewTabs = Object.values(previewTabsByPanel).filter(
+      (tab): tab is Extract<typeof tab, { kind: "browser" }> =>
+        tab.sessionId === activeSession.id && tab.kind === "browser",
+    );
     const scopedRuntimeTabs = browserRuntime.browserUseState.tabs.filter(
       (tab) =>
         tab.browserConversationId === activeSession.id &&
@@ -258,13 +240,8 @@ export function useWorkbenchThreadSummary({
         tab.browserViewScopeId === windowSessionId,
     );
     return buildThreadSummaryPanelBrowserRows({
-      rightTabs: durableBrowserTabs
-        .filter((tab) => tab.panelId === "right")
-        .map((tab) => toSource(tab, resolveLeafIdForPanelTab(activeSession, tab.panelId, tab.id))),
-      bottomTabs: durableBrowserTabs
-        .filter((tab) => tab.panelId === "bottom")
-        .map((tab) => toSource(tab, resolveLeafIdForPanelTab(activeSession, tab.panelId, tab.id))),
-      pendingTabs: browserPreviewTabs,
+      panelTabs: durableBrowserTabs.map(toSource),
+      pendingTabs: browserPreviewTabs.map(toSource),
       runtimeTabs: scopedRuntimeTabs,
       snapshots: scopedSnapshots,
       activeBrowserUseTabId,
@@ -285,16 +262,15 @@ export function useWorkbenchThreadSummary({
   const onOpenSideChatRow = useCallback<
     NonNullable<ThreadStageActions["onOpenSummarySideChatRow"]>
   >(
-    async ({ rowId, panelId, leafId }) => {
+    async ({ rowId }) => {
       if (!activeSession) return;
       const sideChatSessionId = runtimeSideChatSessionIdFromTabId(rowId);
       if (sideChatSessionId) {
         await commands.openSessionSideChat(sideChatSessionId);
         return;
       }
-      if (!panelId) return;
-      await commands.setPanelCollapsed(panelId, false);
-      await commands.selectPanelTab(panelId, rowId, leafId ?? undefined);
+      await commands.setPanelCollapsed(false);
+      await commands.selectPanelTab(rowId);
     },
     [activeSession, commands],
   );
