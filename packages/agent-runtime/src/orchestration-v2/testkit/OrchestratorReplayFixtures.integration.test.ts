@@ -300,7 +300,16 @@ describe("orchestrator replay fixtures", () => {
       ([tool, opens, notificationStatus]) =>
         runFixtureProviderWithRegisteredHarness({
           fixtureName: afterRootFixture.name,
-          buildInput: afterRootFixture.buildInput,
+          // This subagent stops without its report, so nothing can wait for it.
+          buildInput: () => {
+            const input = afterRootFixture.buildInput();
+            return {
+              ...input,
+              steps: input.steps.filter(
+                (step) => step.type !== "release_replay_gate" || step.afterStoredText === undefined,
+              ),
+            };
+          },
           driver: {
             ...afterRootProvider,
             assertOutput: (result) => {

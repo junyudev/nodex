@@ -245,10 +245,7 @@ export type OrchestratorFixtureInputStep =
       readonly type: "capture_shell_snapshot";
       readonly key: string;
     }
-  | {
-      readonly type: "release_replay_gate";
-      readonly label: string;
-    }
+  | Extract<OrchestratorV2ScenarioStep, { readonly type: "release_replay_gate" }>
   | {
       readonly type: "steer";
       readonly text: string;
@@ -547,6 +544,8 @@ export function materializeFixtureInput(input: {
                   (nextStep.type === "restart" && nextStep.targetRunIndex === runIndex) ||
                   (nextStep.type === "release_replay_gate_after_waiting" &&
                     nextStep.targetRunIndex === runIndex) ||
+                  // The gate may hold the frame that lets this thread go idle.
+                  nextStep.type === "release_replay_gate" ||
                   // A provider continuation run starts while this thread is
                   // busy, so waiting for idle first would never return.
                   (nextStep.type === "await_run_status" && nextStep.targetRunIndex > runIndex) ||
@@ -662,7 +661,7 @@ export function materializeFixtureInput(input: {
           steps.push({ type: "capture_shell_snapshot", key: step.key });
           break;
         case "release_replay_gate":
-          steps.push({ type: "release_replay_gate", label: step.label });
+          steps.push(step);
           break;
         case "answer_next_user_input_request":
           pushDispatch(

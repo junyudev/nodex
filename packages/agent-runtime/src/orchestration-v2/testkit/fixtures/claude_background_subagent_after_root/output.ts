@@ -105,22 +105,19 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
     );
   }
   // The subagent works while the root is idle, so its steps and progress are
-  // stored as they happen. Its end starts continuation run 2, which drains
+  // stored as they happen. Its end creates continuation run 2, which drains
   // the wake buffer; none of the subagent's work may wait there for it.
-  const continuationStartIndex = result.domainEvents.findIndex(
-    (event) =>
-      event.type === "run.updated" &&
-      event.payload.id === projection.runs[1]?.id &&
-      event.payload.status === "starting",
+  const wakeIndex = result.domainEvents.findIndex(
+    (event) => event.type === "run.created" && event.payload.id === projection.runs[1]?.id,
   );
-  assert.isAtLeast(continuationStartIndex, 0);
+  assert.isAtLeast(wakeIndex, 0, "the subagent's end wakes the root");
   const assertStoredWhileIdle = (
     label: string,
     matches: (event: OrchestrationV2DomainEvent) => boolean,
   ) => {
     const index = result.domainEvents.findIndex(matches);
     assert.isAtLeast(index, 0, `${label} is stored`);
-    assert.isBelow(index, continuationStartIndex, `${label} is stored before the root wakes`);
+    assert.isBelow(index, wakeIndex, `${label} is stored before the root wakes`);
   };
   for (const text of SUBAGENT_TEXTS) {
     assertStoredWhileIdle(
@@ -152,7 +149,7 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   // The drain stores nothing in the child thread, so nothing is stored twice.
   assert.isFalse(
     result.domainEvents
-      .slice(continuationStartIndex)
+      .slice(wakeIndex)
       .some(
         (event) =>
           (event.type === "message.updated" || event.type === "turn-item.updated") &&

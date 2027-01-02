@@ -1,6 +1,9 @@
 import { claudeBackgroundWakeResultLabel } from "../../../Adapters/ClaudeAdapterV2.testkit.ts";
 import type { OrchestratorFixtureInput } from "../shared.ts";
 
+/** Longer than anything the root says, so storing this much text means storing the report. */
+const SUBAGENT_REPORT = "SUB_FINAL_REPORT";
+
 export const CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT = [
   "Live-test a background subagent that keeps working after your turn ends. Do exactly this, with no extra steps.",
   "",
@@ -15,9 +18,16 @@ export function claudeBackgroundSubagentAfterRootInput(): OrchestratorFixtureInp
     steps: [
       { type: "message", text: CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT },
       // The subagent's frames all arrive after the root settles. They are
-      // stored as they arrive; its completion starts continuation run 2,
-      // which drains the wake reply. The wake result is held until run 2 has
-      // drained that reply, so the recording cannot end the session first.
+      // stored as they arrive, so its end is held until its report is: a
+      // replay has no seconds between them, as the recording had.
+      {
+        type: "release_replay_gate",
+        label: "background_tasks_changed:empty",
+        afterStoredText: { itemType: "assistant_message", length: SUBAGENT_REPORT.length },
+      },
+      // Its end starts continuation run 2, which drains the wake reply. The
+      // wake result is held until run 2 has drained that reply, so the
+      // recording cannot end the session first.
       {
         type: "await_run_status",
         targetRunIndex: 2,
