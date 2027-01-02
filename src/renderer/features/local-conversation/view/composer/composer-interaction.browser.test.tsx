@@ -654,7 +654,9 @@ describe("local conversation thread composer", () => {
     // Its padding returns too, up to the changed files, which stay their own control.
     const step = pill()!.getBoundingClientRect();
     const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
-    await waitFor(() => expect(at(step.left - 8, step.top - 4)).toBe(pill()));
+    // The pill's ends are round, so its padding is beside the step's middle and above its text.
+    await waitFor(() => expect(at(step.left - 8, step.top + step.height / 2)).toBe(pill()));
+    expect(at(step.left + step.width / 2, step.top - 4)).toBe(pill());
     const review = view.getByRole("button", { name: "Review changed files" });
     const reviewRect = review.getBoundingClientRect();
     expect(at(reviewRect.left + 2, reviewRect.top + reviewRect.height / 2)).toBe(review);
