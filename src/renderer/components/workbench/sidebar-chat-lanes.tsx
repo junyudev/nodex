@@ -13,7 +13,7 @@ import {
   CodexSidebarSection,
 } from "./codex-sidebar";
 import { SidebarPaginatedItems, SidebarPaginatedRows } from "./sidebar-paginated-items";
-import { SidebarStatusIndicator } from "./sidebar-status-indicator";
+import { SidebarStatusIndicator, SidebarTrailingCount } from "./sidebar-status-indicator";
 
 /** Settled chats shown before Show more; a settled chat is rarely the one a person wants. */
 const SIDEBAR_SETTLED_SHELF_MAX_ITEMS = 10;
@@ -40,12 +40,6 @@ const SHELF_EMPTY_TEXT: Readonly<Partial<Record<SidebarChatShelf, MessageDescrip
       defaultMessage: "No settled chats yet",
     },
   });
-
-function ShelfCount({ count }: { count: number }) {
-  return (
-    <span className="pe-1 text-xs text-token-description-foreground tabular-nums">{count}</span>
-  );
-}
 
 function ShelfFallback({
   shelf,
@@ -194,7 +188,7 @@ export function SidebarChatLaneSection({
             label={SIDEBAR_GROUP_STATUS_LABELS[attention]}
           />
         ) : threadKeys.length > 0 ? (
-          <ShelfCount count={threadKeys.length} />
+          <SidebarTrailingCount>{threadKeys.length}</SidebarTrailingCount>
         ) : null
       }
     >

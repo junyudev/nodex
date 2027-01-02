@@ -672,10 +672,10 @@ export function SidebarHiddenPlaces({
                 })}
           </span>
         </button>
-        <span className="ms-auto -me-1.5 grid items-center">
+        <span className="ms-auto -me-2 grid items-center">
           {!expanded && status ? (
             <span
-              className="col-start-1 row-start-1 justify-self-end group-hover/folder-row:invisible group-focus-within/folder-row:invisible"
+              className="col-start-1 row-start-1 justify-self-end pe-1 group-hover/folder-row:invisible group-focus-within/folder-row:invisible"
               data-app-action-sidebar-hidden-places-status={status}
             >
               <SidebarStatusIndicator status={status} label={SIDEBAR_GROUP_STATUS_LABELS[status]} />

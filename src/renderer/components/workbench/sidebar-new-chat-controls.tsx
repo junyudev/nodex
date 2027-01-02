@@ -11,7 +11,7 @@ import {
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { ShortcutKeycaps } from "@/components/ui/shortcut-keycaps";
 import { cn } from "@/lib/utils";
-import { SidebarStatusIndicator } from "./sidebar-status-indicator";
+import { SidebarStatusIndicator, SidebarTrailingCount } from "./sidebar-status-indicator";
 import { WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS } from "./workbench-sidebar-frame";
 
 export const SIDEBAR_NEW_CHAT_ROW_CLASS = `relative h-[var(--height-token-nav-row)] px-row-x py-row-y cursor-interaction shrink-0 items-center overflow-hidden rounded-lg text-left text-sm ${WORKBENCH_SIDEBAR_ROW_FOCUS_CLASS} disabled:cursor-not-allowed disabled:opacity-50 gap-2 flex w-full hover:bg-token-list-hover-background group`;
@@ -171,7 +171,7 @@ export function SidebarInboxButton({ entry }: { entry: SidebarInboxEntry }) {
           </span>
         </div>
         {entry.waiting ? (
-          <span className="group-hover:hidden group-focus-visible:hidden">
+          <span className="-me-1 group-hover:hidden group-focus-visible:hidden">
             <SidebarStatusIndicator
               status="attention"
               label={intl.formatMessage({
@@ -182,17 +182,18 @@ export function SidebarInboxButton({ entry }: { entry: SidebarInboxEntry }) {
           </span>
         ) : null}
         {entry.count > 0 ? (
-          <span
-            aria-label={intl.formatMessage(
-              {
-                id: "workbench.sidebarNewChatControls.inboxCount",
-                defaultMessage: "{count} in Inbox",
-              },
-              { count: intl.formatNumber(entry.count, { useGrouping: false }) },
-            )}
-            className="text-xs text-token-description-foreground tabular-nums group-hover:hidden group-focus-visible:hidden"
-          >
-            {intl.formatNumber(entry.count, { useGrouping: false })}
+          <span className="-me-1 group-hover:hidden group-focus-visible:hidden">
+            <SidebarTrailingCount
+              label={intl.formatMessage(
+                {
+                  id: "workbench.sidebarNewChatControls.inboxCount",
+                  defaultMessage: "{count} in Inbox",
+                },
+                { count: intl.formatNumber(entry.count, { useGrouping: false }) },
+              )}
+            >
+              {intl.formatNumber(entry.count, { useGrouping: false })}
+            </SidebarTrailingCount>
           </span>
         ) : null}
         <span aria-hidden="true" className="hidden group-hover:inline group-focus-visible:inline">

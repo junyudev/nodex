@@ -221,7 +221,7 @@ function SidebarPageRootRow({
         actions={
           actionableTarget && mutationsEnabled ? (
             <span
-              className="shrink-0 opacity-0 group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100 has-[[data-state=open]]:opacity-100"
+              className="me-0.5 shrink-0 opacity-0 group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100 has-[[data-state=open]]:opacity-100"
               onClick={(event) => event.stopPropagation()}
             >
               <LibraryResourceActions

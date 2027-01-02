@@ -134,7 +134,7 @@ import { InlineCustomSnooze, SnoozeMenu, SnoozeStrip } from "@/components/shared
 import type { PageTurnPhrase } from "@/lib/page-turn-phrase";
 import { PAGE_TURN_TONE_CLASS_NAME } from "./page-turn-chip";
 import type { SidebarCardRelay } from "./sidebar-card-relay";
-import { SidebarStatusIndicator } from "./sidebar-status-indicator";
+import { SidebarStatusIndicator, SidebarTrailingCount } from "./sidebar-status-indicator";
 import {
   HomeScopeMixBadge,
   HomeScopeMixControls,
@@ -438,7 +438,9 @@ export function CodexSidebarSection({
               ) : null}
               {tool ? <div className="flex shrink-0 items-center">{tool}</div> : null}
               {/* A collapsed Section summarizes its chats at the header's end. */}
-              {collapsed && status ? <div className="me-0.5 shrink-0">{status}</div> : null}
+              {collapsed && status ? (
+                <div className="me-0.5 shrink-0 empty:hidden">{status}</div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -932,7 +934,7 @@ function ProjectRowStatus({
   });
   if (!status) return null;
   return (
-    <span className="pe-0.5" data-app-action-sidebar-project-status={status}>
+    <span data-app-action-sidebar-project-status={status}>
       <SidebarStatusIndicator
         status={status}
         label={
@@ -1123,7 +1125,7 @@ export function SidebarProjectlessPlaceRow({
         actions={
           <div className="grid items-center">
             {status || mixState ? (
-              <span className="pointer-events-none col-start-1 row-start-1 flex items-center gap-1.5 justify-self-end pe-0.5 group-hover/folder-row:invisible group-focus-within/folder-row:invisible">
+              <span className="pointer-events-none col-start-1 row-start-1 flex items-center gap-1.5 justify-self-end pe-1 group-hover/folder-row:invisible group-focus-within/folder-row:invisible">
                 {mixState ? <HomeScopeMixBadge tone={mixState} /> : null}
                 {status ? (
                   <SidebarStatusIndicator
@@ -1520,24 +1522,23 @@ export function CodexProjectRow({
                 {mixState || inboxCount > 0 || inboxWaiting || !chatsListed ? (
                   <span
                     className={cn(
-                      "pointer-events-none col-start-1 row-start-1 flex items-center gap-1.5 justify-self-end group-hover/folder-row:invisible group-focus-within/folder-row:invisible",
+                      "pointer-events-none col-start-1 row-start-1 flex items-center gap-1 justify-self-end pe-1 group-hover/folder-row:invisible group-focus-within/folder-row:invisible",
                       projectActionsMenuOpen && "invisible",
                     )}
                   >
                     {mixState ? <HomeScopeMixBadge tone={mixState} /> : null}
                     {inboxCount > 0 ? (
-                      <span
-                        aria-label={intl.formatMessage(
+                      <SidebarTrailingCount
+                        label={intl.formatMessage(
                           {
                             id: "workbench.codexSidebar.projectInbox",
                             defaultMessage: "{count} in {project}'s Inbox",
                           },
                           { count: inboxCount, project: project.name },
                         )}
-                        className="text-xs text-token-description-foreground tabular-nums last:pr-1.5"
                       >
                         {inboxCount}
-                      </span>
+                      </SidebarTrailingCount>
                     ) : null}
                     <ProjectRowStatus
                       projectName={project.name}
@@ -2778,7 +2779,7 @@ function CodexSidebarThreadRowView({
       "group-focus-visible:hidden group-has-[:focus-visible]:hidden group-hover:hidden",
     actionsOpen && "hidden",
   );
-  const trailingStatusClassName = cn("-me-1 flex shrink-0", yieldsToActions);
+  const trailingStatusClassName = cn("flex shrink-0", yieldsToActions);
   const [internalHoverCardOpen, setInternalHoverCardOpen] = useState(false);
   const [cardTakeover, setCardTakeover] = useState<NodexHoverCardTakeover | null>(null);
   const [lazyBranchName, setLazyBranchName] = useState<string | null>(null);
@@ -2961,10 +2962,11 @@ function CodexSidebarThreadRowView({
             />
             <div
               className={cn(
-                "ms-[3px] flex items-center justify-end gap-1 group-focus-visible:min-w-(--sidebar-row-actions-slot,3rem) group-hover:min-w-(--sidebar-row-actions-slot,3rem) group-has-[:focus-visible]:min-w-(--sidebar-row-actions-slot,3rem)",
+                // Every 20px slot here centers 14px from the row's end, under the hover actions.
+                "-me-1 ms-[3px] flex items-center justify-end gap-1 group-focus-visible:min-w-(--sidebar-row-actions-slot,3rem) group-hover:min-w-(--sidebar-row-actions-slot,3rem) group-has-[:focus-visible]:min-w-(--sidebar-row-actions-slot,3rem)",
                 // Rows that name their Project keep the slot, so the names share one edge; a
                 // return time takes the slot's place.
-                (status || pageStatus || (trailingLabel && !wake)) && "min-w-[26px]",
+                (status || pageStatus || (trailingLabel && !wake)) && "min-w-7.5",
                 actionsOpen && "min-w-(--sidebar-row-actions-slot,3rem)",
                 // The resting pin stays interactive beside the overlaid archive action.
                 showRestingPinnedButton &&
@@ -2997,7 +2999,7 @@ function CodexSidebarThreadRowView({
                   aria-hidden="true"
                   dateTime={wake.at}
                   className={cn(
-                    "flex shrink-0 items-center gap-1 text-xs leading-5 whitespace-nowrap text-token-description-foreground tabular-nums select-none",
+                    "flex shrink-0 items-center gap-1 pe-1 text-xs leading-5 whitespace-nowrap text-token-description-foreground tabular-nums select-none",
                     yieldsToActions,
                   )}
                   data-app-action-sidebar-thread-wake=""

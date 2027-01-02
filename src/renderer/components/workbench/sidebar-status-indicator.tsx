@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useIntl } from "@/lib/i18n";
 import { ChatWaitingIcon } from "@/components/shared/chat-waiting-icon";
 import { ActivitySpinnerIcon, SnoozeIcon, EditIcon, WaitsForIcon } from "@/components/shared/icons";
@@ -7,6 +8,18 @@ import type { SidebarRowStatus } from "@/lib/sidebar-status";
 const SLOT_CLASS = "relative flex size-5 shrink-0 items-center justify-center";
 /** Resting glyphs are what the person left behind, so they stay quieter than any live status. */
 const RESTING_SLOT_CLASS = `${SLOT_CLASS} text-token-description-foreground`;
+
+/**
+ * A count in the same slot as a status glyph. It centers, so short counts share the glyphs' axis;
+ * a longer one grows toward the title.
+ */
+export function SidebarTrailingCount({ label, children }: { label?: string; children: ReactNode }) {
+  return (
+    <span className="flex h-5 min-w-5 shrink-0 items-center justify-center text-xs text-token-description-foreground tabular-nums">
+      <span aria-label={label}>{children}</span>
+    </span>
+  );
+}
 
 /** The glyph that fills a sidebar row's 20px trailing status slot. */
 export function SidebarStatusIndicator({
