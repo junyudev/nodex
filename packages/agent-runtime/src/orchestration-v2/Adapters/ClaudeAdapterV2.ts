@@ -5537,7 +5537,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (cause) =>
               new ProviderAdapter.ProviderAdapterProtocolError({
                 driver: CLAUDE_PROVIDER,
-                detail: "Failed to discard the temporary Claude conversation.",
+                detail: "Failed to delete the Claude conversation.",
                 payload: cause,
               }),
           ),

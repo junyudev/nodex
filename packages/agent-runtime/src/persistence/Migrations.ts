@@ -120,6 +120,7 @@ import Migration0106 from "./Migrations/106_RedundantWriteIndexes.ts";
 import Migration0107 from "./Migrations/107_SessionSearchItems.ts";
 import Migration0108 from "./Migrations/108_AnswersNameTheirQuestions.ts";
 import Migration0109 from "./Migrations/109_ModelRequests.ts";
+import Migration0110 from "./Migrations/110_ThreadErasure.ts";
 import Migration0099 from "./Migrations/099_SessionSearchThreads.ts";
 import Migration0098 from "./Migrations/098_WorkEpisodes.ts";
 import Migration0096 from "./Migrations/096_RunAdmission.ts";
@@ -248,6 +249,7 @@ export const migrationEntries = [
   [107, "SessionSearchItems", Migration0107],
   [108, "AnswersNameTheirQuestions", Migration0108],
   [109, "ModelRequests", Migration0109],
+  [110, "ThreadErasure", Migration0110],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

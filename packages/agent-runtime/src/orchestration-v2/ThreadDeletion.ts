@@ -20,7 +20,10 @@ export interface ThreadDeletionPlan {
   };
 }
 
-/** Plan the same durable cleanup for direct thread deletion and project removal. */
+/**
+ * Stops a Thread's work for direct deletion and project removal alike. `ThreadErasure` removes its
+ * content once these effects have settled.
+ */
 export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")(function* (input: {
   readonly command: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;
   readonly projection: Pick<
@@ -34,7 +37,6 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     | "providerSessions"
     | "turnItems"
   >;
-  readonly attachmentIds: ReadonlyArray<string>;
   readonly now: DateTime.Utc;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
 }): Effect.fn.Return<ThreadDeletionPlan, IdAllocator.IdAllocatorV2Error> {
@@ -252,13 +254,6 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
       },
     });
   }
-  if (projection.thread.sideChat)
-    effects.push({
-      id: `effect:${command.commandId}:side-chat.discard-native`,
-      commandId: command.commandId,
-      threadId: command.threadId,
-      request: { type: "side-chat.discard-native" },
-    });
   effects.push({
     id: `effect:${command.commandId}:terminal.cleanup`,
     commandId: command.commandId,
@@ -271,15 +266,6 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     threadId: command.threadId,
     request: { type: "preview.cleanup" },
   });
-  const attachmentIds = Array.from(new Set(input.attachmentIds));
-  if (attachmentIds.length > 0) {
-    effects.push({
-      id: `effect:${command.commandId}:attachment.cleanup`,
-      commandId: command.commandId,
-      threadId: command.threadId,
-      request: { type: "attachment.cleanup", attachmentIds },
-    });
-  }
   return {
     events,
     effects,

@@ -19,6 +19,8 @@ const legacyReaders = ["orchestration-v2/legacy/", "persistence/Migrations/"] as
 const legacyReaderFiles: Record<string, string> = {
   // Provider history for settings migration reads V1 thread sessions once at load.
   "serverSettings.ts": "one-time provider history for settings migration",
+  // A deleted chat's V1 rows still hold its words; they are deleted, never read.
+  "orchestration-v2/ThreadErasure.ts": "removal of a deleted chat's rows",
 };
 const retiredPaths = [
   "orchestration",

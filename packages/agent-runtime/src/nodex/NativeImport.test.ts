@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as SqlClient from "effect/sql/SqlClient";
 import { pathToFileURL } from "node:url";
 import {
   CommandId,
@@ -978,10 +979,11 @@ it.effect("owns copied message and viewed images after their source directory di
         assert.isTrue(turnItemText(item)?.includes(`[Image available: ${image.name};`) ?? false);
       }
     }
-    assert.deepEqual(
-      (yield* store.getThreadAttachmentIds(target.threadId)).toSorted(),
-      ids.toSorted(),
-    );
+    const sql = yield* SqlClient.SqlClient;
+    const owned = yield* sql<{ readonly attachment_id: string }>`
+      SELECT DISTINCT attachment_id FROM orchestration_v2_projection_attachment_refs
+      WHERE thread_id = ${target.threadId}`;
+    assert.deepEqual(owned.map((row) => row.attachment_id).toSorted(), ids.toSorted());
   }).pipe(Effect.provide(layer)),
 );
 

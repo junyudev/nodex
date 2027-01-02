@@ -1116,9 +1116,6 @@ export interface ProjectionStoreV2Shape {
   readonly searchThread: (
     input: OrchestrationV2SearchThreadInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
-  readonly getThreadAttachmentIds: (
-    threadId: ThreadId,
-  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
   readonly getThreadHistoryPage: (
     threadId: ThreadId,
     cursor: string,
@@ -8963,32 +8960,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const getVisibleTurnItem: ProjectionStoreV2Shape["getVisibleTurnItem"] = (input) =>
       getVisibleTurnItemRecord(input).pipe(Effect.map((record) => record?.item ?? null));
 
-    // Every attachment visible in the Thread: its own references and those captured from fork
-    // sources up to each fork point. Shared files are removed only after their last live user.
-    const getThreadAttachmentIds: ProjectionStoreV2Shape["getThreadAttachmentIds"] = (threadId) =>
-      sql<{ readonly attachment_id: string }>`
-        WITH RECURSIVE visible_sources(thread_id, max_run_ordinal) AS (
-          SELECT ${threadId}, NULL
-          UNION
-          SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId'), COALESCE((
-            SELECT ordinal FROM orchestration_v2_projection_runs
-            WHERE run_id = json_extract(thread.payload_json, '$.forkedFrom.runId')), -1)
-          FROM orchestration_v2_projection_threads AS thread
-          INNER JOIN visible_sources ON visible_sources.thread_id = thread.thread_id
-          WHERE json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-        )
-        SELECT DISTINCT ref.attachment_id
-        FROM visible_sources AS source
-        INNER JOIN orchestration_v2_projection_attachment_refs AS ref
-          ON ref.thread_id = source.thread_id
-        LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = ref.run_id
-        WHERE source.max_run_ordinal IS NULL OR run.ordinal IS NULL
-          OR run.ordinal <= source.max_run_ordinal
-      `.pipe(
-        Effect.map((rows) => rows.map((row) => row.attachment_id)),
-        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
-      );
-
     const getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"] = (
       threadId,
       fields,
@@ -10814,7 +10785,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadPromptIndex,
       searchThread,
       searchThreadStream,
-      getThreadAttachmentIds,
     } satisfies ProjectionStoreV2Shape;
     const readOnReader =
       <Args extends ReadonlyArray<unknown>, A, E, R>(
@@ -10899,7 +10869,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadHistoryPage: readOnReader(service.getThreadHistoryPage),
       getThreadPromptIndex: readOnReader(service.getThreadPromptIndex),
       searchThread: readOnReader(service.searchThread),
-      getThreadAttachmentIds: readOnReader(service.getThreadAttachmentIds),
     } satisfies ProjectionStoreV2Shape;
   }),
 );
@@ -11515,27 +11484,6 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               metadata: visibleItemMetadata(row.item, message),
             };
           }),
-        ),
-      getThreadAttachmentIds: (threadId) =>
-        service.getThreadProjection(threadId).pipe(
-          Effect.map((projection) => [
-            ...new Set([
-              ...projection.messages.flatMap((message) =>
-                message.attachments.map((attachment) => attachment.id),
-              ),
-              ...projection.turnItems.flatMap((item) =>
-                item.type === "dynamic_tool"
-                  ? (item.attachments ?? []).map((attachment) => attachment.id)
-                  : [],
-              ),
-              ...threadHtmlRenderAttachmentIds(
-                threadId,
-                projection.turnItems.flatMap((item) =>
-                  item.type === "dynamic_tool" ? [item] : [],
-                ),
-              ),
-            ]),
-          ]),
         ),
       getMessageDispatchProjection: (input) => service.getThreadProjection(input.threadId),
       getSubagentCount: (threadId, runId) =>

@@ -176,14 +176,6 @@ export class ProviderSessionActivityError extends Schema.TaggedError<ProviderSes
   }
 }
 
-export class ProviderSideChatDiscardError extends Schema.TaggedError<ProviderSideChatDiscardError>()(
-  "ProviderSideChatDiscardError",
-  {
-    threadId: ThreadId,
-    cause: Schema.Defect(),
-  },
-) {}
-
 export const ProviderSessionManagerV2Error = Schema.Union([
   ProviderSessionOpenError,
   ProviderWorkspaceMissingError,
@@ -191,7 +183,6 @@ export const ProviderSessionManagerV2Error = Schema.Union([
   ProviderSessionCloseError,
   ProviderSessionReleaseError,
   ProviderSessionActivityError,
-  ProviderSideChatDiscardError,
 ]);
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
@@ -248,9 +239,6 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterV2SessionRuntime>,
     ProviderSessionManagerV2Error
   >;
-  readonly discardSideChatNative: (
-    threadId: ThreadId,
-  ) => Effect.Effect<void, ProviderSideChatDiscardError>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3496,46 +3484,6 @@ export const layerWithOptions = (
         );
 
       const service: ProviderSessionManagerV2Shape = ProviderSessionManagerV2.of({
-        discardSideChatNative: (threadId) =>
-          Effect.gen(function* () {
-            const records = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]);
-            if (!records.thread.sideChat || records.thread.deletedAt === null) return;
-            const owned = records.providerThreads.filter(
-              (thread) =>
-                thread.appThreadId === threadId &&
-                thread.ownerNodeId === null &&
-                thread.nativeThreadRef !== null,
-            );
-            for (const sessionId of new Set(
-              owned.flatMap((thread) =>
-                thread.providerSessionId === null ? [] : [thread.providerSessionId],
-              ),
-            ))
-              yield* service.detach({
-                providerSessionId: sessionId,
-                threadId,
-                detail: "Side chat deleted.",
-                revokeMcpCredential: true,
-              });
-            const seen = new Set<string>();
-            for (const providerThread of owned) {
-              const key = `${providerThread.providerInstanceId}:${providerThread.nativeThreadRef!.nativeId}`;
-              if (seen.has(key)) continue;
-              seen.add(key);
-              const adapter = yield* registry.get(providerThread.providerInstanceId);
-              if (!adapter.discardThread) continue;
-              yield* adapter.discardThread({
-                providerThread,
-                runtimePolicy: {
-                  runtimeMode: records.thread.runtimeMode,
-                  interactionMode: records.thread.interactionMode,
-                  cwd: records.thread.worktreePath,
-                },
-              });
-            }
-          }).pipe(
-            Effect.mapError((cause) => new ProviderSideChatDiscardError({ threadId, cause })),
-          ),
         busyThreads,
         busyInstances: busyThreads.pipe(Effect.map((busy) => new Set(busy.keys()))),
         shutdown,

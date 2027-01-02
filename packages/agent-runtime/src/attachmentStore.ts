@@ -14,6 +14,8 @@ import {
 import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "./imageMime.ts";
 
 const ATTACHMENT_FILENAME_EXTENSIONS = [...SAFE_IMAGE_FILE_EXTENSIONS, ".bin"];
+/** Inside the attachment folder: originals of images the Agent receives in a smaller form. */
+const ORIGINALS_DIRECTORY = "originals";
 const ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS = 80;
 const ATTACHMENT_ID_THREAD_SEGMENT_PATTERN = "[a-z0-9_]+(?:-[a-z0-9_]+)*";
 const ATTACHMENT_ID_UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -180,7 +182,7 @@ export function resolveKeptOriginalPath(input: {
   });
   return resolveAttachmentRelativePath({
     attachmentsDir: input.attachmentsDir,
-    relativePath: `originals/${attachment.id}${extension}`,
+    relativePath: `${ORIGINALS_DIRECTORY}/${attachment.id}${extension}`,
   });
 }
 
@@ -214,19 +216,30 @@ export function resolveOriginalAttachmentPath(input: {
   return resolveSeparateOriginalPath(input) ?? resolveAttachmentPath(input);
 }
 
-export function resolveKeptOriginalPathsById(input: {
+/**
+ * The stored file of each attachment and its kept original, whatever their types: a filename is
+ * the id, which has no dot, followed by an extension only the sender's file name tells.
+ */
+export async function findAttachmentFiles(input: {
   readonly attachmentsDir: string;
-  readonly attachmentId: string;
-}): ReadonlyArray<string> {
-  const id = normalizeAttachmentRelativePath(input.attachmentId);
-  if (!id || id.includes("/") || id.includes(".")) return [];
-  return ATTACHMENT_FILENAME_EXTENSIONS.flatMap((extension) => {
-    const path = resolveAttachmentRelativePath({
-      attachmentsDir: input.attachmentsDir,
-      relativePath: `originals/${id}${extension}`,
+  readonly attachmentIds: ReadonlySet<string>;
+}): Promise<ReadonlyArray<string>> {
+  const files: string[] = [];
+  for (const directory of [
+    input.attachmentsDir,
+    NodePath.join(input.attachmentsDir, ORIGINALS_DIRECTORY),
+  ]) {
+    const entries = await NodeFSP.readdir(directory).catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code === "ENOENT") return [];
+      throw cause;
     });
-    return path === null ? [] : [path];
-  });
+    for (const entry of entries) {
+      const dot = entry.indexOf(".");
+      if (dot > 0 && input.attachmentIds.has(entry.slice(0, dot)))
+        files.push(NodePath.join(directory, entry));
+    }
+  }
+  return files;
 }
 
 const isPresent = (path: string) =>

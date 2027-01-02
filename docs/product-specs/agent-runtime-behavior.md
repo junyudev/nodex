@@ -665,10 +665,8 @@ delegate work. Further questions and notifications belong to the chat itself. Fi
 and queued replies, pending requests and background or delegated work before opening it as a chat.
 Side chats of the promoted chat stay attached to it.
 
-Deleting a side chat retires its execution and deletes its own side chats.
-The Agent Runtime owner commits ordinary Session deletion and cleans up native history where
-the Agent supports deletion. Deleting its source also deletes attached
-side chats; archiving the source keeps them attached. Existing side-chat bindings recover as
+Deleting a side chat deletes its own side chats with it, and deleting its source deletes it;
+both follow [Deleting a chat](#deleting-a-chat). Archiving the source keeps it attached. Existing side-chat bindings recover as
 attached children after restart. Execution-root restore reconciliation excludes side chats
 so it never adopts them as ordinary catalog Sessions. If a binding’s captured Runtime Thread
 is missing, the side chat is unavailable; it is never recreated as an empty ordinary chat.
@@ -2004,6 +2002,34 @@ tools are ready unless the process last stopped with no live or pending work (se
 execution moves follows the same rule. Durable Session deletion
 intents are reconciled after each connection;
 their acknowledged tombstones prevent a deleted execution from being adopted again.
+
+## Deleting a chat
+
+[Deleting Chats](codex-workspace-behavior.md#deleting-chats) describes what the person sees.
+`thread.deletion-impact` answers it from stored rows: the live forks that still show the
+conversation's history, the files the person sent in it and the Agents that may keep a history
+of their own. Main reads it for the confirmation and again before it commits the deletion.
+
+Deleting the Thread stops its work and hides it at once. Its content is erased afterwards, in
+steps that can each run again, so a failure or a stopped process only delays it:
+
+1. Delegated and provider-native child Threads are deleted with it, and its settled work drains.
+2. Its attachment files go, found by attachment identity, together with an image's original. So do
+   the files the Host saved because they had no path of their own, which its messages name by path.
+   A file another conversation refers to stays.
+3. Each Agent is asked to delete the conversations Nodex started in it, newest first. The source
+   of a native import is never touched.
+4. Its rows go last: projections, queued work, receipts and its event stream, in short
+   transactions that leave room for live chats.
+
+What remains is a marker with the Thread's identity and times but no title or text, which keeps a
+late event from bringing the chat back, and the counted usage it contributed. A conversation waits
+whole while a fork that is not deleted still shows its history, and is erased once the last one is.
+An Agent that refuses or cannot be reached is asked again two minutes later, then less and less
+often, at least once a day and at each start. The first wait outlasts the minute for which Codex
+holds a conversation its chat has just left. Only the identities needed to ask are kept until it
+answers. They also keep what is left of the chat out of the
+[chats outside Nodex](external-history-behavior.md).
 
 ## Session activity
 

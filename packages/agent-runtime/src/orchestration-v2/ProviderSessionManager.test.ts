@@ -352,7 +352,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
     readonly driver?: ProviderDriverKind;
-    readonly discardThread?: ProviderAdapter.ProviderAdapterV2["Service"]["discardThread"];
     readonly failEventStream?: boolean;
     readonly observations?: ProviderAdapter.ProviderAdapterV2SessionRuntime["observations"];
     readonly reconcileTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["reconcileTurn"];
@@ -420,7 +419,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   );
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId,
-    ...(options.discardThread ? { discardThread: options.discardThread } : {}),
     driver: options.driver ?? CODEX_DRIVER,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
@@ -542,7 +540,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 });
 
 function layerTest(input: {
-  readonly discardThread?: ProviderAdapter.ProviderAdapterV2["Service"]["discardThread"];
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs: number;
   readonly maxIdleSessions?: number;
@@ -603,7 +600,6 @@ function layerTest(input: {
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
       ...(input.driver ? { driver: input.driver } : {}),
-      ...(input.discardThread ? { discardThread: input.discardThread } : {}),
       failEventStream: input.failEventStream ?? false,
       ...(input.observations === undefined ? {} : { observations: input.observations }),
       ...(input.reconcileTurn === undefined ? {} : { reconcileTurn: input.reconcileTurn }),
@@ -6553,94 +6549,6 @@ it.effect(
           }),
         ),
         Effect.scoped,
-      );
-    }),
-);
-
-it.effect(
-  "discard retries only side-owned native incarnations without starting a provider runtime",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const discarded: string[] = [];
-      let fail = true;
-      const effect = Effect.gen(function* () {
-        const sink = yield* EventSink.EventSinkV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const ids = yield* IdAllocator.IdAllocatorV2;
-        const now = yield* DateTime.now;
-        const sourceId = ThreadId.make("source-kept");
-        const sideId = ThreadId.make("side-discarded");
-        const source = yield* makeThreadCreatedEvent({ idAllocator: ids, threadId: sourceId, now });
-        const side = yield* makeThreadCreatedEvent({ idAllocator: ids, threadId: sideId, now });
-        const thread = {
-          ...side.payload,
-          sideChat: { sourceThreadId: sourceId, sourceRunId: null, nativeFork: false },
-        };
-        yield* sink.write({ events: [source, { ...side, payload: thread }] });
-        for (const [owner, nativeId] of [
-          [sourceId, "parent-native"],
-          [sideId, "side-old"],
-          [sideId, "side-new"],
-        ] as const) {
-          const sessionId = yield* ids.allocate.providerSession({
-            threadId: owner,
-            providerInstanceId: modelSelection.instanceId,
-          });
-          const providerThread = makeProviderThread({
-            idAllocator: ids,
-            threadId: owner,
-            providerSessionId: sessionId,
-            now,
-            nativeThreadId: nativeId,
-          });
-          yield* sink.write({
-            events: [
-              {
-                id: yield* ids.allocate.event({ threadId: owner }),
-                type: "provider-thread.updated",
-                threadId: owner,
-                occurredAt: now,
-                payload: providerThread,
-              },
-            ],
-          });
-        }
-        yield* manager.discardSideChatNative(sourceId);
-        yield* manager.discardSideChatNative(sideId);
-        assert.deepEqual(discarded, []);
-        yield* sink.write({
-          events: [
-            {
-              id: yield* ids.allocate.event({ threadId: sideId }),
-              type: "thread.deleted",
-              threadId: sideId,
-              occurredAt: now,
-              payload: { ...thread, deletedAt: now },
-            },
-          ],
-        });
-        assert.equal(
-          (yield* manager.discardSideChatNative(sideId).pipe(Effect.result))._tag,
-          "Failure",
-        );
-        fail = false;
-        yield* manager.discardSideChatNative(sideId);
-        assert.deepEqual(new Set(discarded), new Set(["side-old", "side-new"]));
-        assert.equal((yield* Ref.get(state)).openCount, 0);
-      });
-      yield* effect.pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 1000,
-            discardThread: ({ providerThread }) =>
-              Effect.suspend(() => {
-                discarded.push(providerThread.nativeThreadRef!.nativeId!);
-                return fail ? unimplemented("temporary delete failed") : Effect.void;
-              }),
-          }),
-        ),
       );
     }),
 );

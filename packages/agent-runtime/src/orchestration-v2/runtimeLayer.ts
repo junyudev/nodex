@@ -40,6 +40,7 @@ import * as RunFinalizationService from "./RunFinalization.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeApprovalsLive from "./RuntimeApprovalsLive.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
+import * as ThreadErasure from "./ThreadErasure.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
@@ -340,6 +341,23 @@ export const layer = Layer.mergeAll(
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+
+export const layerThreadErasure = ThreadErasure.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerStores,
+      layerEventSinkProvided,
+      IdAllocator.layer,
+      layerProviderAdapterRegistryProvided,
+      layerProviderSessionManagerProvided,
+      layerThreadManagementProvided,
+    ),
+  ),
+);
+const layerThreadErasureWorker = ThreadErasure.layerWorker.pipe(
+  Layer.provide(Layer.merge(layerThreadErasure, layerEventSinkProvided)),
+);
+
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -378,4 +396,5 @@ export const layerProduction = Layer.mergeAll(
   layerRunLivenessWorker,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
   DatabaseStorage.layer.pipe(Layer.provide(layerProjectionMaintenanceProvided)),
+  layerThreadErasureWorker,
 ).pipe(Layer.provideMerge(layerEventInfrastructure));

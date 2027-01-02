@@ -873,6 +873,7 @@ const supervisor = Layer.effectContext(
       const configuration: AgentRuntimeConfiguration = {
         home: join(config.nodexHome, "agent-runtime"),
         cwd: projectlessWorkspaceRoot,
+        hostFilesDir: assets.rootPath,
         providers,
         composerPredictions: snapshot.composerPredictions.enabled,
         automaticWorkAtOnce: snapshot.agentRuntime.automaticWorkAtOnce,

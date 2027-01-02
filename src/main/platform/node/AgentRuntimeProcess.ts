@@ -648,6 +648,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
     type: "bootstrap",
     composerPredictions: options.configuration.composerPredictions,
     automaticWorkAtOnce: options.configuration.automaticWorkAtOnce,
+    hostFilesDir: options.configuration.hostFilesDir,
     pausedThreadIds: options.configuration.pausedThreadIds,
     providers: options.configuration.providers,
     modelPolicy: options.configuration.modelPolicy,

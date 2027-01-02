@@ -110,26 +110,27 @@ it.live("deletes a shared attachment only after its last live Session is deleted
           title: "Cleanup",
           workspaceRoot: home,
         });
-        yield* request("command.dispatch", {
-          command: {
-            type: "thread.create",
-            commandId: "create:source",
-            threadId: "thread:source",
-            projectId: "project:cleanup",
-            title: "Source",
-            modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdBy: "user",
-            creationSource: "web",
-          },
+        const create = (name: string) => ({
+          type: "thread.create",
+          commandId: `create:${name}`,
+          threadId: `thread:${name}`,
+          projectId: "project:cleanup",
+          title: name,
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
         });
+        yield* request("command.dispatch", { command: create("source") });
         const source = path.join(home, "capture.png");
         const copySource = path.join(home, "copy.jpg");
         yield* fs.writeFile(source, Uint8Array.of(1, 2, 3));
         yield* fs.writeFile(copySource, Uint8Array.of(4, 5));
+        const notes = path.join(home, "notes.txt");
+        yield* fs.writeFileString(notes, "notes");
         const persisted = (yield* request("attachments.import", {
           threadId: "thread:source",
           messageId: "message:source",
@@ -150,6 +151,7 @@ it.live("deletes a shared attachment only after its last live Session is deleted
               source: copySource,
               original: { kind: "file", path: source, mimeType: "image/png", sizeBytes: 3 },
             },
+            { name: "notes.txt", mimeType: "text/plain", sizeBytes: 5, source: notes },
           ],
         })) as { readonly attachments: ReadonlyArray<{ readonly id: string }> };
         expect(yield* request("thread.fork-source", { threadId: "thread:source" })).toBeNull();
@@ -159,6 +161,7 @@ it.live("deletes a shared attachment only after its last live Session is deleted
           path.join(attachmentDir, `${image.id}.jpg`),
           path.join(attachmentDir, "originals", `${image.id}.png`),
           path.join(attachmentDir, `${persisted.attachments[1]!.id}.jpg`),
+          path.join(attachmentDir, `${persisted.attachments[2]!.id}.txt`),
         ];
         yield* request("command.dispatch", {
           command: {
@@ -220,44 +223,66 @@ it.live("deletes a shared attachment only after its last live Session is deleted
             runId: outcome.runId,
           }),
         ).toBeNull();
-        const cleanupSettled = (commandId: string) =>
+        const erased = (threadId: string) =>
           Effect.sync(() => {
             const reader = new DatabaseSync(runtime.identity.databasePath, { readOnly: true });
             try {
               return reader
-                .prepare("SELECT status FROM orchestration_v2_effect_outbox WHERE effect_id = ?")
-                .get(`effect:${commandId}:attachment.cleanup`)?.status;
+                .prepare(
+                  `SELECT json_extract(payload_json, '$.erasedAt') AS at
+                   FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
+                )
+                .get(threadId)?.at;
             } finally {
               reader.close();
             }
-          }).pipe(
+          });
+        const impact = (threadId: string) => request("thread.deletion-impact", { threadId });
+        const allPresent = Effect.forEach(ownedPaths, (owned) => fs.exists(owned)).pipe(
+          Effect.map((present) => present.every(Boolean)),
+        );
+
+        expect(yield* allPresent).toBe(true);
+        // A kept original is what the person sent, so that is the copy worth saving.
+        expect(yield* impact("thread:source")).toMatchObject({
+          forks: [{ threadId: "thread:fork" }],
+          files: [
+            { name: "capture.png", mimeType: "image/png", sizeBytes: 3 },
+            { name: "capture.png" },
+            { name: "notes.txt", mimeType: "text/plain", sizeBytes: 5 },
+          ],
+          historyKeptBy: [],
+        });
+        expect(yield* impact("thread:fork")).toMatchObject({ forks: [] });
+        yield* request("command.dispatch", {
+          command: { type: "thread.delete", commandId: "delete:source", threadId: "thread:source" },
+        });
+        yield* request("command.dispatch", { command: create("unrelated") });
+        yield* request("command.dispatch", {
+          command: {
+            type: "thread.delete",
+            commandId: "delete:unrelated",
+            threadId: "thread:unrelated",
+          },
+        });
+        const awaitErased = (threadId: string) =>
+          erased(threadId).pipe(
             Effect.repeat({
-              until: (status) => status === "succeeded",
+              until: (at) => at !== null && at !== undefined,
               schedule: Schedule.spaced("20 millis"),
             }),
             Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
           );
-
-        for (const ownedPath of ownedPaths) expect(yield* fs.exists(ownedPath)).toBe(true);
-        yield* request("command.dispatch", {
-          command: {
-            type: "thread.delete",
-            commandId: "delete:source",
-            threadId: "thread:source",
-          },
-        });
-        yield* cleanupSettled("delete:source");
-        // The fork still shows the captured message, so the chat-owned files survive.
-        for (const ownedPath of ownedPaths) expect(yield* fs.exists(ownedPath)).toBe(true);
+        // Erasing got past the source: the fork still shows its history and its files.
+        yield* awaitErased("thread:unrelated");
+        expect(yield* erased("thread:source")).toBeNull();
+        expect(yield* allPresent).toBe(true);
 
         yield* request("command.dispatch", {
-          command: {
-            type: "thread.delete",
-            commandId: "delete:fork",
-            threadId: "thread:fork",
-          },
+          command: { type: "thread.delete", commandId: "delete:fork", threadId: "thread:fork" },
         });
-        yield* cleanupSettled("delete:fork");
+        yield* awaitErased("thread:fork");
+        yield* awaitErased("thread:source");
         for (const ownedPath of ownedPaths) expect(yield* fs.exists(ownedPath)).toBe(false);
         expect(yield* fs.readFile(source)).toEqual(Buffer.from([1, 2, 3]));
       }).pipe(

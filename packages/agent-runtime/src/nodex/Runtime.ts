@@ -45,7 +45,6 @@ import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as DesktopTools from "../desktopTools/Layer.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
-import * as ResourceCleanup from "../orchestration-v2/ResourceCleanupService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Recovery from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
@@ -83,6 +82,7 @@ export const layerConfiguration = (configuration: AgentRuntimeConfiguration) =>
       return ServerConfig.make({
         ...paths,
         cwd: configuration.cwd,
+        hostFilesDir: configuration.hostFilesDir,
         baseDir: configuration.home,
         logLevel: "Error",
         traceMinLevel: "Info",
@@ -205,7 +205,6 @@ const layerAdmittedEngine = (
     RuntimeLayer.layerStores,
   )
     .pipe(
-      Layer.provide(ResourceCleanup.layer),
       Layer.provideMerge(
         Layer.unwrap(
           Effect.map(ServerConfig.ServerConfig, ({ attachmentsDir }) =>
