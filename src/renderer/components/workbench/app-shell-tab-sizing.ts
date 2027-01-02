@@ -88,10 +88,11 @@ function normalizePositiveWidth(widthPx: number | null): number | null {
   if (widthPx === null) return null;
   if (!Number.isFinite(widthPx)) return null;
   if (widthPx <= 0) return null;
-  return Math.round(widthPx);
+  // Rounding up would make the locked tabs outgrow the row they just filled, and fade its edge.
+  return widthPx;
 }
 
 function normalizeNonNegativeWidth(widthPx: number): number {
   if (!Number.isFinite(widthPx)) return 0;
-  return Math.max(0, Math.round(widthPx));
+  return Math.max(0, Math.ceil(widthPx));
 }

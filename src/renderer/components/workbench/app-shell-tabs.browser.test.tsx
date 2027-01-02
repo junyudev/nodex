@@ -132,3 +132,81 @@ test("a tab's mark acts on its content, until the tab is too narrow to press any
   });
   expect(mute.mock.calls).toEqual([[station], ["Shown"]]);
 });
+
+test("the strip fades only the end that has clipped tabs", async () => {
+  await page.viewport(800, 600);
+  const strip = (width: number, count: number, markEnd = false) => (
+    <div style={{ width, height: 300, marginLeft: 0.3 }}>
+      <AppShellTabs
+        tabs={Array.from({ length: count }, (_, index) => ({
+          id: `tab-${index}`,
+          title: `Tab ${index}`,
+          closable: true,
+          renderPanel: () => null,
+        }))}
+        activeTabId="tab-0"
+        onSelect={() => {}}
+        onCloseTab={() => {}}
+        afterTabsInline={<span style={{ width: 28.4 }} />}
+        panelTabDnd={{
+          sessionId: "session",
+          leafId: "leaf",
+          activeDragId: null,
+          previewIntent: markEnd
+            ? { kind: "tab-row", leafId: "leaf", targetIndex: count, markerLeft: width }
+            : null,
+        }}
+      />
+    </div>
+  );
+  const view = render(strip(700, 1));
+  const row = view.getByRole("tablist").parentElement;
+  if (!row) throw new Error("Expected the tabs to sit in their scrolling row");
+  const fades = async () => {
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+    return ["--left-fade", "--right-fade"].map((name) =>
+      Number.parseFloat(getComputedStyle(row).getPropertyValue(name)),
+    );
+  };
+
+  // One tab at its widest leaves room; the others fill the row exactly.
+  for (const [width, count] of [
+    [700, 1],
+    [230, 1],
+    [500.4, 3],
+    [611.7, 4],
+  ] as const) {
+    view.rerender(strip(width, count));
+    expect([width, count, ...(await fades())]).toEqual([width, count, 0, 0]);
+    view.rerender(strip(width, count, true));
+    expect(["marked end", width, count, ...(await fades())]).toEqual([
+      "marked end",
+      width,
+      count,
+      0,
+      0,
+    ]);
+  }
+
+  // Closing a tab holds the width each tab had, which must still fit.
+  await act(async () => {
+    await userEvent.hover(view.getByRole("tab", { name: "Tab 3" }));
+    await userEvent.click(view.getByRole("button", { name: "Close Tab 3 tab" }));
+  });
+  expect(row.dataset.appShellTabCloseMode).toBe("true");
+  expect(await fades()).toEqual([0, 0]);
+
+  view.rerender(strip(300, 4));
+  await act(async () => {
+    await userEvent.unhover(row);
+  });
+  expect(await fades()).toEqual([0, 40]);
+  row.scrollLeft = 20;
+  expect(await fades()).toEqual([40, 40]);
+  row.scrollLeft = row.scrollWidth;
+  expect(await fades()).toEqual([40, 0]);
+});

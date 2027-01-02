@@ -86,12 +86,12 @@ describe("app shell tab sizing", () => {
       buildAppShellTabListWidth({
         tabCount: 3,
         trailingWidthPx: 28,
-        lockedWidthPx: 120.4,
+        lockedWidthPx: 120.5,
       }),
-    ).toBe("366px");
+    ).toBe("367.5px");
 
-    const flexSizing = buildAppShellTabFlexSizing(120.4);
-    expect(flexSizing.flexBasis).toBe(120);
+    const flexSizing = buildAppShellTabFlexSizing(120.5);
+    expect(flexSizing.flexBasis).toBe(120.5);
     expect(flexSizing.flexGrow).toBe(0);
   });
 
@@ -126,9 +126,9 @@ describe("leading tab strip sizing", () => {
       buildAppShellLeadingTabStripSizing({
         tabCount: 3,
         trailingWidthPx: 28,
-        lockedWidthPx: 120.4,
+        lockedWidthPx: 120.5,
       }),
-    ).toEqual({ leadingTabWidth: "120px", listWidth: "366px" });
+    ).toEqual({ leadingTabWidth: "120.5px", listWidth: "367.5px" });
   });
 
   test.each([null, 120] as const)(

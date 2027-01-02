@@ -361,30 +361,7 @@ export function shouldShowAppShellTabSeparator({
 
 const APP_SHELL_TAB_CONTEXT_MENU_ITEM_CLASS =
   "cursor-interaction rounded-lg px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-sm outline-hidden hover:bg-token-list-hover-background focus:bg-token-list-hover-background";
-const TAB_ROW_EDGE_FADE_PX = 40;
 const TAB_TITLE_FADE_MASK = "linear-gradient(to right, #000 calc(100% - 28px), transparent 100%)";
-
-export function resolveTabRowEdgeFade(
-  startClipped: boolean,
-  endClipped: boolean,
-): "none" | "start" | "end" | "both" {
-  if (startClipped && endClipped) return "both";
-  if (startClipped) return "start";
-  return endClipped ? "end" : "none";
-}
-
-/**
- * Overflowing tabs fade through an alpha mask, so the row blends with whatever
- * surface hosts it: the pane header or the translucent window titlebar.
- */
-export function buildTabRowEdgeMask(startClipped: boolean, endClipped: boolean): string {
-  if (!startClipped && !endClipped) return "none";
-  const start = startClipped ? `transparent 0, #000 ${TAB_ROW_EDGE_FADE_PX}px` : "#000 0";
-  const end = endClipped
-    ? `#000 calc(100% - ${TAB_ROW_EDGE_FADE_PX}px), transparent 100%`
-    : "#000 100%";
-  return `linear-gradient(to right, ${start}, ${end})`;
-}
 
 export function AppShellTabs({
   tabs,
@@ -408,14 +385,10 @@ export function AppShellTabs({
   className,
 }: AppShellTabsProps) {
   const tabRowRef = useRef<HTMLDivElement | null>(null);
-  const leftEdgeSentinelRef = useRef<HTMLSpanElement | null>(null);
-  const rightEdgeSentinelRef = useRef<HTMLSpanElement | null>(null);
   const tabNodesRef = useRef(new Map<string, HTMLDivElement>());
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [lockedTabWidthPx, setLockedTabWidthPx] = useState<number | null>(null);
   const [retainedTabCount, setRetainedTabCount] = useState(tabs.length);
-  const [leftEdgeClipped, setLeftEdgeClipped] = useState(false);
-  const [rightEdgeClipped, setRightEdgeClipped] = useState(false);
   const reducedMotion = useResolvedReducedMotion();
   const { elementRef: afterTabsInlineRef, elementWidthPx: afterTabsInlineWidthPx } =
     useMeasuredElementWidth();
@@ -471,8 +444,9 @@ export function AppShellTabs({
 
     const tabElement = event.target.closest<HTMLElement>("[data-app-shell-tab-controller]");
     if (!tabElement) return;
-    if (tabElement.offsetWidth <= 0) return;
-    setLockedTabWidthPx(tabElement.offsetWidth);
+    const tabWidthPx = tabElement.getBoundingClientRect().width;
+    if (tabWidthPx <= 0) return;
+    setLockedTabWidthPx(tabWidthPx);
   }, []);
 
   useEffect(() => {
@@ -507,53 +481,6 @@ export function AppShellTabs({
       element.removeEventListener("wheel", handleWheel);
     };
   }, [exitTabCloseMode]);
-
-  useLayoutEffect(() => {
-    const tabRow = tabRowRef.current;
-    const leftSentinel = leftEdgeSentinelRef.current;
-    const rightSentinel = rightEdgeSentinelRef.current;
-    if (!tabRow || !leftSentinel || !rightSentinel) return undefined;
-
-    if (typeof IntersectionObserver === "undefined") {
-      const updateClippedEdges = () => {
-        const maxScrollLeft = Math.max(0, tabRow.scrollWidth - tabRow.clientWidth);
-        setLeftEdgeClipped(tabRow.scrollLeft > 1);
-        setRightEdgeClipped(tabRow.scrollLeft < maxScrollLeft - 1);
-      };
-      updateClippedEdges();
-      tabRow.addEventListener("scroll", updateClippedEdges, { passive: true });
-      window.addEventListener("resize", updateClippedEdges);
-      const mutationObserver = new MutationObserver(updateClippedEdges);
-      mutationObserver.observe(tabRow, { childList: true, subtree: true, characterData: true });
-      return () => {
-        mutationObserver.disconnect();
-        tabRow.removeEventListener("scroll", updateClippedEdges);
-        window.removeEventListener("resize", updateClippedEdges);
-      };
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.target === leftSentinel) {
-            setLeftEdgeClipped(!entry.isIntersecting);
-          }
-          if (entry.target === rightSentinel) {
-            setRightEdgeClipped(!entry.isIntersecting);
-          }
-        }
-      },
-      {
-        root: tabRow,
-        threshold: 0.99,
-      },
-    );
-    observer.observe(leftSentinel);
-    observer.observe(rightSentinel);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
 
   useLayoutEffect(() => {
     if (!resolvedActiveTabId) return;
@@ -688,6 +615,7 @@ export function AppShellTabs({
           );
         })}
       </AnimatePresence>
+      {tabRowPreview ? <PanelTabInsertionIndicator intent={tabRowPreview} /> : null}
     </div>
   );
 
@@ -721,22 +649,11 @@ export function AppShellTabs({
                 ref={tabRowRef}
                 data-panel-tab-row={panelTabDnd?.leafId}
                 data-app-shell-tab-close-mode={lockedTabWidthPx !== null ? "true" : undefined}
-                data-app-shell-tab-edge-fade={resolveTabRowEdgeFade(
-                  leftEdgeClipped,
-                  rightEdgeClipped,
-                )}
-                className="hide-scrollbar relative isolate flex h-full min-w-0 flex-initial scroll-px-1 items-center overflow-x-auto overflow-y-hidden [contain:layout_paint]"
-                style={{ maskImage: buildTabRowEdgeMask(leftEdgeClipped, rightEdgeClipped) }}
+                // The list never outgrows this row while every tab fits, so only clipped tabs fade.
+                className="horizontal-scroll-fade-mask hide-scrollbar relative isolate flex h-full min-w-0 flex-initial scroll-px-1 items-center overflow-x-auto overflow-y-hidden [--edge-fade-distance:--spacing(10)] [contain:layout_paint]"
                 onPointerLeave={exitTabCloseMode}
               >
-                <span ref={leftEdgeSentinelRef} aria-hidden="true" className="h-px w-px shrink-0" />
                 {tabList}
-                <span
-                  ref={rightEdgeSentinelRef}
-                  aria-hidden="true"
-                  className="h-px w-px shrink-0"
-                />
-                {tabRowPreview ? <PanelTabInsertionIndicator intent={tabRowPreview} /> : null}
               </div>
               {afterTabsInline ? (
                 <div
