@@ -165,7 +165,7 @@ function harness(
       CodexGitProbe,
       CodexGitProbe.of({
         readPath: () => Effect.succeed(null),
-        isNonGitWorkspace: () => Effect.succeed(true),
+        repositoryRoot: () => Effect.succeed(null),
         isNonGitWorkspaceOnHost: () => Effect.succeed(true),
       }),
     ),

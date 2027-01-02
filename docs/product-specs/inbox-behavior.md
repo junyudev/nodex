@@ -679,10 +679,11 @@ The first line shows the Page's title and whose move the Page waits for, in
 the words its Status row uses for the reader, such as `Needs your answer` or
 `Ready for your review`. Beneath it, the row shows the fact behind the Turn,
 such as the exact pending question, report summary, failure reason or finished
-Prerequisites. A reply Turn says `Needs your reply` and shows an excerpt of the
-active chat's last reply when available. The text reads as a [brief](#briefs)
-beneath the title: its opening three lines, as Markdown except a pending
-question's exact words, with `Show more` to read the rest in place.
+Prerequisites. Work that could not start is a failed Turn too, with why as its
+text. A reply Turn says `Needs your reply` and shows an excerpt of the active
+chat's last reply when available. The text reads as a [brief](#briefs) beneath
+the title: its opening three lines, as Markdown except a pending question's
+exact words, with `Show more` to read the rest in place.
 
 Actions revalidate the episode. Questions show the exact option labels: four
 buttons then More… when needed, plus Reply. Review puts the outlined Open chat

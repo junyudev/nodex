@@ -134,6 +134,11 @@ pub(super) fn apply(
             "UPDATE page_work_launches SET accepted_at=?2,rejection=?3 WHERE launch_id=?1",
             params![launch_id, accepted_at, rejection],
         )?;
+        // How a start ended is part of whose Turn its Page is.
+        connection.execute(
+            "INSERT OR IGNORE INTO page_turn_dirty(page_id) VALUES(?1)",
+            [&value.page_id],
+        )?;
         let opened = if let Some(dispatch) = &value.automation_decision_id {
             super::inbox::event_automation::settle_launch(
                 connection,

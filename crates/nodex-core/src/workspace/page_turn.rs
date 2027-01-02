@@ -30,6 +30,7 @@ struct Facts {
     active: Option<(String, Option<i64>)>,
     borrowed: bool,
     awaiting_delivery: bool,
+    start_refused: bool,
     active_agent: Option<PageAssignee>,
     observation: Option<SessionExecutionObservation>,
     report: Option<String>,
@@ -166,7 +167,8 @@ fn choose(facts: &Facts) -> (TurnActor, Option<TurnReason>) {
     if facts.report.as_deref() == Some("blocked") {
         return (owner(), Some(Blocked));
     }
-    if facts.report.as_deref() == Some("failed")
+    if facts.start_refused
+        || facts.report.as_deref() == Some("failed")
         || facts.observation.as_ref().is_some_and(|observation| {
             observation.state == SessionExecutionState::Failed && !observation.person_stopped
         })
@@ -296,9 +298,11 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                 OR report.report_run_id=json_extract(observation.observed_json,'$.runId')
                 OR (json_extract(observation.observed_json,'$.personStopped')=1
                     AND json_extract(observation.observed_json,'$.runStartedAt') IS NULL)),0)
-        ELSE 0 END, {scope_columns}
+        ELSE 0 END, {scope_columns},
+        EXISTS(SELECT 1 FROM page_work_launches launch WHERE launch.session_id=active.session_id
+          AND launch.page_id=page.block_id AND launch.rejection IS NOT NULL)
         FROM json_each(?1) selected JOIN pages page ON page.block_id=selected.value JOIN blocks block ON block.id=page.block_id JOIN block_properties work ON work.block_id=page.block_id AND work.property_key='work' LEFT JOIN data_source_page_memberships membership ON membership.page_block_id=page.block_id AND membership.data_source_id=page.parent_id AND page.parent_kind='data_source' AND membership.removed_at IS NULL LEFT JOIN data_source_properties status_property ON status_property.data_source_id=membership.data_source_id AND status_property.id='status' AND status_property.lifecycle='active' LEFT JOIN data_source_property_values status ON status.data_source_id=membership.data_source_id AND status.membership_id=membership.id AND status.property_id=status_property.id LEFT JOIN page_active_chats active ON active.page_id=page.block_id {observation_join} LEFT JOIN project_session_pages report ON report.page_id=page.block_id AND report.session_id=active.session_id {report_filter}"))?
-        .query_map([json!(ids).to_string()], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,Option<String>>(2)?, row.get::<_,Option<String>>(3)?, row.get::<_,Option<i64>>(4)?, row.get::<_,Option<String>>(5)?, row.get::<_,Option<String>>(6)?, row.get::<_,bool>(7)?, row.get::<_,Option<String>>(8)?, row.get::<_,Option<String>>(9)?)))?
+        .query_map([json!(ids).to_string()], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,Option<String>>(2)?, row.get::<_,Option<String>>(3)?, row.get::<_,Option<i64>>(4)?, row.get::<_,Option<String>>(5)?, row.get::<_,Option<String>>(6)?, row.get::<_,bool>(7)?, row.get::<_,Option<String>>(8)?, row.get::<_,Option<String>>(9)?, row.get::<_,bool>(10)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter()
         .map(
@@ -313,12 +317,17 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                 report_awaits_quiet,
                 scope_kind,
                 scope_id,
+                start_refused,
             )| {
                 let work = crate::library::parse_page_work(&decode(work)?)?;
                 let observation: Option<SessionExecutionObservation> =
                     observation.map(decode).transpose()?;
                 let borrowed = scope_kind.is_some();
                 let awaiting_delivery = scope_kind.as_deref() == Some("delivery") && observation.is_none();
+                // A refused start has no Run. One that follows, such as for a later message, replaces it.
+                let start_refused = start_refused
+                    && !borrowed
+                    && observation.as_ref().is_none_or(|o| o.run_id.is_none());
                 let selection = if borrowed {
                     observation.as_ref().and_then(|observation| observation.agent.clone())
                 } else if let Some(session) = &active {
@@ -374,6 +383,7 @@ fn facts(connection: &Connection, ids: &[&str]) -> Result<BTreeMap<String, Facts
                         active_agent,
                         borrowed,
                         awaiting_delivery,
+                        start_refused,
                         observation,
                         report,
                         report_awaits_quiet,
@@ -783,6 +793,7 @@ mod tests {
             active: None,
             borrowed: false,
             awaiting_delivery: false,
+            start_refused: false,
             active_agent: None,
             observation: None,
             report: None,

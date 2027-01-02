@@ -13,6 +13,7 @@ import { expect, vi, test } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import type { components } from "@nodex/core-protocol";
 import type { AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
+import { readActionableErrorMessage } from "../actionable-error-message";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { CodexGitProbe, make as makeGitProbe } from "../codex-application/CodexGitProbe";
 import { ExecutionHostRuntime } from "../codex-application/ExecutionHostRuntime";
@@ -473,12 +474,12 @@ it.effect("joins chats at launch without creating anything, then prepares one ch
       // Admission records the intended checkout and returns: nothing waits on Git.
       const claimed = yield* f.claim(owner);
       expect(claimed?.lease).toBeNull();
-      const { workspace_id, worktree_path } = claimed!.workspace;
+      const { workspace_id, worktree_path } = claimed!.workspace!;
       const id = createHash("sha256").update(workspace_id).digest("hex").slice(0, 12);
       expect(worktree_path).toBe(join(dirname(f.repository), "trees", id, basename(f.repository)));
       const joined = yield* f.claim(owner, "two");
       expect(joined?.lease).toBeNull();
-      expect(joined?.workspace.worktree_path).toBe(worktree_path);
+      expect(joined?.workspace?.worktree_path).toBe(worktree_path);
       expect(f.workspace?.lifecycle).toBe("preparing");
       expect(f.creations).toBe(0);
       const first = yield* owner.prepare(f.consumer());
@@ -490,6 +491,29 @@ it.effect("joins chats at launch without creating anything, then prepares one ch
       // A later chat finds the checkout at admission.
       expect((yield* f.claim(owner, "three"))?.lease?.location.cwd).toBe(first?.location.cwd);
       expect(yield* owner.prepare(f.consumer("stranger"))).toBeNull();
+    }),
+  ),
+);
+it.effect("a chat whose Page cannot have a checkout yet learns why, then joins once it can", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* acquireFixture();
+      const owner = yield* f.owner;
+      const moved = { ...f.consumer(), sourceCwd: join(f.home, "moved-away") };
+      const workPage = { pageId: "page" };
+      // The launch is admitted, so the chat keeps its prompt while its folder is missing.
+      expect(yield* owner.claim({ ...moved, workPage, launch })).toEqual({
+        workspace: null,
+        lease: null,
+      });
+      const refusal = yield* Effect.flip(owner.prepare({ ...moved, workPage }));
+      expect(readActionableErrorMessage(refusal, { fallback: "" })).toBe(
+        `Folder not found: ${moved.sourceCwd}`,
+      );
+      expect(f.workspace).toBeNull();
+      const lease = yield* owner.prepare({ ...f.consumer(), workPage });
+      expect(f.workspace?.lifecycle).toBe("ready");
+      expect(lease?.location.cwd).toBe(f.workspace?.worktree_path);
     }),
   ),
 );

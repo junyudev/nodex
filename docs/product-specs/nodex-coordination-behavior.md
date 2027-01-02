@@ -371,7 +371,9 @@ selection; restoring it does not take work back from a newer attempt. Replies an
 use the active chat. The brief names that chat as the work destination and lists its followed GitHub
 threads. The Page reads as starting, such as `Codex is starting`, the moment the person presses
 Start, while Nodex prepares the chat and its brief; it reads `Ready to start` again if the start
-is declined.
+is declined. A start that can never succeed, such as one whose Agent or model is gone, ends with
+its reason: the Page is its Owner's failed Turn until work starts again. Nodex repeats a start by
+itself only while something it waits for, such as Core or the Agent Runtime, is unavailable.
 
 In a git Project, starting a Page's work creates its own Workspace on an attached
 branch based on the default branch's current commit. Work starts, Inbox new-chat

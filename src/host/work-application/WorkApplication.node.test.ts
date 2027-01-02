@@ -572,6 +572,56 @@ it.effect(
     }),
 );
 
+it.effect("work whose Agent is gone is refused with the reason instead of waiting for it", () =>
+  Effect.gen(function* () {
+    const launch: Launch = {
+      page_id: "page",
+      project_id: "project",
+      session_id: "chat",
+      launch_id: "launch",
+      message_id: "message",
+      selection: { ...selection, instanceId: "removed" },
+      brief: "Work",
+      again: false,
+      created_at: "2026-11-05T00:00:00.000Z",
+      accepted_at: null,
+      rejection: null,
+      status_fence: 0,
+      status_moved: false,
+    };
+    const settlements: ProjectWorkspaceApplyInput["intent"][] = [];
+    const delivery = yield* makeDelivery([]).pipe(
+      Effect.provideService(CoreModules, {
+        workspace: {
+          read: (input: ProjectWorkspaceRead) =>
+            Effect.succeed({
+              value:
+                input.kind === "page_work_outbox"
+                  ? { kind: input.kind, launches: [launch] }
+                  : input.kind === "effective_execution_hold"
+                    ? { kind: input.kind, holds: [] }
+                    : { kind: "session", session: { project_id: "project", archived: false } },
+            }),
+          apply: (input: ProjectWorkspaceApplyInput) =>
+            Effect.sync(() => {
+              settlements.push(input.intent);
+              return { receipt: { duplicate: false }, outcome: {} };
+            }),
+        },
+      } as never),
+      Effect.provideService(AgentRuntimeApplication, {
+        messageAdmission: () => Effect.succeed(null),
+        catalog: () => Effect.succeed([]),
+      } as never),
+    );
+    yield* delivery.drain;
+    const [settled] = settlements;
+    if (settled?.kind !== "settle_page_work_launch") return assert.fail("The start kept waiting");
+    assert.isNull(settled.accepted_at);
+    assert.isNotEmpty(settled.rejection);
+  }),
+);
+
 it.effect("held work neither starts from readiness nor launches from the outbox until resume", () =>
   Effect.gen(function* () {
     let held = true;

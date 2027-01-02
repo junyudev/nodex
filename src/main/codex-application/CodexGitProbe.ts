@@ -27,7 +27,8 @@ export interface CodexGitProbeOptions {
   readonly remoteIsNonGitWorkspace?: (hostId: string, cwd: string) => Effect.Effect<boolean>;
 }
 
-class CodexGitProbeCommandError extends Data.TaggedError("CodexGitProbeCommandError")<{
+/** Git gave no answer; the cause carries its own words. */
+export class CodexGitProbeError extends Data.TaggedError("CodexGitProbeError")<{
   readonly cause: unknown;
 }> {}
 
@@ -35,7 +36,11 @@ export class CodexGitProbe extends Context.Service<
   CodexGitProbe,
   {
     readonly readPath: (cwd: string, args: readonly string[]) => Effect.Effect<string | null>;
-    readonly isNonGitWorkspace: (cwd: string) => Effect.Effect<boolean>;
+    /**
+     * The root of the repository a local folder is in, or null outside any. Fails when Git cannot
+     * tell, such as for a missing folder or a repository it refuses to read.
+     */
+    readonly repositoryRoot: (cwd: string) => Effect.Effect<string | null, CodexGitProbeError>;
     readonly isNonGitWorkspaceOnHost: (hostId: string, cwd: string) => Effect.Effect<boolean>;
   }
 >()("nodex/main/codex-application/CodexGitProbe") {}
@@ -51,7 +56,7 @@ export const make = (options: CodexGitProbeOptions): CodexGitProbe["Service"] =>
           signal,
           timeoutMs: GIT_PROBE_TIMEOUT_MS,
         }),
-      catch: (cause) => new CodexGitProbeCommandError({ cause }),
+      catch: (cause) => new CodexGitProbeError({ cause }),
     });
 
   const readPath = (cwd: string, args: readonly string[]): Effect.Effect<string | null> => {
@@ -63,20 +68,29 @@ export const make = (options: CodexGitProbeOptions): CodexGitProbe["Service"] =>
     );
   };
 
-  const isNonGitWorkspace = (cwd: string): Effect.Effect<boolean> => {
+  const repositoryRoot = (cwd: string): Effect.Effect<string | null, CodexGitProbeError> => {
     const normalizedCwd = cwd.trim();
-    if (!normalizedCwd) return Effect.succeed(false);
+    if (!normalizedCwd)
+      return Effect.fail(new CodexGitProbeError({ cause: new Error("Folder is unavailable") }));
     return run(normalizedCwd, ["rev-parse", "--show-toplevel"]).pipe(
-      Effect.as(false),
-      Effect.catch((error) => Effect.succeed(isCodexNonGitRepositoryMessage(String(error.cause)))),
+      Effect.map((result) => result.stdout.trim() || null),
+      Effect.catch((error) =>
+        isCodexNonGitRepositoryMessage(String(error.cause))
+          ? Effect.succeed(null)
+          : Effect.fail(error),
+      ),
     );
   };
 
   const isNonGitWorkspaceOnHost = (hostId: string, cwd: string): Effect.Effect<boolean> => {
-    if (hostId === "local") return isNonGitWorkspace(cwd);
+    if (hostId === "local")
+      return repositoryRoot(cwd).pipe(
+        Effect.map((root) => root === null),
+        Effect.orElseSucceed(() => false),
+      );
     if (!options.remoteIsNonGitWorkspace) return Effect.succeed(false);
     return options.remoteIsNonGitWorkspace(hostId, cwd);
   };
 
-  return CodexGitProbe.of({ readPath, isNonGitWorkspace, isNonGitWorkspaceOnHost });
+  return CodexGitProbe.of({ readPath, repositoryRoot, isNonGitWorkspaceOnHost });
 };

@@ -380,7 +380,7 @@ export const make = Effect.gen(function* () {
                 : Effect.fail(error),
           ),
           Effect.timeout(ADMISSION_TIMEOUT),
-          Effect.catchCause(() =>
+          Effect.catchCause((cause) =>
             // A timeout or lost reply is not a rejection. A later pass asks the durable receipt first.
             reconcile(work).pipe(
               Effect.timeout(ADMISSION_TIMEOUT),
@@ -392,6 +392,7 @@ export const make = Effect.gen(function* () {
                       logger.warn("Inbox handoff awaits reconciliation", {
                         proposalId: work.proposal_id,
                         messageId: work.message_id,
+                        cause,
                       }),
                     ),
               ),

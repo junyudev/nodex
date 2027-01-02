@@ -80,7 +80,7 @@ import {
   unreadableImage,
 } from "../agent-backend/AgentImageFitting";
 import { IMAGE_SIZE_LIMIT_MESSAGE } from "../../shared/managed-assets";
-import { PageWorkspaceError } from "../agent-backend/PageWorkspaceApplication";
+import { PageCheckoutError, PageWorkspaceError } from "../agent-backend/PageWorkspaceApplication";
 import {
   make,
   AgentRuntimeApplicationError,
@@ -9344,6 +9344,50 @@ it.effect("a Page chat starts at once in the checkout its Page already has", () 
         projectId: launch.projectId,
         ...pageCheckout.location,
       });
+    }),
+  ),
+);
+
+it.effect("a Page that cannot have a checkout fails its chat's preparation, never its launch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const workPage = { pageId: "page:work" };
+      let repaired = false;
+      const fixture = setup({
+        prepareWorkspace: () => Effect.die("A Page chat never gets a worktree of its own"),
+        pageWorkspaces: {
+          claim: () => Effect.succeed({ workspace: null, lease: null }),
+          prepare: (input) =>
+            Effect.suspend(() => {
+              assert.deepEqual(input.workPage, workPage);
+              return repaired
+                ? Effect.succeed(pageCheckout)
+                : Effect.fail(
+                    new PageCheckoutError({
+                      cause: new Error("This repository has no commits yet"),
+                    }),
+                  );
+            }),
+        },
+      });
+      const owner = yield* fixture.owner;
+      const result = yield* owner.launch({ ...launch, workPage });
+      const failed = yield* awaitCommand(fixture, "prepared-run.fail");
+      if (failed.type !== "prepared-run.fail") return yield* Effect.die("Missing failure");
+      assert.deepInclude(failed.failure, {
+        message: "This repository has no commits yet",
+        retryable: true,
+      });
+      repaired = true;
+      yield* owner.retryPreparation({
+        sessionId: result.sessionId,
+        runId: failed.runId,
+        requestId: "retry:repaired",
+        workLocally: false,
+      });
+      yield* awaitCommand(fixture, "prepared-run.release");
+      const thread = fixture.snapshots.get(result.threadId)!.projection.thread;
+      assert.equal(thread.worktreePath, "/page-workspace");
     }),
   ),
 );

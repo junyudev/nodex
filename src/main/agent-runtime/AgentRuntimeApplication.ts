@@ -1612,6 +1612,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     readonly prompt: string;
     readonly sourceCwd: string;
     readonly sourceRoots: readonly string[];
+    /** The Page whose Workspace the chat joins, when its launch could not join it yet. */
+    readonly workPage?: AgentRuntimeLaunch["workPage"];
     readonly worktreeStartingState?: AgentRuntimeLaunch["worktreeStartingState"];
     readonly localEnvironmentConfigPath?: string | null;
   };
@@ -1619,15 +1621,31 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
   /** Preparations with a live owner in this Main process. */
   const preparing = new Set<string>();
   const preparationKey = (threadId: string, runId: string) => JSON.stringify([threadId, runId]);
+  /** The one Page a Session works, where Core can tell it. */
+  const sessionWorkPage = Effect.fn("AgentRuntimeApplication.sessionWorkPage")(function* (
+    sessionId: string,
+    projectId: string | null,
+  ) {
+    if (!options.pageWorkspaces) return null;
+    const read = yield* host(
+      core.workspace.read(
+        { kind: "session_work_page", session_id: sessionId },
+        undefined,
+        projectId,
+      ),
+    );
+    return read.value.kind === "session_work_page" ? (read.value.page_id ?? null) : null;
+  });
   /**
-   * What a preparation can still know after a restart forgot its launch: the Session, its
-   * Project's source checkout and the Thread's title.
+   * What a preparation can still know after a restart forgot its launch: the Session, the Page it
+   * works, its Project's source checkout and the Thread's title.
    */
   const recoveredPreparation = Effect.fn("AgentRuntimeApplication.recoveredPreparation")(function* (
     binding: Binding,
     title: string,
   ) {
     const scope = yield* projectScope(binding.project_id ?? null, true);
+    const workPage = yield* sessionWorkPage(binding.session_id, binding.project_id ?? null);
     return {
       sessionId: binding.session_id,
       projectId: binding.project_id ?? null,
@@ -1635,6 +1653,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       prompt: title,
       sourceCwd: scope.workspaceRoot,
       sourceRoots: scope.sourceRoots,
+      // The launch's own choice is gone: only Agent work opens a Page's Workspace by itself.
+      ...(workPage ? { workPage: { pageId: workPage, onlyIfAgentWork: true } } : {}),
     } satisfies DeferredPreparation;
   });
   /**
@@ -2099,22 +2119,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
                 ),
               )
             : null;
-        const sessionWorkPage = options.pageWorkspaces
-          ? yield* host(
-              core.workspace.read(
-                { kind: "session_work_page", session_id: input.sessionId },
-                undefined,
-                projectId,
-              ),
-            )
-          : null;
         const linkedPageId =
-          sessionWorkPage?.value.kind === "session_work_page" && sessionWorkPage.value.page_id
-            ? sessionWorkPage.value.page_id
-            : workLaunch?.value.kind === "page_work_launch" &&
-                workLaunch.value.launch?.session_id === input.sessionId
-              ? workLaunch.value.launch.page_id
-              : null;
+          (yield* sessionWorkPage(input.sessionId, projectId)) ??
+          (workLaunch?.value.kind === "page_work_launch" &&
+          workLaunch.value.launch?.session_id === input.sessionId
+            ? workLaunch.value.launch.page_id
+            : null);
         // A retried launch keeps the workspace choice it was first admitted with.
         const workPage = linkedPageId
           ? {
@@ -2128,7 +2138,9 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         )
           return yield* failure("launch", "Resume work before starting this Page");
         // Joining the Page's Workspace is admission: it reads Git and writes Core, and creates
-        // nothing, so the Thread exists moments after the Session is bound.
+        // nothing, so the Thread exists moments after the Session is bound. A Page that cannot
+        // have a checkout fails the chat's preparation instead, which keeps the prompt, says why
+        // and can be retried.
         const pageWorkspace =
           workPage && options.pageWorkspaces && workPage.joinsWorkspace !== false
             ? yield* options.pageWorkspaces
@@ -2155,10 +2167,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         const deferred = pageWorkspace
           ? pageLease
             ? null
-            : {
-                baseRef: pageWorkspace.workspace.base_commit_oid,
-                branch: pageWorkspace.workspace.branch_name,
-              }
+            : pageWorkspace.workspace
+              ? {
+                  baseRef: pageWorkspace.workspace.base_commit_oid,
+                  branch: pageWorkspace.workspace.branch_name,
+                }
+              : { baseRef: "HEAD" }
           : unopened && input.runInTarget === "newWorktree"
             ? {
                 baseRef:
@@ -2237,12 +2251,23 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             },
             input.modeLimit,
           );
-        return { scope, existing, unopened, sourceCwd, workLaunch, lease, cwd, deferred };
+        return {
+          scope,
+          existing,
+          unopened,
+          sourceCwd,
+          workLaunch,
+          lease,
+          cwd,
+          deferred,
+          workPage: pageWorkspace ? workPage : undefined,
+        };
       }),
     );
     // A repeated launch whose message the Thread already accepted has nothing left to do.
     if (!admitted) return { sessionId: input.sessionId, threadId, projectId };
-    const { scope, existing, unopened, sourceCwd, workLaunch, lease, cwd, deferred } = admitted;
+    const { scope, existing, unopened, sourceCwd, workLaunch, lease, cwd, deferred, workPage } =
+      admitted;
     const current = yield* targetInfo(connection, { sessionId: input.sessionId, threadId }, true);
     if (input.messageFingerprint)
       yield* connection.request("thread.message-admit", {
@@ -2335,6 +2360,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           prompt: prepared.message.text.trim() || input.title.trim(),
           sourceCwd,
           sourceRoots: scope.sourceRoots,
+          ...(workPage ? { workPage } : {}),
           ...(input.worktreeStartingState
             ? { worktreeStartingState: input.worktreeStartingState }
             : {}),

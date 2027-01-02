@@ -674,6 +674,56 @@ fn completed_chat_needs_its_owner_to_reply_and_projects_the_reply_body() {
     assert_eq!(intents[0].episode, next.episode);
 }
 
+#[test]
+fn a_refused_start_is_its_owners_turn_with_the_reason_until_work_starts_again() {
+    let w = setup();
+    assert_eq!(turn(&w).reason, None);
+    apply(
+        &w.module,
+        "refuse",
+        ProjectWorkspaceIntent::SettlePageWorkLaunch {
+            launch_id: "launch".into(),
+            accepted_at: None,
+            rejection: Some("The Agent is no longer available".into()),
+            failure: None,
+        },
+    );
+    let refused = turn(&w);
+    assert_eq!(refused.reason, Some(TurnReason::Failed));
+    assert_eq!(
+        refused.actor,
+        TurnActor::Member {
+            member_id: local_member(&w)
+        }
+    );
+    let body = || {
+        w.kernel
+            .readers()
+            .read_default(|connection| {
+                let member = crate::infrastructure::actors::local_member(connection, "library-1")?;
+                super::inbox_projection::item(connection, "library-1", PAGE, "turn", &member)
+            })
+            .unwrap()
+            .body
+    };
+    assert_eq!(body(), "The Agent is no longer available");
+    // A chat without any Run adds nothing to what its start already said.
+    let mut empty = observation(SessionExecutionState::Idle);
+    empty.run_id = None;
+    empty.run_started_at = None;
+    capture(&w, 0, empty);
+    assert_eq!(turn(&w).episode, refused.episode);
+    assert_eq!(body(), "The Agent is no longer available");
+    // The person's next message in the same chat ran after all.
+    capture(&w, 1, observation(SessionExecutionState::Working));
+    assert_eq!(turn(&w).reason, Some(TurnReason::Working));
+    let mut stopped = observation(SessionExecutionState::Failed);
+    stopped.failure_reason = Some("The Agent stopped".into());
+    capture(&w, 2, stopped);
+    assert_ne!(turn(&w).episode, refused.episode);
+    assert_eq!(body(), "The Agent stopped");
+}
+
 /// Settling a chat sets aside the Turn its Run raised by stopping, from either surface, until the
 /// chat asks for its Member again. Explicit asks keep their rows.
 #[test]

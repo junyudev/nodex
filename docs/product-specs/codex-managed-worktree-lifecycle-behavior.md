@@ -265,9 +265,17 @@ once with its prompt. A checkout that exists is where the chat's Thread is creat
 still to be created is prepared behind the chat's first Run, like every managed worktree:
 the Run waits as preparing, shows that progress, and starts only once its Thread is in the
 checkout on the attached branch, so its provider and first shell use them. A failed
-preparation says why on the Run, and Retry prepares the same Workspace again. Opening the
-chat at any point shows its conversation: while it launches, opening waits for the launch's
-own Thread instead of creating one in the source checkout.
+preparation says why on the Run, and Retry prepares the same Workspace again.
+
+Some Pages cannot have a checkout until a person changes something: the Project's folder is
+missing, its repository has no commits, or the Page's Workspace belongs to another repository.
+The chat still opens with its prompt and its preparation fails with that reason; Retry joins
+the Page's Workspace once it can. Only Core being unavailable keeps a launch waiting. A Project
+counts as having no Git only when Git itself says so, whatever language Git speaks; any other
+Git failure is reported in Git's own words.
+
+Opening the chat at any point shows its conversation: while it launches, opening waits for the
+launch's own Thread instead of creating one in the source checkout.
 
 Allocation records its intended checkout before creation. The host creates a
 clean attached branch at the default branch's recorded commit, validates the

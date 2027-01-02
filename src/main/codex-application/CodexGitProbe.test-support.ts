@@ -7,6 +7,6 @@ export const makeTestCodexGitProbe = (
 ): CodexGitProbe["Service"] =>
   CodexGitProbe.of({
     readPath: () => Effect.succeed(null),
-    isNonGitWorkspace: () => Effect.succeed(false),
+    repositoryRoot: () => Effect.succeed("/repository"),
     isNonGitWorkspaceOnHost,
   });

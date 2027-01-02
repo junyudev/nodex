@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type { components } from "@nodex/core-protocol";
@@ -22,6 +23,7 @@ import {
 } from "../automation-application/AutomationExecutionError";
 import { makeReadiness } from "../automation-application/AutomationReadiness";
 import { projectAutomation } from "../automation-application/AutomationProjection";
+import { InboxRuntimeError } from "../inbox-application/InboxRuntimeError";
 import { resolveInboxModel } from "../inbox-application/InboxRuntimeSelection";
 import { deliverChatLaunch } from "./chat-launch-delivery";
 
@@ -193,8 +195,13 @@ export const make = Effect.gen(function* () {
                 )
               : Effect.fail(error),
           ),
+          // The chosen Agent or model is gone; waiting would start the work at some later time.
+          Effect.catchIf(
+            (error) => Schema.is(InboxRuntimeError)(error) && !error.retryable,
+            (error) => settle(launch, error.message),
+          ),
           Effect.timeout("30 seconds"),
-          Effect.catchCause(() =>
+          Effect.catchCause((cause) =>
             reconcile(launch).pipe(
               Effect.timeout("30 seconds"),
               Effect.catchCause(() => Effect.succeed(false)),
@@ -204,6 +211,7 @@ export const make = Effect.gen(function* () {
                   : Effect.sync(() =>
                       logger.warn("Work launch awaits admission reconciliation", {
                         launchId: launch.launch_id,
+                        cause,
                       }),
                     ),
               ),

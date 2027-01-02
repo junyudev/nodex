@@ -55,7 +55,7 @@ const fixture = (
                 ? (options.environmentPath ?? null)
                 : "../source/.git",
           ),
-        isNonGitWorkspace: () => Effect.succeed(false),
+        repositoryRoot: () => Effect.succeed("/repository"),
         isNonGitWorkspaceOnHost: () => Effect.succeed(false),
       },
     ),
@@ -392,7 +392,7 @@ it.effect("reuses a Page checkout in the Project primary source subdirectory", (
       const f = fixture({
         git: {
           readPath: () => Effect.succeed("apps/web/"),
-          isNonGitWorkspace: () => Effect.succeed(false),
+          repositoryRoot: () => Effect.succeed("/repository"),
           isNonGitWorkspaceOnHost: () => Effect.succeed(false),
         },
       });

@@ -135,6 +135,21 @@ pub(super) fn item(
         } else {
             vec![]
         };
+        // A refused start never became a Run, so its reason is only in the start itself.
+        let refusal = if turn.reason == Some(nodex_core_contracts::workspace::TurnReason::Failed)
+            && observation.as_ref().is_none_or(|o| o.run_id.is_none())
+        {
+            connection
+                .query_row(
+                    "SELECT rejection FROM page_work_launches WHERE page_id=?1 AND session_id=?2",
+                    params![page, session],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten()
+        } else {
+            None
+        };
         let observation_body = observation.as_ref().and_then(|observation| {
             if turn.reason == Some(nodex_core_contracts::workspace::TurnReason::Reply) {
                 return observation
@@ -147,6 +162,7 @@ pub(super) fn item(
         body = question
             .and_then(|request| request.question.clone())
             .or(report)
+            .or(refusal)
             .or_else(|| observation_body.map(str::to_owned))
             .unwrap_or_else(|| match turn.reason {
                 Some(nodex_core_contracts::workspace::TurnReason::ReadyToStart) => {

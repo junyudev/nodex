@@ -328,16 +328,20 @@ describe("CodexGitProbe", () => {
             throw new Error(message);
           },
         });
-        assert.isTrue(yield* nonGit.isNonGitWorkspace("/workspace"));
+        assert.isNull(yield* nonGit.repositoryRoot("/workspace"));
+        assert.isTrue(yield* nonGit.isNonGitWorkspaceOnHost("local", "/workspace"));
       }
+      const refusal = new Error("fatal: detected dubious ownership in repository at '/workspace'");
       const unavailable = make({
         environment: {},
         command: async () => {
-          throw new Error("spawn git ENOENT");
+          throw refusal;
         },
       });
 
-      assert.isFalse(yield* unavailable.isNonGitWorkspace("/workspace"));
+      const unknown = yield* Effect.flip(unavailable.repositoryRoot("/workspace"));
+      assert.strictEqual(unknown.cause, refusal);
+      assert.isFalse(yield* unavailable.isNonGitWorkspaceOnHost("local", "/workspace"));
       assert.isNull(yield* unavailable.readPath("/workspace", ["rev-parse", "HEAD"]));
       assert.isNull(yield* unavailable.readPath(" ", ["rev-parse", "HEAD"]));
     }),

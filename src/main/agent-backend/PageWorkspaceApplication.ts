@@ -10,7 +10,9 @@ import * as DateTime from "effect/DateTime";
 import type { components } from "@nodex/core-protocol";
 import type { AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
 import type { AgentRuntimeApplicationConnection } from "../agent-runtime/AgentRuntimeApplication";
+import { CoreModuleResponseError } from "../core-client/core-client";
 import { CoreModules } from "../core-runtime/CoreModules";
+import type { CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
 import { createOperationId, createStableOperationId } from "../core-runtime/operation-identity";
 import { CodexGitProbe } from "../codex-application/CodexGitProbe";
 import { ManagedWorktreeRuntime } from "../codex-application/ManagedWorktreeRuntime";
@@ -27,6 +29,20 @@ export class PageWorkspaceError extends Schema.TaggedError<PageWorkspaceError>()
   "PageWorkspaceError",
   { cause: Schema.Defect() },
 ) {}
+/**
+ * The Page cannot have a checkout as its Project, repository or Status stand, and waiting changes
+ * nothing: a person has to. The cause says why.
+ */
+export class PageCheckoutError extends Schema.TaggedError<PageCheckoutError>()(
+  "PageCheckoutError",
+  { cause: Schema.Defect() },
+) {}
+const checkoutError = (cause: unknown) => new PageCheckoutError({ cause });
+/** Core keeps a checkout from a Page that cannot have one, such as a finished Page. */
+const claimError = (error: CoreRuntimeError) =>
+  error.cause instanceof CoreModuleResponseError && error.cause.coreError.code === "conflict"
+    ? checkoutError(error.cause)
+    : error;
 
 /** A chat that works a Page, as the Page's Workspace needs to know it. */
 export interface PageWorkspaceConsumer {
@@ -35,6 +51,11 @@ export interface PageWorkspaceConsumer {
   /** Where the chat would run without a Workspace: its repository, and its directory inside it. */
   readonly sourceCwd: string;
   readonly sourceRoots: readonly string[];
+  /** The Page whose Workspace the chat joins; one it already joined stays its Workspace. */
+  readonly workPage?: Pick<
+    NonNullable<AgentRuntimeLaunch["workPage"]>,
+    "pageId" | "onlyIfAgentWork"
+  >;
 }
 
 export function canonicalRepositoryUrl(value: string | null): string | null {
@@ -126,20 +147,17 @@ export const make = Effect.gen(function* () {
    */
   const join = Effect.fn("PageWorkspaceApplication.join")(function* (
     consumer: PageWorkspaceConsumer,
-    target: NonNullable<AgentRuntimeLaunch["workPage"]>,
+    target: NonNullable<PageWorkspaceConsumer["workPage"]>,
     launch?: Pick<AgentRuntimeLaunch, "launchId" | "acceptedAt">,
   ) {
     const projectId = consumer.projectId;
     if (!projectId) return null;
-    const root = yield* git.readPath(consumer.sourceCwd, ["rev-parse", "--show-toplevel"]);
-    if (!root) {
-      if (yield* git.isNonGitWorkspace(consumer.sourceCwd)) return null;
-      return yield* new PageWorkspaceError({
-        cause: new Error("Project repository is unavailable"),
-      });
-    }
     const observation = yield* readPage(target.pageId);
     if (target.onlyIfAgentWork && !observation.has_agent_work) return null;
+    const root = yield* git
+      .repositoryRoot(consumer.sourceCwd)
+      .pipe(Effect.mapError((error) => checkoutError(error.cause)));
+    if (!root) return null;
     const page = observation.page;
     const origin = yield* git.readPath(root, ["remote", "get-url", "origin"]);
     const fallback = origin
@@ -150,29 +168,26 @@ export const make = Effect.gen(function* () {
     );
     const known = observation.workspace;
     if (known && (known.repository_root !== root || known.repository_url !== repository))
-      return yield* new PageWorkspaceError({
-        cause: new Error("Page Workspace belongs to another repository"),
-      });
+      return yield* checkoutError(new Error("This Page already works in another repository"));
     const base =
       known?.base_commit_oid ??
       (yield* Effect.tryPromise({
         try: () =>
           resolveManagedWorktreeDefaultStartingState(root).then((state) => state.branchName),
-        catch: (cause) => new PageWorkspaceError({ cause }),
+        catch: checkoutError,
       }).pipe(
         Effect.flatMap((ref) => git.readPath(root, ["rev-parse", "--verify", `${ref}^{commit}`])),
       ));
-    if (!base)
-      return yield* new PageWorkspaceError({ cause: new Error("Default branch has no commit") });
+    if (!base) return yield* checkoutError(new Error("This repository has no commits yet"));
     const workspaceId = known?.workspace_id ?? `page-workspace:${page.page_id}`;
     if (known && ["preparing", "ready"].includes(known.lifecycle)) {
       yield* apply({
         kind: "bind_page_workspace",
         workspace_id: known.workspace_id,
         session_id: consumer.sessionId,
-      });
+      }).pipe(Effect.mapError(claimError));
     } else {
-      const host = yield* hosts.resolve("local", "create");
+      const host = yield* hosts.resolve("local", "create").pipe(Effect.mapError(checkoutError));
       yield* apply(
         {
           kind: "claim_page_workspace",
@@ -202,7 +217,7 @@ export const make = Effect.gen(function* () {
               revision: known?.revision ?? 0,
             })
           : undefined,
-      );
+      ).pipe(Effect.mapError(claimError));
     }
     const claimed = (yield* readPage(page.page_id)).workspace!;
     return { projectId, title: page.title, workspace: claimed };
@@ -290,23 +305,28 @@ export const make = Effect.gen(function* () {
       });
     return yield* lease(consumer, { ...joined, workspace: ready }, ready.worktree_path);
   });
-  const claim = Effect.fn("PageWorkspaceApplication.claim")(function* (
-    input: PageWorkspaceConsumer & {
-      readonly workPage: NonNullable<AgentRuntimeLaunch["workPage"]>;
-      readonly launch: Pick<AgentRuntimeLaunch, "launchId" | "acceptedAt">;
+  const claim = Effect.fn("PageWorkspaceApplication.claim")(
+    function* (
+      input: PageWorkspaceConsumer & {
+        readonly workPage: NonNullable<PageWorkspaceConsumer["workPage"]>;
+        readonly launch: Pick<AgentRuntimeLaunch, "launchId" | "acceptedAt">;
+      },
+    ) {
+      const joined = yield* join(input, input.workPage, input.launch);
+      if (!joined) return null;
+      const { workspace } = joined;
+      return {
+        workspace,
+        lease:
+          workspace.lifecycle === "ready" && workspace.worktree_path
+            ? yield* lease(input, joined, workspace.worktree_path).pipe(
+                Effect.mapError(checkoutError),
+              )
+            : null,
+      };
     },
-  ) {
-    const joined = yield* join(input, input.workPage, input.launch);
-    if (!joined) return null;
-    const { workspace } = joined;
-    return {
-      workspace,
-      lease:
-        workspace.lifecycle === "ready" && workspace.worktree_path
-          ? yield* lease(input, joined, workspace.worktree_path)
-          : null,
-    };
-  });
+    Effect.catchTag("PageCheckoutError", () => Effect.succeed({ workspace: null, lease: null })),
+  );
   const prepare = Effect.fn("PageWorkspaceApplication.prepare")(function* (
     consumer: PageWorkspaceConsumer,
   ) {
@@ -316,7 +336,11 @@ export const make = Effect.gen(function* () {
       null,
     );
     const known = read.value.kind === "session_workspace" ? read.value.workspace : null;
-    if (!known) return null;
+    if (!known) {
+      // Its launch could not join the Workspace. Either it can now, or this says why not.
+      const joined = consumer.workPage ? yield* join(consumer, consumer.workPage) : null;
+      return joined ? yield* checkout(consumer, joined) : null;
+    }
     // The claim fixed the repository. A chat prepared again from another source root, as after
     // a restart, works at the top of the checkout.
     const root = yield* git.readPath(consumer.sourceCwd, ["rev-parse", "--show-toplevel"]);
@@ -654,12 +678,15 @@ export const make = Effect.gen(function* () {
      * Launch admission: joins the chat to its work Page's Workspace without creating anything, so
      * it never waits on Git. Null when the chat gets no Workspace: its Project is not a
      * repository, or the Page has no Agent work and only that would open one. `lease` is the
-     * checkout when the Page already has one; otherwise `prepare` creates it.
+     * checkout when the Page already has one; otherwise `prepare` creates it. Without a
+     * `workspace` the Page cannot have a checkout as things stand: the chat still opens with its
+     * prompt, and `prepare` joins it or fails with the reason. Only Core being unavailable fails
+     * the claim itself, which its caller repeats.
      */
     claim,
     /**
      * Leases the checkout of the Workspace a chat joined, creating it when it is missing; null
-     * when the chat joined none. Repeatable: a failed or removed checkout is claimed again.
+     * when the chat joins none. Repeatable: a failed or removed checkout is claimed again.
      */
     prepare: (consumer: PageWorkspaceConsumer) => lane.withPermits(1)(prepare(consumer)),
     reconcile: (connection: AgentRuntimeApplicationConnection | null) =>
