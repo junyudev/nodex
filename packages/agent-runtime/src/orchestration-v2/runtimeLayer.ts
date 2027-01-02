@@ -6,6 +6,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ModelRequestLog from "../usage/ModelRequestLog.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -128,6 +129,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       layerEventSinkProvided,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
+      ModelRequestLog.layer,
       ProjectionStore.layer,
     ),
   ),

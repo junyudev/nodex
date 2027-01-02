@@ -28,6 +28,7 @@ import {
   ProviderInteractionMode,
   ProviderDriverKind,
   ProviderInstanceId,
+  NonNegativeInt,
   PositiveInt,
   ProviderUserInputAnswers,
   ProviderSessionId,
@@ -103,6 +104,44 @@ export const ProviderAdapterV2SessionStatus = Schema.Literals([
   "error",
 ]);
 export type ProviderAdapterV2SessionStatus = typeof ProviderAdapterV2SessionStatus.Type;
+
+export const ProviderAdapterV2ModelRequestTokens = Schema.Struct({
+  /** Input the model read for the first time, outside its cache. */
+  uncachedInput: NonNegativeInt,
+  cachedInput: NonNegativeInt,
+  cacheCreation: NonNegativeInt,
+  /** Includes reasoning. */
+  output: NonNegativeInt,
+  reasoning: NonNegativeInt,
+});
+export type ProviderAdapterV2ModelRequestTokens = typeof ProviderAdapterV2ModelRequestTokens.Type;
+
+/** What one model request processed and, where the adapter saw its answer arrive, when. */
+export const ProviderAdapterV2ModelRequest = Schema.Struct({
+  /** Names the request within its provider turn; reporting it again replaces what it said. */
+  key: Schema.String,
+  /**
+   * `remainder` carries tokens the Agent counted beyond the requests it showed, such as a
+   * subagent's full output. It adds to the totals and is not a request.
+   */
+  kind: Schema.Literals(["request", "remainder"]),
+  /** Made by a subagent without turns of its own, and so recorded under the turn it works for. */
+  subagent: Schema.Boolean,
+  model: Schema.String,
+  speed: Schema.Literals(["standard", "fast", "ultrafast"]),
+  tokens: ProviderAdapterV2ModelRequestTokens,
+  /** False while the Agent has told only part of the answer's tokens. */
+  complete: Schema.Boolean,
+  /** Null when the adapter saw the answer only once it was whole. */
+  timing: Schema.NullOr(
+    Schema.Struct({
+      startedAt: Schema.DateTimeUtc,
+      firstOutputAt: Schema.NullOr(Schema.DateTimeUtc),
+    }),
+  ),
+  completedAt: Schema.DateTimeUtc,
+});
+export type ProviderAdapterV2ModelRequest = typeof ProviderAdapterV2ModelRequest.Type;
 
 /**
  * The reply that a subagent works for, told with everything about that subagent. Its own row names
@@ -183,6 +222,17 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("plan.updated"),
     driver: ProviderDriverKind,
     plan: OrchestrationV2PlanArtifact,
+  }),
+  /** A measurement beside the conversation: it is recorded once and never changes the turn. */
+  Schema.Struct({
+    type: Schema.Literal("model_request.reported"),
+    driver: ProviderDriverKind,
+    /** The conversation that made the request. */
+    threadId: ThreadId,
+    providerTurnId: ProviderTurnId,
+    /** The turn of the reply it served; the same as `providerTurnId` outside a subagent. */
+    rootProviderTurnId: ProviderTurnId,
+    request: ProviderAdapterV2ModelRequest,
   }),
   Schema.Struct({
     type: Schema.Literal("turn.terminal"),

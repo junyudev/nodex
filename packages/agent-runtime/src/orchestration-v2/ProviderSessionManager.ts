@@ -53,6 +53,7 @@ import {
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ModelRequestLog from "../usage/ModelRequestLog.ts";
 import * as McpProviderSessions from "@nodex/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -442,6 +443,7 @@ export const layerWithOptions = (
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | McpSessionRegistry.McpSessionRegistry
+  | ModelRequestLog.ModelRequestLog
   | ProjectionStore.ProjectionStoreV2
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
@@ -467,6 +469,7 @@ export const layerWithOptions = (
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const modelRequests = yield* ModelRequestLog.ModelRequestLog;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const agentScope = yield* AgentScope;
       const executionHost = yield* ExecutionHost.ExecutionHost;
@@ -2982,6 +2985,7 @@ export const layerWithOptions = (
               );
             const event = signal.event;
             if (shutdownSignal.received) return Effect.void;
+            if (event.type === "model_request.reported") return modelRequests.record(event);
             if (
               event.type === "provider_session.updated" &&
               event.providerSession.status === "stopped"

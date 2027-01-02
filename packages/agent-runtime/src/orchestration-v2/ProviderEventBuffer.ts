@@ -19,6 +19,7 @@ export function providerEventThreadId(
     case "provider_turn.updated":
     case "runtime_request.updated":
     case "message.delivery.updated":
+    case "model_request.reported":
       return event.threadId;
     case "node.updated":
       return event.node.threadId;

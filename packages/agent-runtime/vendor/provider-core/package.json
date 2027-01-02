@@ -26,6 +26,7 @@
     "./server/mcpToolCall": "./src/server/mcpToolCall.ts",
     "./server/mcpToolPresentation": "./src/server/mcpToolPresentation.ts",
     "./server/ModelCatalog": "./src/server/ModelCatalog.ts",
+    "./server/ModelRequestClock": "./src/server/ModelRequestClock.ts",
     "./server/nativeProtocolLogging": "./src/server/nativeProtocolLogging.ts",
     "./server/notification": "./src/server/notification.ts",
     "./server/orchestrationInstructions": "./src/server/orchestrationInstructions.ts",

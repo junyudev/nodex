@@ -1,4 +1,8 @@
-import type { OrchestrationV2ProviderTurn, ThreadTokenUsageSnapshot } from "@nodex/runtime-contracts";
+import type {
+  OrchestrationV2ContextOverhead,
+  OrchestrationV2ProviderTurn,
+  ThreadTokenUsageSnapshot,
+} from "@nodex/runtime-contracts";
 
 // A structural read boundary shared by domain and wire projections. Identity strings
 // are unbranded here; the runtime validates them before publishing either projection.
@@ -40,6 +44,7 @@ export function latestNativeContextUsage<Selection>(
   let latest:
     | {
         usage: ThreadTokenUsageSnapshot;
+        overhead: OrchestrationV2ContextOverhead | undefined;
         modelSelection: Selection;
         providerTurnId: string;
         attemptId: string;
@@ -76,6 +81,7 @@ export function latestNativeContextUsage<Selection>(
           ? { maxTokens: turn.tokenUsage.maxTokens }
           : {}),
       },
+      overhead: turn.tokenUsage.overhead,
       modelSelection: run.modelSelection,
       reportedAt: turn.tokenUsage.updatedAt,
       providerTurnId: turn.id,

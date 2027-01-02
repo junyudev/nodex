@@ -701,6 +701,9 @@ export const layer: Layer.Layer<
               }),
             ];
           }
+          case "model_request.reported":
+            // The session owner records it as a measurement. It is not part of the conversation.
+            return [];
           case "message.delivery.updated":
             return [
               yield* makeDomainEvent(input, {

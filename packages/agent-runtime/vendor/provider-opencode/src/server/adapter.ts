@@ -84,6 +84,10 @@ import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@nodex/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@nodex/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@nodex/provider-core/server/attachmentPrompt";
+import {
+  ModelRequestClock,
+  type ModelRequestMeasure,
+} from "@nodex/provider-core/server/ModelRequestClock";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
@@ -237,12 +241,17 @@ type OpenCodeStepUsage = Pick<
   "id" | "tokens"
 >;
 
+/** A finished step and when its model request ran. */
+interface OpenCodeStep extends ModelRequestMeasure {
+  readonly part: OpenCodeStepUsage;
+}
+
 interface OpenCodeTurnTokenUsageAccumulator {
   readonly partIds: Set<string>;
   readonly promptMessageIds: Set<string>;
   readonly assistantOwnershipByMessageId: Map<string, "owned" | "other" | "unknown">;
   // Native removal does not undo usage. Keep unresolved counts until this turn settles.
-  readonly unresolvedStepsByMessageId: Map<string, Map<string, OpenCodeStepUsage>>;
+  readonly unresolvedStepsByMessageId: Map<string, Map<string, OpenCodeStep>>;
   inputTokens: number;
   cachedInputTokens: number;
   cacheCreationTokens: number;
@@ -268,17 +277,19 @@ function makeOpenCodeTurnTokenUsageAccumulator(): OpenCodeTurnTokenUsageAccumula
   };
 }
 
+/** False when the step was already counted. */
 function accumulateOpenCodeStepUsage(
   accumulator: OpenCodeTurnTokenUsageAccumulator,
   part: OpenCodeStepUsage,
-): void {
-  if (accumulator.partIds.has(part.id)) return;
+): boolean {
+  if (accumulator.partIds.has(part.id)) return false;
   accumulator.partIds.add(part.id);
   accumulator.inputTokens += part.tokens.input + part.tokens.cache.read + part.tokens.cache.write;
   accumulator.cachedInputTokens += part.tokens.cache.read;
   accumulator.cacheCreationTokens += part.tokens.cache.write;
   accumulator.outputTokens += part.tokens.output + part.tokens.reasoning;
   accumulator.reasoningTokens += part.tokens.reasoning;
+  return true;
 }
 
 interface ActiveOpenCodeTurn {
@@ -287,6 +298,7 @@ interface ActiveOpenCodeTurn {
   /** The immutable original root Turn for a native child's questions. */
   readonly rootTurn: ActiveOpenCodeTurn | null;
   readonly usage: OpenCodeTurnTokenUsageAccumulator;
+  readonly clock: ModelRequestClock;
   readonly isRoot: boolean;
   readonly threadId: ThreadId;
   readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"] | null;
@@ -2455,6 +2467,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             itemOrdinals: new Map(),
             textEmission: new Map(),
             usage: makeOpenCodeTurnTokenUsageAccumulator(),
+                clock: new ModelRequestClock(startedAt),
             parts: new Map(),
             partIdsByMessage: new Map(),
             toolNamesByCallId: new Map(),
@@ -2603,6 +2616,39 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           });
         });
 
+        /** Adds a step to its turn's totals and records the model request it was. */
+        const countStep = Effect.fnUntraced(function* (
+          turn: ActiveOpenCodeTurn,
+          { part, timing, completedAt }: OpenCodeStep,
+        ) {
+          if (!accumulateOpenCodeStepUsage(turn.usage, part)) return;
+          const { tokens } = part;
+          yield* emitProviderEvent({
+            type: "model_request.reported",
+            driver: OPENCODE_PROVIDER,
+            threadId: turn.threadId,
+            providerTurnId: turn.providerTurnId,
+            rootProviderTurnId: (turn.rootTurn ?? turn).providerTurnId,
+            request: {
+              key: part.id,
+              kind: "request",
+              subagent: false,
+              model: turn.modelSelection.model,
+              speed: "standard",
+              tokens: {
+                uncachedInput: tokens.input,
+                cachedInput: tokens.cache.read,
+                cacheCreation: tokens.cache.write,
+                output: tokens.output + tokens.reasoning,
+                reasoning: tokens.reasoning,
+              },
+              complete: true,
+              timing,
+              completedAt,
+            },
+          });
+        });
+
         const handleMessageUpdated = Effect.fnUntraced(function* (
           event: Extract<OpenCodeEvent, { type: "message.updated" }>,
         ) {
@@ -2611,8 +2657,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           const message = event.properties.info;
           state.messageRoles.set(message.id, message.role);
           if (message.role === "assistant") {
-            const usage = state.activeTurn?.usage;
-            if (usage === undefined) return;
+            const turn = state.activeTurn;
+            if (turn === null) return;
+            const { usage } = turn;
             const prior = usage.assistantOwnershipByMessageId.get(message.id);
             const ownership =
               prior !== undefined && prior !== "unknown"
@@ -2627,7 +2674,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               if (ownership === "owned") {
                 for (const step of usage.unresolvedStepsByMessageId.get(message.id)?.values() ??
                   []) {
-                  accumulateOpenCodeStepUsage(usage, step);
+                  yield* countStep(turn, step);
                 }
               }
               usage.unresolvedStepsByMessageId.delete(message.id);
@@ -2698,15 +2745,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (part.type === "step-finish") {
             const usage = turn.usage;
             const ownership = usage.assistantOwnershipByMessageId.get(part.messageID);
-            if (ownership === "owned") accumulateOpenCodeStepUsage(usage, part);
+            const now = yield* DateTime.now;
+            const step: OpenCodeStep = {
+              part: { id: part.id, tokens: part.tokens },
+              ...turn.clock.finish(now),
+            };
+            if (ownership === "owned") yield* countStep(turn, step);
             else if (
               ownership === "unknown" ||
               (ownership === undefined && !state.messageRoles.has(part.messageID))
             ) {
               const steps =
                 usage.unresolvedStepsByMessageId.get(part.messageID) ??
-                new Map<string, OpenCodeStepUsage>();
-              steps.set(part.id, { id: part.id, tokens: part.tokens });
+                new Map<string, OpenCodeStep>();
+              steps.set(part.id, step);
               usage.unresolvedStepsByMessageId.set(part.messageID, steps);
             }
             return;
@@ -2714,7 +2766,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (part.type === "tool") {
             // Approval routing needs the tool name, without retaining its input and output.
             turn.toolNamesByCallId.set(part.callID, part.tool);
+            if (part.state.status === "running")
+              turn.clock.toolRuns(part.callID, yield* DateTime.now);
+            else if (part.state.status !== "pending") turn.clock.toolEnded(yield* DateTime.now);
           } else {
+            if (part.type === "text" || part.type === "reasoning")
+              turn.clock.spoke(yield* DateTime.now);
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
             ids.add(part.id);
@@ -3553,6 +3610,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 itemOrdinals: new Map(),
                 textEmission: new Map(),
                 usage: makeOpenCodeTurnTokenUsageAccumulator(),
+                clock: new ModelRequestClock(startedAt),
                 parts: new Map(),
                 partIdsByMessage: new Map(),
                 toolNamesByCallId: new Map(),
