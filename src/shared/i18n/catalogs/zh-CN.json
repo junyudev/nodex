@@ -6686,7 +6686,7 @@
   "lib.codexThreadSettings.effort.none": "无",
   "lib.codexThreadSettings.effort.persistent": "Persistent",
   "lib.codexThreadSettings.effort.ultra": "Ultra",
-  "lib.codexThreadSettings.effort.xhigh": "Extra High",
+  "lib.codexThreadSettings.effort.xhigh": "极高",
   "lib.codexThreadSettings.effortDescription.high": "回答前进行更深入的推理。",
   "lib.codexThreadSettings.effortDescription.low": "优先快速回答，适当增加推理。",
   "lib.codexThreadSettings.effortDescription.medium": "在回答速度和推理深度之间取得平衡。",
