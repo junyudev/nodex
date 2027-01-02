@@ -24,6 +24,10 @@ translated, and the Simplified Chinese terminology.
   OpenCode, ChatGPT, GitHub, MCP, Git, Markdown) stay as written. Details that come
   from Agents, Core or the operating system (error causes, command output) are
   shown as received inside translated framing.
+- Effort levels above High (Extra High, Max, Ultra, Persistent) and Ultracode are names
+  that providers give, so they stay in English in every language. A translated superlative
+  hides which level is chosen and how it ranks against the others. High and below are
+  ordinary degrees and are translated.
 - Text Nodex sends to Agents (prompts, instructions, tool descriptions) and text
   it stores as content stays in English regardless of the display language.
 - A message Nodex drafts for the person to read and send is theirs, so it follows
@@ -116,6 +120,7 @@ finish. This does not add a Profile language or change stored content.
 | Agent                     | 智能体                 | Subagent                | 子智能体           |
 | Agent Instance            | 智能体实例             | Model                   | 模型               |
 | Reasoning effort          | 推理强度               | Fast mode               | 快速模式           |
+| Low / Medium / High       | 低 / 中 / 高           | Extra High, Max, Ultra  | 保留英文           |
 | Chat                      | 聊天                   | New chat                | 新聊天             |
 | Session                   | 会话                   | Thread                  | 对话               |
 | Conversation              | 对话                   | Turn                    | 轮次               |

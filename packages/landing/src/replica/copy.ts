@@ -131,7 +131,8 @@ const replicaCopy = byLocale((locale) => {
       Review: t("In Review", "审查中"),
       Done: t("Done", "已完成"),
     } satisfies Record<Status, string>,
-    effort: { High: t("High", "高"), "Extra High": t("Extra High", "很高") },
+    // Levels above High are names, as in the app, so they stay in English.
+    effort: { High: t("High", "高"), "Extra High": "Extra High" },
     toolVerb: {
       Edited: t("Edited", "已编辑"),
       Read: t("Read", "已读取"),
