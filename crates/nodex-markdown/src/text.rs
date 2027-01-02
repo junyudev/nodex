@@ -47,6 +47,89 @@ pub fn preview(plain_text: &str) -> String {
     format!("{}...", plain_text[..boundary].trim_end())
 }
 
+/// The Blocks that open a longer document, holding about `budget` bytes of text. Blocks keep their
+/// form, the text or code that passes the budget ends there in an ellipsis, and Images always stay,
+/// so a bounded view of a message still shows its pictures and folds what the message folds.
+pub fn opening(blocks: &[Block], budget: usize) -> Vec<Block> {
+    take_opening(blocks, &mut budget.clone())
+}
+
+fn take_opening(blocks: &[Block], left: &mut usize) -> Vec<Block> {
+    let mut taken = Vec::new();
+    for block in blocks {
+        if matches!(block.kind, BlockKind::Image { .. }) {
+            taken.push(block.clone());
+            continue;
+        }
+        if *left == 0 {
+            continue;
+        }
+        let mut own = Block {
+            id: block.id.clone(),
+            kind: block.kind.clone(),
+            children: Vec::new(),
+        };
+        let mut parts = Vec::new();
+        collect_blocks(std::slice::from_ref(&own), &mut parts);
+        let length = parts.iter().map(String::len).sum::<usize>();
+        if length > *left {
+            if cut_kind(&mut own.kind, *left) {
+                taken.push(own);
+            }
+            *left = 0;
+            continue;
+        }
+        *left -= length;
+        own.children = take_opening(&block.children, left);
+        taken.push(own);
+    }
+    taken
+}
+
+/// Cuts a Block's own text to `budget` bytes, or returns false for a Block that has no part to show.
+fn cut_kind(kind: &mut BlockKind, budget: usize) -> bool {
+    match kind {
+        BlockKind::Paragraph { text, .. }
+        | BlockKind::Heading { text, .. }
+        | BlockKind::Bullet { text, .. }
+        | BlockKind::Numbered { text, .. }
+        | BlockKind::Check { text, .. }
+        | BlockKind::Toggle { text, .. }
+        | BlockKind::Quote { text, .. }
+        | BlockKind::Prompt { text, .. }
+        | BlockKind::Callout { text, .. } => {
+            let mut left = budget;
+            let mut kept = Vec::new();
+            for item in text.drain(..) {
+                let length = inline_text(std::slice::from_ref(&item)).len();
+                if length <= left {
+                    left -= length;
+                    kept.push(item);
+                    continue;
+                }
+                if let Inline::Text { text, style } = item {
+                    kept.push(Inline::Text {
+                        text: cut_text(&text, left),
+                        style,
+                    });
+                }
+                break;
+            }
+            *text = kept;
+            true
+        }
+        BlockKind::Code { code, .. } => {
+            *code = cut_text(code, budget);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn cut_text(text: &str, budget: usize) -> String {
+    format!("{}…", text[..text.floor_char_boundary(budget)].trim_end())
+}
+
 /// The plain words of inline content.
 pub fn inline_text(items: &[Inline]) -> String {
     let mut parts = Vec::new();
@@ -223,6 +306,38 @@ mod tests {
             text: value.to_owned(),
             style: Style::default(),
         }
+    }
+
+    #[test]
+    fn an_opening_keeps_pictures_and_folds_and_cuts_the_text_that_passes_its_budget() {
+        let image = Block::new(BlockKind::Image {
+            url: "nodex://files/shot".into(),
+            caption: String::new(),
+            width: None,
+        });
+        let mut fold = Block::new(BlockKind::Toggle {
+            text: vec![text("Window text")],
+            colors: Colors::default(),
+        });
+        fold.children.push(Block::new(BlockKind::Code {
+            language: "text".into(),
+            code: "\u{754c}".repeat(100),
+        }));
+        let blocks = [
+            paragraph(vec![text("Opening")]),
+            fold,
+            paragraph(vec![text("Past the budget")]),
+            image.clone(),
+        ];
+        let opening = opening(&blocks, "OpeningWindow text".len() + 10);
+        assert_eq!(opening.len(), 3);
+        assert_eq!(opening[0], blocks[0]);
+        // The cut keeps whole characters.
+        let BlockKind::Code { code, .. } = &opening[1].children[0].kind else {
+            panic!("the fold keeps its code Block");
+        };
+        assert_eq!(code, "\u{754c}\u{754c}\u{754c}…");
+        assert_eq!(opening[2], image);
     }
 
     #[test]

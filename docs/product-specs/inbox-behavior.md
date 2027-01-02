@@ -263,7 +263,8 @@ hydrate only after the bounded fact window is selected.
 - A message is its Page body, read as Nodex Markdown, with the Library images in
   it. That is what the stream shows, what a suggestion reads, and what a chat
   it is handed to receives; the Page title is only its label and a brief's
-  headline.
+  headline. A long message shows its opening in the stream, with its images and
+  folds, and its Page holds the rest.
 - A suggestion is about the message it read. Editing the message, its text or
   its images, in the stream or in the Page, makes the suggestion outdated rather
   than withdrawing it, and never asks for new advice by itself; see
