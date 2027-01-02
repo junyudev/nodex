@@ -1661,6 +1661,61 @@ export const requiresRuntimeMessageAdmission = (message: {
   (message.createdBy === "agent" && message.creationSource === "mcp") ||
   message.scheduledTaskId !== undefined;
 
+/** A Mod as a message names it, so its name stays readable once the Mod is gone. */
+export const OrchestrationV2ModRef = Schema.Struct({
+  modId: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+export type OrchestrationV2ModRef = typeof OrchestrationV2ModRef.Type;
+
+/** One thing a Mod did to a message, or could not do. */
+export const OrchestrationV2MessageModChange = Schema.Struct({
+  ...OrchestrationV2ModRef.fields,
+  /**
+   * - `hid`: parts were taken out; `hidden` counts them by label.
+   * - `rewrote`: the words were changed.
+   * - `noted`: a note was added beside the words.
+   * - `skipped`: the message went without its rewrite; `reason` says why.
+   */
+  kind: Schema.Literals(["hid", "rewrote", "noted", "skipped"]),
+  hidden: Schema.optional(
+    Schema.Array(Schema.Struct({ label: TrimmedNonEmptyString, count: PositiveInt })),
+  ),
+  reason: Schema.optional(Schema.String),
+});
+export type OrchestrationV2MessageModChange = typeof OrchestrationV2MessageModChange.Type;
+
+/**
+ * What Mods did to a message before its Agent read it. The `text` beside this is always what the
+ * Agent reads, so code that does not know about Mods never gives an Agent other words. What people
+ * look at and search shows `written`.
+ */
+export const OrchestrationV2MessageMods = Schema.Struct({
+  /**
+   * The sender's checked words, when a rewrite changed what the Agent reads. What a guard hid is in
+   * neither: Nodex keeps it nowhere.
+   */
+  written: Schema.optional(Schema.String),
+  changes: Schema.Array(OrchestrationV2MessageModChange),
+  /** Mods that still have to rewrite the message before it is handed over. */
+  rewriting: Schema.optional(Schema.Array(OrchestrationV2ModRef)),
+  /**
+   * Whose words the guards took these to be, kept while `rewriting` waits: the same guards check
+   * what the rewrites produce. An Agent can edit a person's queued message, so the message's own
+   * creator does not say this.
+   */
+  checkedFrom: Schema.optional(Schema.Literals(["person", "automation", "agent"])),
+  /** Mods the person left out of this message. */
+  without: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type OrchestrationV2MessageMods = typeof OrchestrationV2MessageMods.Type;
+
+/** Says that guards checked the words beside it. `mods` is absent when no Mod took part. */
+export const OrchestrationV2GuardedWords = Schema.Struct({
+  mods: Schema.optional(OrchestrationV2MessageMods),
+});
+export type OrchestrationV2GuardedWords = typeof OrchestrationV2GuardedWords.Type;
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   skillInvocations: SkillInvocations,
   unavailableSkillNames: Schema.optional(Schema.Array(Schema.String)),
@@ -1679,8 +1734,9 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   runId: Schema.NullOr(RunId),
   nodeId: Schema.NullOr(NodeId),
   role: Schema.Literals(["user", "assistant", "system"]),
-  /** The words people and Agents read. For answers these name each question. */
+  /** The words an Agent reads. For answers these name each question. */
   text: Schema.String,
+  mods: Schema.optional(OrchestrationV2MessageMods),
   questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
@@ -2141,6 +2197,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     respondedBy: Schema.optional(UserInputResponder),
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    mods: Schema.optional(OrchestrationV2MessageMods),
     questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
@@ -3036,6 +3093,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     respondedBy: Schema.optional(UserInputResponder),
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    mods: Schema.optional(OrchestrationV2MessageMods),
     questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
@@ -3798,6 +3856,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
     text: Schema.String,
+    /** Mods the person left out of this message. */
+    withoutMods: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    /**
+     * Mods' guards already checked these words, which are what they left. The Host checks what is
+     * sent through it before the Runtime has any of it.
+     */
+    guarded: Schema.optional(OrchestrationV2GuardedWords),
     questionReplies: Schema.optional(OrchestrationV2QuestionReplies),
     skillInvocations: SkillInvocations,
     context: Schema.optional(OrchestrationMessageContext),
@@ -3982,6 +4047,10 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     text: Schema.String,
+    /** Mods the person left out of this message. */
+    withoutMods: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    /** Mods' guards already checked these words, as for a message that is sent. */
+    guarded: Schema.optional(OrchestrationV2GuardedWords),
     // Full replacement list. Absent = leave the message's attachments as-is,
     // so pre-attachment clients editing text keep the original attachments.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
@@ -4005,6 +4074,8 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /** Mods the person left out. Only a person's own answers can carry it. */
+    withoutMods: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
@@ -4194,6 +4265,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     ...OrchestrationV2MessageDeliveryReceipt.fields,
+  }),
+  /**
+   * Keeps what Mods made of a message before it is handed to its Agent, so that a restart hands
+   * over the same words. Changes nothing once the message no longer waits for its Mods.
+   */
+  Schema.Struct({
+    type: Schema.Literal("message.rewrite.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    text: Schema.String,
+    notes: Schema.Array(Schema.Struct({ ...OrchestrationV2ModRef.fields, text: Schema.String })),
+    changes: Schema.Array(OrchestrationV2MessageModChange),
   }),
   /**
    * Records what a pull request watch saw, and wakes the agent in the same transaction when

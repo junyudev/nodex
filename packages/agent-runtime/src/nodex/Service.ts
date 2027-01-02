@@ -7,7 +7,7 @@ import {
 } from "./ActivityLimits.ts";
 import * as ProviderInstallationManagement from "./ProviderInstallationManagement.ts";
 import { GIT_DRAFT_LIMITS, prepareGitDraftGeneration } from "../textGeneration/GitDraft.ts";
-import { GitDraftError } from "../textGeneration/GitDraftError.ts";
+import { NoWritingAgentError } from "../textGeneration/NoWritingAgentError.ts";
 import { selectWritingModel } from "../../../../src/shared/agent-runtime-utility-model.ts";
 import { syncNativeSearchHistory } from "../orchestration-v2/NativeSearchHistory.ts";
 import { canAdvanceReadback } from "../orchestration-v2/RunReadback.ts";
@@ -69,6 +69,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   OrchestrationV2ConversationMessage,
+  OrchestrationV2GuardedWords,
   OrchestrationV2ExecutionLocation,
 } from "@nodex/runtime-contracts";
 import * as ModelRates from "../usage/ModelRates.ts";
@@ -237,6 +238,26 @@ const GitDraftEvidence = {
   recentSubjects: Schema.Array(boundedGitDraftText(GIT_DRAFT_LIMITS.recentSubject)).check(
     Schema.isMaxLength(GIT_DRAFT_LIMITS.recentSubjects),
   ),
+};
+const StructuredPrompt = {
+  prompt: Schema.String.check(Schema.isMaxLength(262144)),
+  outputSchema: Schema.Record(Schema.String, Schema.Unknown),
+  maxOutputBytes: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 262144 })),
+  ),
+  timeoutMs: Schema.optional(
+    Schema.Int.check(
+      Schema.isBetween({
+        minimum: 1,
+        maximum: AGENT_RUNTIME_STRUCTURED_GENERATION_MAX_TIMEOUT_MS,
+      }),
+    ),
+  ),
+};
+/** Who writes: the person's choice, then the originating chat's Agent, then the default. */
+const Writer = {
+  writingModel: Schema.NullOr(Schema.Struct({ instanceId: Schema.String, model: Schema.String })),
+  chatThreadId: Schema.optional(ThreadId),
 };
 
 const OverviewPageSize = Schema.Int.check(
@@ -430,21 +451,9 @@ const AgentRequest = Schema.Union([
     Schema.Union([
       Schema.Struct({
         cwd: Schema.String,
-        prompt: Schema.String.check(Schema.isMaxLength(262144)),
+        ...StructuredPrompt,
         images: Schema.optional(Schema.Array(PromptImage)),
         modelSelection: ModelSelection,
-        outputSchema: Schema.Record(Schema.String, Schema.Unknown),
-        maxOutputBytes: Schema.optional(
-          Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 262144 })),
-        ),
-        timeoutMs: Schema.optional(
-          Schema.Int.check(
-            Schema.isBetween({
-              minimum: 1,
-              maximum: AGENT_RUNTIME_STRUCTURED_GENERATION_MAX_TIMEOUT_MS,
-            }),
-          ),
-        ),
         webSearch: Schema.optional(Schema.Boolean),
       }),
       Schema.Struct({
@@ -464,11 +473,9 @@ const AgentRequest = Schema.Union([
             body: boundedGitDraftText(GIT_DRAFT_LIMITS.body),
           }),
         ]),
-        writingModel: Schema.NullOr(
-          Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
-        ),
-        chatThreadId: Schema.optional(ThreadId),
+        ...Writer,
       }),
+      Schema.Struct({ cwd: Schema.String, ...StructuredPrompt, ...Writer }),
     ]),
   ),
   request(
@@ -575,6 +582,7 @@ const AgentRequest = Schema.Union([
       attachments: Schema.Array(ChatAttachment),
       skillInvocations: OrchestrationV2ConversationMessage.fields.skillInvocations,
       context: Schema.optional(OrchestrationMessageContext),
+      guarded: Schema.optional(OrchestrationV2GuardedWords),
       interactionMode: Schema.optional(ProviderInteractionMode),
       modelSelection: Schema.optional(ModelSelection),
       mode: Schema.Literals(["auto", "queue", "steer", "restart"]),
@@ -1928,6 +1936,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
               ? {}
               : { skillInvocations: request.skillInvocations }),
             ...(request.context === undefined ? {} : { context: request.context }),
+            ...(request.guarded === undefined ? {} : { guarded: request.guarded }),
             ...(request.interactionMode === undefined
               ? {}
               : { interactionMode: request.interactionMode }),
@@ -2035,7 +2044,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "text.generate-structured": {
         const inputValue = input.input;
         let request: Parameters<TextGeneration["Service"]["generateStructured"]>[0];
-        if ("gitDraft" in inputValue) {
+        if ("writingModel" in inputValue) {
           const [catalog, chat] = yield* Effect.all(
             [
               readProviders(),
@@ -2057,12 +2066,13 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
             chat?.modelSelection,
           );
           if (!selection)
-            return yield* new GitDraftError({
+            return yield* new NoWritingAgentError({
               code: "no_writing_agent",
               message: "No Agent available to write this.",
             });
+          const { writingModel: _, chatThreadId: __, ...writing } = inputValue;
           request = {
-            ...prepareGitDraftGeneration(inputValue.gitDraft),
+            ...("gitDraft" in writing ? prepareGitDraftGeneration(writing.gitDraft) : writing),
             cwd: inputValue.cwd,
             modelSelection: {
               ...selection,

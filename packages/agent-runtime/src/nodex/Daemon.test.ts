@@ -75,11 +75,16 @@ async function startProcess(
         return;
       }
       notifications.push(frame);
-      // A Host with no plugins, whatever it is asked.
-      if (frame.type === "host.request" && !child.stdin.writableEnded)
+      // A Host with no plugins and no Mods, whatever it is asked.
+      if (frame.type === "host.request" && !child.stdin.writableEnded) {
+        const output =
+          frame.operation === "message.check"
+            ? { text: frame.message.text, parts: frame.message.parts }
+            : { plugins: null, revision: null };
         child.stdin.write(
-          `${JSON.stringify({ type: "host.result", id: frame.id, success: true, output: { plugins: null, revision: null } })}\n`,
+          `${JSON.stringify({ type: "host.result", id: frame.id, success: true, output })}\n`,
         );
+      }
     } catch {
       invalidLines.push(line);
       const error = new Error("The execution process emitted a non-JSON stdout line.");

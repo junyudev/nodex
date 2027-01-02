@@ -63,6 +63,8 @@ export const NODEX_FAILURE_CODES = {
   claudeCodeUnavailable: "claude_code_unavailable",
   /** Core has not confirmed the Member who sent the opening message. */
   messageAdmissionMissing: "runtime_message_admission_missing",
+  /** A Mod's guard stopped a message, or could not check it. Nothing was stored or sent. */
+  messageHeld: "runtime_message_held",
 } as const;
 
 const CONNECTION_CODES = new Set<string>([

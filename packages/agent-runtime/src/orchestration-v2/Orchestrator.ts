@@ -18,7 +18,9 @@ import {
 import {
   isForegroundRunStatus,
   ProviderRequestKind,
+  OrchestrationV2ModRef,
   requiresRuntimeMessageAdmission,
+  type OrchestrationV2UserInputQuestion,
 } from "@nodex/runtime-contracts";
 import {
   conversationRewindContext,
@@ -29,6 +31,8 @@ import {
 import { delegatedResultReceipts } from "./DelegatedResultReceipt.ts";
 import { summarizeDelegatedTaskBackgroundWork } from "./DelegatedTaskState.ts";
 import { capturedSideChatForHandoff, SIDE_CHAT_BOUNDARY_TEXT } from "../nodex/SideChat.ts";
+import { awaitsRewrite, makeMessageGuard, rewrittenMessage } from "../nodex/MessageMods.ts";
+import { mapStrings, withoutModNotes, withoutPendingRewrite } from "../nodex/MessageWords.ts";
 import {
   questionRepliesText,
   selectAsyncQuestionReplyBatch,
@@ -208,6 +212,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import { isNativeCompactCommand, isNativeMaintenanceCommand } from "./nativeMaintenanceCommand.ts";
 import { historicalMessage } from "@nodex/provider-core/server/handoffBudget";
 import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
@@ -219,12 +224,16 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
         "not_pending",
         "unsupported",
         "operation_conflict",
-        // Nodex could not decide who sent the message yet; the same submission can ask again.
+        // Nodex could not decide yet whether the message may enter; the same submission can ask
+        // again.
         "member_admission_unavailable",
         // Nodex decided against the message, or the person took it back before it was admitted.
         "member_admission_refused",
+        // A Mod's guard held the message; `heldBy` says which.
+        "message_held",
       ]),
     ),
+    heldBy: Schema.optional(Schema.Array(OrchestrationV2ModRef)),
     commandId: CommandId,
     commandType: Schema.String,
     cause: Schema.optional(Schema.Defect()),
@@ -599,6 +608,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "message.dispatch":
     case "message.steer-dispatch.begin":
     case "message.delivery.update":
+    case "message.rewrite.record":
     case "run.recover":
     case "run.recover-now":
     case "run.context-recover":
@@ -653,6 +663,22 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
 }
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
+/** Looks after 30 seconds whether a steer still waits for a reply that never got going. */
+const steerExpiry = (
+  { commandId, threadId }: Pick<OrchestrationV2Command, "commandId"> & { threadId: ThreadId },
+  runId: RunId,
+  waitsSinceMs: number,
+): PendingOrchestrationEffectV2 => {
+  const expiresAtMs = waitsSinceMs + 30_000;
+  return {
+    id: `effect:pending-steer.expire:${runId}:${expiresAtMs}`,
+    commandId,
+    threadId,
+    request: { type: "pending-steer.expire", runId },
+    availableAt: DateTime.makeUnsafe(expiresAtMs),
+  };
+};
 
 /** A reopened preparation item drops the output and exit code of the attempt it replaces. */
 function withoutPreparationResult(
@@ -1032,6 +1058,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const executionHost = yield* ExecutionHost.ExecutionHost;
+  const guardMessage = yield* makeMessageGuard;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -2374,6 +2401,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(queuedMessage.questionReplies === undefined
             ? {}
             : { questionReplies: queuedMessage.questionReplies }),
+          ...(queuedMessage.mods === undefined ? {} : { mods: queuedMessage.mods }),
         }),
         runId: queuedRun.id,
         nodeId: rootNodeId,
@@ -5544,6 +5572,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : { skillInvocations: input.skillInvocations }),
             attachments: input.attachments,
             ...(input.context ? { context: input.context } : {}),
+            ...(original?.mods === undefined ? {} : { mods: original.mods }),
             streaming: false,
             createdAt: original?.createdAt ?? now,
             updatedAt: now,
@@ -5583,6 +5612,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : { questionReplies: input.questionReplies }),
             attachments: input.attachments,
             ...(input.context ? { context: input.context } : {}),
+            ...(original?.mods === undefined ? {} : { mods: original.mods }),
           };
           yield* emitEvent({
             type: "message.updated",
@@ -6159,17 +6189,169 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     });
 
+  type MessageDispatch = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+
+  /** Nodex did not let the message in. Its identity stays free, so it can be sent again. */
+  const unadmitted =
+    (command: OrchestrationV2ServerCommand) => (error: { readonly message: string }) => {
+      const answer = Schema.is(ExecutionHost.ExecutionHostError)(error) ? error : undefined;
+      const held = answer?.code === NODEX_FAILURE_CODES.messageHeld;
+      return new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        reason: held
+          ? "message_held"
+          : answer && answer.retryable !== false
+            ? "member_admission_unavailable"
+            : "member_admission_refused",
+        ...(held ? { heldBy: answer.heldBy ?? [] } : {}),
+        cause: error.message,
+      });
+    };
+
+  /**
+   * Who wrote a message, from the call that carried it and never from its words. Admission and
+   * guards share it, so nothing a person did not write passes as theirs.
+   */
+  const messageSender = Effect.fnUntraced(function* (
+    command: MessageDispatch,
+    continuationRunId: RunId | undefined,
+  ) {
+    const invocation = yield* ExecutionHost.MessageInvocation;
+    const threadId = invocation.senderThreadId ?? command.senderThreadId;
+    if (command.scheduledTaskId !== undefined) return { kind: "automation" } as const;
+    const runId =
+      continuationRunId ??
+      (command.createdBy === "agent" && threadId === undefined
+        ? command.continuationOfRunId
+        : undefined);
+    if (runId !== undefined) return { kind: "continuation", runId } as const;
+    if (threadId !== undefined || command.createdBy === "agent")
+      return {
+        kind: "agent",
+        threadId,
+        runId:
+          invocation.senderRunId === undefined
+            ? (command.senderRunId ?? null)
+            : invocation.senderRunId,
+      } as const;
+    return {
+      kind: "member",
+      ...(invocation.memberProof === undefined ? {} : { proof: invocation.memberProof }),
+    } as const;
+  });
+
+  /** The chat a Thread belongs to, including one this same command creates. */
+  const chatRootThreadId = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    threadId: ThreadId,
+    pending: ReadonlyArray<OrchestrationV2DomainEvent> = [],
+  ) {
+    const created = pending.find(
+      (event) => event.type === "thread.created" && event.threadId === threadId,
+    );
+    const thread =
+      created?.type === "thread.created"
+        ? created.payload
+        : yield* projectionStore.getThread(threadId).pipe(mapDispatchError(command));
+    return thread.lineage.rootThreadId;
+  });
+
+  /** Shows the words to Mods' guards. Everything after this uses only what they return. */
+  const guardWords = (
+    command: OrchestrationV2ServerCommand,
+    input: Parameters<typeof guardMessage>[0],
+  ) => guardMessage(input).pipe(Effect.mapError(unadmitted(command)));
+
   // Every new message goes through this gate. Edits and queue promotion reuse the admitted ID.
-  // The plan is still private until the command's event and effect transaction commits.
+  // The plan is still private until the command's event and effect transaction commits. Returns the
+  // command with the words that were let in.
   const dispatchMessage = Effect.fn("orchestrationV2.admitMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    submitted: MessageDispatch,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     continuationRunId?: RunId,
   ) {
+    const admissible = requiresRuntimeMessageAdmission(submitted);
+    const sender = yield* messageSender(submitted, continuationRunId);
+    // A refused steer can move an already-admitted message to a new Run. Its original requester
+    // still owns that message, even after the source call ends, and its words are already checked.
+    const stored =
+      admissible && submitted.continuationOfRunId !== undefined
+        ? (yield* projectionStore
+            .getThreadRecords(submitted.threadId, ["messages"], {
+              messageIds: [submitted.messageId],
+            })
+            .pipe(mapDispatchError(submitted))).messages.find(
+            (message) =>
+              message.id === submitted.messageId &&
+              message.role === "user" &&
+              message.runId === submitted.continuationOfRunId,
+          )
+        : undefined;
+    let command = submitted;
+    let mods = stored?.mods ?? submitted.guarded?.mods;
+    if (
+      admissible &&
+      stored === undefined &&
+      submitted.guarded === undefined &&
+      sender.kind !== "continuation" &&
+      // An Agent's own program already has words that were typed into it.
+      submitted.nativeInput === undefined
+    ) {
+      const guarded = yield* guardWords(submitted, {
+        rootThreadId: yield* chatRootThreadId(
+          submitted,
+          submitted.threadId,
+          yield* Ref.get(events),
+        ),
+        from: sender.kind === "member" ? "person" : sender.kind,
+        without: submitted.withoutMods,
+        rewritable: submitted.questionReplies === undefined,
+        content: {
+          text: submitted.text,
+          context: submitted.context,
+          attachments: submitted.attachments,
+          answers: submitted.questionReplies?.replies.map(({ answer }) => answer),
+        },
+      });
+      const { text, context, attachments, answers } = guarded.content;
+      command = {
+        ...submitted,
+        text,
+        attachments,
+        ...(context === undefined ? {} : { context }),
+        ...(submitted.questionReplies === undefined || answers === undefined
+          ? {}
+          : {
+              questionReplies: {
+                ...submitted.questionReplies,
+                replies: submitted.questionReplies.replies.map((reply, index) => ({
+                  ...reply,
+                  answer: answers[index] ?? "",
+                })),
+              },
+            }),
+      };
+      mods = guarded.mods;
+    }
     yield* planMessageDispatch(command, events, effects);
+    if (mods !== undefined)
+      yield* Ref.update(events, (planned) =>
+        planned.map((event) => {
+          if (event.type === "message.updated" && event.payload.id === command.messageId)
+            return { ...event, payload: { ...event.payload, mods } };
+          if (
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_message" &&
+            event.payload.messageId === command.messageId
+          )
+            return { ...event, payload: { ...event.payload, mods } };
+          return event;
+        }),
+      );
     const { admitMessage } = executionHost;
-    if (!admitMessage || !requiresRuntimeMessageAdmission(command)) return;
+    if (!admitMessage || !admissible || stored !== undefined) return command;
     const pending = yield* Ref.get(events);
     const projectsInput = pending.some(
       (event) =>
@@ -6178,91 +6360,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         event.threadId === command.threadId &&
         event.payload.id === command.messageId,
     );
-    if (!projectsInput) return;
-    if (command.continuationOfRunId !== undefined) {
-      // A refused steer can move an already-admitted message to a new Run. Its
-      // original requester still owns that message, even after the source call ends.
-      const { messages } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["messages"], { messageIds: [command.messageId] })
-        .pipe(mapDispatchError(command));
-      if (
-        messages.some(
-          (message) =>
-            message.id === command.messageId &&
-            message.role === "user" &&
-            message.runId === command.continuationOfRunId,
-        )
-      )
-        return;
-    }
-    const unadmitted = (
-      cause: string,
-      reason:
-        | "member_admission_unavailable"
-        | "member_admission_refused" = "member_admission_unavailable",
-    ) =>
-      new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        reason,
-        cause,
-      });
-    const invocation = yield* ExecutionHost.MessageInvocation;
-    const senderThreadId = invocation.senderThreadId ?? command.senderThreadId;
-    // The dispatch plan has already proved that this Run belongs to the target Thread.
-    const inheritedRunId =
-      continuationRunId ??
-      (command.createdBy === "agent" && senderThreadId === undefined
-        ? command.continuationOfRunId
-        : undefined);
+    if (!projectsInput) return command;
     let requester: ExecutionHost.RuntimeMessageAdmission["requester"];
-    if (command.scheduledTaskId !== undefined) {
-      requester = { kind: "automation" };
-    } else if (inheritedRunId !== undefined) {
-      requester = { kind: "continuation", runId: inheritedRunId };
-    } else if (senderThreadId !== undefined || command.createdBy === "agent") {
-      if (senderThreadId === undefined)
-        return yield* unadmitted(
-          "Nodex could not identify which Agent sent this message.",
-          "member_admission_refused",
-        );
-      const sender = yield* projectionStore
-        .getThreadShell(ThreadId.make(senderThreadId))
+    if (sender.kind === "agent") {
+      if (sender.threadId === undefined)
+        return yield* unadmitted(command)({
+          message: "Nodex could not identify which Agent sent this message.",
+        });
+      const senderThread = yield* projectionStore
+        .getThreadShell(ThreadId.make(sender.threadId))
         .pipe(mapDispatchError(command));
       requester = {
         kind: "agent",
-        threadId: senderThreadId,
-        ...(sender ? { rootThreadId: sender.lineage.rootThreadId } : {}),
-        runId:
-          invocation.senderRunId === undefined
-            ? (command.senderRunId ?? null)
-            : invocation.senderRunId,
+        threadId: sender.threadId,
+        ...(senderThread ? { rootThreadId: senderThread.lineage.rootThreadId } : {}),
+        runId: sender.runId,
       };
-    } else {
-      requester = {
-        kind: "member",
-        ...(invocation.memberProof === undefined ? {} : { proof: invocation.memberProof }),
-      };
-    }
-    const created = pending.find(
-      (event) => event.type === "thread.created" && event.threadId === command.threadId,
-    );
-    const thread =
-      created?.type === "thread.created"
-        ? created.payload
-        : yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command));
+      // The dispatch plan has already proved that a continued Run belongs to the target Thread.
+    } else requester = sender;
     yield* admitMessage({
-      rootThreadId: thread.lineage.rootThreadId,
+      rootThreadId: yield* chatRootThreadId(command, command.threadId, pending),
       messageId: command.messageId,
       requester,
-    }).pipe(
-      Effect.mapError((error) =>
-        unadmitted(
-          error.message,
-          error.retryable === false ? "member_admission_refused" : "member_admission_unavailable",
-        ),
-      ),
-    );
+    }).pipe(Effect.mapError(unadmitted(command)));
     if (requester.kind === "member" && command.createdBy === "user") {
       const timing = yield* MessageDeliveryTiming;
       const queued = pending.some(
@@ -6273,6 +6393,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       yield* timing?.admit(command.threadId, command.messageId, queued) ?? Effect.void;
     }
+    return command;
   });
 
   const planMessageDispatch = (
@@ -7157,18 +7278,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (steerTargetRunId !== undefined) {
           yield* Ref.update(effects, (existing) => [
             ...existing,
-            {
-              id: `effect:${command.commandId}:pending-steer.expire`,
-              commandId: command.commandId,
-              threadId: command.threadId,
-              request: { type: "pending-steer.expire", runId },
-              availableAt: DateTime.makeUnsafe(
-                Math.min(
-                  DateTime.toEpochMillis(now),
-                  command.steerSubmittedAtMs ?? DateTime.toEpochMillis(now),
-                ) + 30_000,
+            steerExpiry(
+              command,
+              runId,
+              Math.min(
+                DateTime.toEpochMillis(now),
+                command.steerSubmittedAtMs ?? DateTime.toEpochMillis(now),
               ),
-            } satisfies PendingOrchestrationEffectV2,
+            ),
           ]);
           yield* emitEvent({
             type: "turn-item.updated",
@@ -8711,49 +8828,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchDelegatedTaskRequest = Effect.fn("orchestrationV2.dispatch.delegatedTaskRequest")(
     function* (
-      command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
+      submitted: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const parentRecords = yield* projectionStore
-        .getThreadRecords(command.parentThreadId, ["runs"], { runIds: [command.parentRunId] })
+        .getThreadRecords(submitted.parentThreadId, ["runs"], { runIds: [submitted.parentRunId] })
         .pipe(
           Effect.mapError(
             (cause) =>
               new OrchestratorProjectionError({
-                threadId: command.parentThreadId,
+                threadId: submitted.parentThreadId,
                 cause,
               }),
           ),
         );
       const parentRun = parentRecords.runs.find(
-        (candidate) => candidate.id === command.parentRunId,
+        (candidate) => candidate.id === submitted.parentRunId,
       );
       if (
         parentRun === undefined ||
         ["cancelled", "interrupted", "rolled_back"].includes(parentRun.status)
       ) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Parent run ${command.parentRunId} is unavailable for delegation.`,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
+          cause: `Parent run ${submitted.parentRunId} is unavailable for delegation.`,
         });
       }
-      if (yield* stopReachedRun(command, command.parentThreadId, parentRun.id)) {
+      if (yield* stopReachedRun(submitted, submitted.parentThreadId, parentRun.id)) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Parent run ${command.parentRunId} is stopping.`,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
+          cause: `Parent run ${submitted.parentRunId} is stopping.`,
         });
       }
       const parentProjection = {
         ...parentRecords,
         ...(yield* projectionStore
           .getThreadRecords(
-            command.parentThreadId,
+            submitted.parentThreadId,
             ["nodes", "providerThreads", "providerTurns", "attempts"],
             {
-              nodeIds: [command.parentNodeId],
+              nodeIds: [submitted.parentNodeId],
               providerThreadIds:
                 parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
               attemptIds: parentRun.activeAttemptId === null ? [] : [parentRun.activeAttemptId],
@@ -8764,12 +8881,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(
             Effect.mapError(
               (cause) =>
-                new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+                new OrchestratorProjectionError({ threadId: submitted.parentThreadId, cause }),
             ),
           )),
       };
       const parentNode = parentProjection.nodes.find(
-        (candidate) => candidate.id === command.parentNodeId,
+        (candidate) => candidate.id === submitted.parentNodeId,
       );
       if (
         parentNode === undefined ||
@@ -8777,11 +8894,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentRun.rootNodeId === null
       ) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Parent node ${command.parentNodeId} is not part of active run ${parentRun.id}.`,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
+          cause: `Parent node ${submitted.parentNodeId} is not part of active run ${parentRun.id}.`,
         });
       }
+
+      // One check covers the task everywhere it is kept: the card, the new chat and its first message.
+      const guarded = requiresRuntimeMessageAdmission(submitted)
+        ? yield* guardWords(submitted, {
+            rootThreadId: parentRecords.thread.lineage.rootThreadId,
+            from: "agent",
+            rewritable: true,
+            content: {
+              text: submitted.task,
+              attachments: [],
+              answers: submitted.title === undefined ? [] : [submitted.title],
+            },
+          })
+        : undefined;
+      const command =
+        guarded === undefined
+          ? submitted
+          : {
+              ...submitted,
+              task: guarded.content.text.trim(),
+              title: guarded.content.answers?.[0]?.trim() || undefined,
+            };
+      if (command.task === "")
+        return yield* unadmitted(submitted)({
+          message: "Nodex did not send this task: the person's Mods left none of its words.",
+        });
 
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
@@ -8950,6 +9093,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         attachments: [],
         modelSelection: command.modelSelection,
         dispatchMode: { type: "start_immediately" },
+        ...(guarded === undefined ? {} : { guarded: { mods: guarded.mods } }),
       } satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
       yield* dispatchMessage(childMessageCommand, events, effects);
 
@@ -9625,36 +9769,103 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const dispatchRuntimeRequestRespond = (
+  /**
+   * Shows given answers to Mods' guards and puts what they return in place. An offered choice is the
+   * Agent's own words, and a secret answer is one the person gives on purpose.
+   */
+  const guardAnswers = Effect.fn("orchestrationV2.guardAnswers")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
+    questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
+  ) {
+    const mapAnswers = (map: (text: string) => string) =>
+      Object.fromEntries(
+        Object.entries(command.answers ?? {}).map(([id, answer]) => {
+          const question = questions.find((candidate) => candidate.id === id);
+          if (question?.isSecret) return [id, answer];
+          const offered = new Set(
+            question?.options.flatMap(({ label, value }) => [label, ...(value ? [value] : [])]),
+          );
+          return [id, mapStrings(answer, (text) => (offered.has(text) ? text : map(text)))];
+        }),
+      );
+    const answers: string[] = [];
+    mapAnswers((text) => {
+      answers.push(text);
+      return text;
+    });
+    const given = Object.values(command.attachmentsByQuestionId ?? {}).flat();
+    if (!command.feedback && answers.length === 0 && given.length === 0)
+      return { command, mods: undefined };
+    const invocation = yield* ExecutionHost.MessageInvocation;
+    const { content, mods } = yield* guardWords(command, {
+      rootThreadId: yield* chatRootThreadId(command, command.threadId),
+      from:
+        command.respondedBy === undefined && invocation.senderThreadId === undefined
+          ? "person"
+          : "agent",
+      without: command.withoutMods,
+      rewritable: false,
+      content: { text: command.feedback ?? "", attachments: given, answers },
+    });
+    let next = 0;
+    const attachments = new Map(
+      content.attachments.map((attachment) => [attachment.id, attachment]),
+    );
+    return {
+      command: {
+        ...command,
+        ...(command.feedback === undefined ? {} : { feedback: content.text }),
+        ...(command.answers === undefined
+          ? {}
+          : { answers: mapAnswers(() => content.answers?.[next++] ?? "") }),
+        ...(command.attachmentsByQuestionId === undefined
+          ? {}
+          : {
+              attachmentsByQuestionId: Object.fromEntries(
+                Object.entries(command.attachmentsByQuestionId).map(([id, entries]) => [
+                  id,
+                  entries.flatMap((entry) => {
+                    const checked = attachments.get(entry.id) as typeof entry | undefined;
+                    return checked ? [checked] : [];
+                  }),
+                ]),
+              ),
+            }),
+      },
+      mods,
+    };
+  });
+
+  const dispatchRuntimeRequestRespond = (
+    submitted: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) =>
     Effect.gen(function* () {
       const context = yield* projectionStore
-        .getRuntimeResponseContext(command.threadId, command.requestId)
+        .getRuntimeResponseContext(submitted.threadId, submitted.requestId)
         .pipe(
-          Effect.mapError(() => new OrchestratorProjectionError({ threadId: command.threadId })),
+          Effect.mapError(() => new OrchestratorProjectionError({ threadId: submitted.threadId })),
         );
-      const modelPolicyOrigin = yield* requesterOrigin(command.respondedBy);
+      const modelPolicyOrigin = yield* requesterOrigin(submitted.respondedBy);
       const runtimeRequest = context.request;
       if (runtimeRequest === undefined) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "not_found",
-          cause: `Runtime request ${command.requestId} was not found.`,
+          cause: `Runtime request ${submitted.requestId} was not found.`,
         });
       }
       const isApproval = Schema.is(ProviderRequestKind)(runtimeRequest.kind);
       if (
-        ((command.requirePending || command.respondedBy !== undefined) &&
+        ((submitted.requirePending || submitted.respondedBy !== undefined) &&
           runtimeRequest.kind !== "user_input") ||
         (runtimeRequest.kind !== "user_input" && !isApproval)
       ) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "not_found",
           cause: "This request does not accept this response.",
         });
@@ -9663,48 +9874,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const runtimeOwned = capability.type === "runtime";
       if (
         isApproval &&
-        (command.decision === undefined || (capability.type !== "live" && !runtimeOwned))
+        (submitted.decision === undefined || (capability.type !== "live" && !runtimeOwned))
       ) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "unsupported",
           cause: "Approvals require a decision and an active execution source.",
         });
       }
       if (
-        command.feedback !== undefined &&
+        submitted.feedback !== undefined &&
         (!isApproval ||
-          command.decision !== "decline" ||
+          submitted.decision !== "decline" ||
           runtimeRequest.responseCapability.type !== "live" ||
           runtimeRequest.responseCapability.supportsFeedback !== true ||
-          command.feedback.trim().length === 0)
+          submitted.feedback.trim().length === 0)
       ) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "unsupported",
           cause: "Feedback requires a declined live approval that supports feedback.",
         });
       }
       const canReviseMessageAnswers =
-        !command.requirePending &&
+        !submitted.requirePending &&
         runtimeRequest.responseCapability.type === "message" &&
         runtimeRequest.status === "resolved" &&
         runtimeRequest.decision !== "decline" &&
         runtimeRequest.decision !== "cancel";
       if (runtimeRequest.status !== "pending" && !canReviseMessageAnswers) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "not_pending",
-          cause: `Runtime request ${command.requestId} is ${runtimeRequest.status}.`,
+          cause: `Runtime request ${submitted.requestId} is ${runtimeRequest.status}.`,
         });
       }
       if (runtimeRequest.responseCapability.type === "not_resumable") {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "unsupported",
           cause: runtimeRequest.responseCapability.reason,
         });
@@ -9721,8 +9932,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerSession.status === "error")
       ) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           cause: `Provider session ${providerSessionId} was not found.`,
         });
       }
@@ -9733,31 +9944,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         isApproval &&
         approvalTurnItem?.type === "approval_request" &&
         approvalTurnItem.options?.length &&
-        !approvalTurnItem.options.some((option) => option.decision === command.decision)
+        !approvalTurnItem.options.some((option) => option.decision === submitted.decision)
       ) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "unsupported",
           cause: "This approval does not offer that decision.",
         });
       }
       const offeredChoices =
         isApproval && approvalTurnItem?.type === "approval_request"
-          ? (approvalTurnItem.options?.filter((option) => option.decision === command.decision) ??
+          ? (approvalTurnItem.options?.filter((option) => option.decision === submitted.decision) ??
             [])
           : [];
       if (
-        (command.optionId !== undefined &&
-          !offeredChoices.some((option) => option.optionId === command.optionId)) ||
-        (command.optionId === undefined && offeredChoices.length > 1)
+        (submitted.optionId !== undefined &&
+          !offeredChoices.some((option) => option.optionId === submitted.optionId)) ||
+        (submitted.optionId === undefined && offeredChoices.length > 1)
       )
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           reason: "unsupported",
           cause: "Choose the exact approval scope.",
         });
+      const { command, mods } = yield* guardAnswers(
+        submitted,
+        approvalTurnItem?.type === "user_input_request" ? approvalTurnItem.questions : [],
+      );
       const messageResponse = runtimeRequest.responseCapability.type === "message";
       const cancelled = command.decision === "decline" || command.decision === "cancel";
       // A request can arrive before its card. Cancellation needs no answer fields.
@@ -10029,9 +10244,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }
             : { createdBy: "user" as const, creationSource: "server" as const }),
           dispatchMode,
+          // The message says what was hidden in the answers.
+          guarded: { mods },
         };
-        yield* dispatchMessage(replyCommand, events, effects);
-        return yield* recordStartedSubagentFollowup(replyCommand, events).pipe(
+        const admitted = yield* dispatchMessage(replyCommand, events, effects);
+        return yield* recordStartedSubagentFollowup(admitted, events).pipe(
           mapDispatchError(command),
         );
       }
@@ -10620,25 +10837,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
   const dispatchQueuedRunEdit = (
-    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>,
+    submitted: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) =>
     Effect.gen(function* () {
       const projection = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "messages", "turnItems"], {
-          runIds: [command.runId],
+        .getThreadRecords(submitted.threadId, ["runs", "messages", "turnItems"], {
+          runIds: [submitted.runId],
           turnItemTypes: ["user_message"],
           messageRoles: ["user"],
         })
         .pipe(
-          Effect.mapError(() => new OrchestratorProjectionError({ threadId: command.threadId })),
+          Effect.mapError(() => new OrchestratorProjectionError({ threadId: submitted.threadId })),
         );
-      const queuedRun = projection.runs.find((candidate) => candidate.id === command.runId);
+      const queuedRun = projection.runs.find((candidate) => candidate.id === submitted.runId);
       if (queuedRun === undefined || queuedRun.status !== "queued") {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Run ${command.runId} is not queued.`,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
+          cause: `Run ${submitted.runId} is not queued.`,
         });
       }
       const queuedMessage = projection.messages.find(
@@ -10646,19 +10863,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (queuedMessage === undefined) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           cause: `Queued run ${queuedRun.id} has no user message.`,
         });
       }
       if (isRuntimeDeliveryMessage(queuedMessage)) {
         return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
+          commandId: submitted.commandId,
+          commandType: submitted.type,
           cause: "Runtime deliveries cannot be edited.",
         });
       }
-      const editedContext = command.context ?? queuedMessage.context;
+      // Only what this edit brings is new; the message keeps parts that were already checked.
+      const { senderThreadId } = yield* ExecutionHost.MessageInvocation;
+      const content = {
+        text: submitted.text,
+        context: submitted.context,
+        attachments: submitted.attachments ?? [],
+      };
+      const guarded =
+        submitted.guarded !== undefined
+          ? { content, mods: submitted.guarded.mods }
+          : yield* guardWords(submitted, {
+              rootThreadId: yield* chatRootThreadId(submitted, submitted.threadId),
+              from: senderThreadId === undefined ? "person" : "agent",
+              without: submitted.withoutMods,
+              rewritable: true,
+              kept: queuedMessage.attachments,
+              content,
+            });
+      const command = {
+        ...submitted,
+        text: guarded.content.text,
+        ...(submitted.attachments === undefined
+          ? {}
+          : { attachments: guarded.content.attachments }),
+      };
+      const editedContext =
+        guarded.content.context ??
+        (queuedMessage.context === undefined ? undefined : withoutModNotes(queuedMessage.context));
       const remaining = command.attachments ?? queuedMessage.attachments;
       if (
         command.text.trim().length === 0 &&
@@ -10707,8 +10951,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const editedAttachments =
         command.attachments === undefined ? {} : { attachments: command.attachments };
       // Rewritten words are what the Agent gets, no longer the answers that were given.
-      const editedReplies =
-        command.text === queuedMessage.text ? {} : { questionReplies: undefined };
+      const isStillAnswer =
+        queuedMessage.questionReplies !== undefined && command.text === queuedMessage.text;
+      const editedReplies = isStillAnswer ? {} : { questionReplies: undefined };
+      // Answers that stay as they were given are still answers, which no Mod rewrites.
+      const editedMods =
+        isStillAnswer && guarded.mods ? withoutPendingRewrite(guarded.mods) : guarded.mods;
       yield* emitEvent({
         type: "message.updated",
         threadId: command.threadId,
@@ -10722,7 +10970,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...editedReplies,
           ...(command.skillInvocations ? { skillInvocations: command.skillInvocations } : {}),
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...(editedContext ? { context: editedContext } : {}),
+          mods: editedMods,
           updatedAt: now,
         },
       });
@@ -10739,7 +10988,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             text: command.text,
             ...editedReplies,
             ...editedAttachments,
-            ...(command.context ? { context: command.context } : {}),
+            ...(editedContext ? { context: editedContext } : {}),
+            mods: editedMods,
             updatedAt: now,
           },
         });
@@ -14875,8 +15125,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
           });
         }
-        yield* dispatchMessage(command, events, effects);
-        yield* recordStartedSubagentFollowup(command, events).pipe(mapDispatchError(command));
+        const admitted = yield* dispatchMessage(command, events, effects);
+        yield* recordStartedSubagentFollowup(admitted, events).pipe(mapDispatchError(command));
         break;
       }
       case "run.recover":
@@ -14941,6 +15191,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: yield* DateTime.now,
           payload: { ...message, steerDispatchStarted: true },
         });
+        break;
+      }
+      case "message.rewrite.record": {
+        const { messages, turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["messages", "turnItems"], {
+            messageIds: [command.messageId],
+            turnItemIds: [idAllocator.derive.userTurnItem({ messageId: command.messageId })],
+          })
+          .pipe(mapDispatchError(command));
+        const message = messages[0];
+        if (message === undefined || !awaitsRewrite(message)) break;
+        const now = yield* DateTime.now;
+        const emitEvent = emit(events, command);
+        const rewritten = { ...rewrittenMessage(message, command), updatedAt: now };
+        const target = {
+          threadId: command.threadId,
+          ...(message.runId === null ? {} : { runId: message.runId }),
+          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+          occurredAt: now,
+        };
+        yield* emitEvent({
+          ...target,
+          type: "message.updated",
+          payload: { ...message, ...rewritten },
+        });
+        for (const item of turnItems)
+          if (item.type === "user_message" && item.messageId === message.id)
+            yield* emitEvent({
+              ...target,
+              type: "turn-item.updated",
+              payload: { ...item, ...rewritten },
+            });
         break;
       }
       case "message.delivery.update": {
@@ -15039,6 +15321,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             effects,
             steering.providerTurn.id,
           );
+          break;
+        }
+        const opening = projection.messages.find(({ id }) => id === target.userMessageId);
+        if (target.status === "starting" && opening && awaitsRewrite(opening)) {
+          // Nothing is stuck: the message it follows waits for its Mods, and always goes on.
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const again = steerExpiry(command, queued.id, now);
+          yield* Ref.update(effects, (existing) => [...existing, again]);
           break;
         }
         yield* cancelQueuedRun(command, events, queued, projection);
@@ -15624,6 +15914,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.background-work.settle" ||
         command.type === "thread.stop" ||
         command.type === "queue.wake" ||
+        command.type === "message.rewrite.record" ||
         command.type === "pending-steer.expire" ||
         command.type === "run.interrupt" ||
         command.type === "thread.execution-pause" ||
@@ -15649,11 +15940,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.catch((cause) =>
         Effect.gen(function* () {
           // An unadmitted message never reached this Thread, so its identity stays free: the same
-          // submission can ask again once Core answers or the reason for the refusal is gone.
+          // submission can ask again once the Host answers or the reason for the refusal is gone.
           if (
             cause._tag === "OrchestratorDispatchError" &&
             (cause.reason === "member_admission_unavailable" ||
-              cause.reason === "member_admission_refused")
+              cause.reason === "member_admission_refused" ||
+              cause.reason === "message_held")
           )
             return yield* cause;
           const rejectedAt = yield* DateTime.now;
@@ -16493,6 +16785,7 @@ export const layer: Layer.Layer<
   | CheckpointServiceV2
   | FileSystem.FileSystem
   | Path.Path
+  | ServerConfig.ServerConfig
   | CommandPolicyV2
   | CommandReceiptStoreV2
   | ContextHandoffServiceV2

@@ -151,6 +151,20 @@ it.effect("requires all query words, ranks ordered matches, and accepts wrapping
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("finds a message by what its sender wrote after a Mod rewrote it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.message("rewritten", "please sort out the login");
+    yield* f.sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,
+      '$.text','Fix the authentication','$.mods',json('{"written":"please sort out the login","changes":[]}'))`;
+    assert.equal(
+      (yield* readSessionSearch({ query: "sort login" })).items[0]?.messageId,
+      "rewritten",
+    );
+    assert.isEmpty((yield* readSessionSearch({ query: "authentication" })).items);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "folds accents, case and apostrophes while centering visible-text snippets on the match",
   () =>

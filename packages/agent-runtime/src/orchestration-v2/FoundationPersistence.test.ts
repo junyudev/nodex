@@ -27,6 +27,7 @@ import {
   type OrchestrationV2RunAttempt,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@nodex/runtime-contracts";
@@ -2352,6 +2353,98 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       assert.equal(Option.getOrUndefined(unblocked)?.id, "effect:foundation-retry-order:a-start");
       yield* outbox.succeed({ effectId: "effect:foundation-retry-order:a-start", workerId });
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
+  );
+
+  it.effect("lets everything but deliveries and rollbacks pass a held delivery", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "hold-worker";
+      const commandId = CommandId.make("command:foundation-hold");
+      const threadId = ThreadId.make("thread:foundation-hold");
+      const providerSessionId = ProviderSessionId.make("provider-session:foundation-hold");
+      const providerThreadId = ProviderThreadId.make("provider-thread:foundation-hold");
+      const scopeId = CheckpointScopeId.make("scope:foundation-hold");
+      const runId = RunId.make("run:foundation-hold");
+      const effect = (
+        id: string,
+        request: EffectOutbox.OrchestrationEffectRequestV2,
+        inThread = threadId,
+      ) => ({ id, commandId, threadId: inThread, request });
+      const steer = (id: string) =>
+        effect(id, {
+          type: "provider-turn.steer",
+          delivery: "prompt",
+          providerSessionId,
+          providerThreadId,
+          providerTurnId: ProviderTurnId.make("provider-turn:foundation-hold"),
+          messageId: MessageId.make(id),
+        });
+      const claim = outbox
+        .claimNext({ workerId, leaseDurationMs: 30_000 })
+        .pipe(Effect.map(Option.getOrUndefined));
+      /** Runs everything that can run, and says in which order. */
+      const runAll = Effect.gen(function* () {
+        const ran: Array<string> = [];
+        for (let next = yield* claim; next !== undefined; next = yield* claim) {
+          ran.push(next.id);
+          assert.equal(next.attemptCount, 1);
+          yield* outbox.succeed({ effectId: next.id, workerId });
+        }
+        return ran;
+      });
+
+      yield* outbox.enqueue([steer("held")]);
+      assert.equal((yield* claim)?.id, "held");
+      yield* outbox.enqueue([
+        steer("next-steer"),
+        effect("next-start", { type: "provider-turn.start", runId }),
+        effect("approval", {
+          type: "runtime-request.respond",
+          providerSessionId,
+          requestId: RuntimeRequestId.make("request:foundation-hold"),
+          decision: "accept",
+        }),
+        effect("checkpoint", { type: "checkpoint.capture", runId, scopeId }),
+        effect("rollback", {
+          type: "provider-thread.rollback",
+          providerThreadId,
+          checkpointId: CheckpointId.make("checkpoint:foundation-hold"),
+          scopeId,
+        }),
+      ]);
+      assert.deepEqual(yield* runAll, []);
+
+      assert.isTrue(yield* outbox.hold({ effectId: "held", workerId }));
+      assert.deepEqual(yield* runAll, ["approval", "checkpoint"]);
+      // The daemon sleeps instead of polling for what only a release can free.
+      assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt));
+      yield* outbox.release({ effectId: "held", workerId });
+      assert.deepEqual(yield* runAll, ["held", "next-steer", "next-start", "rollback"]);
+
+      // Stop takes a held delivery back for good.
+      yield* outbox.enqueue([steer("stopped")]);
+      yield* claim;
+      assert.isTrue(yield* outbox.hold({ effectId: "stopped", workerId }));
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.steer"],
+        reason: "Stop",
+      });
+      yield* outbox.release({ effectId: "stopped", workerId });
+      assert.deepEqual(yield* runAll, []);
+      assert.equal(Option.getOrThrow(yield* outbox.get("stopped")).status, "cancelled");
+      assert.isFalse(yield* outbox.hold({ effectId: "stopped", workerId }));
+
+      // Paused work outlives its process, and nobody is left to release it.
+      const sql = yield* SqlClient.SqlClient;
+      yield* outbox.enqueue([effect("paused", { type: "provider-turn.start", runId })]);
+      yield* claim;
+      assert.isTrue(yield* outbox.hold({ effectId: "paused", workerId }));
+      yield* sql`INSERT INTO orchestration_v2_execution_pauses VALUES(${threadId},'hold',datetime('now'))`;
+      assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { cancelled: 0, requeued: 1 });
+      yield* sql`DELETE FROM orchestration_v2_execution_pauses`;
+      assert.deepEqual(yield* runAll, ["paused"]);
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
   it.effect("executes a retry at its durable deadline instead of the liveness interval", () =>

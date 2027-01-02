@@ -87,6 +87,11 @@ launch, worktree setup, content operations, scheduled tasks and usage-limit auto
 host-owned. The public Runtime service composes ACP management and native session import around
 the engine; the host links imported Threads to product Sessions.
 
+A message that its Mods still have to rewrite waits outside the effect workers: its delivery is claimed,
+held, and released once the rewritten words are stored. A held delivery keeps its place among the
+deliveries of its Thread, and a rollback waits for it; every other effect passes it. Stop, or the end
+of the process, cancels it like any other delivery.
+
 ## Provider setup
 
 Antigravity instances use `driver: "antigravity"` and canonical `AntigravitySettings`:

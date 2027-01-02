@@ -1,5 +1,6 @@
 import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { awaitsRewrite, type AwaitsRewrite } from "../nodex/MessageMods.ts";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import {
   CONTINUE_PROMPT,
@@ -115,13 +116,17 @@ export interface ProviderTurnStartServiceV2Shape {
    * Starts the run's provider turn. Retryable startup failures return to the
    * worker while `willRetry` is true. Known permanent recovery failures and
    * exhausted retries consult the Run recovery policy before finalizing.
+   *
+   * Starts nothing while Mods still have to rewrite the message, unless the caller gave up on
+   * them (`withoutRewrite`).
    */
   readonly start: (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly claimedAt?: bigint;
-  }) => Effect.Effect<void, ProviderTurnStartError>;
+    readonly withoutRewrite?: boolean;
+  }) => Effect.Effect<void | AwaitsRewrite, ProviderTurnStartError>;
 }
 
 export class ProviderTurnStartServiceV2 extends Context.Service<
@@ -344,6 +349,7 @@ export const layer: Layer.Layer<
       readonly runId: RunId;
       readonly willRetry?: boolean;
       readonly claimedAt?: bigint;
+      readonly withoutRewrite?: boolean;
     }) {
       const { runId } = input;
       if (yield* readExecutionHandoff(projectionStore, input.threadId)) return;
@@ -417,6 +423,8 @@ export const layer: Layer.Layer<
         });
       }
       const message = originalMessage;
+      if (input.withoutRewrite !== true && awaitsRewrite(message))
+        return { awaitsRewrite: message.id };
       // Settles a run that never reached the provider: one signal turn item plus
       // terminal run, attempt and root node, written only while the run is still
       // the current starting attempt.

@@ -287,6 +287,20 @@ export interface EffectOutboxV2Shape {
     readonly excludeRestartContinuations?: boolean;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
+  /**
+   * Puts a claimed delivery back until its message is ready, which can take minutes. The worker
+   * keeps the row and gives up its slot, and this does not count as an attempt. Later deliveries
+   * of the Thread stay behind it; every other effect passes them. A process that ends forgets it.
+   */
+  readonly hold: (input: {
+    readonly effectId: string;
+    readonly workerId: string;
+  }) => Effect.Effect<boolean, EffectOutboxError>;
+  /** Lets a held effect be claimed again, unless it was cancelled meanwhile. */
+  readonly release: (input: {
+    readonly effectId: string;
+    readonly workerId: string;
+  }) => Effect.Effect<void, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -392,6 +406,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     // Title generation is correlated metadata work, so it has its own
     // per-thread lane and cannot delay provider lifecycle effects. Runtime
     // answers only wake a local waiter, which a provider effect may depend on.
+    // A pending row with an owner is held: a delivery whose message is not ready. It
+    // keeps its place among deliveries, and a rollback still waits for what came before
+    // it, while everything else passes that whole line.
     const claimableCandidatePredicate = (
       availableBefore?: string,
       excludeRestartContinuations = false,
@@ -403,7 +420,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ? sql`1 = 1`
             : sql`candidate.available_at <= ${availableBefore}`
         }
-        AND candidate.status = 'pending'
+        AND candidate.status = 'pending' AND candidate.lease_owner IS NULL
         AND (
           candidate.effect_type = 'pending-steer.expire'
           OR (candidate.effect_type = 'runtime-request.respond'
@@ -425,6 +442,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   AND active.effect_type = 'provider-turn.steer')
                 AND NOT (active.effect_type = 'runtime-request.respond'
                   AND json_extract(active.payload_json, '$.providerSessionId') IS NULL)
+                AND NOT (active.status = 'pending'
+                  AND active.effect_type IN ${sql.in(RunAdmission.DELIVERY_EFFECT_TYPES)}
+                  AND candidate.effect_type NOT IN ${sql.in([...RunAdmission.DELIVERY_EFFECT_TYPES, "provider-thread.rollback"])}
+                  AND EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox AS held
+                    WHERE held.thread_id = active.thread_id AND held.status = 'pending'
+                      AND held.lease_owner IS NOT NULL AND held.rowid <= active.rowid))
                 AND (
                   active.status = 'running'
                   OR (
@@ -652,8 +675,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             available_at = ${now},
             updated_at = ${now},
             last_error = 'Requeued after the previous server process ended.'
-          WHERE status = 'running'
-            AND (effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)} OR ${ExecutionPause.heldSql(sql, sql`orchestration_v2_effect_outbox.thread_id`)})
+          WHERE (status = 'running'
+              AND (effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)} OR ${ExecutionPause.heldSql(sql, sql`orchestration_v2_effect_outbox.thread_id`)}))
+            OR (status = 'pending' AND lease_owner IS NOT NULL)
           RETURNING effect_id
         `;
         yield* signalSettled(cancelledRows.map((row) => row.effect_id));
@@ -763,6 +787,44 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : new EffectOutboxError({ operation: "next-claimable", cause }),
         ),
       ),
+      hold: ({ effectId, workerId }) =>
+        Effect.gen(function* () {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET
+              status = 'pending',
+              attempt_count = attempt_count - 1,
+              lease_expires_at = NULL,
+              updated_at = ${now}
+            WHERE effect_id = ${effectId}
+              AND status = 'running'
+              AND lease_owner = ${workerId}
+            RETURNING effect_id
+          `;
+          // What waited for this claim in the same Thread can run now.
+          if (rows.length === 1) yield* notifyAvailable();
+          return rows.length === 1;
+        }).pipe(
+          Effect.mapError((cause) => new EffectOutboxError({ operation: "hold", effectId, cause })),
+        ),
+      release: ({ effectId, workerId }) =>
+        Effect.gen(function* () {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET lease_owner = NULL, available_at = ${now}, updated_at = ${now}
+            WHERE effect_id = ${effectId}
+              AND status = 'pending'
+              AND lease_owner = ${workerId}
+            RETURNING effect_id
+          `;
+          if (rows.length === 1) yield* notifyAvailable();
+        }).pipe(
+          Effect.mapError(
+            (cause) => new EffectOutboxError({ operation: "release", effectId, cause }),
+          ),
+        ),
       succeed: ({ effectId, workerId }) =>
         Effect.gen(function* () {
           const now = DateTime.formatIso(yield* DateTime.now);

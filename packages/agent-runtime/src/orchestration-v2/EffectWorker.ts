@@ -1,17 +1,22 @@
 import * as Clock from "effect/Clock";
 import { readModelPolicyFailure } from "../../../../src/shared/model-policy.ts";
+import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
+import { rewriteBeforeDelivery, type AwaitsRewrite } from "../nodex/MessageMods.ts";
 import { RetainedModelPolicyOrigin } from "../nodex/ModelPolicy.ts";
 import { recoveryCommandId } from "./RunRecovery.ts";
-import { CommandId } from "@nodex/runtime-contracts";
+import { CommandId, type RunId } from "@nodex/runtime-contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import {
@@ -67,16 +72,27 @@ export function isNonRetryableProviderTurnControlFailure(
   );
 }
 
+/**
+ * A delivery did nothing yet, because its message is not ready. It runs again after `until`, which
+ * can take minutes and always ends.
+ */
+export interface DeliveryWait {
+  readonly until: Effect.Effect<void>;
+}
+
+const isDeliveryWait = (outcome: unknown): outcome is DeliveryWait =>
+  Predicate.hasProperty(outcome, "until");
+
 export interface OrchestrationEffectExecutorV2Shape {
+  readonly settleFailedSteer?: (effect: EffectOutbox.OrchestrationEffectV2) => Effect.Effect<void>;
   /**
    * Runs one claimed effect. `willRetry` is true when the worker will retry a
    * failure, so a step can fail and try again instead of settling the run.
    */
-  readonly settleFailedSteer?: (effect: EffectOutbox.OrchestrationEffectV2) => Effect.Effect<void>;
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean; readonly claimedAt?: bigint },
-  ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
+  ) => Effect.Effect<void | DeliveryWait, OrchestrationEffectExecutionError>;
 }
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -107,6 +123,49 @@ export const layerExecutor: Layer.Layer<
     const runtimeRequests = yield* RuntimeRequestService.RuntimeRequestServiceV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const { messageMods } = yield* ExecutionHost.ExecutionHost;
+    // Deliveries whose rewrite could not be recorded, not even as skipped. They go with the checked
+    // words, because asking the Mods again could go on forever.
+    const withoutRewrite = new Set<string>();
+    const rewriteFirst = (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      { awaitsRewrite: messageId }: AwaitsRewrite,
+    ): DeliveryWait => ({
+      until: rewriteBeforeDelivery({
+        host: messageMods,
+        threads,
+        threadId: effect.threadId,
+        messageId,
+        effectId: effect.id,
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.sync(() => withoutRewrite.add(effect.id)).pipe(
+                Effect.andThen(
+                  Effect.logWarning("A message goes to its Agent without its Mods' rewrite", {
+                    threadId: effect.threadId,
+                    messageId,
+                    cause,
+                  }),
+                ),
+              ),
+        ),
+      ),
+    });
+    const startTurn = (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      runId: RunId,
+      options: { readonly willRetry: boolean; readonly claimedAt?: bigint },
+    ) =>
+      providerTurnStart
+        .start({
+          threadId: effect.threadId,
+          runId,
+          withoutRewrite: withoutRewrite.has(effect.id),
+          ...options,
+        })
+        .pipe(Effect.map((answer) => (answer ? rewriteFirst(effect, answer) : undefined)));
     return OrchestrationEffectExecutorV2.of({
       settleFailedSteer: (effect) =>
         Effect.gen(function* () {
@@ -203,23 +262,19 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "provider-turn.start":
-            return providerTurnStart
-              .start({
-                threadId: effect.threadId,
-                runId: effect.request.runId,
-                willRetry,
-                ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
-              })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
-                ),
-              );
+            return startTurn(effect, effect.request.runId, {
+              willRetry,
+              ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
           case "provider-turn.interrupt": {
             const target = {
               threadId: effect.threadId,
@@ -345,7 +400,7 @@ export const layerExecutor: Layer.Layer<
             return threads
               .dispatch({
                 type: "pending-steer.expire",
-                commandId: CommandId.make(`command:expire-steer:${effect.request.runId}`),
+                commandId: CommandId.make(`command:expire-steer:${effect.id}`),
                 threadId: effect.threadId,
                 runId: effect.request.runId,
               })
@@ -392,6 +447,7 @@ export const layerExecutor: Layer.Layer<
                 providerThreadId: steerRequest.providerThreadId,
                 providerTurnId: steerRequest.providerTurnId,
                 messageId: steerRequest.messageId,
+                withoutRewrite: withoutRewrite.has(effect.id),
                 beginDispatch: (runId) =>
                   threads
                     .dispatch({
@@ -405,13 +461,12 @@ export const layerExecutor: Layer.Layer<
                 ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
               })
               .pipe(
-                Effect.tap((timeline) =>
-                  recordDelivery("accepted").pipe(Effect.andThen(timeline?.finish ?? Effect.void)),
-                ),
-                Effect.tap(() =>
+                Effect.flatMap((answer) =>
                   Effect.gen(function* () {
-                    if (effect.request.type !== "provider-turn.steer") return;
-                    const messageId = effect.request.messageId;
+                    if (answer && "awaitsRewrite" in answer) return rewriteFirst(effect, answer);
+                    yield* recordDelivery("accepted");
+                    yield* answer?.finish ?? Effect.void;
+                    const { messageId } = steerRequest;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages"],
@@ -426,14 +481,15 @@ export const layerExecutor: Layer.Layer<
                       messageId: message.id,
                     });
                   }).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new OrchestrationEffectExecutionError({
-                          effectId: effect.id,
-                          effectType: effect.request.type,
-                          retryable: false,
-                          cause,
-                        }),
+                    Effect.mapError((cause) =>
+                      Schema.is(OrchestrationEffectExecutionError)(cause)
+                        ? cause
+                        : new OrchestrationEffectExecutionError({
+                            effectId: effect.id,
+                            effectType: effect.request.type,
+                            retryable: false,
+                            cause,
+                          }),
                     ),
                   ),
                 ),
@@ -614,9 +670,7 @@ export const layerExecutor: Layer.Layer<
                       : Effect.void,
                 ),
                 Effect.andThen(
-                  providerTurnStart.start({
-                    threadId: effect.threadId,
-                    runId: effect.request.runId,
+                  startTurn(effect, effect.request.runId, {
                     willRetry,
                     ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
                   }),
@@ -832,6 +886,7 @@ export const layerWithOptions = (
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const leaseDurationMs = Math.max(1, options.leaseDurationMs ?? 30_000);
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
+      const waits = yield* FiberSet.make<void>();
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
           Effect.map(
@@ -841,6 +896,15 @@ export const layerWithOptions = (
             }),
           ),
         );
+      /** A claim can end under its worker only because the effect was cancelled. */
+      const endedClaim = Effect.fnUntraced(function* (effectId: string, operation: string) {
+        if (yield* wasCancelled(effectId)) return true;
+        return yield* new OrchestrationEffectWorkerError({
+          operation,
+          effectId,
+          cause: "The worker no longer owns the effect lease.",
+        });
+      });
       const requeueClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
@@ -930,6 +994,44 @@ export const layerWithOptions = (
           ? requeueClaim(effect, cause)
           : terminalizeClaim(effect, cause);
 
+      /** Gives this worker back while a message is not ready, and lets its delivery run after that. */
+      const holdDelivery = (
+        effect: EffectOutbox.OrchestrationEffectV2,
+        wait: DeliveryWait,
+        cancellation: Effect.Effect<"cancelled">,
+      ) =>
+        Effect.gen(function* () {
+          if (!(yield* outbox.hold({ effectId: effect.id, workerId }))) {
+            yield* outbox.clearCancellation(effect.id);
+            return yield* endedClaim(effect.id, "hold");
+          }
+          yield* FiberSet.run(
+            waits,
+            Effect.raceFirst(wait.until.pipe(Effect.as("ready" as const)), cancellation).pipe(
+              // The next claim arms a signal of its own, so this one goes before the row is free.
+              Effect.tap(() => outbox.clearCancellation(effect.id)),
+              Effect.flatMap((outcome) =>
+                outcome === "cancelled"
+                  ? Effect.void
+                  : outbox.release({ effectId: effect.id, workerId }).pipe(
+                      Effect.tapError((cause) =>
+                        Effect.logWarning("Could not release a held delivery yet", {
+                          effectId: effect.id,
+                          cause,
+                        }),
+                      ),
+                      Effect.retry(Schedule.spaced("1 second")),
+                      Effect.orDie,
+                    ),
+              ),
+            ),
+          );
+          return true;
+        }).pipe(
+          Effect.onError((cause) => requeueClaim(effect, cause)),
+          Effect.uninterruptible,
+        );
+
       const runOnce = (excludeRestartContinuations = false) =>
         Effect.gen(function* () {
           const claimExit = yield* Effect.exit(
@@ -987,25 +1089,28 @@ export const layerWithOptions = (
               willRetry: !singleAttempt && effect.attemptCount < maxAttempts,
               claimedAt,
             })
-            .pipe(Effect.as("executed" as const));
+            .pipe(
+              Effect.map((outcome) => (isDeliveryWait(outcome) ? outcome : ("executed" as const))),
+            );
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
-            Effect.ensuring(outbox.clearCancellation(effect.id)),
+            // A delivery that waits stays cancellable until its wait ends.
+            Effect.onExit((settled) =>
+              Exit.isSuccess(settled) &&
+              Exit.isSuccess(settled.value) &&
+              isDeliveryWait(settled.value.value)
+                ? Effect.void
+                : outbox.clearCancellation(effect.id),
+            ),
           );
           if (Exit.isSuccess(exit) && exit.value === "cancelled") {
             return true;
           }
+          if (Exit.isSuccess(exit) && isDeliveryWait(exit.value))
+            return yield* holdDelivery(effect, exit.value, cancellation);
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
               const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
-              if (!completed) {
-                if (yield* wasCancelled(effect.id)) return true;
-                return yield* new OrchestrationEffectWorkerError({
-                  operation: "complete",
-                  effectId: effect.id,
-                  cause: "The worker no longer owns the effect lease.",
-                });
-              }
-              return true;
+              return completed || (yield* endedClaim(effect.id, "complete"));
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
 
@@ -1041,14 +1146,7 @@ export const layerWithOptions = (
                     delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
-          if (!updated) {
-            if (yield* wasCancelled(effect.id)) return true;
-            return yield* new OrchestrationEffectWorkerError({
-              operation: "reschedule",
-              effectId: effect.id,
-              cause: "The worker no longer owns the effect lease.",
-            });
-          }
+          if (!updated) return yield* endedClaim(effect.id, "reschedule");
           if (nonRetryable || !retryable || effect.attemptCount >= maxAttempts)
             yield* executor.settleFailedSteer?.(effect) ?? Effect.void;
           return true;
@@ -1076,8 +1174,10 @@ export const layerWithOptions = (
         drain: (maxEffects = Number.MAX_SAFE_INTEGER) =>
           Effect.gen(function* () {
             let completed = 0;
-            while (completed < maxEffects && (yield* runOnce())) {
-              completed += 1;
+            while (completed < maxEffects) {
+              if (yield* runOnce()) completed += 1;
+              else if ((yield* FiberSet.size(waits)) > 0) yield* FiberSet.awaitEmpty(waits);
+              else break;
             }
             return completed;
           }),

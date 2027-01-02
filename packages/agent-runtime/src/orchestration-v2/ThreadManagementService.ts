@@ -27,6 +27,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2GuardedWords,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -148,6 +149,8 @@ export interface ThreadManagementSendInput {
     OrchestrationV2Command,
     { readonly type: "message.dispatch" }
   >["context"];
+  /** Says that Mods' guards already checked these words. */
+  readonly guarded?: OrchestrationV2GuardedWords;
   readonly interactionMode?: Extract<
     OrchestrationV2Command,
     { readonly type: "message.dispatch" }
@@ -941,6 +944,7 @@ const make = Effect.gen(function* () {
           ? {}
           : { skillInvocations: input.skillInvocations }),
         ...(input.context === undefined ? {} : { context: input.context }),
+        ...(input.guarded === undefined ? {} : { guarded: input.guarded }),
         ...(input.interactionMode === undefined ? {} : { interactionMode: input.interactionMode }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         dispatchMode: {

@@ -26,6 +26,12 @@ export const searchableMessageItem = (sql: Sql) =>
   sql`NOT (item.type='user_message' AND run.status IS 'cancelled'
     AND json_extract(item.payload_json,'$.inputIntent') IS 'queued_turn')`;
 
+/** People search a message by the words its sender wrote, also when a Mod rewrote them for its Agent. */
+export const messageSearchText = (sql: Sql, alias: string) => {
+  const payload = sql.literal(`${alias}.payload_json`);
+  return sql`COALESCE(json_extract(${payload},'$.mods.written'),json_extract(${payload},'$.text'))`;
+};
+
 /** Search commands up to 4,096 Unicode characters. Output and diffs are outside the corpus. */
 export const actionSearchText = (sql: Sql, alias: string) => {
   const payload = sql.literal(`${alias}.payload_json`);
