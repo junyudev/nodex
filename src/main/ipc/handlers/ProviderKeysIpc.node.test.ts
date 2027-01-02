@@ -272,6 +272,33 @@ describe("ProviderKeysIpc", () => {
             model: "model-2",
             key: replacement,
           });
+
+          // An edited list arrives as bare IDs: a model already here keeps what is known of it, and
+          // the provider describes a new one, even one the connection would leave out.
+          probe.mockResolvedValue(undefined);
+          const edit = (...ids: string[]) =>
+            invoke<ProviderKeyResult>("update", { id, models: ids.map((id) => ({ id })) }).pipe(
+              Effect.map((result) => result.ok && result.settings.connections[0]!.models),
+            );
+          request.mockResolvedValueOnce(
+            Response.json({
+              data: [
+                { id: "model-2", name: "Renamed" },
+                { id: "model-vision", name: "Vision model" },
+              ],
+            }),
+          );
+          assert.deepEqual(yield* edit("model-vision", "model-2"), [
+            { id: "model-vision", name: "Vision model" },
+            { id: "model-2", requestEfforts: ["low", "high"] },
+          ]);
+          const listings = request.mock.calls.length;
+          assert.deepEqual(yield* edit("model-2"), [
+            { id: "model-2", requestEfforts: ["low", "high"] },
+          ]);
+          assert.strictEqual(request.mock.calls.length, listings);
+          request.mockRejectedValueOnce(new Error("offline"));
+          assert.deepEqual(yield* edit("model-unlisted"), [{ id: "model-unlisted" }]);
           calls.splice(0);
 
           assert.deepEqual(yield* invoke("remove", { id }), { connections: [] });

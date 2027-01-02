@@ -47,7 +47,13 @@ export type ProviderKeyDiscovery = (
   key: Redacted.Redacted,
   manualModels?: readonly ProviderKeyModel[],
 ) => Effect.Effect<
-  | { readonly ok: true; readonly models: readonly ProviderKeyModel[] }
+  | {
+      readonly ok: true;
+      /** The models the connection offers. */
+      readonly models: readonly ProviderKeyModel[];
+      /** Every model the provider listed, including those the connection leaves out. */
+      readonly described: readonly ProviderKeyModel[];
+    }
   | Extract<ProviderKeyResult, { ok: false }>
 >;
 
@@ -85,6 +91,26 @@ export function makeProviderKeys(
             );
       }),
     );
+
+  /**
+   * The models a person typed, which carry only their IDs, with what is known of each. A model new
+   * to the connection is looked up in the provider's list; without an answer its ID still works.
+   */
+  const describeTyped = Effect.fn("ProviderKeys.describeTyped")(function* (
+    connection: ProviderKeyConnection,
+    typed: readonly ProviderKeyModel[],
+  ) {
+    const known = new Map(connection.models.map((model) => [model.id, model]));
+    if (typed.some(({ id }) => !known.has(id))) {
+      const key = yield* Effect.result(settings.providerKeySecret(connection.id));
+      const found = Result.isSuccess(key)
+        ? yield* discover(providerKeyTarget(connection), key.success)
+        : undefined;
+      for (const model of found?.ok ? found.described : [])
+        if (!known.has(model.id)) known.set(model.id, model);
+    }
+    return typed.map((model) => ({ ...known.get(model.id), ...model }));
+  });
 
   return {
     read,
@@ -139,7 +165,7 @@ export function makeProviderKeys(
         displayName: input.displayName ?? current.displayName,
         mark: current.mark && (input.mark ?? current.mark),
         enabled: input.enabled ?? current.enabled,
-        models: input.models ?? current.models,
+        models: input.models ? yield* describeTyped(current, input.models) : current.models,
       };
       if (!input.apiKey) return yield* save(updated);
       const key = Redacted.make(input.apiKey);

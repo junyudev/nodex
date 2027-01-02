@@ -268,7 +268,9 @@ A Codex connection runs the Codex that Nodex manages, isolated in the connection
 pointed at the provider. Nodex describes each of the connection's models to Codex: its context
 window, its reasoning effort names, the provider's default effort and whether it reads images, as
 the provider lists them or as Nodex knows them, so Codex never runs a provider model on another
-model's settings. The connection's models get every tool Codex offers, Nodex's included, even from a
+model's settings. Services name these fields differently in their model lists, and Nodex reads the
+names the common ones use; a model whose list says nothing runs on Codex's fallback window and reads
+text only. The connection's models get every tool Codex offers, Nodex's included, even from a
 service that knows only plain function tools: Codex groups many of its tools, such services drop the
 groups without an error, and Nodex declares each tool to the provider as a function of its own.
 Services refuse a request with more than 128 functions, so Nodex's and Codex's own tools come first,
@@ -291,6 +293,9 @@ unreachable endpoint and an endpoint that lists no models fail with their own me
 is saved. The listed chat models become the connection's models, the provider's known ones first; a
 provider that lists nothing usable offers its known models, and a custom endpoint that lists none
 takes the model IDs the person types. `Check again` reads the list again with the saved key.
+Editing a custom endpoint's models keeps what Nodex knows of each one that stays. An ID new to the
+connection is looked up in the provider's list, including models the connection leaves out, and is
+saved as typed when the provider doesn't list it or can't be reached.
 
 Where the provider reports it, Nodex reads what is left on the account behind the key with the
 saved key: the prepaid balance for DeepSeek and Kimi, and the five-hour and weekly windows of a

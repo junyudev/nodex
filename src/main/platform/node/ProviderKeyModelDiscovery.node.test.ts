@@ -44,6 +44,11 @@ describe("ProviderKeyModelDiscovery", () => {
         expect(yield* providerKeyModelDiscovery(request)(custom, key)).toEqual({
           ok: true,
           models: [{ id: "claude-v1", name: "Claude V1" }, { id: "claude-v2" }],
+          described: [
+            { id: "claude-v1", name: "Claude V1" },
+            { id: "claude-v2" },
+            { id: "embed-only" },
+          ],
         });
         expect(request.mock.calls[1]?.[0].toString()).toBe(
           "https://gateway.example/anthropic/v1/models?after_id=claude-v1",
@@ -76,6 +81,7 @@ describe("ProviderKeyModelDiscovery", () => {
       expect(yield* providerKeyModelDiscovery(request)(deepseek, key)).toEqual({
         ok: true,
         models: [{ id: "deepseek-v4-pro", name: "Pro label" }],
+        described: [{ id: "deepseek-v4-pro", name: "Pro label" }, { id: "other-provider-model" }],
       });
       expect(request.mock.calls[1]?.[0].toString()).toBe("https://api.deepseek.com/models");
       expect(request.mock.calls[1]?.[1]?.headers).toEqual({ Authorization: `Bearer ${keyText}` });
@@ -124,6 +130,7 @@ describe("ProviderKeyModelDiscovery", () => {
       expect(yield* discover(custom, key, models)).toEqual({
         ok: true,
         models,
+        described: [],
       });
     }),
   );
@@ -171,25 +178,23 @@ describe("ProviderKeyModelDiscovery", () => {
         { ...deepseek, agent: "codex" },
         key,
       );
-      expect(result).toEqual({
-        ok: true,
-        models: [
-          {
-            id: "deepseek-v4-pro",
-            contextWindow: 1_048_576,
-            reasoningEfforts: ["low", "high", "max"],
-            defaultReasoningEffort: "high",
-          },
-          {
-            id: "deepseek-flash",
-            name: "DeepSeek Flash",
-            contextWindow: 900_000,
-            images: false,
-            reasoningEfforts: ["low", "max"],
-            defaultReasoningEffort: "low",
-          },
-        ],
-      });
+      expect(result).toMatchObject({ ok: true });
+      expect(result.ok && result.models).toEqual([
+        {
+          id: "deepseek-v4-pro",
+          contextWindow: 1_048_576,
+          reasoningEfforts: ["low", "high", "max"],
+          defaultReasoningEffort: "high",
+        },
+        {
+          id: "deepseek-flash",
+          name: "DeepSeek Flash",
+          contextWindow: 900_000,
+          images: false,
+          reasoningEfforts: ["low", "max"],
+          defaultReasoningEffort: "low",
+        },
+      ]);
       expect(request).toHaveBeenCalledTimes(1);
       expect(request.mock.calls[0]?.[0].toString()).toBe("https://api.deepseek.com/models");
       expect(request.mock.calls[0]?.[1]).toMatchObject({
@@ -241,8 +246,50 @@ describe("ProviderKeyModelDiscovery", () => {
       expect(result).toEqual({
         ok: true,
         models: [{ id: "custom-model", reasoningEfforts: ["low"] }],
+        described: [{ id: "custom-model", reasoningEfforts: ["low"] }],
       });
     }),
+  );
+
+  it.effect(
+    "reads the context window and image input by every name a service lists them under",
+    () =>
+      Effect.gen(function* () {
+        const text = ["text"];
+        const image = ["text", "image"];
+        const discover = providerKeyModelDiscovery(async () =>
+          Response.json({
+            data: [
+              { id: "fireworks", context_length: 1_048_576, supports_image_input: true },
+              { id: "kimi", context_length: 262_144, supports_image_in: false },
+              {
+                id: "openrouter",
+                context_length: 400_000,
+                architecture: { input_modalities: image },
+              },
+              { id: "vercel", context_window: 128_000, modalities: { input: text } },
+              { id: "novita", context_size: 200_000, input_modalities: image },
+              { id: "deepinfra", metadata: { context_length: 163_840 } },
+              { id: "vllm", max_model_len: 32_768 },
+              // An unusable value gives way to a usable one, and silence claims nothing.
+              { id: "mixed", context_window: 0, context_length: 65_536, modalities: "text" },
+              { id: "silent", max_model_len: null, metadata: null, architecture: null },
+            ],
+          }),
+        );
+        const result = yield* discover({ ...custom, agent: "codex" }, key);
+        expect(result.ok && result.models).toEqual([
+          { id: "fireworks", contextWindow: 1_048_576, images: true },
+          { id: "kimi", contextWindow: 262_144, images: false },
+          { id: "openrouter", contextWindow: 400_000, images: true },
+          { id: "vercel", contextWindow: 128_000, images: false },
+          { id: "novita", contextWindow: 200_000, images: true },
+          { id: "deepinfra", contextWindow: 163_840 },
+          { id: "vllm", contextWindow: 32_768 },
+          { id: "mixed", contextWindow: 65_536 },
+          { id: "silent" },
+        ]);
+      }),
   );
 });
 

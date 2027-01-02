@@ -483,44 +483,55 @@ export type ProviderKeyListedModel = Omit<ProviderKeyModel, "name"> & {
 };
 
 /**
+ * Every model a provider listed, once each, whether or not a connection offers it. What the
+ * provider says about a model wins over what Nodex knows of it.
+ */
+export function providerKeyDescribedModels(
+  presetId: ProviderKeyPresetId,
+  listed: readonly ProviderKeyListedModel[],
+): ProviderKeyModel[] {
+  const preset = providerKeyPreset(presetId);
+  const seen = new Set<string>();
+  const models = listed.filter(({ id }) => {
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  // A listed name that only repeats the id says no more than the id does.
+  return models.map(({ id, name, ...listedTraits }): ProviderKeyModel => {
+    const {
+      name: _name,
+      id: _id,
+      ...knownTraits
+    } = preset.models.find((model) => model.id === id) ?? { id };
+    const given = name?.trim();
+    return {
+      ...knownTraits,
+      ...Object.fromEntries(
+        Object.entries(listedTraits).filter(([, value]) => value !== undefined),
+      ),
+      id,
+      ...(given && given !== id ? { name: given } : {}),
+    };
+  });
+}
+
+/**
  * The models a connection offers from what the provider listed: its chat models, the preset's
  * known ones first in strongest-first order, then the rest as listed. The preset's recommendation
- * is separate. What the provider says about a model wins over what Nodex knows of it.
+ * is separate.
  */
 export function providerKeyModels(
   presetId: ProviderKeyPresetId,
   listed: readonly ProviderKeyListedModel[],
 ): ProviderKeyModel[] {
   const preset = providerKeyPreset(presetId);
-  const seen = new Set<string>();
-  const models = listed
-    .filter(({ id }) => {
-      if (!id || seen.has(id) || !preset.includes.test(id) || !anyModel.test(id)) return false;
-      seen.add(id);
-      return true;
-    })
-    // A listed name that only repeats the id says no more than the id does.
-    .map(({ id, name, ...listedTraits }): ProviderKeyModel => {
-      const {
-        name: _name,
-        id: _id,
-        ...knownTraits
-      } = preset.models.find((model) => model.id === id) ?? { id };
-      const given = name?.trim();
-      return {
-        ...knownTraits,
-        ...Object.fromEntries(
-          Object.entries(listedTraits).filter(([, value]) => value !== undefined),
-        ),
-        id,
-        ...(given && given !== id ? { name: given } : {}),
-      };
-    });
   const rank = (id: string) => {
     const index = preset.models.findIndex((model) => model.id === id);
     return index === -1 ? preset.models.length : index;
   };
-  return models
+  return providerKeyDescribedModels(presetId, listed)
+    .filter(({ id }) => preset.includes.test(id) && anyModel.test(id))
     .map((model, index) => ({ model, index }))
     .toSorted(
       (left, right) => rank(left.model.id) - rank(right.model.id) || left.index - right.index,
