@@ -96,6 +96,68 @@ const chat = Effect.gen(function* () {
 });
 
 describe("AgentMessageOutbox", () => {
+  it.effect("deletes what the Composer saved once no message still needs it", () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const { attempts, application, withdrawals } = yield* chat;
+      const released = yield* Queue.unbounded<string>();
+      const outbox = yield* make({
+        directory: path,
+        application,
+        withdrawals,
+        release: {
+          pastedText: (file) => Queue.offer(released, file),
+          image: (source) => Queue.offer(released, source),
+        },
+      });
+      const pasting = (messageId: string, ...names: string[]) =>
+        message(messageId, {
+          message: {
+            messageId,
+            text: "Read this",
+            images: [
+              { source: `nodex://assets/${messageId}.png` },
+              { source: "nodex://assets/comment.png" },
+              { source: "data:image/png;base64,AAAA" },
+            ],
+            context: {
+              version: 1,
+              records: [
+                {
+                  kind: "browser-comment",
+                  label: "Comment",
+                  payload: { screenshot: "nodex://assets/comment.png" },
+                },
+              ],
+            },
+            uploads: [
+              { name: "chosen.txt", path: "/home/chosen.txt" },
+              ...names.map((name) => ({
+                name: "Pasted text.txt",
+                path: `/pasted/${name}`,
+                pastedText: { preview: name, characterCount: 9 },
+              })),
+            ],
+          },
+        });
+      const answer = Effect.fnUntraced(function* (
+        reply: Exit.Exit<{ sequence: number }, AgentRuntimeApplicationError>,
+      ) {
+        yield* Deferred.done((yield* Queue.take(attempts)).answer, reply);
+      });
+      const refusedMessage = yield* outbox
+        .message(pasting("refused", "shared"))
+        .pipe(Effect.result, Effect.forkChild);
+      yield* answer(Exit.fail(refused));
+      assert.isTrue(Result.isFailure(yield* Fiber.join(refusedMessage)));
+      const sent = yield* outbox.message(pasting("sent", "own", "shared")).pipe(Effect.forkChild);
+      yield* answer(Exit.succeed({ sequence: 1 }));
+      yield* Fiber.join(sent);
+      // The refused message can still be sent again, so the text it shares stays, and the
+      // comment goes on showing the picture its context names.
+      assert.deepEqual(yield* Queue.takeAll(released), ["/pasted/own", "nodex://assets/sent.png"]);
+    }),
+  );
   it.effect("repeats what a busy computer failed and never delivers a message twice", () =>
     Effect.gen(function* () {
       const path = yield* directory;

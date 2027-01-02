@@ -56,6 +56,28 @@ describe("asset service", () => {
     });
   });
 
+  test("release deletes one draft's upload and nothing it does not own", async () => {
+    await withFixture(async () => {
+      const upload = { name: "a.png", mimeType: "image/png", bytes: new TextEncoder().encode("a") };
+      const first = await assetService.saveUploadedImage(upload);
+      const second = await assetService.saveUploadedImage(upload);
+      const shared = assetService.materializeCanvasImage(upload);
+      const own = path.join(fixtureRoot, second.fileName);
+      fs.writeFileSync(own, "the person's file");
+
+      await assetService.release(first.source);
+      for (const kept of [shared.source, own, `nodex://assets/..%2F${second.fileName}`, ""])
+        await assetService.release(kept);
+      expect(fs.readdirSync(path.join(fixtureRoot, "assets")).toSorted()).toEqual(
+        [second.fileName, shared.fileName].toSorted(),
+      );
+      expect(fs.existsSync(own)).toBe(true);
+
+      await assetService.release(path.join(fixtureRoot, "assets", second.fileName));
+      expect(fs.readdirSync(path.join(fixtureRoot, "assets"))).toEqual([shared.fileName]);
+    });
+  });
+
   test("saveUploadedImage rejects resources outside the raster allowlist", async () => {
     await withFixture(async () => {
       await expect(

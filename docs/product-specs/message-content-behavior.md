@@ -122,7 +122,8 @@ An Agent receives each pasted text as a line naming its file, with its first lin
 and length, and reads the file itself, so a long log never crowds out the
 conversation. The line says whether the message has words of its own; when it has
 none, the pasted text holds the request. The chat keeps its own copy with the
-message, for every later turn, hand-off and edit. Editing a sent or queued
+message, for every later turn, hand-off and edit, and the file the draft saved is
+removed once the chat has taken the message. Editing a sent or queued
 message can remove its pasted text, and keeps what is left.
 
 ### Unsent drafts
@@ -135,7 +136,8 @@ kept by where they are already saved, never by their bytes, and come back shown
 and sent from there. A comment still being written beside the transcript is kept as written,
 and its editor stays closed when the draft comes back. Every part shares one
 draft identity, which survives the first message attaching the chat's
-conversation. Sending removes the draft; a send that fails keeps it.
+conversation. Sending removes the draft; a send that fails keeps it. The copies a
+draft saved of its pictures and pasted text go once the chat has stored its own.
 
 What belongs to a live surface keeps that surface's lifetime instead: Browser
 notes stay with their Browser tab, Page references with the Page shown beside

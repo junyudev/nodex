@@ -21,14 +21,16 @@ import type {
   AgentRuntimeOutgoingSettlement,
   AgentRuntimeWithdrawInput,
 } from "../../shared/agent-runtime-api";
-import { pastedTextAttachment } from "../../shared/pasted-text-attachments";
+import { pastedTextAttachment, pastedTextFile } from "../../shared/pasted-text-attachments";
 import {
   AgentRuntimeLaunchSchema,
   AgentRuntimeMessageInputSchema,
 } from "../../shared/schemas/agent-runtime-api";
 import { MainConfig } from "../app/MainConfig";
+import { CodexAttachments } from "../codex-application/CodexAttachments";
 import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
 import { isMissingPathError, writeDurableText } from "../durable-json-file";
+import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import { AgentRuntimeApplication, AgentRuntimeApplicationError } from "./AgentRuntimeApplication";
 import { MESSAGE_WITHDRAWN, MessageWithdrawals } from "./MessageWithdrawals";
 
@@ -168,6 +170,11 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
   readonly directory: string;
   readonly application: DeliveryOperations;
   readonly withdrawals: MessageWithdrawals["Service"];
+  /** Deletes what the Composer saved for a draft once the chat has stored its own copy. */
+  readonly release?: {
+    readonly pastedText: (path: string) => Effect.Effect<void, unknown>;
+    readonly image: (source: string) => Effect.Effect<void, unknown>;
+  };
 }) {
   const { application, directory, withdrawals } = options;
   const scope = yield* Effect.scope;
@@ -302,6 +309,47 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
     }
   });
 
+  /** The chat stored these with the message, so the Composer's files have no reader left. */
+  const releaseDraftFiles = Effect.fn("AgentMessageOutbox.releaseDraftFiles")(function* (
+    sent: Entry,
+  ) {
+    const { release } = options;
+    if (!release) return;
+    const filesOf = ({ record }: Entry) => {
+      const { uploads = [], images = [], text, context } = record.send.input.message;
+      // A browser comment shows its picture from the file its context names.
+      const named = JSON.stringify([text, context]);
+      return [
+        ...uploads.flatMap(({ path, pastedText }) =>
+          pastedText ? [{ source: path, release: release.pastedText }] : [],
+        ),
+        ...images.flatMap(({ source }) =>
+          source.startsWith("data:") || named.includes(source.split(/[\\/]/u).at(-1)!)
+            ? []
+            : [{ source, release: release.image }],
+        ),
+      ];
+    };
+    const awaited = new Set(
+      [...entries.values()]
+        .filter((entry) => entry !== sent)
+        .flatMap(filesOf)
+        .map(({ source }) => source),
+    );
+    yield* Effect.forEach(
+      filesOf(sent).filter(({ source }) => !awaited.has(source)),
+      (file) =>
+        file
+          .release(file.source)
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not delete a draft file its chat already has", cause),
+            ),
+          ),
+      { discard: true },
+    );
+  });
+
   const taken = Effect.fn("AgentMessageOutbox.taken")(function* (
     entry: Entry,
     delivered: Delivered,
@@ -328,6 +376,7 @@ export const make = Effect.fn("AgentMessageOutbox.make")(function* (options: {
     yield* Deferred.succeed(entry.settled, delivered);
     yield* announce({ messageId, outcome: "delivered", threadId: delivered.threadId });
     yield* forget(entry);
+    yield* releaseDraftFiles(entry);
   });
   const untaken = Effect.fn("AgentMessageOutbox.untaken")(function* (
     entry: Entry,
@@ -536,10 +585,16 @@ export const live = Layer.effect(
   AgentMessageOutbox,
   Effect.gen(function* () {
     const { nodexHome } = yield* MainConfig;
+    const attachments = yield* CodexAttachments;
+    const assets = yield* TemporaryAssets;
     return yield* make({
       directory: join(nodexHome, "outgoing-messages"),
       application: yield* AgentRuntimeApplication,
       withdrawals: yield* MessageWithdrawals,
+      release: {
+        pastedText: (path) => attachments.removePastedText(pastedTextFile(path)),
+        image: (source) => Effect.tryPromise(() => assets.release(source)),
+      },
     });
   }),
 );

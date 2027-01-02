@@ -31,8 +31,8 @@ export interface PastedTextFiles {
 /**
  * The pasted texts of one Composer: those in the draft, and those its editor can bring back with
  * undo. Text gets a file as soon as it is pasted. The file goes once its card was taken out of the
- * draft and undo can no longer return it. A sent message keeps its files: it may still be on its
- * way after a restart.
+ * draft and undo can no longer return it. A sent message keeps its files until its chat has the
+ * message with a copy of its own.
  */
 export function createComposerPastedTexts(
   composer: Pick<ScopeHandle, "get" | "set">,
