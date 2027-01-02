@@ -14,7 +14,6 @@ const replicaCopy = byLocale((locale) => {
     newChat: t("New chat", "新聊天"),
     noProjectlessChats: t("No projectless chats", "没有无项目聊天"),
     unread: t("Unread", "未读"),
-    toggleBottomPanel: t("Toggle bottom panel", "显示/隐藏底部面板"),
     newTab: t("New tab", "新建标签页"),
     appNavigation: t("App navigation", "应用导航"),
     home: t("Home", "首页"),
