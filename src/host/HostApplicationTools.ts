@@ -110,7 +110,10 @@ export const make = Effect.gen(function* () {
   );
   const intake = yield* makeIntake(nativeUnavailable(), attachments);
   const questions = yield* makeQuestions(unavailableQuestions, intake);
-  const command = yield* makeCommands(captureHostedAppToolAuthority, intake, questions);
+  // System prompts are kept and installed on each member's own computer, not on a team's Host.
+  const command = yield* makeCommands(captureHostedAppToolAuthority, intake, questions, () =>
+    Effect.succeed([]),
+  );
   const controls = yield* makeControls(
     captureHostedAppToolAuthority,
     null,

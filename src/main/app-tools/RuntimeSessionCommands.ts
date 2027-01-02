@@ -1,6 +1,8 @@
 import { withSessionUrl } from "../../shared/nodex-app-tools/reference-urls";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { readModelPolicyFailure } from "../../shared/model-policy";
+import { namedSystemPrompt, type ChatSystemPrompt } from "../../shared/system-prompts";
+import type { SystemPromptsService } from "../system-prompts/SystemPrompts";
 import { RUNTIME_MODE_RANK } from "@nodex/agent-runtime/contracts";
 import { sessionQuestionSchema } from "../../shared/nodex-app-tools/session-question-schema";
 import type { SessionQuestionIntake } from "./SessionQuestionIntake";
@@ -33,6 +35,7 @@ export const makeWithCapture = (
   capture: AppToolAuthorityCapture,
   intake: SessionMessageIntake,
   questions: SessionQuestionIntake,
+  systemPrompts: SystemPromptsService["options"],
   presentFork: ForkScenePresentation = () => Effect.logDebug("No Workbench for fork presentation"),
 ) =>
   Effect.gen(function* () {
@@ -209,6 +212,25 @@ export const makeWithCapture = (
           RUNTIME_MODE_RANK[request.runtimeMode] > RUNTIME_MODE_RANK[callerFacts.runtimeMode]
         )
           return toolFailure("runtime_mode_escalation_denied");
+        let systemPrompt: ChatSystemPrompt | undefined;
+        if (request.systemPrompt !== undefined) {
+          const options = yield* systemPrompts(projectId);
+          systemPrompt = namedSystemPrompt(options, request.systemPrompt)?.prompt;
+          if (!systemPrompt)
+            return toolFailure(
+              "system_prompt_unavailable",
+              options.length > 0
+                ? "Not exactly one system prompt has that name. Use the id of one of these, or leave systemPrompt out."
+                : "This Project has no system prompts to choose from. Leave systemPrompt out.",
+              {
+                systemPrompts: options.map(({ id, prompt }) => ({
+                  id,
+                  name: prompt.name,
+                  ...(prompt.mod && { mod: prompt.mod.name }),
+                })),
+              },
+            );
+        }
         const selection = callerFacts.modelSelection;
         const operation = yield* admitOperation(input, authority, core.identity.profileId, request);
         if (!operation.success) return operation.result;
@@ -220,6 +242,7 @@ export const makeWithCapture = (
           sessionId: deriveSessionDispatchIdentity(operationId, "session", acceptedAtMs),
           projectId,
           title: request.title ?? NEW_CHAT_TITLE,
+          ...(systemPrompt && { systemPrompt }),
           sender: {
             threadId: hosted?.threadId ?? input.caller.threadId,
             runId: null,

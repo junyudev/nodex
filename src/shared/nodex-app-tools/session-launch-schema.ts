@@ -44,6 +44,15 @@ export const createSessionSchema = z.strictObject({
     .optional(),
   reasoningEffort: z.enum(CODEX_REQUEST_EFFORTS).optional(),
   runtimeMode: AgentRuntimeModeSchema.optional(),
+  systemPrompt: z
+    .string()
+    .regex(/\S/, "Must contain a non-whitespace character")
+    .min(1)
+    .max(512)
+    .describe(
+      "Name or id of the person's or a Mod's system prompt to start with. Use one they ask for or whose name fits the work. An unknown name returns the list.",
+    )
+    .optional(),
   idempotencyKey: idempotencyKeySchema.optional(),
 });
 

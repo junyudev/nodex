@@ -38,6 +38,7 @@ import * as Effect from "effect/Effect";
 import { GitWorkerRuntime } from "../host-runtime/GitWorkerRuntime";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import { NodexAgentApplication } from "../nodex-agent-application/NodexAgentApplication";
+import { SystemPrompts } from "../system-prompts/SystemPrompts";
 import { TerminalSessions } from "../terminal-runtime/TerminalSessions";
 import { CodexAccount } from "../codex-application/CodexAccount";
 import { WorkspaceDependencyRuntime } from "../host-runtime/WorkspaceDependencyRuntime";
@@ -87,6 +88,7 @@ export const hostToolTestServices = Layer.mergeAll(
   Layer.mock(CodexNativeThreadLookup, {}),
   Layer.mock(TemporaryAssets, {} as never),
   Layer.mock(WorkApplication, {}),
+  Layer.mock(SystemPrompts, {}),
   Layer.mock(CodexTurnPresentation, {} as never),
   Layer.mock(NodexAppToolAuthority, {}),
   Layer.mock(WorkbenchAgentBridge, {} as never),
