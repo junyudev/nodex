@@ -29,7 +29,7 @@ import {
   useState,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useSortable } from "@dnd-kit/sortable";
 import { useCombinedRefs, type Transform } from "@dnd-kit/utilities";
 import {
@@ -362,6 +362,69 @@ function normalizeProjectSources(project: Project): string[] {
   return localProjectSourceRoots(project.sources).filter((root) => root.trim().length > 0);
 }
 
+/** Rows on their way out stop counting at once, so a chat in both bodies still has one row. */
+function CodexSidebarDisclosureBody({
+  className,
+  children,
+}: {
+  className: string;
+  children: ReactNode;
+}) {
+  const present = useIsPresent();
+  return (
+    <div className={className} inert={!present}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The rows under a heading or a Project, folding and unfolding in place. What a folded list still
+ * shows unfolds while the rest folds away, so the change never jumps.
+ */
+function CodexSidebarDisclosure({
+  expanded,
+  foldedContent,
+  contentClassName,
+  children,
+  ...bodyProps
+}: {
+  expanded: boolean;
+  foldedContent?: ReactNode;
+  contentClassName: string;
+  children: ReactNode;
+  "data-app-action-sidebar-section-body-motion"?: "";
+  "data-app-action-sidebar-project-list-motion"?: "";
+}) {
+  const disclosureTransition = resolveCodexSidebarDisclosureTransition(useResolvedReducedMotion());
+  const content = expanded ? children : foldedContent;
+  return (
+    <AnimatePresence initial={false}>
+      {content ? (
+        <motion.div
+          key={expanded ? "rows" : "folded"}
+          initial={{ height: 0, opacity: 0 }}
+          animate={{
+            height: "auto",
+            opacity: 1,
+            transitionEnd: {
+              overflow: "visible",
+            },
+          }}
+          exit={{ height: 0, opacity: 0, overflow: "hidden" }}
+          transition={disclosureTransition}
+          className="overflow-hidden"
+          {...bodyProps}
+        >
+          <CodexSidebarDisclosureBody className={contentClassName}>
+            {content}
+          </CodexSidebarDisclosureBody>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
+}
+
 export function CodexSidebarSection({
   heading,
   collapsed,
@@ -377,8 +440,10 @@ export function CodexSidebarSection({
 }: {
   heading: string;
   collapsed: boolean;
+  /** The row a collapsed section still shows: the chat on screen, when it is in there. */
   collapsedContent?: ReactNode;
-  onToggle: () => void;
+  /** Left out where the heading only names its rows, with nothing to unfold. */
+  onToggle?: () => void;
   onMove?: (direction: -1 | 1) => void;
   /** Shown only while collapsed. */
   status?: ReactNode;
@@ -390,7 +455,6 @@ export function CodexSidebarSection({
   tool?: ReactNode;
   children: ReactNode;
 }) {
-  const disclosureTransition = resolveCodexSidebarDisclosureTransition(useResolvedReducedMotion());
   return (
     <div
       className="px-row-x"
@@ -403,35 +467,39 @@ export function CodexSidebarSection({
           <div className="min-w-0 flex-1 text-base font-medium text-tertiary">
             <div className="group/projects-section-header flex items-center justify-between gap-2">
               <div className="flex min-w-0 flex-1">
-                <button
-                  {...headingButtonProps}
-                  ref={headingButtonRef}
-                  type="button"
-                  data-app-action-sidebar-section-toggle=""
-                  className="group/section-toggle flex min-w-0 flex-1 cursor-interaction items-center gap-1 rounded-md py-0.5 pr-1 text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring"
-                  aria-expanded={!collapsed}
-                  onClick={(event) => {
-                    headingButtonProps?.onClick?.(event);
-                    if (!event.defaultPrevented) onToggle();
-                  }}
-                  onKeyDown={(event) => {
-                    headingButtonProps?.onKeyDown?.(event);
-                    if (event.defaultPrevented) return;
-                    if (!event.altKey || !onMove) return;
-                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-                    event.preventDefault();
-                    onMove(event.key === "ArrowUp" ? -1 : 1);
-                  }}
-                >
-                  <span className="min-w-0 truncate-fade">{heading}</span>
-                  <ChevronDownIcon
-                    className={cn(
-                      CODEX_SIDEBAR_DISCLOSURE_CHEVRON_CLASS,
-                      "group-hover/section-toggle:opacity-100 group-focus-visible/section-toggle:opacity-100",
-                      collapsed && "-rotate-90",
-                    )}
-                  />
-                </button>
+                {onToggle ? (
+                  <button
+                    {...headingButtonProps}
+                    ref={headingButtonRef}
+                    type="button"
+                    data-app-action-sidebar-section-toggle=""
+                    className="group/section-toggle flex min-w-0 flex-1 cursor-interaction items-center gap-1 rounded-md py-0.5 pr-1 text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring"
+                    aria-expanded={!collapsed}
+                    onClick={(event) => {
+                      headingButtonProps?.onClick?.(event);
+                      if (!event.defaultPrevented) onToggle();
+                    }}
+                    onKeyDown={(event) => {
+                      headingButtonProps?.onKeyDown?.(event);
+                      if (event.defaultPrevented) return;
+                      if (!event.altKey || !onMove) return;
+                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                      event.preventDefault();
+                      onMove(event.key === "ArrowUp" ? -1 : 1);
+                    }}
+                  >
+                    <span className="min-w-0 truncate-fade">{heading}</span>
+                    <ChevronDownIcon
+                      className={cn(
+                        CODEX_SIDEBAR_DISCLOSURE_CHEVRON_CLASS,
+                        "group-hover/section-toggle:opacity-100 group-focus-visible/section-toggle:opacity-100",
+                        collapsed && "-rotate-90",
+                      )}
+                    />
+                  </button>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate-fade py-0.5 pr-1">{heading}</span>
+                )}
               </div>
               {actions ? (
                 <div className={CODEX_SIDEBAR_SECTION_ACTIONS_CLASS}>{actions}</div>
@@ -444,28 +512,20 @@ export function CodexSidebarSection({
             </div>
           </div>
         </div>
-        <AnimatePresence initial={false}>
-          {!collapsed || collapsedContent ? (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{
-                height: "auto",
-                opacity: 1,
-                transitionEnd: {
-                  overflow: "visible",
-                },
-              }}
-              exit={{ height: 0, opacity: 0, overflow: "hidden" }}
-              transition={disclosureTransition}
-              className="overflow-hidden"
-              data-app-action-sidebar-section-body-motion=""
-            >
-              <div className="flex flex-col gap-px pt-1">
-                {collapsed ? collapsedContent : children}
+        <CodexSidebarDisclosure
+          expanded={!collapsed}
+          foldedContent={
+            collapsedContent ? (
+              <div role="list" aria-label={heading}>
+                {collapsedContent}
               </div>
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
+            ) : null
+          }
+          contentClassName="flex flex-col gap-px pt-1"
+          data-app-action-sidebar-section-body-motion=""
+        >
+          {children}
+        </CodexSidebarDisclosure>
       </div>
     </div>
   );
@@ -1205,6 +1265,7 @@ export function CodexProjectRow({
   inboxWaiting = false,
   chatsListed = expanded,
   mix = false,
+  collapsedContent,
   children,
 }: {
   project: Project;
@@ -1248,6 +1309,8 @@ export function CodexProjectRow({
    * open. A solo or mute shows at rest beside the Inbox count with or without them.
    */
   mix?: boolean;
+  /** The row a folded Project still shows: the chat on screen, when it is in there. */
+  collapsedContent?: ReactNode;
   children?: ReactNode;
 }) {
   const intl = useIntl();
@@ -1344,7 +1407,11 @@ export function CodexProjectRow({
     <CodexProjectChildrenDisclosure
       animate={animateChildren}
       expanded={expanded}
-      motionKey={`${project.id}-tasks`}
+      foldedContent={
+        collapsedContent ? (
+          <CodexProjectSessionList project={project}>{collapsedContent}</CodexProjectSessionList>
+        ) : null
+      }
     >
       {children}
     </CodexProjectChildrenDisclosure>
@@ -1640,47 +1707,32 @@ export function CodexProjectRow({
 function CodexProjectChildrenDisclosure({
   animate,
   expanded,
-  motionKey,
+  foldedContent,
   children,
 }: {
   animate: boolean;
   expanded: boolean;
-  motionKey: string;
+  foldedContent: ReactNode;
   children: ReactNode;
 }) {
-  const disclosureTransition = resolveCodexSidebarDisclosureTransition(useResolvedReducedMotion());
   if (!animate) {
-    if (!expanded) return null;
-
-    return (
+    const content = expanded ? children : foldedContent;
+    return content ? (
       <div className="mt-0.5" data-app-action-sidebar-project-list-static="">
-        {children}
+        {content}
       </div>
-    );
+    ) : null;
   }
 
   return (
-    <AnimatePresence initial={false}>
-      {expanded ? (
-        <motion.div
-          key={motionKey}
-          initial={{ height: 0, opacity: 0 }}
-          animate={{
-            height: "auto",
-            opacity: 1,
-            transitionEnd: {
-              overflow: "visible",
-            },
-          }}
-          exit={{ height: 0, opacity: 0, overflow: "hidden" }}
-          transition={disclosureTransition}
-          className="overflow-hidden"
-          data-app-action-sidebar-project-list-motion=""
-        >
-          <div className="pt-0.5">{children}</div>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>
+    <CodexSidebarDisclosure
+      expanded={expanded}
+      foldedContent={foldedContent}
+      contentClassName="pt-0.5"
+      data-app-action-sidebar-project-list-motion=""
+    >
+      {children}
+    </CodexSidebarDisclosure>
   );
 }
 

@@ -73,6 +73,7 @@ export type CommandPaletteShellCommandId =
   | "settleThread"
   | "wakeThread"
   | "openThreadInNewWindow"
+  | "showThreadInSidebar"
   | typeof TOGGLE_SIDEBAR_COMMAND_ID
   | "toggleSidePanel"
   | typeof TOGGLE_TERMINAL_COMMAND_ID
@@ -159,6 +160,7 @@ export function isCommandPaletteShellCommandId(id: string): id is CommandPalette
     id === "settleThread" ||
     id === "wakeThread" ||
     id === "openThreadInNewWindow" ||
+    id === "showThreadInSidebar" ||
     id === TOGGLE_SIDEBAR_COMMAND_ID ||
     id === "toggleSidePanel" ||
     id === TOGGLE_TERMINAL_COMMAND_ID ||
@@ -443,6 +445,21 @@ export function buildCommandPaletteCommands(
         shortcut: shortcutLabel("openThreadInNewWindow"),
         disabled: sessionCommandDisabled || !context.canOpenSessionInNewWindow,
       },
+    ),
+    command(
+      "showThreadInSidebar",
+      "Chat",
+      {
+        id: "lib.commandPaletteCommands.showInSidebar.title",
+        defaultMessage: "Show chat in sidebar",
+      },
+      {
+        id: "lib.commandPaletteCommands.showInSidebar.description",
+        defaultMessage: "Bring the active chat’s row into view in the sidebar",
+      },
+      ["show", "reveal", "locate", "find", "chat", "thread", "session", "sidebar", "where"],
+      1095,
+      { shortcut: shortcutLabel("showThreadInSidebar"), disabled: sessionCommandDisabled },
     ),
     ...(context.activeSessionCanManage
       ? [

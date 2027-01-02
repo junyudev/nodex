@@ -9,6 +9,7 @@ import {
   ChatIcon,
   MoveToLeftPaneIcon,
   MoveToRightPaneIcon,
+  SidebarVisibleIcon,
   SidePanelSideChatIcon,
 } from "@/components/shared/icons";
 import type { SnoozeEnd } from "@/lib/chat-snooze";
@@ -301,6 +302,7 @@ function ChatActionItems({
     canCopySessionId: Boolean(model.threadId),
     canCopyLink: Boolean(model.sessionId),
     canCopyMarkdown: Boolean(model.threadId && actions.onCopyConversationMarkdown),
+    canShowInSidebar: actions.onShowThreadInSidebar !== undefined,
     canOpenInNewWindow: Boolean(router && model.sessionId && canShowNativeContextMenu()),
     canArchive: canArchiveThread,
   });
@@ -355,6 +357,7 @@ function ChatActionItems({
         }),
       ),
     [actionIds.copyConversationMarkdown]: () => void actions.onCopyConversationMarkdown?.(),
+    [actionIds.showInSidebar]: () => actions.onShowThreadInSidebar?.(),
     [actionIds.openInNewWindow]: () =>
       void handleAction(
         async () => {
@@ -409,6 +412,8 @@ function ChatActionItems({
     const leftSlot =
       item.id === "new-side-chat" ? (
         <SidePanelSideChatIcon className={menuIconClassName} />
+      ) : item.id === actionIds.showInSidebar ? (
+        <SidebarVisibleIcon className={menuIconClassName} />
       ) : item.iconKey ? (
         <NativeMenuIcon iconKey={item.iconKey} />
       ) : undefined;

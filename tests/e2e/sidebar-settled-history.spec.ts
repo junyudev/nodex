@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import {
   requireSidebarSettledHistoryFacts,
+  SIDEBAR_SETTLED_HISTORY_OPEN_CHATS,
   SIDEBAR_SETTLED_HISTORY_CHATS as settledChats,
   SIDEBAR_SETTLED_HISTORY_SCENARIO_ID,
 } from "../../scripts/scenarios/scenarios/sidebar-settled-history";
@@ -14,6 +15,17 @@ const THREAD_TITLE = "data-app-action-sidebar-thread-title";
 const SETTLED_TOTAL = settledChats.length;
 
 const section = (page: Page, heading: string) => page.locator(`[${HEADING}="${heading}"]:visible`);
+// A list folding away is inert, and its rows no longer count.
+const currentRow = (page: Page) =>
+  page.locator(`${THREAD_ROW}[aria-current="page"]:not([inert] *):visible`);
+
+async function openFromPalette(page: Page, name: string) {
+  const palette = page.getByRole("dialog", { name: "Command palette", exact: true });
+  await page.keyboard.press("ControlOrMeta+k");
+  await palette.getByRole("combobox", { name: "Command palette search" }).fill(name);
+  await palette.getByRole("option").filter({ hasText: name }).first().click();
+  await expect(palette).toBeHidden();
+}
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
   const path = testInfo.outputPath(`${name}.png`);
@@ -27,7 +39,7 @@ async function shelfTitles(shelf: Locator): Promise<string[]> {
     .evaluateAll((nodes, attr) => nodes.map((node) => node.getAttribute(attr) ?? ""), THREAD_TITLE);
 }
 
-test("browses every settled chat from the shelf to the end of the Settled page", async ({}, testInfo) => {
+test("finds and browses settled chats from the shelf to the end of the Settled page", async ({}, testInfo) => {
   await withElectronScenario(
     {
       label: "sidebar-settled-history",
@@ -54,8 +66,30 @@ test("browses every settled chat from the shelf to the end of the Settled page",
       const settled = section(page, "Settled");
       const pager = settled.locator('[role="listitem"]').filter({ hasText: /Show|View all/ });
 
+      const toggle = settled.locator("[data-app-action-sidebar-section-toggle]");
+      const oldest = settledChats.at(-1)!.title;
+
+      await test.step("give the oldest chat its one row while Settled stays collapsed", async () => {
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await openFromPalette(page, oldest);
+        await expect.poll(() => shelfTitles(settled)).toEqual([oldest]);
+        await expect(currentRow(page)).toBeInViewport();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await capture(page, testInfo, "settled-collapsed-chat-on-screen");
+
+        // The row goes when another chat opens, and a folded Project stays folded around the next.
+        const open = SIDEBAR_SETTLED_HISTORY_OPEN_CHATS[0];
+        await openFromPalette(page, open.title);
+        await expect(currentRow(page)).toHaveAttribute(THREAD_TITLE, open.title);
+        await expect.poll(() => shelfTitles(settled)).toEqual([]);
+        const projects = section(page, "Projects");
+        await expect.poll(() => shelfTitles(projects)).toEqual([open.title]);
+        await expect(
+          projects.locator('[data-app-action-sidebar-project-collapsed="false"]'),
+        ).toHaveCount(0);
+      });
+
       await test.step("count every settled chat and reveal the shelf up to its limit", async () => {
-        const toggle = settled.locator("[data-app-action-sidebar-section-toggle]");
         await toggle.click();
         await expect(toggle).toHaveAttribute("aria-expanded", "true");
         // The pager counts every settled chat before the shelf has read them all.
@@ -73,6 +107,22 @@ test("browses every settled chat from the shelf to the end of the Settled page",
           .toEqual(settledChats.slice(0, 60).map((chat) => chat.title));
         await expect(pager.getByRole("button", { name: "Show more", exact: true })).toHaveCount(0);
         await capture(page, testInfo, "settled-shelf-view-all");
+      });
+
+      await test.step("list a chat past the shelf's rows and find it again from the chat", async () => {
+        await openFromPalette(page, oldest);
+        await expect
+          .poll(() => shelfTitles(settled))
+          .toEqual([...settledChats.slice(0, 60).map((chat) => chat.title), oldest]);
+        await expect(currentRow(page)).toBeInViewport();
+
+        const sidebar = page.locator("[data-app-action-sidebar-scroll]:visible");
+        await sidebar.hover();
+        await page.mouse.wheel(0, -10_000);
+        await expect(currentRow(page)).not.toBeInViewport();
+        await page.getByRole("button", { name: "Chat actions", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Show in sidebar", exact: true }).click();
+        await expect(currentRow(page)).toBeInViewport();
       });
 
       const list = page.locator("[data-settled-chats-list]");

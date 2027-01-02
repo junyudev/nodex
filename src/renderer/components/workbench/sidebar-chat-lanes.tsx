@@ -100,7 +100,7 @@ export function SidebarChatLaneSection({
   extraPages,
   onExtraPagesChange,
   forcedVisibleKey,
-  collapsedThreadKey,
+  hidden = false,
   fold = null,
   actions,
   tool,
@@ -130,8 +130,10 @@ export function SidebarChatLaneSection({
   onOpenPage?: () => void;
   extraPages: number;
   onExtraPagesChange: (extraPages: number) => void;
+  /** The chat on screen. The lane holding it shows its row even while collapsed or hidden. */
   forcedVisibleKey: string | null;
-  collapsedThreadKey?: string;
+  /** The reader leaves this lane out, so it shows only while it holds the chat on screen. */
+  hidden?: boolean;
   /**
    * Folds the rows from `from` on behind one row that counts the chats it hides and says when they
    * return, as the Snoozed lane does with chats returning later.
@@ -147,6 +149,19 @@ export function SidebarChatLaneSection({
   const intl = useIntl();
   const heading = intl.formatMessage(SHELF_HEADINGS[shelf]);
   const settled = state.kind === "ready";
+  const shownThreadKey =
+    forcedVisibleKey !== null && threadKeys.includes(forcedVisibleKey) ? forcedVisibleKey : null;
+  const shownRow = shownThreadKey === null ? null : renderThread(shownThreadKey);
+  if (hidden)
+    return shownRow ? (
+      <CodexSidebarSection heading={heading} collapsed collapsedContent={shownRow}>
+        {null}
+      </CodexSidebarSection>
+    ) : null;
+  // The chat on screen can be listed before the lane has read any chat of its own.
+  const nothingRead = !settled && threadKeys.every((threadKey) => threadKey === shownThreadKey);
+  // A lane that reads nothing while collapsed counts its chats only once it has read them.
+  const count = nothingRead ? 0 : Math.max(threadKeys.length, total ?? 0);
   if (threadKeys.length === 0 && settled && !SHELF_EMPTY_TEXT[shelf]) return null;
   if (threadKeys.length === 0 && !settled && shelf !== "active" && shelf !== "settled") return null;
   const foldLabel = fold
@@ -169,7 +184,7 @@ export function SidebarChatLaneSection({
       heading={heading}
       collapsed={collapsed}
       onToggle={onToggle}
-      collapsedContent={collapsed && collapsedThreadKey ? renderThread(collapsedThreadKey) : null}
+      collapsedContent={shownRow}
       tool={tool}
       actions={
         onOpenPage ? (
@@ -187,8 +202,8 @@ export function SidebarChatLaneSection({
             status={attention}
             label={SIDEBAR_GROUP_STATUS_LABELS[attention]}
           />
-        ) : threadKeys.length > 0 ? (
-          <SidebarTrailingCount>{threadKeys.length}</SidebarTrailingCount>
+        ) : count > 0 ? (
+          <SidebarTrailingCount>{count}</SidebarTrailingCount>
         ) : null
       }
     >
@@ -252,7 +267,7 @@ export function SidebarChatLaneSection({
                   {renderRows
                     ? renderRows(pagination.visibleItems)
                     : pagination.visibleItems.map((threadKey) => renderThread(threadKey))}
-                  {pagination.visibleItems.length === 0 || state.kind === "error" ? (
+                  {pagination.visibleItems.length === 0 || nothingRead || state.kind === "error" ? (
                     <ShelfFallback shelf={shelf} state={state} onRetry={onRetry} />
                   ) : null}
                 </SidebarPaginatedRows>

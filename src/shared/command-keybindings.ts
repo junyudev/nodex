@@ -663,6 +663,15 @@ export const CODEX_COMMAND_REGISTRY = [
     EDITABLE_SHORTCUT,
     [],
   ),
+  command(
+    "showThreadInSidebar",
+    "Show chat in sidebar",
+    "Bring the current chat's row into view in the sidebar",
+    45,
+    "app",
+    EDITABLE_SHORTCUT,
+    [],
+  ),
   command("quickChat", "New quick chat", "Start a quick chat", 50, "app", EDITABLE_SHORTCUT, [
     "CmdOrCtrl+Alt+N",
   ]),
@@ -1457,6 +1466,10 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.openThreadInNewWindow.title",
     defaultMessage: "Open chat in new window",
   },
+  showThreadInSidebar: {
+    id: "command.showThreadInSidebar.title",
+    defaultMessage: "Show chat in sidebar",
+  },
   quickChat: {
     id: "command.quickChat.title",
     defaultMessage: "New quick chat",
@@ -1775,6 +1788,10 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   openThreadInNewWindow: {
     id: "command.openThreadInNewWindow.description",
     defaultMessage: "Open the current chat in a new window",
+  },
+  showThreadInSidebar: {
+    id: "command.showThreadInSidebar.description",
+    defaultMessage: "Bring the current chat's row into view in the sidebar",
   },
   quickChat: {
     id: "command.quickChat.description",

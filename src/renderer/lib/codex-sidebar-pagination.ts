@@ -37,6 +37,25 @@ export interface CodexSidebarPaginationResult<T> {
   showPager: boolean;
 }
 
+/**
+ * The item a dropped row goes before, or null for the end of the list. The forced row can leave a
+ * gap above it, so the row goes right after the one it was dropped under rather than before the
+ * next one on screen.
+ */
+export function resolvePaginatedDropTarget(input: {
+  /** Every item, in list order. */
+  readonly keys: readonly string[];
+  /** The rows on screen with the dropped one in its new place. */
+  readonly visibleKeys: readonly string[];
+  readonly activeKey: string;
+}): string | null {
+  const index = input.visibleKeys.indexOf(input.activeKey);
+  const above = input.visibleKeys[index - 1];
+  if (above === undefined) return input.visibleKeys[index + 1] ?? null;
+  const rest = input.keys.filter((key) => key !== input.activeKey);
+  return rest[rest.indexOf(above) + 1] ?? null;
+}
+
 export function paginateCodexSidebarItems<T>(input: {
   items: readonly T[];
   getKey: (item: T) => string;

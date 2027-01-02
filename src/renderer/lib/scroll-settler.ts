@@ -4,11 +4,15 @@ const SETTLE_MS = 2_000;
 /** Gestures that mean the reader is choosing a position, so a move in progress must let go. */
 const READER_GESTURES = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
 
+/** A row this many of its own heights away is a step along the list. Farther is another place. */
+const STEP_ROWS = 3;
+
 export interface ScrollSettler {
   /** Returns to a position the reader left. */
   readonly restore: (top: number) => void;
   /**
-   * Brings a row into view by the smallest move. `find` may answer null until the row mounts.
+   * Brings a row into view: by the smallest move when it is a few rows away, and to the middle,
+   * among its neighbours, when it is farther. `find` may answer null until the row mounts.
    * `onSettled` runs once, when the row is in view or the reveal ends without it.
    */
   readonly reveal: (find: () => HTMLElement | null, onSettled: (inView: boolean) => void) => void;
@@ -32,7 +36,9 @@ function scrollTopShowing(element: HTMLElement, row: HTMLElement, from: number):
   const highest = box.top + offset - readPadding(style.scrollPaddingTop);
   const lowest =
     box.bottom + offset + readPadding(style.scrollPaddingBottom) - element.clientHeight;
-  return Math.max(0, Math.min(highest, Math.max(lowest, from)));
+  const nearest = Math.min(highest, Math.max(lowest, from));
+  const top = Math.abs(nearest - from) > STEP_ROWS * box.height ? (highest + lowest) / 2 : nearest;
+  return Math.max(0, top);
 }
 
 /**

@@ -69,6 +69,7 @@ const commandHandlers: CommandPaletteShellCommandHandlers = {
   settleThread: ignore,
   wakeThread: ignore,
   openThreadInNewWindow: ignore,
+  showThreadInSidebar: ignore,
   toggleSidebar: ignore,
   toggleSidePanel: ignore,
   toggleFullView: ignore,
