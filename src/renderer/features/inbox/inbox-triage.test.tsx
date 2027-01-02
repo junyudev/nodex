@@ -370,6 +370,54 @@ describe("InboxTriage", () => {
     await waitFor(() => expect(commands.confirm).toHaveBeenCalledWith(offered, kept));
   });
 
+  test("Handle manually follows what the row recommends, and advice that just landed ignores a click meant for it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const commands = actions();
+      const view = (message: InboxItem) => (
+        <TestQueryProvider>
+          <InboxTriageWithRowEdits
+            item={message}
+            projects={[]}
+            agents={inboxAgentsFixture()}
+            policy={{ kind: "automatic" }}
+            actions={commands}
+            manualDraft={null}
+            groupedWithKey={null}
+            menu={() => <button type="button">Message actions</button>}
+            onOpenPage={vi.fn()}
+            onManualDraftChange={vi.fn()}
+          >
+            {({ actions: row }) => row}
+          </InboxTriageWithRowEdits>
+        </TestQueryProvider>
+      );
+      const names = () =>
+        screen
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+      const rendered = renderWithAppMaitai(
+        view(item({ suggestionState: "pending", proposal: null })),
+      );
+      // Nothing is suggested yet, so deciding by hand is the nearest thing to a next step.
+      expect(names().slice(-2)).toEqual(["Handle manually", "Stop suggesting"]);
+
+      const landed = item();
+      rendered.rerender(view(landed));
+      expect(names().slice(0, 2)).toEqual(["Message actions", "Handle manually"]);
+      await click("New chat in Nodex");
+      expect(commands.confirm).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      await click("New chat in Nodex");
+      expect(commands.confirm).toHaveBeenCalledExactlyOnceWith(landed.proposal);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a new chat's place to work is switched beside its model, shown on the decision, and sent", async () => {
     const agents = inboxAgentsFixture();
     const commands = renderTriage({ agents });

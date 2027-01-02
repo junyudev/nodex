@@ -249,6 +249,31 @@ test("an advised answer is the question's own option, moved to the end", async (
   );
 });
 
+test("advice that just landed is not sent by a click meant for what it replaced", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const handlers = props();
+    const asked = row("review");
+    const view = (item: typeof asked) => <InboxTurnRow item={item} {...handlers} />;
+    const rendered = renderWithAppMaitai(view({ ...asked, suggestionState: "pending" }));
+    rendered.rerender(view(advised(asked, { type: "reply", body: "Update the docs." })));
+    const send = async () =>
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+        await Promise.resolve();
+      });
+    await send();
+    expect(handlers.onDecide).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await send();
+    expect(handlers.onDecide).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("advice to settle ends the row with Settle chat and confirms the advice", async () => {
   const handlers = props();
   renderWithAppMaitai(

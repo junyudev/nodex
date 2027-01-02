@@ -70,6 +70,7 @@ import {
 } from "./inbox-tidy";
 import type { InboxTriageParts } from "./inbox-triage";
 import type { InboxActions } from "./use-inbox-actions";
+import { useAdviceArriving } from "./use-advice-arriving";
 import { useInboxClock } from "./use-inbox-clock";
 
 const DRAG_ACTIVATION_PX = 6;
@@ -141,6 +142,9 @@ function FollowUpRow({
           intl,
         )
       : null;
+  const arriving = useAdviceArriving(
+    suggested && move?.kind === "proposal" ? move.proposal.proposalId : null,
+  );
   const advising = item.suggestionState === "pending";
   const openPage = () => context.onOpenPage(item.pageId);
   const openPageLabel = intl.formatMessage({
@@ -266,6 +270,7 @@ function FollowUpRow({
                 move.kind === "proposal" ? INBOX_ACTION_ICONS[move.proposal.action.type] : ChatIcon
               }
               variant="outline"
+              arriving={arriving}
               onClick={() => context.onConfirm([move])}
             />
           </span>

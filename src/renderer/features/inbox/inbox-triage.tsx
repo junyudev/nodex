@@ -3,6 +3,7 @@ import { useInboxSkillAvailability, InboxSkillToggles } from "./inbox-skill-revi
 import { inboxActionSkills, inboxScopeProjectId } from "../../../shared/inbox";
 import { inboxAgentChoiceOf, inboxAssignedAgent } from "../../../shared/inbox-assignment";
 import { useSpaceHostAvailable } from "@/lib/space-host-runtime";
+import { useAdviceArriving } from "./use-advice-arriving";
 import { useInboxClock } from "./use-inbox-clock";
 import { loadPageDocumentMaterialization } from "@/lib/page-prompt-context";
 import { toast } from "@/components/ui/toast";
@@ -503,6 +504,9 @@ export function InboxTriage({
     suggestionsOffered: inboxSuggestionsOffered(policy),
     grouped: groupedWithKey != null,
   });
+  const arriving = useAdviceArriving(
+    model.kind === "suggestion" ? model.proposal.proposalId : null,
+  );
   const handled = useInboxOutcome(item);
   const done = () => void actions.setState([item.pageId], "done");
   const keep = () => void actions.keep([item.pageId]);
@@ -876,6 +880,7 @@ export function InboxTriage({
                 }
                 target={presentation.target}
                 variant={variant}
+                arriving={arriving}
                 why={
                   <SuggestionWhy
                     proposal={proposal}

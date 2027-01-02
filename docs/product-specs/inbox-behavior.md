@@ -1120,7 +1120,11 @@ suggestion to confirm, and toward the end while there is none, beside the
 spinner, before `Retry`, or last.
 
 The row ends with its decision, flush with the card's right edge, so the step
-the row recommends is always in the same horizontal place. A labeled action
+the row recommends is always in the same horizontal place. When advice lands in
+a row already on screen, its decision covers the place of the icons before it. For
+its first half second it therefore ignores clicks, without looking any different,
+so a click meant for one of those icons never confirms it. Advice for a Turn or a
+follow-up lands the same way. A labeled action
 always has an edge: solid when it is that step, outlined when it is the
 alternative just before it, such as `Handle manually` beside `Retry` or an
 outdated suggestion beside `Suggest again`. With no step to recommend, as on a
