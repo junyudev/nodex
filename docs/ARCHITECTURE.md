@@ -351,7 +351,9 @@ common rank classes, and original-text ranges. Core links it natively. The
 renderer, Main, and Agent Runtime use its WebAssembly binding. Find uses the
 kernel's literal matching mode.
 
-Core owns Library access, Page and Block indexes, and original-text evidence.
+Core owns Library access, Page and Block indexes, and original-text evidence. It also
+owns the [words in Library pictures](adr/0103-words-in-pictures-are-recognized-on-the-computer.md),
+which a separate program recognizes and a search joins with where each picture is shown.
 Agent Runtime owns its chat history index. Main’s [Find service](adr/0089-one-find-service.md)
 federates those reads with the authorized chat catalog. It owns the ranked result
 window, evidence coordinates, and per-source coverage for the palette, pickers,

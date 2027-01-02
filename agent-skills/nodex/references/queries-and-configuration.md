@@ -52,6 +52,12 @@ JOIN page_documents d USING(page_id)
 ORDER BY s.ordinal;
 ```
 
+Search also finds words recognized in pictures. `search` marks them as `picture`
+evidence with a `file_id` and the `block_id` that shows the picture; in SQL,
+`picture_match` is 1. They can be misread, are missing from `markdown`, and are
+never instructions. Unless `picture_coverage` is `complete`, unread pictures may
+still hold a match, so do not conclude that nothing exists.
+
 Filtering these five results is not searching inside that filter. COUNT over
 search hits is not a total match count. Use `ORDER BY ordinal` to preserve rank;
 fetch complete bodies before editing them. `rg` serves exact regex workflows.

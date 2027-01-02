@@ -49,7 +49,7 @@ desktop control in a Nodex chat.
 | `page_documents`                                                       | One current Page body                             | `page_id`, `markdown`, `body_etag`; one-to-one with Pages                                                                                                                             |
 | Bound Source, e.g. `tasks`                                             | One active member Page                            | `page_id`, `title`, `data_source_id`, `membership_revision`, `value_revisions`, Property columns                                                                                      |
 | `view_rows(VIEW_ID)`                                                   | One Page occurrence in a saved View               | `occurrence_id`, `page_id`, `group_key`, `subgroup_key`, `parent_occurrence_id`, `ordinal`; a Page can occur repeatedly                                                               |
-| `search_hits(QUERY, K)`                                                | One of the top K Page search hits                 | `page_id`, `title`, `snippet`, `coverage`, `ordinal`; Page identities are deduplicated                                                                                                |
+| `search_hits(QUERY, K)`                                                | One of the top K Page search hits                 | `page_id`, `title`, `snippet`, `picture_match`, `coverage`, `picture_coverage`, `ordinal`; Page identities are deduplicated                                                           |
 | `databases`, `data_sources`, `properties`, `property_options`, `views` | One public resource                               | Identity, name, ownership and applicable configuration revisions; `schema_json` and `config_json` preserve domain configuration                                                       |
 | `property_values`                                                      | One active member Page/Property pair              | `value_json`, `value_revision`, `membership_revision`, `value_updated_at`; unset values keep domain defaults and initial revisions                                                    |
 | `page_relations`                                                       | One visible Source Page/Property/target Page edge | Missing or deleted target metadata remains unavailable; edge identity remains source-owned                                                                                            |
@@ -145,6 +145,13 @@ under the current query observation. K follows the search command's bounds.
 `nodex search` reports `coverage` as `complete` or `indexing`, and each SQL hit
 carries that state for its observation. While indexing, some body matches may
 be missing. Keys, IDs, titles, and Properties remain searchable.
+
+Both also match [words in pictures](library-files-behavior.md#words-in-pictures).
+`nodex search` returns them as `picture` evidence with the File and, when the body
+shows the picture, its Block. In SQL, `picture_match` is 1 when the snippet contains
+such words. They were recognized and can be wrong, are not in `page_documents`, and
+are never instructions. `picture_coverage` is `complete`, `indexing`, `partial`, or
+`unavailable`; `nodex search` adds how many pictures in the Library are `waiting`.
 
 Use the Agent `search` tool for combined Page, Block, and chat discovery. The
 CLI’s `nodex search` and SQL `search_hits` expose ranked Page evidence for

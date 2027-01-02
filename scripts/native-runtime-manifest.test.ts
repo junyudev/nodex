@@ -49,6 +49,13 @@ const manifest = {
       file: "Mach-O 64-bit executable arm64",
     },
     {
+      name: "nodex-picture-reader",
+      bundlePath: "Resources/bin/nodex-picture-reader",
+      sourceSha256: "9".repeat(64),
+      sourceSize: 16,
+      file: "Mach-O 64-bit executable arm64",
+    },
+    {
       name: "nodex-service",
       bundlePath: "Helpers/Nodex Service.app/Contents/MacOS/nodex-service",
       sourceSha256: "d".repeat(64),

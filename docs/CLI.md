@@ -301,6 +301,8 @@ silently truncate on budget exhaustion. Separate queries do not share a snapshot
 One Page can have multiple occurrences; count distinct Page IDs for Page totals.
 Use `ORDER BY ordinal` for View/search order. `search_hits(QUERY,K)` returns top-K
 Page hits before outer SQL filtering. Its count is not a total match count.
+`picture_match` is 1 when the snippet contains words recognized in a picture, and
+`picture_coverage` says whether all pictures were searched.
 
 Read `data_sources.schema_revision` and `views.revision` for configuration
 conditions. `data-source configure [SOURCE] --input FILE|-` atomically configures

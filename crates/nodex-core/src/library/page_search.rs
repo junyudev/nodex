@@ -13,7 +13,7 @@ use nodex_core_contracts::library::{
     LibraryPageReferenceMatchSource, LibraryPageSearchMatch, LibraryPageSearchMatchQuality,
     LibraryPageSearchMetadataDocument, LibraryPageSearchMetadataProperty, LibraryPageSearchOption,
     LibraryPageSearchTextPart, LibraryPageWorkflowStatus, LibraryPageWorkflowStatusValue,
-    LibraryProjectPageSearchHit, LibrarySearchCoverage,
+    LibraryPictureCoverage, LibraryProjectPageSearchHit, LibrarySearchCoverage,
 };
 use nodex_search_kernel::{
     MetadataDocument as KernelDocument, MetadataMatchSource as KernelMatchSource,
@@ -28,6 +28,8 @@ use crate::database::{self, current_page_keys_in_library, resolve_page_key_match
 use crate::domain::page_key::is_explicit_page_key_search;
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 
+use super::block_search::{HitSource, IndexedHit};
+use super::pictures::{self, PictureReaderStatus};
 use super::search_match::{SearchTermMatchQuality, normalize_search_text};
 use super::{block_search, location};
 
@@ -49,6 +51,7 @@ pub(super) struct SearchResults<T> {
 pub(crate) struct PageSearchIndexRegistry {
     state: Arc<Mutex<Option<CachedIndex>>>,
     view_metadata: Arc<view::ViewMetadataCache>,
+    picture_reader: Arc<PictureReaderStatus>,
 }
 
 #[derive(Clone)]
@@ -100,6 +103,24 @@ impl PageSearchIndexRegistry {
             view_metadata: Arc::clone(&self.view_metadata),
             ..Self::default()
         }
+    }
+
+    pub(super) fn picture_reader(&self) -> &PictureReaderStatus {
+        &self.picture_reader
+    }
+
+    /// Whether the words in pictures can be found yet. A search that did not look for content,
+    /// because it was empty or wanted instant results, has nothing to report.
+    pub(super) fn picture_coverage(
+        &self,
+        connection: &Connection,
+        query: &str,
+        instant: bool,
+    ) -> Result<LibraryPictureCoverage, StoreError> {
+        if instant || query.trim().is_empty() {
+            return Ok(LibraryPictureCoverage::default());
+        }
+        pictures::coverage(connection, &self.picture_reader)
     }
 
     pub(super) fn snapshot(
@@ -667,6 +688,37 @@ enum EvidenceKind {
         block_type: String,
         combined: bool,
     },
+    Picture {
+        file_id: String,
+        block_id: Option<String>,
+        combined: bool,
+    },
+}
+
+impl EvidenceKind {
+    /// `None` when a written unit has lost its Block.
+    fn of_content(
+        source: HitSource,
+        block: Option<(String, String)>,
+        combined: bool,
+    ) -> Option<Self> {
+        match (source, block) {
+            (HitSource::Context, _) => Some(Self::Context),
+            (HitSource::Picture { file_id }, block) => Some(Self::Picture {
+                file_id,
+                block_id: block.map(|(id, _)| id),
+                combined,
+            }),
+            (HitSource::Title | HitSource::Body, Some((block_id, block_type))) => {
+                Some(Self::Body {
+                    block_id,
+                    block_type,
+                    combined,
+                })
+            }
+            (HitSource::Title | HitSource::Body, None) => None,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -676,8 +728,8 @@ struct Aggregate {
     evidence: Vec<Evidence>,
     body_ranks: Vec<f64>,
     ordered: bool,
-    indexed_body: Vec<(usize, String, block_search::IndexedHit)>,
-    combined_body: Option<i64>,
+    indexed_body: Vec<(usize, String, IndexedHit)>,
+    combined: Option<IndexedHit>,
 }
 
 struct SearchOutcome {
@@ -749,7 +801,7 @@ pub(super) fn search_project_blocks(
     limit: Option<u32>,
 ) -> Result<SearchResults<nodex_core_contracts::library::LibraryProjectBlockSearchHit>, StoreError>
 {
-    use nodex_core_contracts::library::{LibraryProjectBlockSearchHit, LibrarySearchSourceKind};
+    use nodex_core_contracts::library::LibraryProjectBlockSearchHit;
 
     let words = page_query_words(query).map_err(|message| invalid(&message))?;
     let limit = result_limit(limit)?;
@@ -786,8 +838,11 @@ pub(super) fn search_project_blocks(
     let truncated = raw.truncated || ranked.len() > limit;
     let mut items = Vec::new();
     for (block_id, terms) in ranked.into_iter().take(limit) {
-        let Some(super::agent_search::BlockWindows { first, windows }) =
-            super::agent_search::block_windows(connection, &words, &terms)?
+        let Some(super::agent_search::BlockWindows {
+            first,
+            source,
+            windows,
+        }) = super::agent_search::block_windows(connection, &words, &terms)?
         else {
             continue;
         };
@@ -798,6 +853,7 @@ pub(super) fn search_project_blocks(
                 parts.push(LibraryPageSearchTextPart {
                     text: "  ·  ".into(),
                     highlighted: false,
+                    picture: false,
                 });
             }
             parts.extend(window);
@@ -819,11 +875,7 @@ pub(super) fn search_project_blocks(
                 .map(|(_, hit)| hit.field_rank as u32)
                 .max()
                 .unwrap_or(0),
-            source: if first.source == "document_title" {
-                LibrarySearchSourceKind::DocumentTitle
-            } else {
-                LibrarySearchSourceKind::DocumentBlock
-            },
+            source,
             parts,
         });
     }
@@ -1158,6 +1210,7 @@ fn search_index(
                 parts: vec![LibraryPageSearchTextPart {
                     text: resolution.matched_page_key.clone(),
                     highlighted: true,
+                    picture: false,
                 }],
                 kind: EvidenceKind::PageKey {
                     page_key: resolution.matched_page_key,
@@ -1246,7 +1299,7 @@ fn add_body_evidence(
                 ..Default::default()
             });
         aggregate.ordered = body.ordered.contains(&page_id);
-        aggregate.combined_body = body.combined_body.get(&page_id).copied();
+        aggregate.combined = body.combined.get(&page_id).cloned();
         for (index, hit) in hits {
             let term = words[index].text().to_owned();
             record_term(aggregate, &term, (hit.field_rank, 0));
@@ -1302,19 +1355,14 @@ fn reveal_body(
     mut outcome: SearchOutcome,
 ) -> Result<SearchOutcome, StoreError> {
     let indexed_body = std::mem::take(&mut outcome.aggregate.indexed_body);
-    if let Some(rowid) = outcome.aggregate.combined_body
-        && let Some(revealed) =
-            block_search::reveal_combined_body(connection, rowid, words, |index| {
-                indexed_body.iter().any(|(word_index, _, hit)| {
-                    *word_index == index && hit.quality == SearchTermMatchQuality::Typo
-                })
-            })?
+    if let Some(hit) = &outcome.aggregate.combined
+        && let Some(revealed) = block_search::reveal_combined(connection, hit, words, |index| {
+            indexed_body.iter().any(|(word_index, _, hit)| {
+                *word_index == index && hit.quality == SearchTermMatchQuality::Typo
+            })
+        })?
+        && let Some(kind) = EvidenceKind::of_content(revealed.source, revealed.block, true)
     {
-        let kind = EvidenceKind::Body {
-            block_id: revealed.block_id,
-            block_type: revealed.block_type,
-            combined: true,
-        };
         outcome
             .aggregate
             .evidence
@@ -1337,14 +1385,8 @@ fn reveal_body(
         let Some(revealed) = hit.reveal(connection, word)? else {
             continue;
         };
-        let kind = if revealed.source == "document_context" {
-            EvidenceKind::Context
-        } else {
-            EvidenceKind::Body {
-                block_id: revealed.block_id,
-                block_type: revealed.block_type,
-                combined: false,
-            }
+        let Some(kind) = EvidenceKind::of_content(revealed.source, revealed.block, false) else {
+            continue;
         };
         outcome.aggregate.evidence.push(Evidence {
             term,
@@ -1361,7 +1403,25 @@ pub(super) fn core_text_part(part: KernelTextPart) -> LibraryPageSearchTextPart 
     LibraryPageSearchTextPart {
         text: part.text,
         highlighted: part.highlighted,
+        picture: false,
     }
+}
+
+/// Starts the excerpt at the line of its first match. The lines of a picture seldom continue one
+/// another, and where there is room for one line the match has to be in it.
+pub(super) fn in_picture(
+    mut parts: Vec<LibraryPageSearchTextPart>,
+) -> Vec<LibraryPageSearchTextPart> {
+    let first_match = parts.iter().position(|part| part.highlighted).unwrap_or(0);
+    let before = join_parts(&parts[..first_match]);
+    if let Some((_, same_line)) = before.rsplit_once('\n') {
+        parts.drain(1..first_match);
+        parts[0].text = format!("…{same_line}");
+    }
+    for part in &mut parts {
+        part.picture = true;
+    }
+    parts
 }
 
 fn add_evidence(aggregates: &mut HashMap<String, Aggregate>, page_id: &str, evidence: Evidence) {
@@ -1401,6 +1461,7 @@ fn evidence_kind_key(kind: &EvidenceKind) -> String {
         EvidenceKind::Title => "title".to_owned(),
         EvidenceKind::Property { property_id, .. } => format!("property:{property_id}"),
         EvidenceKind::Body { block_id, .. } => format!("body:{block_id}"),
+        EvidenceKind::Picture { file_id, .. } => format!("picture:{file_id}"),
         EvidenceKind::Context => "context".to_owned(),
     }
 }
@@ -1464,11 +1525,16 @@ fn push_part(parts: &mut Vec<LibraryPageSearchTextPart>, text: String, highlight
     }
     if let Some(last) = parts.last_mut()
         && last.highlighted == highlighted
+        && !last.picture
     {
         last.text.push_str(&text);
         return;
     }
-    parts.push(LibraryPageSearchTextPart { text, highlighted });
+    parts.push(LibraryPageSearchTextPart {
+        text,
+        highlighted,
+        picture: false,
+    });
 }
 
 fn compare_outcomes(
@@ -1573,13 +1639,16 @@ fn evidence_rank(evidence: &Evidence) -> usize {
         EvidenceKind::Identity => 1,
         EvidenceKind::Title => 2,
         EvidenceKind::Property { .. } => 3,
-        EvidenceKind::Body { .. } | EvidenceKind::Context => 4,
+        EvidenceKind::Body { .. } | EvidenceKind::Picture { .. } | EvidenceKind::Context => 4,
     };
 
     super::search_match::rank_with_context(
         evidence.quality,
         field,
-        matches!(evidence.kind, EvidenceKind::Context),
+        matches!(
+            evidence.kind,
+            EvidenceKind::Picture { .. } | EvidenceKind::Context
+        ),
     )
 }
 
@@ -1706,7 +1775,10 @@ fn evidence_fragments(evidence: &[Evidence]) -> Vec<EvidenceFragment> {
 fn is_content_evidence(kind: &EvidenceKind) -> bool {
     matches!(
         kind,
-        EvidenceKind::Body { .. } | EvidenceKind::Property { .. } | EvidenceKind::Context
+        EvidenceKind::Body { .. }
+            | EvidenceKind::Property { .. }
+            | EvidenceKind::Picture { .. }
+            | EvidenceKind::Context
     )
 }
 
@@ -1731,6 +1803,7 @@ fn selected_content_fragments(evidence: &[Evidence]) -> Vec<Evidence> {
                 matches!(
                     fragment.evidence.kind,
                     EvidenceKind::Body { combined: true, .. }
+                        | EvidenceKind::Picture { combined: true, .. }
                 ),
                 !repeats_title,
                 fragment.terms.difference(&covered).count(),
@@ -1871,6 +1944,14 @@ fn contract_evidence(evidence: Evidence) -> LibraryPageSearchMatch {
             block_type,
             parts: evidence.parts,
         },
+        EvidenceKind::Picture {
+            file_id, block_id, ..
+        } => LibraryPageSearchMatch::Picture {
+            quality,
+            file_id,
+            block_id,
+            parts: in_picture(evidence.parts),
+        },
     }
 }
 
@@ -1924,6 +2005,17 @@ fn agent_evidence(evidence: LibraryPageSearchMatch) -> LibraryAgentPageSearchMat
             block_type,
             excerpt: join_parts(&parts),
         },
+        LibraryPageSearchMatch::Picture {
+            quality,
+            file_id,
+            block_id,
+            parts,
+        } => LibraryAgentPageSearchMatch::Picture {
+            quality: agent_quality(quality),
+            file_id,
+            block_id,
+            excerpt: join_parts(&parts),
+        },
     }
 }
 
@@ -1946,6 +2038,7 @@ fn title_parts_for_text(title: &str, evidence: &[Evidence]) -> Vec<LibraryPageSe
                 .then(|| LibraryPageSearchTextPart {
                     text: title.to_owned(),
                     highlighted: false,
+                    picture: false,
                 })
                 .into_iter()
                 .collect()
@@ -1975,6 +2068,7 @@ fn excerpt_parts(
         vec![LibraryPageSearchTextPart {
             text: page.preview.clone(),
             highlighted: false,
+            picture: false,
         }],
     )
 }
@@ -1991,6 +2085,10 @@ fn compose_excerpt_parts(evidence: &[Evidence]) -> Option<Vec<LibraryPageSearchT
     for fragment in selected {
         if !combined.is_empty() {
             push_part(&mut combined, "  ·  ".to_owned(), false);
+        }
+        if matches!(fragment.kind, EvidenceKind::Picture { .. }) {
+            combined.extend(in_picture(fragment.parts));
+            continue;
         }
         for part in fragment.parts {
             push_part(&mut combined, part.text, part.highlighted);
@@ -2043,9 +2141,10 @@ fn strongest_source(evidence: &[Evidence]) -> LibraryPageReferenceMatchSource {
     match strongest.kind {
         EvidenceKind::PageKey { .. } => LibraryPageReferenceMatchSource::PageKey,
         EvidenceKind::Identity | EvidenceKind::Title => LibraryPageReferenceMatchSource::Title,
-        EvidenceKind::Property { .. } | EvidenceKind::Body { .. } | EvidenceKind::Context => {
-            LibraryPageReferenceMatchSource::Content
-        }
+        EvidenceKind::Property { .. }
+        | EvidenceKind::Body { .. }
+        | EvidenceKind::Picture { .. }
+        | EvidenceKind::Context => LibraryPageReferenceMatchSource::Content,
     }
 }
 
@@ -2276,14 +2375,17 @@ mod tests {
                 nodex_core_contracts::library::LibraryPageSearchTextPart {
                     text: "讨论 ".to_owned(),
                     highlighted: false,
+                    picture: false,
                 },
                 nodex_core_contracts::library::LibraryPageSearchTextPart {
                     text: "Canonical".to_owned(),
                     highlighted: true,
+                    picture: false,
                 },
                 nodex_core_contracts::library::LibraryPageSearchTextPart {
                     text: " ✅".to_owned(),
                     highlighted: false,
+                    picture: false,
                 },
             ],
         );
@@ -2355,6 +2457,7 @@ mod tests {
                    (6, 'Run codex electron after preparing the development environment');",
             )
             .expect("body search fixture");
+        super::super::pictures::install_search_fixture(&connection);
         connection
             .execute(
                 "INSERT INTO page_search_documents SELECT id, ?1 FROM documents",
@@ -2604,7 +2707,7 @@ mod tests {
             evidence: Vec::new(),
             ordered: false,
             indexed_body: Vec::new(),
-            combined_body: None,
+            combined: None,
             body_ranks: vec![codex, electron],
         };
         let one_dominant_term = aggregate("page:dominant", -10.0, -1.0);
@@ -2723,7 +2826,7 @@ mod tests {
                 body_ranks: Vec::new(),
                 ordered: false,
                 indexed_body: Vec::new(),
-                combined_body: None,
+                combined: None,
             });
         }
         let index = PageSearchIndex {

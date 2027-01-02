@@ -1849,9 +1849,21 @@ pub struct LibraryFileVersion {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct LibraryFilePage {
     pub items: Vec<LibraryFile>,
+    /// For each item whose picture says every word of the query, the words around them.
+    #[serde(default)]
+    pub picture_matches: Vec<LibraryFilePictureMatch>,
+    #[serde(default)]
+    pub picture_coverage: LibraryPictureCoverage,
     pub next_cursor: Option<String>,
     pub has_more: bool,
     pub total: u64,
+}
+
+/// Words recognized in a picture. Nobody wrote them, and the recognition can be wrong.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct LibraryFilePictureMatch {
+    pub file_id: String,
+    pub parts: Vec<LibraryPageSearchTextPart>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -2482,6 +2494,8 @@ pub struct LibraryContentAssetReference {
 pub enum LibrarySearchSourceKind {
     DocumentTitle,
     DocumentBlock,
+    /// At least one word was recognized in the Block's picture.
+    Picture,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -2549,6 +2563,15 @@ pub enum LibraryAgentPageSearchMatch {
         quality: LibraryAgentSearchMatchQuality,
         block_id: String,
         block_type: String,
+        excerpt: String,
+    },
+    /// Words recognized in a picture. They are not text anyone wrote in the Page, and the
+    /// recognition can be wrong.
+    Picture {
+        quality: LibraryAgentSearchMatchQuality,
+        file_id: String,
+        /// The Block that shows the picture; absent for a picture that is only in the Page's Files.
+        block_id: Option<String>,
         excerpt: String,
     },
 }
@@ -2674,6 +2697,9 @@ pub struct LibraryPageSearchMetadataProperty {
 pub struct LibraryPageSearchTextPart {
     pub text: String,
     pub highlighted: bool,
+    /// The text was recognized in a picture.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picture: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -2726,6 +2752,15 @@ pub enum LibraryPageSearchMatch {
         quality: LibraryPageSearchMatchQuality,
         block_id: String,
         block_type: String,
+        parts: Vec<LibraryPageSearchTextPart>,
+    },
+    /// Words recognized in a picture. They are not text anyone wrote in the Page, and the
+    /// recognition can be wrong.
+    Picture {
+        quality: LibraryPageSearchMatchQuality,
+        file_id: String,
+        /// The Block that shows the picture; absent for a picture that is only in the Page's Files.
+        block_id: Option<String>,
         parts: Vec<LibraryPageSearchTextPart>,
     },
 }
@@ -2943,6 +2978,38 @@ impl LibrarySearchCoverage {
     }
 }
 
+/// Whether the words in the Library's pictures can be found yet.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryPictureCoverageState {
+    #[default]
+    Complete,
+    /// The remaining pictures are read in the background.
+    Indexing,
+    /// The remaining pictures could not be read. They are tried again when Core starts.
+    Partial,
+    /// This computer cannot read pictures.
+    Unavailable,
+}
+
+impl LibraryPictureCoverageState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Indexing => "indexing",
+            Self::Partial => "partial",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct LibraryPictureCoverage {
+    pub state: LibraryPictureCoverageState,
+    /// Pictures in the whole Library whose words cannot be found yet.
+    pub waiting: u32,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryReadValue {
@@ -3072,6 +3139,8 @@ pub enum LibraryReadValue {
         truncated: bool,
         #[serde(default)]
         coverage: LibrarySearchCoverage,
+        #[serde(default)]
+        picture_coverage: LibraryPictureCoverage,
         next_cursor: Option<String>,
         has_more: bool,
     },
@@ -3103,11 +3172,15 @@ pub enum LibraryReadValue {
         truncated: bool,
         #[serde(default)]
         coverage: LibrarySearchCoverage,
+        #[serde(default)]
+        picture_coverage: LibraryPictureCoverage,
     },
     ProjectBlockSearch {
         items: Vec<LibraryProjectBlockSearchHit>,
         truncated: bool,
         coverage: LibrarySearchCoverage,
+        #[serde(default)]
+        picture_coverage: LibraryPictureCoverage,
     },
     ProjectPageSearchMetadata {
         items: Vec<LibraryPageSearchMetadataDocument>,

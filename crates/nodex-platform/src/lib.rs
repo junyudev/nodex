@@ -3,6 +3,7 @@
 #[cfg(windows)]
 pub mod desktop_tools;
 pub mod local_endpoint;
+pub mod power;
 pub mod private_fs;
 pub mod process;
 #[cfg(windows)]

@@ -650,6 +650,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 246,
         apply: migrate_v245_to_v246,
     },
+    MigrationStep {
+        from_revision: 246,
+        to_revision: 247,
+        apply: migrate_v246_to_v247,
+    },
 ];
 
 fn resolve_migration_path(
@@ -3077,6 +3082,24 @@ fn migrate_v235_to_v236(
     Ok(())
 }
 
+/// Search finds Pages by the words in their pictures, so the pictures wait to be read.
+fn migrate_v246_to_v247(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v246_to_v247.sql"))?;
+    let waiting: i64 =
+        connection.query_row("SELECT count(*) FROM picture_texts", [], |row| row.get(0))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            json!({"pictures_waiting_to_be_read": waiting}).to_string()],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 /// A message can keep Nodex from reading it until a person asks for a suggestion.
 fn migrate_v245_to_v246(
     connection: &Connection,
@@ -5134,6 +5157,7 @@ fn rewind_inbox_turn_settlement_to_v232(connection: &Connection) -> Result<(), S
     rewind_tables(
         connection,
         &[
+            include_str!("../../tests/fixtures/rewind-v247-to-v246.sql"),
             include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"),
             include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"),
             include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"),
@@ -5828,6 +5852,7 @@ mod tests {
             )
             .unwrap();
         with_schema_rebuild_transaction(&mut connection, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v247-to-v246.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
@@ -10376,6 +10401,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v247-to-v246.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
@@ -10518,6 +10544,7 @@ mod tests {
                 rewind_tables(
                     c,
                     &[
+                        include_str!("../../tests/fixtures/rewind-v247-to-v246.sql"),
                         include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"),
                         include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"),
                         include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"),
@@ -10587,6 +10614,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v247-to-v246.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
@@ -10744,6 +10772,7 @@ mod tests {
         let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
         prepare_profile_store(&mut c, profile.path()).unwrap();
         with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v247-to-v246.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))?;
             c.execute_batch(include_str!("../../tests/fixtures/rewind-v244-to-v243.sql"))?;
@@ -10931,7 +10960,8 @@ mod tests {
                 (242, 243),
                 (243, 244),
                 (244, 245),
-                (245, 246)
+                (245, 246),
+                (246, 247)
             ]
         );
     }
@@ -10991,6 +11021,8 @@ mod tests {
     fn wait_run_migration_keeps_the_runs_already_working_for_borrowed_pages() {
         let mut c = Connection::open_in_memory().unwrap();
         install_current_schema(&mut c).unwrap();
+        c.execute_batch(include_str!("../../tests/fixtures/rewind-v247-to-v246.sql"))
+            .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v246-to-v245.sql"))
             .unwrap();
         c.execute_batch(include_str!("../../tests/fixtures/rewind-v245-to-v244.sql"))

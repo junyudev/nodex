@@ -172,40 +172,20 @@ const stage = ({ target: buildTarget, outputRoot, signIdentity }: Arguments): vo
       "-o",
       serviceBuild,
     ]);
-    const appshotHelperSource = path.join(
-      repositoryRoot,
-      "resources",
-      "macos",
-      "nodex-appshot-helper.swift",
-    );
-    const appshotHelperBuild = path.join(stagingRoot, ".nodex-appshot-helper.build");
-    execFileSync("xcrun", [
-      "swiftc",
-      "-O",
-      "-parse-as-library",
-      "-target",
-      swiftTargetForNativeRuntime(targetArch),
-      appshotHelperSource,
-      "-o",
-      appshotHelperBuild,
-    ]);
-    const dictationHelperSource = path.join(
-      repositoryRoot,
-      "resources",
-      "macos",
-      "nodex-dictation-helper.swift",
-    );
-    const dictationHelperBuild = path.join(stagingRoot, ".nodex-dictation-helper.build");
-    execFileSync("xcrun", [
-      "swiftc",
-      "-O",
-      "-parse-as-library",
-      "-target",
-      swiftTargetForNativeRuntime(targetArch),
-      dictationHelperSource,
-      "-o",
-      dictationHelperBuild,
-    ]);
+    const buildHelper = (name: NativeRuntimeBinaryName): string => {
+      const output = path.join(stagingRoot, `.${name}.build`);
+      execFileSync("xcrun", [
+        "swiftc",
+        "-O",
+        "-parse-as-library",
+        "-target",
+        swiftTargetForNativeRuntime(targetArch),
+        path.join(repositoryRoot, "resources", "macos", `${name}.swift`),
+        "-o",
+        output,
+      ]);
+      return output;
+    };
 
     const binaries: ReadonlyArray<{
       readonly name: NativeRuntimeBinaryName;
@@ -229,8 +209,9 @@ const stage = ({ target: buildTarget, outputRoot, signIdentity }: Arguments): vo
         name: "nodex",
         source: path.join(repositoryRoot, "target", target, "release", "nodex"),
       },
-      { name: "nodex-appshot-helper", source: appshotHelperBuild },
-      { name: "nodex-dictation-helper", source: dictationHelperBuild },
+      { name: "nodex-appshot-helper", source: buildHelper("nodex-appshot-helper") },
+      { name: "nodex-dictation-helper", source: buildHelper("nodex-dictation-helper") },
+      { name: "nodex-picture-reader", source: buildHelper("nodex-picture-reader") },
       { name: "nodex-service", source: serviceBuild },
     ] as const;
     const entries = binaries.map(({ name, source }) => {

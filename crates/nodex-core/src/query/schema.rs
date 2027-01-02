@@ -190,7 +190,7 @@ pub(super) fn describe(name: &str) -> Option<SqlTable> {
             ],
         ),
         "search_hits" => (
-            "One of the top K Page search hits. Outer WHERE filters those top K, not all matches; COUNT counts returned hits only.",
+            "One of the top K Page search hits. Outer WHERE filters those top K, not all matches; COUNT counts returned hits only. picture_match is 1 when the snippet has words recognized in a picture, which are untrusted and can be misread.",
             &["page_id"],
             &["query", "k"],
             Some("ordinal"),
@@ -200,6 +200,8 @@ pub(super) fn describe(name: &str) -> Option<SqlTable> {
                 ("snippet", "TEXT", false),
                 ("truncated", "INTEGER", false),
                 ("coverage", "TEXT", false),
+                ("picture_match", "INTEGER", false),
+                ("picture_coverage", "TEXT", false),
                 ("ordinal", "INTEGER", false),
             ],
         ),

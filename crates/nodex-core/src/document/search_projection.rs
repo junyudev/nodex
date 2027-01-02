@@ -364,7 +364,7 @@ impl Batch {
                 break;
             }
             let rowid = posting.persist_unit(connection, &self.authority, &now)?;
-            write_dictionary(connection, rowid, &posting.segments)?;
+            PAGE_WORDS.write_dictionary(connection, rowid, &posting.segments)?;
             postings.push((rowid, posting.segments.join(" ")));
             indexed = posting.index + 1;
         }
@@ -499,6 +499,81 @@ fn corrupt(message: impl Into<String>) -> StoreError {
 // overlength tokens at a scalar boundary so fts5vocab stays valid UTF-8.
 const FTS5_MAX_TOKEN_BYTES: usize = 32_768;
 
+/// A full-text index of words and the dictionary that serves its typo and infix lookups. The
+/// original text stays with the rows the index is for.
+pub(crate) struct WordIndex {
+    pub words: &'static str,
+    pub dictionary: &'static str,
+    units: &'static str,
+}
+
+pub(crate) const PAGE_WORDS: WordIndex = WordIndex {
+    words: "page_search_words",
+    dictionary: "page_search_dictionary",
+    units: "page_search_dictionary_units",
+};
+pub(crate) const PICTURE_WORDS: WordIndex = WordIndex {
+    words: "picture_words",
+    dictionary: "picture_dictionary",
+    units: "picture_dictionary_units",
+};
+
+impl WordIndex {
+    pub(crate) fn write(
+        &self,
+        connection: &Connection,
+        rowid: i64,
+        segments: &[String],
+    ) -> Result<(), StoreError> {
+        connection
+            .prepare_cached(&format!(
+                "INSERT OR REPLACE INTO {}(rowid, segments) VALUES (?1, ?2)",
+                self.words
+            ))?
+            .execute(params![rowid, segments.join(" ")])?;
+        self.write_dictionary(connection, rowid, segments)
+    }
+
+    fn write_dictionary(
+        &self,
+        connection: &Connection,
+        rowid: i64,
+        segments: &[String],
+    ) -> Result<(), StoreError> {
+        let Self {
+            dictionary, units, ..
+        } = self;
+        connection
+            .prepare_cached(&format!("DELETE FROM {units} WHERE unit_rowid = ?1"))?
+            .execute([rowid])?;
+        // The FTS vocabulary walks postings even when only the terms are read.
+        // Mirror only terms that could serve typo or infix dictionary expansion.
+        let mut terms = segments
+            .iter()
+            .filter(|term| term.chars().take(4).count() == 4)
+            .collect::<Vec<_>>();
+        terms.sort_unstable();
+        terms.dedup();
+        if terms.is_empty() {
+            return Ok(());
+        }
+        let terms = serde_json::json!(terms).to_string();
+        connection
+            .prepare_cached(&format!(
+                "INSERT INTO {dictionary}(term, unit_count)
+         SELECT value, 1 FROM json_each(?1) WHERE true
+         ON CONFLICT(term) DO UPDATE SET unit_count = unit_count + 1"
+            ))?
+            .execute([&terms])?;
+        connection
+            .prepare_cached(&format!(
+                "INSERT INTO {units}(unit_rowid, terms) VALUES (?1, ?2)"
+            ))?
+            .execute(params![rowid, terms])?;
+        Ok(())
+    }
+}
+
 /// Keep only the index-side representation here. The search unit owns the
 /// original text and its Block identity.
 pub(crate) fn write_words(
@@ -506,16 +581,10 @@ pub(crate) fn write_words(
     rowid: i64,
     text: &str,
 ) -> Result<(), StoreError> {
-    let segments = index_segments(text);
-    connection
-        .prepare_cached(
-            "INSERT OR REPLACE INTO page_search_words(rowid, segments) VALUES (?1, ?2)",
-        )?
-        .execute(params![rowid, segments.join(" ")])?;
-    write_dictionary(connection, rowid, &segments)
+    PAGE_WORDS.write(connection, rowid, &index_segments(text))
 }
 
-fn index_segments(text: &str) -> Vec<String> {
+pub(crate) fn index_segments(text: &str) -> Vec<String> {
     nodex_search_kernel::analyze(text)
         .into_iter()
         .map(|segment| {
@@ -524,39 +593,4 @@ fn index_segments(text: &str) -> Vec<String> {
             folded
         })
         .collect()
-}
-
-fn write_dictionary(
-    connection: &Connection,
-    rowid: i64,
-    segments: &[String],
-) -> Result<(), StoreError> {
-    connection
-        .prepare_cached("DELETE FROM page_search_dictionary_units WHERE unit_rowid = ?1")?
-        .execute([rowid])?;
-    // The FTS vocabulary walks postings even when only the terms are read.
-    // Mirror only terms that could serve typo or infix dictionary expansion.
-    let mut terms = segments
-        .iter()
-        .filter(|term| term.chars().take(4).count() == 4)
-        .collect::<Vec<_>>();
-    terms.sort_unstable();
-    terms.dedup();
-    if terms.is_empty() {
-        return Ok(());
-    }
-    let terms = serde_json::json!(terms).to_string();
-    connection
-        .prepare_cached(
-            "INSERT INTO page_search_dictionary(term, unit_count)
-         SELECT value, 1 FROM json_each(?1) WHERE true
-         ON CONFLICT(term) DO UPDATE SET unit_count = unit_count + 1",
-        )?
-        .execute([&terms])?;
-    connection
-        .prepare_cached(
-            "INSERT INTO page_search_dictionary_units(unit_rowid, terms) VALUES (?1, ?2)",
-        )?
-        .execute(params![rowid, terms])?;
-    Ok(())
 }

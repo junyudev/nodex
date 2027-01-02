@@ -1,15 +1,16 @@
 use nodex_core_contracts::BoundModuleContext;
 use nodex_core_contracts::library::{
-    LibraryFile, LibraryFileLifecycle, LibraryFilePage, LibraryFileReadSource,
-    LibraryFileUsageFilter, LibraryFileVersionPage,
+    LibraryFile, LibraryFileLifecycle, LibraryFilePage, LibraryFilePictureMatch,
+    LibraryFileReadSource, LibraryFileUsageFilter, LibraryFileVersionPage, LibraryPictureCoverage,
 };
 use rusqlite::{Connection, params};
 
-use super::{cursor, file_access, files};
+use super::{cursor, file_access, files, pictures};
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 
 const CATALOG_FILTER: &str = "file.library_id = ?1 AND file.lifecycle = ?2
-    AND instr(lower(file.default_name), lower(?3)) > 0
+    AND (instr(lower(file.default_name), lower(?3)) > 0
+      OR file.file_id IN (SELECT value FROM json_each(?5)))
     AND (?4 = 0 OR (
       NOT EXISTS(SELECT 1 FROM page_file_entries entry
         WHERE entry.library_id = file.library_id AND entry.file_id = file.file_id)
@@ -22,9 +23,9 @@ const CATALOG_FILTER: &str = "file.library_id = ?1 AND file.lifecycle = ?2
 fn catalog_items_sql() -> String {
     format!(
         "{} WHERE {CATALOG_FILTER}
-        AND (?5 IS NULL OR file.default_name COLLATE NOCASE > ?5
-          OR (file.default_name COLLATE NOCASE = ?5 AND file.file_id > ?6))
-        ORDER BY file.default_name COLLATE NOCASE, file.file_id LIMIT ?7",
+        AND (?6 IS NULL OR file.default_name COLLATE NOCASE > ?6
+          OR (file.default_name COLLATE NOCASE = ?6 AND file.file_id > ?7))
+        ORDER BY file.default_name COLLATE NOCASE, file.file_id LIMIT ?8",
         files::select_sql()
     )
 }
@@ -188,9 +189,18 @@ pub(super) fn catalog(
         },
     };
     let limit = limit(requested_limit)?;
+    let words = pictures::query_words(query)?;
+    let said = pictures::files_saying(connection, &context.library_id.0, &words)?;
+    let said_ids = serde_json::json!(said.keys().collect::<Vec<_>>()).to_string();
     let total = connection.query_row(
         &format!("SELECT count(*) FROM library_files file WHERE {CATALOG_FILTER}"),
-        params![context.library_id.0, lifecycle, query, unused_only],
+        params![
+            context.library_id.0,
+            lifecycle,
+            query,
+            unused_only,
+            said_ids
+        ],
         |row| row.get::<_, i64>(0),
     )?;
     let mut items = connection
@@ -201,6 +211,7 @@ pub(super) fn catalog(
                 lifecycle,
                 query,
                 unused_only,
+                said_ids,
                 after_name,
                 after_id,
                 limit as i64 + 1
@@ -228,8 +239,21 @@ pub(super) fn catalog(
     } else {
         None
     };
+    let mut picture_matches = Vec::new();
+    for file in &items {
+        if let Some(picture) = said.get(&file.file_id)
+            && let Some(parts) = pictures::excerpt(connection, *picture, &words)?
+        {
+            picture_matches.push(LibraryFilePictureMatch {
+                file_id: file.file_id.clone(),
+                parts,
+            });
+        }
+    }
     Ok(LibraryFilePage {
         items,
+        picture_matches,
+        picture_coverage: LibraryPictureCoverage::default(),
         next_cursor,
         has_more,
         total: total as u64,
@@ -500,6 +524,7 @@ mod tests {
                             "live",
                             "",
                             true,
+                            "[]",
                             Option::<String>::None,
                             Option::<String>::None,
                             51_i64

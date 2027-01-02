@@ -34,6 +34,7 @@ const expectedBinaryPaths = new Map([
   ["nodex", "Resources/bin/nodex"],
   ["nodex-appshot-helper", "Resources/bin/nodex-appshot-helper"],
   ["nodex-dictation-helper", "Resources/bin/nodex-dictation-helper"],
+  ["nodex-picture-reader", "Resources/bin/nodex-picture-reader"],
   ["nodex-browser-profile-helper", "Resources/bin/nodex-browser-profile-helper"],
   ["nodex-core", "Resources/bin/nodex-core"],
   ["nodex-service", "Helpers/Nodex Service.app/Contents/MacOS/nodex-service"],

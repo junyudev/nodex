@@ -454,6 +454,7 @@ fn revision_conflict() -> StoreError {
 mod tests {
     mod canvas_bindings;
     mod page_attachment;
+    mod picture_words;
 
     use std::fs;
 
