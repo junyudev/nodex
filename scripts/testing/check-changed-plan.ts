@@ -7,7 +7,7 @@ import {
   type SuiteId,
 } from "../../config/test-suites.ts";
 import { classifyChangedPaths, shouldCheckSearchKernelWasm } from "../ci/classify-change.ts";
-import type { CiGatePlan } from "../ci/ci-gate-plan.ts";
+import { STATIC_GROUPS, type CiGatePlan } from "../ci/ci-gate-plan.ts";
 import { selectStaticChecks, STATIC_CHECKS } from "../ci/verify-static.ts";
 import { isCodeFile } from "./focused-tests.ts";
 import type { CachedPass, SelectionEvidence } from "./test-cache-store.ts";
@@ -101,11 +101,17 @@ const touchesSource = (files: readonly string[]) => files.some((file) => file.st
 
 /** Contracts over the whole source tree that only read it, in a few seconds each. */
 const SOURCE_CONTRACTS: ReadonlySet<string> = new Set([
+  "agent-driver-boundaries",
   "class-utilities",
   "effect-boundaries",
+  "host-boundaries",
   "icon-boundaries",
+  "module-reachability",
+  "product-identity",
   "renderer-command-boundaries",
   "renderer-ui-boundaries",
+  "semantic-theme",
+  "source-type-ownership",
   "version-surfaces",
 ]);
 
@@ -283,6 +289,22 @@ export const changesRustWorkspace = (file: string) =>
   file === "rust-toolchain.toml" ||
   file.startsWith(".cargo/");
 
+/** One step for each CI group, so the groups run side by side and fail under the name CI uses. */
+function sourceContractSteps(files: readonly string[]): CheckStep[] {
+  const contracts = touchesSource(files)
+    ? STATIC_CHECKS.filter(({ id }) => SOURCE_CONTRACTS.has(id))
+    : [];
+  return STATIC_GROUPS.flatMap((group): CheckStep[] => {
+    const commands: StepCommand[] = [
+      ...(group === "ui-contracts" ? focusedCompilerCommands(files) : []),
+      ...contracts
+        .filter((check) => check.group === group)
+        .map((check) => ({ args: check.command, label: check.name })),
+    ];
+    return commands.length ? [{ name: `static ${group}`, kind: "command", commands }] : [];
+  });
+}
+
 export function planFastCheckSteps(
   files: readonly string[],
   present: readonly string[],
@@ -290,7 +312,6 @@ export function planFastCheckSteps(
   rustPackages: readonly string[],
   base: string,
 ) {
-  const compiler = focusedCompilerCommands(files);
   const steps: CheckStep[] = [
     ...feedbackSteps(files, present, touchesSource(files)),
     {
@@ -322,20 +343,7 @@ export function planFastCheckSteps(
         );
       return { name, kind: "cached", suite, priority: [], exactFiles: selected };
     }),
-    ...(compiler.length
-      ? [{ name: "static ui-contracts", kind: "command" as const, commands: compiler }]
-      : []),
-    ...(touchesSource(files)
-      ? [
-          {
-            name: "static source contracts",
-            kind: "command" as const,
-            commands: STATIC_CHECKS.filter(({ id }) => SOURCE_CONTRACTS.has(id)).map(
-              (check): StepCommand => ({ args: check.command, label: check.name }),
-            ),
-          },
-        ]
-      : []),
+    ...sourceContractSteps(files),
     ...(classifyChangedPaths(files).staticGroups.includes("dependency-security")
       ? [
           command("static dependency-security", [

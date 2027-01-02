@@ -343,7 +343,7 @@ describe("fast check selection", () => {
     });
     expect(steps.find(({ name }) => name === "static ui-contracts")).toMatchObject({
       kind: "command",
-      commands: [
+      commands: expect.arrayContaining([
         {
           args: [
             "exec",
@@ -353,7 +353,7 @@ describe("fast check selection", () => {
             `./${component}`,
           ],
         },
-      ],
+      ]),
     });
   });
 
