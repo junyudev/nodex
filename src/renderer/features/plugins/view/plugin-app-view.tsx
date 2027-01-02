@@ -3,7 +3,7 @@ import {
   pluginAppBindingKey,
   type PluginAppBinding,
 } from "../../../../shared/agent-plugins/app-binding";
-import type { ModUiSurface } from "../../../../shared/mods/ui/protocol";
+import { modUiSurfaceOf } from "../../../../shared/agent-plugins/app-entrypoints";
 import { resourceLocationProjectId } from "../../../../shared/resource-locations";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { ChevronRightMdIcon } from "@/components/shared/icons/customize-action-icons";
@@ -117,14 +117,6 @@ function PagePluginAppView({ pageId, ...props }: AppProps & { readonly pageId: s
   );
 }
 
-const SURFACES = {
-  global: "rail",
-  thread: "chat",
-  page: "page",
-  file: "file",
-  sidebar: "sidebar",
-} as const satisfies Record<PluginAppBinding["kind"], ModUiSurface>;
-
 /** Keeps a native view's sandbox running without showing it or letting focus into it. */
 const HIDDEN_SANDBOX_CLASS = "pointer-events-none absolute size-px overflow-hidden opacity-0";
 
@@ -226,7 +218,7 @@ function PluginAppSession({
         >
           <ModUiView
             store={native}
-            surface={SURFACES[binding.kind]}
+            surface={modUiSurfaceOf(binding.kind)}
             openLink={openLink}
             actionsContainer={actionsContainer}
           />

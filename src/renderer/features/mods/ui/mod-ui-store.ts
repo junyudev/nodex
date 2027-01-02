@@ -41,6 +41,12 @@ export class ModUiStore {
     return this.#settled;
   }
 
+  /** Shows a tree that was already checked, for a picture of the view. */
+  show(tree: ModUiTree): void {
+    this.#tree = tree;
+    for (const listener of this.#listeners) listener();
+  }
+
   /**
    * Takes a `ui/render` message. An invalid tree leaves the last one on screen. Returns whether
    * there is anything to show.

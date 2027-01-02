@@ -60,10 +60,13 @@ export interface ModUiProgram {
   readonly imports: Readonly<Record<string, Readonly<Record<string, string>>>>;
   readonly surface: ModUiSurface;
   readonly launch: Readonly<Record<string, unknown>>;
+  /** What `useStored` finds at the start of a preview, which has nothing stored of its own. */
+  readonly stored?: Readonly<Record<string, unknown>>;
 }
 
 /** Where a view is open. */
-export type ModUiSurface = "rail" | "chat" | "page" | "file" | "sidebar";
+export const MOD_UI_SURFACES = ["rail", "chat", "page", "file", "sidebar"] as const;
+export type ModUiSurface = (typeof MOD_UI_SURFACES)[number];
 
 /** Ids of the two script elements in the document that the runtime reads. */
 export const MOD_UI_PROGRAM_ELEMENT = "nodex-mod-program";

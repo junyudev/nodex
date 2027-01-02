@@ -1,5 +1,6 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ModView } from "../mods/manifest";
+import type { ModUiSurface } from "../mods/ui/protocol";
 import type { PluginAppBinding, PluginAppPresentation } from "./app-binding";
 import type { PluginAppLaunchInput } from "./launch-input";
 
@@ -81,6 +82,16 @@ export function derivePluginAppEntrypoints(
     ];
   });
 }
+
+const SURFACE_BY_KIND: Readonly<Record<PluginAppBinding["kind"], ModUiSurface>> = {
+  global: "rail",
+  thread: "chat",
+  page: "page",
+  file: "file",
+  sidebar: "sidebar",
+};
+/** What a native view calls the place it is open in. */
+export const modUiSurfaceOf = (kind: PluginAppBinding["kind"]) => SURFACE_BY_KIND[kind];
 
 export const modViewEntryId = (view: ModView, kind: PluginAppBinding["kind"]) =>
   JSON.stringify(["tool" in view ? view.server : null, "mod", view.id, kind]);

@@ -36,6 +36,12 @@ const subscribeStored = (changed: () => void) => {
   };
 };
 
+/** Puts a preview's sample values where `useStored` looks for them. */
+export function seedStored(values: Readonly<Record<string, unknown>>): void {
+  for (const [key, value] of Object.entries(values))
+    localStorage.setItem(STORED_PREFIX + key, JSON.stringify(value));
+}
+
 function parseStored<Value>(text: string | null, initial: Value): Value {
   if (text === null) return initial;
   try {
