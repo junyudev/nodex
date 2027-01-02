@@ -1623,8 +1623,9 @@
   background: transparent !important;
 }
 
+/* xterm sets this canvas's display inline, so only its visibility is ours to change. */
 [data-codex-xterm] .xterm-decoration-overview-ruler {
-  display: none;
+  visibility: hidden;
 }
 
 .terminal-fallback-surface {
