@@ -7,6 +7,7 @@ import {
 } from "../../../../src/shared/agent-instructions-settings.ts";
 import {
   deliverInstruction,
+  orchestrationInstructions,
   renderPersonalInstructions,
   stepsReminder,
   threadGuidance,
@@ -22,6 +23,12 @@ const recipient = {
 const handOff = newHandOffInstruction(target, "handoff");
 const review = newReviewInstruction(target, "review");
 const freeText = newTextInstruction("free-text");
+
+it("asks only the Agent a person talks to to open results, since a delegated task's tabs fill that person's chat", () => {
+  for (const stepList of ["nodex", "provider"] as const)
+    expect(orchestrationInstructions({ stepList })).toContain("`open_in_nodex` before you reply");
+  expect(orchestrationInstructions({ stepList: null })).not.toContain("open_in_nodex");
+});
 
 it("sends nothing when no instruction applies, so an Agent never reads Nodex's default as the person's", () => {
   expect(renderPersonalInstructions(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS, recipient)).toBe("");
