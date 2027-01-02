@@ -334,5 +334,7 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
         );
       }),
     );
-  return { open, revision, close: (id: string) => serial(id, release(id)) };
+  // The caller may stop waiting, but nothing asks again: a close always runs to its end.
+  const close = (id: string) => Effect.uninterruptible(serial(id, release(id)));
+  return { open, revision, close };
 });

@@ -433,6 +433,58 @@ it.effect("opens and closes another attachment while a Session's catalog read is
   }),
 );
 
+it.effect("finishes closing an attachment whose caller stopped waiting", () =>
+  Effect.gen(function* () {
+    const home = yield* withHome;
+    const root = join(home, "source");
+    yield* Effect.promise(() => fixture(root));
+    const result = yield* pluginReader.read(root);
+    if (result.status !== "loaded") throw new Error("Fixture did not load.");
+    const snapshot = pluginCatalogSnapshot([
+      { id: "example@local", root, scope: ALL_PROJECTS, package: result.package },
+    ]);
+    const rereading = yield* Deferred.make<void>();
+    const reread = yield* Deferred.make<void>();
+    let reads = 0;
+    const revoked: string[] = [];
+    const sessions = yield* makePluginSessions({
+      home,
+      skillProjections: yield* makeSkillProjectionStore(home),
+      spaceId: "space",
+      catalog: {
+        published: Stream.empty,
+        latestRevision: () => snapshot.revision,
+        read: () =>
+          reads++ === 0
+            ? Effect.succeed(snapshot)
+            : Deferred.succeed(rereading, undefined).pipe(
+                Effect.andThen(Deferred.await(reread)),
+                Effect.as(snapshot),
+              ),
+      },
+      broker: {
+        ...unusedBroker,
+        openLease: ({ serverKey }) =>
+          Effect.succeed({ id: serverKey, url: "http://localhost/lease", bearerToken: "token" }),
+        revokeLease: (id) => Effect.sync(() => void revoked.push(id)),
+      },
+    });
+    yield* sessions.open("chat", claude);
+    const checking = yield* sessions.revision("chat").pipe(Effect.forkScoped);
+    yield* Deferred.await(rereading);
+    const closing = yield* sessions
+      .close("chat")
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    const abandoned = yield* Fiber.interrupt(closing).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Deferred.succeed(reread, undefined);
+    yield* Fiber.join(checking);
+    yield* Fiber.join(abandoned);
+    expect(revoked.toSorted()).toEqual(["gauge", "public"]);
+  }),
+);
+
 it.effect("shares a single in-flight projection across Projects and Runtime connections", () =>
   Effect.gen(function* () {
     const home = yield* withHome;
