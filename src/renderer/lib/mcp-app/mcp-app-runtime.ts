@@ -56,7 +56,7 @@ export interface McpAppRuntimeConfig extends McpAppRuntimeBase {
   pluginApp?: undefined;
 }
 
-type PluginAppRuntimeConfig = McpAppRuntimeBase & {
+export type PluginAppRuntimeConfig = McpAppRuntimeBase & {
   pluginApp: {
     originKey: string;
     modId?: string;
@@ -251,7 +251,7 @@ export class McpAppRuntime {
       .catch(() => undefined);
   }
 
-  update(config: McpAppRuntimeConfig): void {
+  update(config: RuntimeConfig): void {
     const inputChanged = config.toolInput !== this.#config.toolInput;
     const resultChanged = config.toolResult !== this.#config.toolResult;
     this.#config = config;
@@ -279,12 +279,10 @@ export class McpAppRuntime {
       .catch(() => undefined);
   }
 
-  notifyPluginResourceUpdated(uri: string): void {
+  /** Sends a plugin view one of its own notifications. */
+  notify(method: string, params: Readonly<Record<string, unknown>>): void {
     void this.#connected?.api
-      .notifyMcpAppsMcpNotification?.({
-        method: "notifications/resources/updated",
-        params: { uri },
-      })
+      .notifyMcpAppsMcpNotification?.({ method, params })
       .catch(() => undefined);
   }
 
@@ -507,7 +505,10 @@ export class McpAppRuntime {
           }),
           ...(config.pluginApp
             ? [
-                this.#connected.api.notifyMcpAppsToolInput({ arguments: toolData.toolInput }),
+                // It may have changed while the view started.
+                this.#connected.api.notifyMcpAppsToolInput({
+                  arguments: asObject(this.#config.toolInput),
+                }),
                 this.#connected.api.notifyMcpAppsToolResult(toolData.toolResult),
               ]
             : []),

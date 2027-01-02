@@ -8,7 +8,7 @@ import type { AgentsMapScope } from "../../shared/agents-map";
 import { AERIAL_VIEW_TITLE } from "./workbench-panel-actions";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
-import type { PluginAppBinding } from "../../shared/agent-plugins/app-binding";
+import type { PluginAppTabBinding } from "../../shared/agent-plugins/app-binding";
 import { INSTRUCTIONS_ROOT_PATH } from "../../shared/customize-routes";
 import { resolveBrowserTabTitle } from "../../shared/browser-url";
 import {
@@ -121,7 +121,7 @@ export type WorkbenchSurfaceOpenRequest =
     }
   | {
       readonly kind: "plugin_app";
-      readonly config: Exclude<PluginAppBinding, { kind: "global" }>;
+      readonly config: PluginAppTabBinding;
       readonly titleSnapshot: string;
     }
   | {

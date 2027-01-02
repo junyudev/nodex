@@ -30,6 +30,9 @@
       "path": "./packages/insights/tsconfig.json"
     },
     {
+      "path": "./packages/mod-ui/tsconfig.json"
+    },
+    {
       "path": "./packages/nodex-card/tsconfig.json"
     },
     {

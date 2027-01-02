@@ -6,7 +6,11 @@ import { WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { useWorkbenchChatSearchReveal } from "@/lib/workbench-surface-reveal";
-import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
+import type {
+  PluginAppBinding,
+  PluginAppDestination,
+  PluginAppTabBinding,
+} from "../../../shared/agent-plugins/app-binding";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { isHostedChat } from "@/lib/hosted-chat";
@@ -3215,7 +3219,7 @@ export function WorkbenchRuntime({
 
   const presentPanelApp = async (
     owner: WorkbenchSceneOwner,
-    binding: Exclude<PluginAppBinding, { kind: "global" }>,
+    binding: PluginAppTabBinding,
     target: PresentWorkbenchPanelSurfaceInput["target"],
     navigation: PresentWorkbenchPanelSurfaceInput["navigation"] = "background",
     title?: string,
@@ -5549,7 +5553,7 @@ export function WorkbenchRuntime({
     entries: modRailEntries,
     open: (binding, title) => workbenchWindow.openRoute({ kind: "plugin_app", binding, title }),
   };
-  const openCommandModView = async (binding: PluginAppBinding) => {
+  const openCommandModView = async (binding: PluginAppDestination) => {
     if (binding.kind === "global") {
       modRail.open(binding, binding.presentation?.entryTitle ?? "App");
       return;

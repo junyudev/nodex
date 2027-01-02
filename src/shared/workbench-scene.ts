@@ -8,7 +8,7 @@ import type {
 } from "./schemas/workbench-customize";
 import { gitHubThreadKey, type GitHubThreadSurfaceConfig } from "./github-thread";
 import type { AgentsMapScope } from "./agents-map";
-import { pluginAppBindingKey, type PluginAppBinding } from "./agent-plugins/app-binding";
+import { pluginAppBindingKey, type PluginAppTabBinding } from "./agent-plugins/app-binding";
 import type { WorkbenchSkillSurfaceConfig } from "./schemas/workbench-skill";
 import { workbenchFilesResourceKey } from "./workbench-resource-identity";
 import type { BrowserDeviceToolbar } from "./browser/browser-page-viewport";
@@ -316,7 +316,7 @@ export interface WorkbenchSurfaceConfigByKind {
   readonly browser: WorkbenchBrowserSurfaceConfig;
   readonly review: WorkbenchReviewSurfaceConfig;
   readonly files: WorkbenchFilesSurfaceConfig;
-  readonly plugin_app: Exclude<PluginAppBinding, { kind: "global" }>;
+  readonly plugin_app: PluginAppTabBinding;
   readonly image_editor: WorkbenchImageEditorSurfaceConfig;
   readonly side_chat: WorkbenchSideChatSurfaceConfig;
   readonly agents: AgentsMapScope;

@@ -304,7 +304,13 @@ export const WorkbenchPanelPluginAppBindingSchema = z.discriminatedUnion("kind",
   WorkbenchThreadPluginAppBindingSchema,
   WorkbenchPagePluginAppBindingSchema,
 ]);
+const SidebarPluginAppBindingSchema = z.strictObject({
+  ...pluginAppBindingFields,
+  kind: z.literal("sidebar"),
+  projectId: z.null(),
+}) satisfies z.ZodType<Extract<PluginAppBinding, { kind: "sidebar" }>>;
 export const WorkbenchPluginAppBindingSchema = z.discriminatedUnion("kind", [
+  SidebarPluginAppBindingSchema,
   WorkbenchGlobalPluginAppBindingSchema,
   WorkbenchThreadPluginAppBindingSchema,
   WorkbenchPagePluginAppBindingSchema,

@@ -23,6 +23,8 @@ export type PluginAppBinding = {
   readonly presentation?: PluginAppPresentation;
 } & (
   | { readonly kind: "global"; readonly projectId: string | null }
+  /** A section in Home's sidebar. It belongs to no tab, so nothing restores it. */
+  | { readonly kind: "sidebar"; readonly projectId: null }
   | { readonly kind: "page"; readonly projectId: string | null; readonly pageId: string }
   | { readonly kind: "thread"; readonly projectId: string | null; readonly sessionId: string }
   | {
@@ -31,6 +33,11 @@ export type PluginAppBinding = {
       readonly file: WorkspaceFileRequest & { readonly hostId: string };
     }
 );
+
+/** A view that can be opened by itself. A sidebar section is always there instead. */
+export type PluginAppDestination = Exclude<PluginAppBinding, { kind: "sidebar" }>;
+/** A view that lives in a panel tab, which the Workbench Scene restores. */
+export type PluginAppTabBinding = Exclude<PluginAppDestination, { kind: "global" }>;
 
 export const pluginAppBindingKey = (binding: PluginAppBinding) =>
   JSON.stringify([

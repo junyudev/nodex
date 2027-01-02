@@ -44,14 +44,19 @@ const toolReference = {
  * - `rail`: a destination after the built-in ones, filling the Workbench.
  * - `chat`: beside a chat, from the right panel's Apps.
  * - `page`: beside a Page, which it receives as context.
+ * - `sidebar`: a section in Home's sidebar, for a native view only.
  * - `{ files }`: Open with the Mod for files with these extensions.
  */
-const modViewSurface = z.enum(["rail", "chat", "page"]);
+const modViewSurface = z.enum(["rail", "chat", "page", "sidebar"]);
 const modViewFiles = z.strictObject({ files: z.array(fileExtension).min(1).max(32) });
 
 /**
- * An interactive view. It is drawn from an HTML file in the package, or from the MCP App resource
- * that its tool declares (`_meta.ui.resourceUri`), which Nodex calls when the view opens.
+ * An interactive view with one source:
+ * - `ui`: a component in the package, drawn with Nodex's own elements. Its `server` is the one
+ *   whose tools it can call.
+ * - `resource`: an HTML file in the package.
+ * - `server` and `tool`: the MCP App resource that the tool declares (`_meta.ui.resourceUri`).
+ *   Nodex calls the tool when the view opens.
  */
 const modView = z
   .strictObject({
@@ -60,30 +65,34 @@ const modView = z
     server: toolReference.server.optional(),
     tool: toolReference.tool.optional(),
     resource: packagePath.regex(/\.html?$/i, "Use an HTML file.").optional(),
+    ui: packagePath.regex(/\.[jt]sx?$/i, "Use a .tsx, .jsx, .ts or .js file.").optional(),
     icon: packagePath.optional(),
     /** Read one by one, so a view keeps the placements this Nodex has. */
     in: z.array(z.unknown()).min(1).max(32),
   })
-  .transform(({ resource, server, tool, ...view }, ctx) => {
-    if (resource !== undefined && server === undefined && tool === undefined)
-      return { ...view, resource };
-    if (resource === undefined && server !== undefined && tool !== undefined)
-      return { ...view, server, tool };
-    const neither = server === undefined && tool === undefined;
-    ctx.addIssue(
-      resource !== undefined || neither
-        ? {
-            code: "custom",
-            path: ["resource"],
-            message: neither
-              ? "Declare a resource or both server and tool for a view."
-              : "Use either resource or server and tool for a view.",
-          }
-        : server === undefined
-          ? { code: "custom", path: ["server"], message: "Declare the tool’s MCP server." }
-          : { code: "custom", path: ["tool"], message: "Declare the server’s launch tool." },
-    );
-    return z.NEVER;
+  .transform(({ ui, resource, server, tool, ...view }, ctx) => {
+    const wrong = (field: string, message: string) => {
+      ctx.addIssue({ code: "custom", path: [field], message });
+      return z.NEVER;
+    };
+    if (ui !== undefined) {
+      if (resource !== undefined || tool !== undefined)
+        return wrong(
+          resource === undefined ? "tool" : "resource",
+          "A ui view has no other source. Call tools from its code.",
+        );
+      return { ...view, ui, ...(server !== undefined && { server }) };
+    }
+    if (resource !== undefined)
+      return server === undefined && tool === undefined
+        ? { ...view, resource }
+        : wrong("resource", "Use either resource or server and tool for a view.");
+    if (server !== undefined && tool !== undefined) return { ...view, server, tool };
+    if (server === undefined && tool === undefined)
+      return wrong("ui", "Declare a ui, a resource, or both server and tool for a view.");
+    return server === undefined
+      ? wrong("server", "Declare the tool’s MCP server.")
+      : wrong("tool", "Declare the server’s launch tool.");
   });
 
 /** What Nodex hands a command's tool about where the person ran it. */
@@ -239,6 +248,10 @@ function readView(value: unknown, field: string, report: Report): ModView | unde
   if (!view) return undefined;
   const placements = view.in.flatMap((placement, index) => {
     const read = readPlacement(placement, `${field}.in.${index}`, report);
+    if (read === "sidebar" && !("ui" in view)) {
+      report("skipped", `${field}.in.${index}`, "Only a ui view can open in the sidebar.");
+      return [];
+    }
     return read === undefined ? [] : [read];
   });
   if (placements.length > 0) return { ...view, in: placements };

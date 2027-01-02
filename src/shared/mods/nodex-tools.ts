@@ -20,4 +20,9 @@ export const MOD_VIEW_METHODS = {
   saveFile: "app.jyu.nodex/files/save",
   /** `{ access: "agent-history", granted }` → `{ access }`, after Nodex asks the person. */
   setAccess: "app.jyu.nodex/access/set",
+  /** `{ message, tone? }` → `{}`. One line that goes away; a view shows one at a time. */
+  showToast: "app.jyu.nodex/toast/show",
 } as const;
+
+export const MOD_TOAST_TONES = ["info", "success", "warning", "danger"] as const;
+export type ModToastTone = (typeof MOD_TOAST_TONES)[number];

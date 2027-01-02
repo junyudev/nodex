@@ -15,6 +15,7 @@ import { packageFilesNode } from "../../host/agent-plugins/PackageFilesNode";
 import type { PluginAppBinding } from "../../shared/agent-plugins/app-binding";
 import type { CatalogPlugin } from "../../host/agent-plugins/PluginCatalog";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { PluginMcpLeaseScope } from "../../shared/agent-plugins/mcp-lease";
 import type { PluginAppViewEvent } from "../../shared/agent-plugins/ipc";
@@ -122,6 +123,8 @@ it.live(
               pageReads++;
               return page;
             }),
+          pageChanges: () => Stream.empty,
+          reportProblem: () => Effect.void,
           projectIsActive: () => Effect.succeed(true),
         });
         const catalog = yield* views.list(project);
@@ -414,7 +417,9 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
         projectIsActive: () => Effect.succeed(true),
         findSessionLocation: () => Effect.succeed(null),
         findPageLocation: () => Effect.succeed({ projectId: project.projectId }),
+        reportProblem: () => Effect.void,
         readPage: () => Effect.succeed(page),
+        pageChanges: () => Stream.empty,
       }).pipe(Effect.provide(ports));
       const [entry] = yield* views.list(project);
       if (!entry) throw new Error("Static view is missing from the catalog");
@@ -508,6 +513,89 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
       expect(yield* Effect.flip(views.open(owner, binding))).toMatchObject({
         code: "app_unavailable",
       });
+    }),
+  ),
+);
+
+it.live("keeps the Page of a native view current until the Page leaves the Project", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const packageRoot = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-page-mod-"))),
+        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+      );
+      yield* Effect.promise(async () => {
+        await mkdir(join(packageRoot, "app.jyu.nodex"));
+        await writeFile(
+          join(packageRoot, "plugin.json"),
+          await readFile(join(root, "plugin.json")),
+        );
+        await writeFile(
+          join(packageRoot, "app.jyu.nodex/mod.json"),
+          JSON.stringify({
+            version: 1,
+            views: [{ id: "page", title: "Page", ui: "./page.tsx", in: ["page"] }],
+          }),
+        );
+        await writeFile(join(packageRoot, "page.tsx"), "export default () => null;");
+      });
+      const read = yield* makeAgentPluginReader(packageFilesNode).read(packageRoot);
+      if (read.status !== "loaded") throw new Error("Fixture could not be loaded");
+      const plugin: CatalogPlugin = {
+        id: pluginId,
+        scope: { kind: "all" },
+        root: packageRoot,
+        package: read.package,
+      };
+      const pageChanges = yield* PubSub.unbounded<void>();
+      const events = yield* Queue.unbounded<PluginAppViewEvent>();
+      let page = { id: "page", title: "Work", markdown: "- [ ] Write" };
+      let projectId: string | null = project.projectId;
+      const views = yield* makePluginAppViews({
+        broker: yield* makePluginMcpBroker({
+          executableSearchPath: [],
+          windowsSystemRoot: process.env.SYSTEMROOT,
+          resolveHeaders: () => Effect.succeed({}),
+        }),
+        files: { binary: () => Effect.die("No file grant") },
+        home: packageRoot,
+        documentsPath: packageRoot,
+        windowFor: () => null,
+        catalog: () => Effect.succeed([plugin]),
+        changes: Stream.empty,
+        ownerIsCurrent: () => true,
+        projectIsActive: () => Effect.succeed(true),
+        findSessionLocation: () => Effect.succeed(null),
+        findPageLocation: () => Effect.sync(() => ({ projectId })),
+        readPage: () => Effect.sync(() => page),
+        pageChanges: () => Stream.fromPubSub(pageChanges),
+        reportProblem: () => Effect.void,
+      }).pipe(Effect.provide(unusedHostMethods));
+      const [entry] = yield* views.list(project);
+      if (!entry) throw new Error("Native view is missing from the catalog");
+      const owner = {
+        windowId: 1,
+        generation: "renderer",
+        spaceId: project.spaceId,
+        emit: (event: PluginAppViewEvent) => void Queue.offerUnsafe(events, event),
+      };
+      const { viewId, toolInput } = yield* views.open(owner, {
+        kind: "page",
+        projectId: project.projectId,
+        pluginId,
+        pageId: page.id,
+        entryId: entry.entry.id,
+      });
+      expect(toolInput).toEqual({ page });
+      const next = Queue.take(events).pipe(Effect.timeout(ASYNC_WAIT_TIMEOUT_MS));
+      // A change right after the view opened is not announced to anyone yet.
+      page = { ...page, markdown: "- [x] Write" };
+      expect(yield* next).toEqual({ kind: "input-updated", viewId, toolInput: { page } });
+
+      projectId = "another";
+      page = { ...page, markdown: "Private" };
+      yield* PubSub.publish(pageChanges, undefined);
+      expect(yield* next).toEqual({ kind: "revoked", viewId });
     }),
   ),
 );

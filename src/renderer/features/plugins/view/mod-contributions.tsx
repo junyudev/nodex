@@ -5,10 +5,14 @@ import {
   ShieldCheckmark16Glyph,
 } from "@/components/shared/icons/outline-glyphs";
 import { WarningCircleIcon } from "@/components/shared/icons/plugin-detail-icons";
+import { NodexSwitch } from "@/components/ui/button";
 import { CardTile } from "@/components/ui/card-tile";
 import { DetailSection } from "@/components/ui/detail-page";
+import { NodexTooltip } from "@/components/ui/tooltip";
 import { localizeModContribution } from "@/lib/mod-localization";
 import { defineMessage, useIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
+import { sidebarModSectionId, type SidebarModSectionId } from "@/lib/sidebar-section-prefs";
+import { useHiddenSidebarModSections } from "@/lib/use-workbench-profile-preferences";
 import type {
   ModCommandContext,
   ModManifest,
@@ -38,13 +42,13 @@ const NODEX_TOOL_ACCESS: Record<
 
 function modViewDetail(view: ModView, intl: IntlShape) {
   const placements = modPlacementsLabel(view.in, intl);
-  // A view that is a page in the package starts nothing on this computer.
-  return "resource" in view
-    ? intl.formatMessage(
+  // A view that the package holds in full starts nothing on this computer.
+  return "server" in view
+    ? placements
+    : intl.formatMessage(
         { id: "mods.contributions.pageOnly", defaultMessage: "{placements} · Runs no program" },
         { placements },
-      )
-    : placements;
+      );
 }
 
 /** Where a view opens, as a person reads it: "Rail · Beside Pages · .csv files". */
@@ -62,6 +66,11 @@ export function modPlacementsLabel(placements: readonly ModViewPlacement[], intl
         return intl.formatMessage({
           id: "mods.contributions.besidePages",
           defaultMessage: "Beside Pages",
+        });
+      if (placement === "sidebar")
+        return intl.formatMessage({
+          id: "mods.contributions.inSidebar",
+          defaultMessage: "Home sidebar",
         });
       return intl.formatMessage(
         { id: "mods.contributions.files", defaultMessage: "{extensions} files" },
@@ -162,7 +171,7 @@ function ModDiagnosticsTile({
             })
           : intl.formatMessage({
               id: "mods.contributions.skipped",
-              defaultMessage: "Nodex couldn’t read these parts",
+              defaultMessage: "Nodex couldn’t use these parts",
             })
       }
       description={
@@ -179,6 +188,27 @@ function ModDiagnosticsTile({
   );
 }
 
+/** Takes a Mod's section out of Home and puts it back. */
+function HomeSectionSwitch({ sectionId }: { readonly sectionId: SidebarModSectionId }) {
+  const intl = useIntl();
+  const { isHidden, setHidden } = useHiddenSidebarModSections();
+  const label = intl.formatMessage({
+    id: "mods.contributions.showInHome",
+    defaultMessage: "Show in Home",
+  });
+  return (
+    <NodexTooltip tooltipContent={label} side="top">
+      <span className="flex items-center">
+        <NodexSwitch
+          ariaLabel={label}
+          checked={!isHidden(sectionId)}
+          onCheckedChange={(shown) => setHidden(sectionId, !shown)}
+        />
+      </span>
+    </NodexTooltip>
+  );
+}
+
 /**
  * "Adds to Nodex": the views, commands and themes a Mod contributes, with where each appears.
  * Shown on a Mod's page before what it gives Agents.
@@ -186,9 +216,12 @@ function ModDiagnosticsTile({
 export function ModContributionsSection({
   mod,
   diagnostics,
+  runningId,
 }: {
   readonly mod: ModManifest | null | undefined;
   readonly diagnostics?: ModDiagnostics | null;
+  /** The plugin's id while it is installed and on, so its parts are there to show or hide. */
+  readonly runningId?: string;
 }) {
   const intl = useIntl();
   const localizations = mod?.localizations;
@@ -216,6 +249,11 @@ export function ModContributionsSection({
             title={localizeModContribution(localizations, intl.locale, "views", view)}
             description={modViewDetail(view, intl)}
             descriptionClassName="text-xs leading-4"
+            actions={
+              runningId && view.in.includes("sidebar") ? (
+                <HomeSectionSwitch sectionId={sidebarModSectionId(runningId, view.id)} />
+              ) : undefined
+            }
           />
         ))}
         {mod?.commands.map((command) => (

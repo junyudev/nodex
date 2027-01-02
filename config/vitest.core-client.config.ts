@@ -6,11 +6,13 @@ import { testObservation } from "./vitest-observation";
 import { defineConfig } from "vite-plus";
 import { rendererViteResolve } from "./renderer-vite-shared";
 import { filesForSuite } from "./test-suites";
+import { modUiRuntimePlugin } from "./mod-ui-runtime";
 
 const tier = resolveVitestTestTier(process.env.NODEX_TEST_TIER);
 const testFiles = filesForSuite("core-client", tier);
 
 export default defineConfig({
+  plugins: [modUiRuntimePlugin()],
   resolve: rendererViteResolve,
   test: {
     ...observeTestFiles(["./config/setup-markdown.ts", "./config/setup-test-timeouts.ts"]),

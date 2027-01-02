@@ -55,8 +55,10 @@ and [ADR 0064](adr/0064-native-application-mcp.md).
 The Host's Mod registry owns installing, updating, enabling and removing Mods, Project scope
 and brokered MCP leases; Codex consumes the registry as a marketplace and stays the authority for
 Codex-native plugins. The Agent Runtime resolves both through the Session plugin contract. A
-Mod's Nodex contributions run on its own brokered MCP server and render through the MCP App
-host. See [ADR 0098](adr/0098-nodex-mods.md).
+Mod's commands run on its own brokered MCP server, and its views render through the MCP App host.
+A native view runs in the same guest without being shown: it sends a description that Main compiled
+the source for and the renderer checks and draws. See [ADR 0098](adr/0098-nodex-mods.md) and
+[ADR 0100](adr/0100-mods-describe-views-nodex-draws-them.md).
 
 The Main-owned Workspace Dependency Runtime exposes verified host document dependencies.
 Its Node Adapter validates the packaged distribution; it owns no Project content or user
@@ -1669,6 +1671,7 @@ This map names stable regions and responsibilities rather than enumerating indiv
 | [`crates/nodex-platform`](../crates/nodex-platform)                                             | Native private filesystem, process identity and local endpoint primitives                                                                              |
 | [`packages/codex-app-server-protocol`](../packages/codex-app-server-protocol)                   | Generated Codex app-server TypeScript and runtime schema authority                                                                                     |
 | [`packages/insights-cards`](../packages/insights-cards)                                         | Insights share cards, their numbers, copy and fonts; one drawing for the App and the CLI                                                               |
+| [`packages/mod-ui`](../packages/mod-ui)                                                         | What a Mod's native view imports: elements, hooks and the reconciler that turns its component into a description                                       |
 | [`packages/insights`](../packages/insights)                                                     | The Insights page and its bundled Mod package; one document for the Nodex Mod view and the nodex-card preview                                          |
 | [`packages/nodex-card`](../packages/nodex-card)                                                 | Published `npx` CLI that draws the share cards from local agent history                                                                                |
 | [`src/shared`](../src/shared)                                                                   | Transport-neutral contracts, schemas, pure domain and projection helpers                                                                               |

@@ -17,8 +17,19 @@ export const MODS_PAGE_TOOLS_PROJECT = "Field Guide";
 export const MODS_PAGE_TOOLS_PAGE_KEY = "launch";
 export const MODS_PAGE_TOOLS_PAGE_TITLE = "Launch plan";
 
+const INSTALLED_MOD = "page-tools";
+export const MODS_PAGE_TOOLS_DEVELOPING_MOD = "focus";
 /** Seeds run from the repository root, like the Tinyboard source fixture. */
-const FIXTURE = path.resolve("src/host/mods/fixtures/page-tools");
+const SOURCES = {
+  /** Shows views from a server and a file. */
+  [INSTALLED_MOD]: path.resolve("src/host/mods/fixtures/page-tools"),
+  /** Shows a native view, also in Home. */
+  [MODS_PAGE_TOOLS_DEVELOPING_MOD]: path.resolve("packages/mod-ui/examples/focus"),
+};
+
+/** The seeded copy of a Mod, whose source a person or a test can edit. */
+export const modsPageToolsFolder = (workspace: string, name: string) =>
+  path.join(workspace, "mods", name);
 
 const LAUNCH_PLAN = `Ship the field guide to the first three teams, then open it to everyone.
 
@@ -92,8 +103,9 @@ const materialize = async (
 };
 
 /**
- * Installs Page Tools the way a person would, from a reviewed copy of a folder. The folder lives
- * in the seeded workspace, never in the checkout, so "Update from folder" works on its own copy.
+ * Installs Page Tools from a reviewed copy of its folder, the way a person would, and loads Focus
+ * from its folder while it is developed. The folders live in the seeded workspace, never in the
+ * checkout, so "Update from folder" and edits work on their own copies.
  */
 const materializeProfile = async ({
   nodexHome,
@@ -102,18 +114,29 @@ const materializeProfile = async ({
   readonly nodexHome: string;
   readonly workspace: string;
 }) => {
-  const folder = path.join(workspace, "mods", "page-tools");
-  await mkdir(path.dirname(folder), { recursive: true });
-  await cp(FIXTURE, folder, { recursive: true });
-  await cp(path.join(FIXTURE, "sample.outline"), path.join(workspace, "roadmap.outline"));
+  const copyMod = async (name: keyof typeof SOURCES) => {
+    const folder = modsPageToolsFolder(workspace, name);
+    await mkdir(path.dirname(folder), { recursive: true });
+    await cp(SOURCES[name], folder, { recursive: true });
+    return folder;
+  };
+  const installed = await copyMod(INSTALLED_MOD);
+  const developing = await copyMod(MODS_PAGE_TOOLS_DEVELOPING_MOD);
+  await cp(
+    path.join(SOURCES[INSTALLED_MOD], "sample.outline"),
+    path.join(workspace, "roadmap.outline"),
+  );
   await runWithScenarioModRegistry(
     nodexHome,
     Effect.gen(function* () {
       const registry = yield* ModRegistry;
-      const review = yield* registry.prepareFolder(folder);
+      const review = yield* registry.prepareFolder(installed);
       if (review.status !== "ready")
-        return yield* Effect.die(new Error(`Page Tools was rejected: ${review.reasons.join(" ")}`));
+        return yield* Effect.die(
+          new Error(`${INSTALLED_MOD} was rejected: ${review.reasons.join(" ")}`),
+        );
       yield* registry.commit(review.preview.stagingId);
+      yield* registry.develop(developing);
     }),
   );
 };
@@ -129,7 +152,7 @@ const inspect = async (
   return { scenarioId: MODS_PAGE_TOOLS_SCENARIO_ID, scenarioRevision: 1 };
 };
 
-/** A Project with Pages to outline and the Page Tools Mod installed from a folder. */
+/** A Project with Pages to outline, and the Page Tools and Focus Mods installed from folders. */
 export const modsPageToolsScenario: ScenarioDomainRecipe = {
   id: MODS_PAGE_TOOLS_SCENARIO_ID,
   revision: 1,

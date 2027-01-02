@@ -242,7 +242,7 @@ describe("AppToolInterpreter", () => {
       const example = block?.type === "text" && /```json\n([\s\S]*?)\n```/u.exec(block.text)?.[1];
       if (!example) throw new Error("The guide is missing its example manifest.");
       expect(modManifestFixture(JSON.parse(example))).toMatchObject({
-        views: [{}, {}],
+        views: [{ id: "today" }, { id: "outline" }, { id: "help" }],
         commands: [{}],
         themes: [{}],
       });

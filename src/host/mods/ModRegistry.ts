@@ -32,6 +32,8 @@ import {
 } from "../../shared/mods/registry";
 import {
   describeAgentSupport,
+  hasAgentParts,
+  isNodexOnly,
   pluginPathComponent,
   pluginReader,
 } from "../agent-plugins/PluginCatalog";
@@ -40,6 +42,7 @@ import {
   copyPackageSubtrees,
   packageFilesNode,
 } from "../agent-plugins/PackageFilesNode";
+import { compileModUi } from "./ModUiBundle";
 import { checkoutModGit, modGitSubdirectory, type ModGitCommand } from "./ModGit";
 
 export class ModRegistryError extends Data.TaggedError("ModRegistryError")<{
@@ -65,7 +68,6 @@ export interface RegisteredMod {
   readonly root: string;
   readonly package: AgentPluginPackage | null;
   readonly diagnostics: ModDiagnostics | null;
-  readonly nodexOnly?: true;
 }
 
 type Stage = {
@@ -131,6 +133,7 @@ const registryState = z.union([
   records.transform((entries) => ({ entries, removedBundled: [] })),
 ]);
 const emptyRegistry = { entries: [], removedBundled: [] } satisfies z.output<typeof registryState>;
+const MAX_DIAGNOSTICS = 50;
 const NAME_TAKEN = "Another Mod already uses this name.";
 const registryError = (message: string, code: ModRegistryError["code"] = "invalid_input") =>
   new ModRegistryError({ code, message });
@@ -171,6 +174,19 @@ async function atomicJson(path: string, data: unknown) {
   }
 }
 
+/** Mistakes in the native views' code, so their author sees them without opening each view. */
+const nativeViewProblems = Effect.fnUntraced(function* (root: string, pkg: AgentPluginPackage) {
+  const sources = new Set(pkg.mod?.views.flatMap((view) => ("ui" in view ? [view.ui] : [])));
+  if (sources.size === 0) return [];
+  const files = yield* packageFilesNode.open(root).pipe(Effect.mapError(packageError));
+  const compiled = yield* Effect.forEach(sources, (source) =>
+    compileModUi(files, source).pipe(Effect.mapError(packageError)),
+  );
+  // Views share files, and one mistake in a shared file is one message.
+  const problems = compiled.flatMap((view) => view.problems);
+  return [...new Map(problems.map((problem) => [JSON.stringify(problem), problem])).values()];
+});
+
 const readDevelop = Effect.fnUntraced(function* (path: string, name?: string) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const current = yield* io(() => realpath(path)).pipe(Effect.orElseSucceed(() => null));
@@ -201,13 +217,16 @@ const readDevelop = Effect.fnUntraced(function* (path: string, name?: string) {
     package: pkg,
     checkedAt,
     rejected: pkg.mod === null && pkg.diagnostics.some(({ path }) => path === MOD_MANIFEST_PATH),
-    messages: pkg.diagnostics.map(({ code, path, message, field }): ModDiagnosticMessage => ({
-      path: field ? path + "#" + field : path,
-      message,
-      ...(code === "unknown-mod-part" || code === "unknown-manifest-field"
-        ? { unknown: true }
-        : {}),
-    })),
+    messages: [
+      ...pkg.diagnostics.map(({ code, path, message, field }): ModDiagnosticMessage => ({
+        path: field ? path + "#" + field : path,
+        message,
+        ...(code === "unknown-mod-part" || code === "unknown-manifest-field"
+          ? { unknown: true }
+          : {}),
+      })),
+      ...(yield* nativeViewProblems(path, pkg)),
+    ],
   };
 });
 
@@ -230,12 +249,7 @@ const readBundledMod = Effect.fnUntraced(function* (folder: string) {
       Effect.map((files) => ["agents", "commands"].some((path) => files.children(path).length > 0)),
       Effect.orElseSucceed(() => false),
     );
-  const publishToCodex =
-    pkg.skills.some(({ valid }) => valid) ||
-    pkg.mcpServers.length > 0 ||
-    pkg.hooks.length > 0 ||
-    pkg.apps.length > 0 ||
-    (pkg.layout !== "portable-1.0.0" && (yield* nativeAgentContent()));
+  const publishToCodex = hasAgentParts(pkg) || (!isNodexOnly(pkg) && (yield* nativeAgentContent()));
   return { root, package: pkg, publishToCodex };
 });
 
@@ -289,7 +303,7 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
   const catalogPath = join(root, ".agents", "plugins", "marketplace.json");
   const registryPath = join(root, "registry.json");
   const stages = new Map<string, Stage>();
-  const developing = new Map<string, ReturnType<typeof developObservation>>();
+  const developing = new Map<string, DevelopObservation>();
   const watchers = new Map<string, Scope.Closeable>();
   // A Session may keep any root published by its catalog for the lifetime of this Host.
   const referenced = new Set<string>();
@@ -499,6 +513,7 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
       ),
       connectedAppCount: pkg.apps.length,
       agentSupport: describeAgentSupport(pkg),
+      ...(isNodexOnly(pkg) && { nodexOnly: true }),
       replacesPluginId: lookup(modId(name)) ? modId(name) : null,
       warnings: pkg.diagnostics.map(({ message }) => message),
     };
@@ -635,7 +650,12 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
               const current = lookup(record.id);
               if (!current) return;
               const prior = developing.get(record.id);
-              const observation = developObservation(record.id, result);
+              const read = developObservation(record.id, result);
+              // Saving a file without a change keeps what its open views reported.
+              const same = prior?.package && prior.package.digest === result.package?.digest;
+              const observation = same
+                ? { ...prior, diagnostics: { ...prior.diagnostics, checkedAt: result.checkedAt } }
+                : read;
               developing.set(record.id, observation);
               if (result.package && result.package.digest !== current.digest) {
                 yield* replace({
@@ -646,7 +666,8 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
                 });
               } else if (
                 prior?.package?.digest !== result.package?.digest ||
-                JSON.stringify(prior?.diagnostics.messages) !== JSON.stringify(result.messages)
+                JSON.stringify(prior?.diagnostics.messages) !==
+                  JSON.stringify(observation.diagnostics.messages)
               ) {
                 revision++;
                 yield* emit;
@@ -719,6 +740,28 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
         developing.set(id, observation);
         yield* observeDevelop(record);
         return { id, diagnostics: observation.diagnostics };
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+  const reportViewProblem = Effect.fn("ModRegistry.reportViewProblem")(function* (
+    id: string,
+    digest: string,
+    problem: ModDiagnosticMessage,
+  ) {
+    yield* serialize(
+      Effect.gen(function* () {
+        const observation = developing.get(id);
+        if (!observation || observation.package?.digest !== digest) return;
+        const { diagnostics } = observation;
+        const { messages } = diagnostics;
+        const known = messages.some(
+          ({ path, message }) => path === problem.path && message === problem.message,
+        );
+        if (known || messages.length >= MAX_DIAGNOSTICS) return;
+        const next = { ...diagnostics, messages: [...messages, problem] };
+        developing.set(id, { ...observation, diagnostics: next });
+        revision++;
+        yield* emit;
       }).pipe(Effect.uninterruptible),
     );
   });
@@ -866,14 +909,8 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
 
   const read = Effect.fnUntraced(function* (record: ModRecord): Effect.fn.Return<RegisteredMod> {
     if (record.source.kind === "bundled") {
-      const { root, package: pkg, publishToCodex } = bundled.get(record.id)!;
-      return {
-        record,
-        root,
-        package: pkg,
-        diagnostics: null,
-        ...(!publishToCodex && { nodexOnly: true }),
-      };
+      const { root, package: pkg } = bundled.get(record.id)!;
+      return { record, root, package: pkg, diagnostics: null };
     }
     if (record.source.kind === "develop")
       return {
@@ -957,6 +994,8 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
     preview,
     inspectDevelop,
     develop,
+    /** Adds what went wrong in an open view to the diagnostics of a developing Mod. */
+    reportViewProblem,
     uninstall,
     installBundled,
     setEnabled,
@@ -965,7 +1004,15 @@ export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
   };
 });
 
-function developObservation(id: string, result: Effect.Success<ReturnType<typeof readDevelop>>) {
+interface DevelopObservation {
+  readonly package: AgentPluginPackage | null;
+  readonly diagnostics: ModDiagnostics;
+}
+
+function developObservation(
+  id: string,
+  result: Effect.Success<ReturnType<typeof readDevelop>>,
+): DevelopObservation {
   return {
     package: result.package,
     diagnostics: {
@@ -973,7 +1020,7 @@ function developObservation(id: string, result: Effect.Success<ReturnType<typeof
       checkedAt: result.checkedAt,
       status: result.rejected ? "rejected" : "loaded",
       messages: result.messages,
-    } satisfies ModDiagnostics,
+    },
   };
 }
 
