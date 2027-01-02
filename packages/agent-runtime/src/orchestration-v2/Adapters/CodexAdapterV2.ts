@@ -22,6 +22,11 @@ import {
   type McpToolPresentation,
 } from "../../provider/CodexToolPresentation.ts";
 import {
+  CodexRequestClock,
+  codexRequestTokens,
+  codexSpeed,
+} from "../../provider/CodexModelRequests.ts";
+import {
   makeCodexTurnTokenUsageState,
   getCodexTurnAccumulator,
   accumulateCodexTurnTokenUsage,
@@ -2410,6 +2415,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
           return payload;
         };
+        const requestClock = new CodexRequestClock();
         const registerNotification: typeof client.handleServerNotification = (method, handler) =>
           client.handleServerNotification(
             method,
@@ -2422,6 +2428,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   turn?: { id: string; startedAt?: number };
                   item?: { type?: string; content?: readonly { type?: string; text?: string }[] };
                 };
+                requestClock.observe(method, frame, yield* DateTime.now);
                 const turnId = frame.turnId ?? frame.turn?.id;
                 if (
                   !frame.threadId ||
@@ -6487,16 +6494,43 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* registerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
-            accumulateCodexTurnTokenUsage(
+            const now = yield* DateTime.now;
+            const response = accumulateCodexTurnTokenUsage(
               usageStateForThread(payload.threadId),
               payload.turnId,
               payload.tokenUsage,
             );
+            const measured = response === null ? null : requestClock.finish(payload.turnId, now);
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
             }
-            const now = yield* DateTime.now;
+            if (response !== null && measured !== null) {
+              const selection = subagentSelections.get(payload.threadId);
+              const options = selection?.options ?? context.input.modelSelection.options;
+              const { total } = payload.tokenUsage;
+              yield* emitProviderEvent({
+                type: "model_request.reported",
+                driver: CODEX_PROVIDER,
+                threadId: context.projectionThreadId,
+                providerTurnId: context.providerTurnId,
+                rootProviderTurnId: codexTurnChain(context).at(-1)!.providerTurnId,
+                request: {
+                  // The thread's running total moves with every response.
+                  key: `${total.inputTokens}:${total.outputTokens}`,
+                  kind: "request",
+                  subagent: false,
+                  model:
+                    selection?.model ??
+                    context.subagent?.task.model ??
+                    context.input.modelSelection.model,
+                  speed: codexSpeed(options?.find(({ id }) => id === "serviceTier")?.value),
+                  tokens: codexRequestTokens(response),
+                  complete: true,
+                  ...measured,
+                },
+              });
+            }
             // Live context usage rides on the provider turn (#8144): the turn
             // is the natural owner and re-emitting it never disturbs items.
             yield* emitProviderEvent({

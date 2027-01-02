@@ -100,17 +100,18 @@ function codexTurnTokenUsageDelta(
   };
 }
 
+/** Returns what the newest response used, or null when the update tells of none for this turn. */
 export function accumulateCodexTurnTokenUsage(
   state: CodexTurnTokenUsageState,
   turnId: string,
   usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification["tokenUsage"],
-): void {
+): CodexCumulativeTokenUsage | null {
   const current = codexTokenUsageBreakdown(usage.total);
   if (state.activeTurnId !== turnId) {
     // The total is thread-wide, so every update moves the baseline. A late
     // update for a finished turn is not counted toward the live turn.
     state.baseline = current;
-    return;
+    return null;
   }
 
   const accumulator = getCodexTurnAccumulator(state, turnId);
@@ -121,14 +122,12 @@ export function accumulateCodexTurnTokenUsage(
   );
   state.baseline = current;
 
-  if (
+  const responded =
     delta.inputTokens > 0 ||
     delta.cachedInputTokens > 0 ||
     delta.outputTokens > 0 ||
-    delta.reasoningTokens > 0
-  ) {
-    accumulator.observed = true;
-  }
+    delta.reasoningTokens > 0;
+  if (responded) accumulator.observed = true;
   accumulator.inputTokens += delta.inputTokens;
   accumulator.cachedInputTokens += delta.cachedInputTokens;
   accumulator.outputTokens += delta.outputTokens;
@@ -138,6 +137,7 @@ export function accumulateCodexTurnTokenUsage(
   } else if (accumulator.cacheCreationTokens !== undefined) {
     accumulator.cacheCreationTokens += delta.cacheCreationTokens;
   }
+  return responded ? delta : null;
 }
 
 export function completeCodexTurnTokenUsage(

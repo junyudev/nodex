@@ -46,6 +46,10 @@ import {
   unifiedHunksText,
   type StructuredHunk,
 } from "@nodex/runtime-shared/fileChanges";
+import {
+  ClaudeModelRequests,
+  type ClaudeModelRequest,
+} from "../../provider/ClaudeModelRequests.ts";
 import { normalizeClaudeTurnTokenUsage } from "../../provider/ClaudeTurnTokenUsage.ts";
 import { loadClaudeAgentSdk } from "../../provider/ClaudeAgentSdk.ts";
 import { formatModelSlugName } from "@nodex/runtime-shared/model";
@@ -75,6 +79,7 @@ import type {
   Settings as ClaudeSdkSettings,
   SDKAssistantMessage,
   SDKAPIRetryMessage,
+  SDKControlGetContextUsageResponse,
   SDKInformationalMessage,
   SDKMessage,
   SDKRateLimitInfo,
@@ -98,6 +103,7 @@ import {
   ClaudeSettings,
   defaultInstanceIdForDriver,
   type ModelSelection,
+  type OrchestrationV2ContextOverhead,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderCapabilities,
@@ -282,6 +288,32 @@ export function claudeProviderTurnTokenUsage(
     updatedAt,
   };
 }
+
+const CONTEXT_OVERHEAD_KIND: Readonly<
+  Record<string, keyof OrchestrationV2ContextOverhead | undefined>
+> = {
+  system_prompt: "systemPrompt",
+  system_tools: "tools",
+  mcp_tools: "tools",
+  mcp_instructions: "tools",
+  memory_files: "instructions",
+  skills: "skills",
+  custom_agents: "skills",
+};
+
+/** The rest of the context is the conversation, which each reply measures exactly. */
+export function claudeContextOverhead(
+  categories: SDKControlGetContextUsageResponse["categories"],
+): OrchestrationV2ContextOverhead | undefined {
+  const overhead = { systemPrompt: 0, tools: 0, instructions: 0, skills: 0 };
+  for (const { id, kind, tokens } of categories) {
+    const part = id === undefined ? undefined : CONTEXT_OVERHEAD_KIND[id];
+    if (kind === "used" && part !== undefined && Number.isFinite(tokens) && tokens > 0)
+      overhead[part] += Math.round(tokens);
+  }
+  // Every session has a system prompt, so without one the categories were not recognized.
+  return overhead.systemPrompt === 0 ? undefined : overhead;
+}
 export const CLAUDE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CLAUDE_PROVIDER);
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 // Entry extensions the Claude SDK runs through node instead of executing.
@@ -462,10 +494,12 @@ export interface ClaudeAgentSdkQuerySession {
    * changes with the conversation. "summary" answers from local state in milliseconds,
    * "full" counts tokens through the API.
    */
-  readonly readContextUsage?: (
-    detail: "summary" | "full",
-  ) => Effect.Effect<
-    { readonly usedTokens: number; readonly maxTokens: number },
+  readonly readContextUsage?: (detail: "summary" | "full") => Effect.Effect<
+    {
+      readonly usedTokens: number;
+      readonly maxTokens: number;
+      readonly overhead?: OrchestrationV2ContextOverhead | undefined;
+    },
     ClaudeAgentSdkQueryRunnerError
   >;
   readonly setPermissionMode: (
@@ -1099,6 +1133,7 @@ export const layerQueryRunner: Layer.Layer<
               Effect.map((usage) => ({
                 usedTokens: usage.totalTokens,
                 maxTokens: usage.maxTokens,
+                overhead: claudeContextOverhead(usage.categories),
               })),
             ),
           readAppliedSettings: Effect.tryPromise({
@@ -3464,7 +3499,13 @@ function formatClaudeUsageLimitWait(waitMs: number): string {
 interface ClaudeContextMeasurement {
   readonly usedTokens: number | undefined;
   readonly maxTokens: number | null;
+  readonly overhead: OrchestrationV2ContextOverhead | undefined;
 }
+
+type ModelRequestReport = Extract<
+  ProviderAdapter.ProviderAdapterV2Event,
+  { type: "model_request.reported" }
+>;
 
 /** A question to the process about its context, asked beside the reply. */
 interface ClaudeContextReading {
@@ -3618,6 +3659,8 @@ interface ActiveClaudeSubagent {
   readonly turnItemOrdinal: number;
   readonly providerThreadId: OrchestrationV2ProviderThread["id"];
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+  /** The turn that put it to work, whose reply its model requests count toward. */
+  readonly launchTurnId: OrchestrationV2ProviderTurn["id"];
   // The tool call that started the current run: the Agent launch, then each
   // SendMessage that resumes the subagent. A new one means a new prompt.
   readonly runToolUseId: string | null;
@@ -3709,6 +3752,9 @@ interface ClaudeLiveQueryContext {
   // Resume reports stopped tasks from the previous process before answering
   // the next prompt. Their init and zero-turn result are lifecycle cleanup.
   orphanedTaskSummaryPending: boolean;
+  readonly modelRequests: ClaudeModelRequests;
+  /** Where each request was recorded, to complete it there. */
+  readonly modelRequestReports: WeakMap<ClaudeModelRequest, ModelRequestReport>;
 }
 
 interface ActiveClaudeToolCall {
@@ -6567,6 +6613,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             providerThreadId: resume.context.input.providerThread.id,
             providerTurnId: resume.context.providerTurnId,
+            launchTurnId: resume.context.providerTurnId,
             runToolUseId: launchToolUseId,
             // The launch's effort went with the old process. Without a task
             // modelSelection the child thread keeps the one it was given.
@@ -7043,6 +7090,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               existingSubagent?.task.workflow !== undefined && input.reopen !== true
                 ? existingSubagent.providerTurnId
                 : input.context.providerTurnId,
+            launchTurnId:
+              existingSubagent === undefined || input.reopen === true
+                ? input.context.providerTurnId
+                : existingSubagent.launchTurnId,
             runToolUseId:
               existingSubagent === undefined
                 ? (input.toolUseId ?? null)
@@ -9011,6 +9062,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               reported.maxTokens > 0
                 ? Math.floor(reported.maxTokens)
                 : claudeContextWindow(subagentModelCatalog, context.input.modelSelection),
+            overhead: reported?.overhead,
           };
         });
 
@@ -9054,6 +9106,48 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.ensuring(Deferred.succeed(reading.reported, undefined)),
             Effect.forkIn(sessionScope, { startImmediately: true }),
           );
+        });
+
+        const reportModelRequest = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          liveQuery: ClaudeLiveQueryContext,
+          found: ClaudeModelRequest,
+        ) {
+          const { parentToolUseId, request } = found;
+          const subagent =
+            parentToolUseId === null
+              ? undefined
+              : yield* resolveSubagentByToolUseId(context, parentToolUseId);
+          const turnId = subagent?.launchTurnId ?? context.providerTurnId;
+          const report: ModelRequestReport = {
+            type: "model_request.reported",
+            driver: CLAUDE_PROVIDER,
+            threadId: subagent?.childThreadId ?? context.input.threadId,
+            providerTurnId: turnId,
+            rootProviderTurnId: turnId,
+            request:
+              request.kind === "remainder" &&
+              (context.subagentsByTaskId.size > 0 || context.subagentsByToolUseId.size > 0)
+                ? { ...request, subagent: true }
+                : request,
+          };
+          liveQuery.modelRequestReports.set(found, report);
+          yield* emitProviderEvent(report);
+        });
+
+        /** Records what this message told about model requests, in the turn that handles it. */
+        const reportModelRequests = Effect.fnUntraced(function* (
+          liveQuery: ClaudeLiveQueryContext,
+          context: ActiveClaudeTurnContext,
+          message: SDKMessage,
+        ) {
+          const { requests, completed } = liveQuery.modelRequests.take(message);
+          for (const found of requests) yield* reportModelRequest(context, liveQuery, found);
+          for (const found of completed) {
+            const report = liveQuery.modelRequestReports.get(found);
+            if (report !== undefined)
+              yield* emitProviderEvent({ ...report, request: found.request });
+          }
         });
 
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
@@ -9258,6 +9352,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           // Subagent narration belongs to its child thread, never the parent log.
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
+            yield* reportModelRequests(liveQuery, context, message);
             const event = message.event;
             const reasoning = context.reasoning;
             if (event.type === "message_start") {
@@ -9374,6 +9469,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : emitContextUsage(context, {
                       usedTokens,
                       maxTokens: measured.maxTokens,
+                      ...(measured.overhead === undefined ? {} : { overhead: measured.overhead }),
                       updatedAt: DateTime.formatIso(now),
                     });
               },
@@ -9483,11 +9579,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* measureContext({
                 query: liveQuery.query,
                 context,
-                report: ({ maxTokens }) =>
-                  emitContextUsage(
-                    context,
-                    claudeProviderTurnTokenUsage(usage, maxTokens, DateTime.formatIso(now)),
-                  ),
+                report: ({ maxTokens, overhead }) =>
+                  emitContextUsage(context, {
+                    ...claudeProviderTurnTokenUsage(usage, maxTokens, DateTime.formatIso(now)),
+                    ...(overhead === undefined ? {} : { overhead }),
+                  }),
               });
             }
             const parentToolUseId = message.parent_tool_use_id;
@@ -9553,6 +9649,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return;
           }
+          yield* reportModelRequests(liveQuery, context, message);
 
           if (isClaudeBackgroundTasksChangedMessage(message)) {
             yield* applyBackgroundTaskRosterMessage({
@@ -11317,6 +11414,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             permissionMode: queryOptions.permissionMode,
             stopping: null,
             orphanedTaskSummaryPending: false,
+            modelRequests: new ClaudeModelRequests({ resumed: shouldResume }),
+            modelRequestReports: new WeakMap(),
             subagentsFromEarlierProcesses: new Set(
               [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].filter(
                 (subagent) => subagent.task.status === "running",
@@ -11353,6 +11452,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }
                   // A replaced process has no say in the turns of the next one.
                   if ((yield* Ref.get(queryContext)) !== context) return;
+                  context.modelRequests.observe(message, yield* DateTime.now);
                   yield* handleSdkMessage({ process: context, message });
                 }),
               ),

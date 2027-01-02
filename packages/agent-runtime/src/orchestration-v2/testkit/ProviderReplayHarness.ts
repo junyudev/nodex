@@ -41,6 +41,7 @@ import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProjectStore from "../ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderAuthService from "../../provider/ProviderAuthService.ts";
+import * as ModelRequestLog from "../../usage/ModelRequestLog.ts";
 import * as ProviderContinuationRequests from "@nodex/provider-core/server/ProviderContinuationRequests";
 import * as ProviderContinuationService from "../ProviderContinuationService.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
@@ -366,6 +367,7 @@ export function layerWithRegistry<Error>(
         McpProviderSessions.layer,
         McpSessionRegistryTestkit.layer,
         layerProviderEventIngestorProvided,
+        ModelRequestLog.layer.pipe(Layer.provide(layerDatabase)),
         layerStores,
       ),
     ),

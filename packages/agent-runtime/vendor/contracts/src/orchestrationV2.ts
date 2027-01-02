@@ -1429,6 +1429,17 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
 });
 export type OrchestrationV2ContextHandoff = typeof OrchestrationV2ContextHandoff.Type;
 
+/** What fills the context before the conversation does, where the provider tells. */
+export const OrchestrationV2ContextOverhead = Schema.Struct({
+  systemPrompt: NonNegativeInt,
+  tools: NonNegativeInt,
+  /** Files such as CLAUDE.md. */
+  instructions: NonNegativeInt,
+  /** Skills and the subagents that can be started. */
+  skills: NonNegativeInt,
+});
+export type OrchestrationV2ContextOverhead = typeof OrchestrationV2ContextOverhead.Type;
+
 /** Live context usage reported by the provider mid-turn (#8144). */
 export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   usedTokens: NonNegativeInt,
@@ -1440,6 +1451,7 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   /** Prompt cache lifetime the provider wrote with this report. Clients treat
       the cache as cold once `updatedAt` is this old. */
   promptCacheTtlMs: Schema.optional(PositiveInt),
+  overhead: Schema.optional(OrchestrationV2ContextOverhead),
   /** ISO timestamp of the provider's report; string so wire encoding is stable. */
   updatedAt: Schema.String,
 });

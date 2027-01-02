@@ -557,8 +557,9 @@ export function routeProviderEvent(
   switch (event.type) {
     case "provider_session.updated":
     case "message.delivery.updated":
-      // The session owner persists status and delivery receipts once, including
-      // receipts arriving after the original Run subscriber has ended.
+    case "model_request.reported":
+      // The session owner persists status, delivery receipts and model requests once, including
+      // those arriving after the original Run subscriber has ended.
       return [false, state];
     case "app_thread.created": {
       if (event.appThread.id === input.threadId) {

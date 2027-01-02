@@ -99,6 +99,7 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@nodex/provider-core/server/subagentProjection";
+import { ModelRequestClock } from "@nodex/provider-core/server/ModelRequestClock";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@nodex/provider-core/server/selectionTransition";
 import {
@@ -245,6 +246,7 @@ interface ActiveTurn {
   };
   steps: number;
   lastStep: Tokens | undefined;
+  readonly clock: ModelRequestClock;
   /**
    * The history item this turn's execution follows, for a turn with no prompt
    * id of Nodex's: the session's newest item before a `/name` command (null when
@@ -865,6 +867,27 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
         hasSubagents: turn.usedSubagents,
       };
 
+/** Follows the model through a turn: its first answer, its tools and the wait after them. */
+const timeModelRequest = Effect.fnUntraced(function* (
+  clock: ModelRequestClock,
+  event: OpenCode2Client.OpenCode2StreamEvent,
+) {
+  switch (event.type) {
+    // The first event of an answer, sent as the model's response opens.
+    case "session.step.started":
+    case "session.text.ended":
+    case "session.reasoning.ended":
+      return clock.spoke(yield* DateTime.now);
+    case "session.tool.called":
+      return clock.toolRuns(event.data.id, yield* DateTime.now);
+    case "session.tool.success":
+    case "session.tool.failed":
+      return clock.toolEnded(yield* DateTime.now);
+    default:
+      return;
+  }
+});
+
 /**
  * The adapter for one provider instance. It talks to the instance's
  * {@link OpenCode2Server.OpenCode2Server}, which the driver builds from the instance's settings.
@@ -1405,7 +1428,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const makeTurn = (
       owner: TurnOwner,
       providerTurn: OrchestrationV2ProviderTurn,
-      options: { readonly scope: string; readonly awaitingStart: boolean },
+      options: {
+        readonly scope: string;
+        readonly awaitingStart: boolean;
+        readonly startedAt: DateTime.Utc;
+      },
     ): ActiveTurn => ({
       input: owner,
       providerTurn,
@@ -1417,6 +1444,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       usage: { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 },
       steps: 0,
       lastStep: undefined,
+      clock: new ModelRequestClock(options.startedAt),
       before: undefined,
       compaction: undefined,
       compactions: 0,
@@ -1748,7 +1776,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }),
         },
         providerTurn,
-        { scope: `${child.sessionId}:`, awaitingStart: false },
+        { scope: `${child.sessionId}:`, awaitingStart: false, startedAt },
       );
       turn.before = subagent.queued;
       subagent.queued = undefined;
@@ -2380,6 +2408,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.calls.set(toolId, call);
     });
 
+    /** The turn of the reply that a session's turn works for. */
+    const rootTurnOf = (state: ThreadState, turn: ActiveTurn): ActiveTurn =>
+      state.subagent === undefined
+        ? turn
+        : rootTurnOf(state.subagent.call.state, state.subagent.call.turn);
+
     /**
      * One event for a session's running turn: its text, tools, steps and end.
      * A `subagent` call is its item and child thread rather than a tool.
@@ -2389,6 +2423,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       event: OpenCode2Client.OpenCode2StreamEvent,
     ) {
+      yield* timeModelRequest(turn.clock, event);
       switch (event.type) {
         case "session.text.started":
         case "session.reasoning.started":
@@ -2523,7 +2558,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.usage.cacheWrite += tokens.cache.write;
           turn.usage.output += tokens.output + tokens.reasoning;
           turn.usage.reasoning += tokens.reasoning;
-          return;
+          const now = yield* DateTime.now;
+          const root = rootTurnOf(state, turn);
+          return yield* emit({
+            type: "model_request.reported",
+            driver,
+            threadId: turn.input.threadId,
+            providerTurnId: turn.providerTurn.id,
+            rootProviderTurnId: root.providerTurn.id,
+            request: {
+              key: event.data.assistantMessageID,
+              kind: "request",
+              subagent: false,
+              model:
+                state.providerThread.nativeMetadata?.modelSelection?.model ??
+                turn.input.modelSelection.model,
+              speed: "standard",
+              tokens: {
+                uncachedInput: tokens.input,
+                cachedInput: tokens.cache.read,
+                cacheCreation: tokens.cache.write,
+                output: tokens.output + tokens.reasoning,
+                reasoning: tokens.reasoning,
+              },
+              complete: event.type === "session.step.ended",
+              ...turn.clock.finish(now),
+            },
+          });
         }
         case "session.execution.started":
           // The execution that delivers steers the last one ended without.
@@ -2903,7 +2964,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A session runs one execution at a time, and each opens with `started`
       // on this ordered stream, so what comes before it is the stopped run's.
       if (turn.awaitingStart) {
-        if (event.type === "session.execution.started") turn.awaitingStart = false;
+        if (event.type === "session.execution.started") {
+          turn.awaitingStart = false;
+          turn.clock.begin(yield* DateTime.now);
+        }
         return;
       }
       return yield* onTurnEvent(state, turn, event);
@@ -3717,7 +3781,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           startedAt,
           completedAt: null,
         };
-        const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+        const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart, startedAt });
         // No stream is left to end this turn, so it must not start.
         if (streamFailure !== undefined) {
           return yield* new ProviderAdapter.ProviderAdapterEventStreamError({

@@ -1,12 +1,12 @@
 import * as Schema from "effect/Schema";
 
+import { codexSpeed } from "../provider/CodexModelRequests.ts";
 import {
   asRecord,
   parseTimestampMs,
   type TranscriptFormat,
   type TranscriptRecord,
   type UsageRequestRecord,
-  type UsageSpeed,
 } from "./UsageRecord.ts";
 
 const TokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -162,13 +162,6 @@ function isForkCopy(state: CodexScanState, timestampMs: number): boolean {
   state.suppressingForkCopies = false;
   state.lastUsageSignature = null;
   return false;
-}
-
-/** Missing, default and standard tiers bill as standard; fast aliases priority. */
-function codexSpeed(serviceTier: unknown): UsageSpeed {
-  if (serviceTier === "priority" || serviceTier === "fast") return "fast";
-  if (serviceTier === "ultrafast") return "ultrafast";
-  return "standard";
 }
 
 const attribution = (state: CodexScanState, timestampMs: number): CodexRequestAttribution => ({
