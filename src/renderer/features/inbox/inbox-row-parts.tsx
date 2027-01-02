@@ -1,7 +1,7 @@
 import { useIntl } from "@/lib/i18n";
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
-import { ActivitySpinnerIcon, StopIcon } from "@/components/shared/icons";
+import { ActivitySpinnerIcon, DispatchIcon, StopIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,25 @@ export function Row({ children }: { readonly children: ReactNode }) {
     <div className="flex min-h-6 flex-wrap items-center justify-end gap-x-2 gap-y-1">
       {children}
     </div>
+  );
+}
+
+/**
+ * Deciding by hand, which beside a suggestion means changing it first. A row reads from what is
+ * always possible to what it recommends, so this stands right after the menu while there is a
+ * suggestion to confirm, and at the end, beside the spinner, while there is none yet.
+ */
+export function HandleManuallyAction({ onClick }: { readonly onClick: () => void }) {
+  const intl = useIntl();
+  return (
+    <InboxIconAction
+      label={intl.formatMessage({
+        id: "inbox.inboxTriage.handleManually",
+        defaultMessage: "Handle manually",
+      })}
+      icon={DispatchIcon}
+      onClick={onClick}
+    />
   );
 }
 

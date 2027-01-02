@@ -517,9 +517,10 @@ shows, in order:
 
 - **Each batch** in one outline: its name and size, why it belongs together, and its members, one
   line each. Its advised start sits at the end of the name's line and says what the chat will be
-  asked on hover. `Snooze` and `Mark all done` show under the pointer, and its menu holds `Handle
-  manually`, `Add to Todo`, `Rename` and `Ungroup`. In a Project's Follow-ups, a batch that also
-  holds messages of other Projects says how many; its start includes them.
+  asked on hover; the `Handle manually` icon after its menu changes that start first. `Snooze` and
+  `Mark all done` show under the pointer, and its menu holds `Add to Todo`, `Rename` and `Ungroup`.
+  In a Project's Follow-ups, a batch that also holds messages of other Projects says how many; its
+  start includes them.
 - **Nothing left to do:** what Nodex found fixed already or reported twice, with its evidence beneath
   each title and one button that marks all of them done.
 - **Not in a batch:** the rest, with `Group`. While Nodex groups on its own, a line says when.
@@ -1037,10 +1038,11 @@ sits beneath it inside the same outline. The ways to act sit in one row just
 under that card and exactly as wide, all at its trailing end. The first of its icons
 opens the message menu, which holds only what the message does not already offer,
 so no action appears twice: `Handle manually`, `Suggest again` and
-`Mark done` unless the row shows them (beside a suggestion, `Handle manually`
-stays in the menu, where it changes the suggestion); `Reopen` for a message
+`Mark done` unless the row shows them; `Reopen` for a message
 marked done; `Mark important` or `Unmark important`; `Kind`; and `Delete`. A
-Nodex post takes no advice, so it has no menu. `Handle manually` opens the dispatch editor
+Nodex post takes no advice, so it has no menu. Every message that can still be
+decided has `Handle manually` in its row; only one whose group shows the suggestion
+on another message keeps it in the menu. It opens the dispatch editor
 in place of the strip, starting from the current suggestion when there is one.
 If you leave the Inbox and return in this window, the prompt stays with the message,
 selection or batch you wrote it for, as long as any of its messages waits. Cancelling
@@ -1062,8 +1064,8 @@ A note is a sheet with its corner turned, while a todo and a question, both
 asking for work, share a circle around a check or a question mark. The strip
 and its row show one of these:
 
-- **Suggestion running:** no strip. The `Handle manually` icon decides by hand
-  without waiting. Every message waiting for advice shows a small spinner at the
+- **Suggestion running:** no strip. The `Handle manually` icon, beside the spinner,
+  decides by hand without waiting. Every message waiting for advice shows a small spinner at the
   end of its row, the place where its decision appears once advice arrives. The
   spinner ends where the card's bottom-right corner curve meets its bottom edge,
   and is also how the suggestion is stopped.
@@ -1091,7 +1093,9 @@ and its row show one of these:
     menu then offers `Set as Inbox default`, which makes both the Inbox's own;
   - the member count for a group, with access to its complete scope;
   - `Add to Todo` or `Save to Notes`, whichever the message's kind leads with, unless it is
-    the decision itself.
+    the decision itself;
+  - the `Handle manually` icon right after the message menu. It changes what is suggested
+    before anything is sent.
 - **Failure:** one short reason and a new decision. A failed suggestion, or a
   delivery that can be tried again, ends the row with `Retry`, with
   `Handle manually` outlined beside it. Definite rejection ends it with
@@ -1110,6 +1114,11 @@ and its row show one of these:
   [saved window](#saving-a-window) also says that Nodex's Agent has not seen it and
   what `Suggest` would send.
 
+The further right an action sits, the more the row recommends it. `Handle manually`
+therefore moves with the advice: right after the message menu while there is a
+suggestion to confirm, and toward the end while there is none, beside the
+spinner, before `Retry`, or last.
+
 The row ends with its decision, flush with the card's right edge, so the step
 the row recommends is always in the same horizontal place. A labeled action
 always has an edge: solid when it is that step, outlined when it is the
@@ -1120,7 +1129,7 @@ step whose glyph says it all, `Suggest again` or `Retry`, is a solid icon named
 by its tooltip. A row without a decision, the spinner of a running suggestion or
 a row of icons, ends where the card's bottom-right corner curve meets its bottom
 edge. `Save to Notes`, `Suggest`, `Mark done`, `Handle manually` while a
-suggestion runs, and the message menu are quiet icon buttons named by their
+suggestion runs or stands, and the message menu are quiet icon buttons named by their
 tooltips, gathered at the trailing edge before any decision. Every suggestion offers the `Mark done` check.
 Every action that asks for advice, `Suggest`, `Suggest together`, `Suggest
 again` and a failed suggestion's `Retry`, uses the refresh glyph wherever it
@@ -1389,8 +1398,8 @@ its menu offers no `Suggest again`, and no suggestion can write a run decision.
   and `From your Automation`. Its menu half opens the model menu for this run
   alone, starting from the Automation's own choice, and names a different choice on
   the button. A Heartbeat runs on its chat's Agent, so its decision has no menu.
-- The row offers the message menu and `Skip this run`, the `Mark done` check.
-  A run can be run, skipped, or handed elsewhere.
+- The row offers the message menu, `Skip this run`, the `Mark done` check, and
+  `Handle manually`. A run can be run, skipped, or handed elsewhere.
 - `Handle manually` adds `Run` to the dispatch editor, with the run's model
   menu and `Edit Automation`, which opens the Automation where its folders, workspace and
   schedule change for every run. Choosing another action hands the message on

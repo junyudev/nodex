@@ -9,7 +9,6 @@ import { writeMessage } from "@/test/message-editor";
 import { TestQueryProvider } from "@/test/query";
 import type { InboxItem, InboxProposal } from "../../../shared/inbox";
 import type { Project } from "../../../shared/types";
-import { draftForInboxItem } from "./inbox-dispatch-editor";
 import { InboxMessage } from "./inbox-message";
 import type { InboxActions } from "./use-inbox-actions";
 import { inboxAgentsFixture } from "./inbox-agents.test-support";
@@ -348,7 +347,8 @@ describe("InboxTriage", () => {
         additions: ["Hand the measurement work to GPT-6.1 Sol.", "Start from thread-body.tsx."],
       },
     });
-    const commands = renderTriage({ item: item({ proposal: offered }) });
+    const onManualDraftChange = vi.fn();
+    const commands = renderTriage({ item: item({ proposal: offered }), onManualDraftChange });
     const handOff = screen.getByRole("checkbox", {
       name: "Hand the measurement work to GPT-6.1 Sol.",
     });
@@ -358,12 +358,16 @@ describe("InboxTriage", () => {
       await Promise.resolve();
     });
     expect(handOff.getAttribute("aria-checked")).toBe("false");
+    await click("Handle manually");
+    expect(onManualDraftChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "Fix the scroll jump.\n\nStart from thread-body.tsx.",
+        proposal: offered,
+      }),
+    );
     await click("New chat in Nodex");
     const kept = { ...offered.action, additions: ["Start from thread-body.tsx."] };
     await waitFor(() => expect(commands.confirm).toHaveBeenCalledWith(offered, kept));
-    expect(draftForInboxItem(item({ proposal: offered }), null, kept).prompt).toBe(
-      "Fix the scroll jump.\n\nStart from thread-body.tsx.",
-    );
   });
 
   test("a new chat's place to work is switched beside its model, shown on the decision, and sent", async () => {

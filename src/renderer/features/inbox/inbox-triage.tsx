@@ -46,6 +46,7 @@ import { InboxOutcomeLine } from "./inbox-outcome";
 import {
   AdviceSpinner,
   Decision,
+  HandleManuallyAction,
   Notice,
   Row,
   Settle,
@@ -586,14 +587,7 @@ export function InboxTriage({
   ) : null;
   const copyAction = <InboxCopyAction item={item} />;
   const handleManuallyAction = offers.handleManually ? (
-    <InboxIconAction
-      label={intl.formatMessage({
-        id: "inbox.inboxTriage.handleManually",
-        defaultMessage: "Handle manually",
-      })}
-      icon={DispatchIcon}
-      onClick={handleManually}
-    />
+    <HandleManuallyAction onClick={handleManually} />
   ) : null;
   // Deciding by hand as a labeled decision: the row's own step, or the alternative to one.
   const handleManuallyDecision = (variant: DecisionVariant) =>
@@ -836,6 +830,7 @@ export function InboxTriage({
             <Row>
               <InboxIconActions>
                 {menuNode}
+                {handleManuallyAction}
                 {asksAgainFirst ? null : model.refreshing ? (
                   <AdviceSpinner onStop={stopAdvice} />
                 ) : offers.suggest ? (

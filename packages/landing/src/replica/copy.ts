@@ -45,7 +45,6 @@ const replicaCopy = byLocale((locale) => {
     doAnything: t("Do anything", "随心输入"),
     viewSource: t("View source", "查看源文件"),
     messageActions: t("Message actions", "消息操作"),
-    suggestAgain: t("Suggest again", "重新建议"),
     snooze: t("Snooze", "延后"),
     addToTodo: t("Add to Todo", "添加到待办"),
     markDone: t("Mark done", "标记为完成"),

@@ -262,11 +262,11 @@ export function inboxRowOffers(
     case "answer":
       return NO_ROW_OFFERS;
     case "suggestion":
-      // Changing a suggestion happens in `Handle manually`, which stays in the menu. An outdated
-      // or failed one asks again from the row, where new advice then shows its spinner.
+      // `Handle manually` changes what is suggested before it is sent. An outdated or failed one
+      // asks again from the row, where new advice then shows its spinner.
       return {
         done: true,
-        handleManually: false,
+        handleManually: true,
         hold: true,
         suggest:
           model.refreshing ||
