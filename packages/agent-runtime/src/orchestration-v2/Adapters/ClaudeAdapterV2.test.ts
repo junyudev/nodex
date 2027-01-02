@@ -10794,6 +10794,64 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("fails a woken reply that its process never finished", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
+        const start = (attemptId: string, ordinal: number, continuation: boolean) =>
+          Effect.gen(function* () {
+            yield* harness.runtime.startTurn(
+              makeClaudeTestTurnInput({
+                threadId: harness.threadId,
+                providerThread: harness.providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(attemptId),
+                providerTurnOrdinal: ordinal,
+                text: "Run the build in the background.",
+                attachments: [],
+                ...(continuation
+                  ? { messageCreatedBy: "agent", messageCreationSource: "provider" }
+                  : {}),
+              }),
+            );
+          });
+        yield* start("attempt-claude-wake-cut-launch", 1, false);
+        yield* Queue.offerAll(harness.sdkMessages, [
+          wakeTaskStarted,
+          turnOneResult,
+          wakeNotification,
+          wakeTurnInit,
+        ]);
+        yield* Queue.take(harness.terminalReceipts);
+        yield* Queue.take(harness.continuationReceipts);
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({
+            uuid: "00000000-0000-4000-8000-000000001012",
+            text: WAKE_ASSISTANT_TEXT,
+          }),
+        );
+        yield* Queue.shutdown(harness.sdkMessages);
+
+        yield* start("attempt-claude-wake-cut-replay", 2, true);
+
+        const cut = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(cut.status, "failed");
+        assert.equal(cut.failure?.code, "provider_process_exited");
+        assert.isTrue(
+          harness.events.some(
+            (event) =>
+              event.type === "message.updated" && event.message.text === WAKE_ASSISTANT_TEXT,
+          ),
+        );
+        assert.lengthOf(harness.processQueues, 1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect("prompts Claude to continue when a woken reply recovers", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -12790,16 +12848,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               messageCreationSource: "provider",
             }),
           );
-          // The continuation opened a new CLI process: the first one's exit was handled.
-          assert.equal(harness.processQueues.length, 2);
-          yield* Queue.offer(
-            harness.processQueues[1]!,
-            makeResultFrame({
-              uuid: "00000000-0000-4000-8000-000000001011",
-              result: "The audit finished.",
-            }),
-          );
+          // The first process left all it will say, so nothing opens another one.
           yield* awaitUntil(() => harness.terminalEvents().length === 2, "continuation terminal");
+          assert.equal(harness.terminalEvents()[1]?.status, "completed");
+          assert.lengthOf(harness.processQueues, 1);
 
           const input = JSON.stringify("git log -5");
           assert.deepEqual(bashItems(), [
@@ -12949,16 +13001,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               messageCreationSource: "provider",
             }),
           );
-          // The continuation opened a new CLI process: the first one's exit was handled.
-          assert.equal(harness.processQueues.length, 2);
-          yield* Queue.offer(
-            harness.processQueues[1]!,
-            makeResultFrame({
-              uuid: "00000000-0000-4000-8000-000000001109",
-              result: "The audit finished.",
-            }),
-          );
+          // The first process left all it will say, so nothing opens another one.
           yield* awaitUntil(() => harness.terminalEvents().length === 2, "continuation terminal");
+          assert.equal(harness.terminalEvents()[1]?.status, "completed");
+          assert.lengthOf(harness.processQueues, 1);
 
           const input = JSON.stringify(SEND_INPUT);
           assert.deepEqual(beforeExit, [`dynamic_tool:running:${input}`]);
@@ -17132,7 +17178,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect.each(["root result", "query close"] as const)(
+  it.effect.each(["root result", "a Stop under way", "a finished Stop"] as const)(
     "keeps a waiting continuation inactive until replay can handle %s",
     (arrival) =>
       Effect.scoped(
@@ -17246,17 +17292,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               .offerAndWait(liveProgress("done", "00000000-0000-4000-8000-000000003207"))
               .pipe(Effect.forkScoped);
             yield* Deferred.await(readStarted);
-            const replay = yield* start("attempt-workflow-waiting-replay", 2, true).pipe(
+            const startReplay = start("attempt-workflow-waiting-replay", 2, true).pipe(
               Effect.forkScoped({ startImmediately: true }),
             );
-            if (arrival === "query close") {
+            if (arrival !== "root result") {
+              const waiting = arrival === "a Stop under way" ? yield* startReplay : undefined;
               const stop = yield* harness.runtime
                 .interruptTurn({
                   providerThread: harness.providerThread,
-                  providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-                    driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
-                    nativeTurnId: "turn:attempt-workflow-waiting-replay",
-                  }),
+                  providerTurnId: harness.terminalEvents()[0]!.providerTurnId,
                   requestRuntimeRestart: true,
                 })
                 .pipe(Effect.forkScoped);
@@ -17264,8 +17308,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               yield* Deferred.succeed(releaseRead, undefined);
               yield* Fiber.join(progress);
               yield* Fiber.join(stop);
-              assert.isTrue(Exit.isFailure(yield* Fiber.await(replay)));
+              // Stop drops what the process left, whenever the continuation arrives.
+              yield* Fiber.join(waiting ?? (yield* startReplay));
+              const settled = yield* Queue.take(harness.terminalReceipts);
+              assert.equal(settled.status, "completed");
+              assert.lengthOf(harness.processQueues, 1);
+              assert.isFalse(yield* harness.hasPendingBackgroundWork);
             } else {
+              const replay = yield* startReplay;
               const offered = yield* Deferred.make<void>();
               const result = yield* harness
                 .offerAndWait(wakeResult, offered)

@@ -329,7 +329,10 @@ turn started. A request
 the Agent never received is sent again unchanged, and a delivery Nodex cannot confirm is
 never retried automatically. A reply woken by finished background work recovers the same
 way: the turn it took over has ended, so the Agent is told to continue rather than the
-reply ending as if it had finished. Lost connections, including gateway errors from a proxy
+reply ending as if it had finished. A reply woken by Claude follows the Claude Code process
+that woke it and never starts another. When that process has ended, the reply shows what it
+left and ends, or recovers if Claude had begun to answer. Stopping that background work
+drops what it left, so a reply already on its way ends empty. Lost connections, including gateway errors from a proxy
 while offline, retry after 5, 10, 20 and 40 seconds and then every minute, every five
 minutes after the first hour, for as long as it takes. A busy or overloaded service,
 including a model at capacity, retries after 10 and 30 seconds and then 2, 5, 10, 15 and
