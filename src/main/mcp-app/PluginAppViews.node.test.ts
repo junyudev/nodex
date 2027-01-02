@@ -21,9 +21,13 @@ import type { PluginMcpLeaseScope } from "../../shared/agent-plugins/mcp-lease";
 import type { PluginAppViewEvent } from "../../shared/agent-plugins/ipc";
 import { readWorkspaceFileBinary } from "../workspace-files-service";
 import { MOD_VIEW_METHODS } from "../../shared/mods/nodex-tools";
+import { ModBackground } from "../../host/mods/ModBackground";
 import { ModNodexTools, type ModNodexToolsService } from "../mods/ModNodexTools";
 import { ElectronClipboard } from "../platform/electron/ElectronClipboard";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
+import { makeModStorage, ModStorage } from "../../host/mods/ModStorage";
+import type { ModRecord } from "../../shared/mods/registry";
+import { MOD_UI_METHODS } from "../../shared/mods/ui/protocol";
 import { modManifestFixture } from "../../shared/mods/manifest.testkit";
 import { makePluginAppViews } from "./PluginAppViews";
 
@@ -44,11 +48,43 @@ const unusedImageDecoders = {
 };
 const desktopTestLayer = (chooseDestination: ElectronDesktop["Service"]["chooseDestination"]) =>
   Layer.succeed(ElectronDesktop, { chooseDestination } as ElectronDesktop["Service"]);
+const unusedStorage = Layer.mock(ModStorage, { changes: Stream.never });
 const unusedHostMethods = Layer.mergeAll(
   Layer.mock(ModNodexTools, {}),
+  Layer.mock(ModBackground, {}),
+  unusedStorage,
   Layer.mock(ElectronClipboard, unusedImageDecoders),
   desktopTestLayer(unexpectedNativeCall),
 );
+
+/** The workbench package with these views in place of its own. */
+const modPackage = Effect.fnUntraced(function* (
+  views: readonly object[],
+  files: Readonly<Record<string, string>>,
+) {
+  const packageRoot = yield* Effect.acquireRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-view-mod-"))),
+    (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+  );
+  yield* Effect.promise(async () => {
+    await mkdir(join(packageRoot, "app.jyu.nodex"));
+    await writeFile(join(packageRoot, "plugin.json"), await readFile(join(root, "plugin.json")));
+    await writeFile(
+      join(packageRoot, "app.jyu.nodex/mod.json"),
+      JSON.stringify({ version: 1, views }),
+    );
+    for (const [path, text] of Object.entries(files))
+      await writeFile(join(packageRoot, path), text);
+  });
+  const read = yield* makeAgentPluginReader(packageFilesNode).read(packageRoot);
+  if (read.status !== "loaded") throw new Error("Fixture could not be loaded");
+  return {
+    id: pluginId,
+    scope: { kind: "all" },
+    root: packageRoot,
+    package: read.package,
+  } satisfies CatalogPlugin;
+});
 
 it.live(
   "launches plugin and Mod apps in their configured placements with scoped context and revokes their broker grants",
@@ -384,6 +420,8 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
       const clipboard: string[] = [];
       const dialogs: unknown[] = [];
       const ports = Layer.mergeAll(
+        Layer.mock(ModBackground, {}),
+        unusedStorage,
         Layer.succeed(ModNodexTools, {
           call: (...args) =>
             Effect.sync(() => {
@@ -441,16 +479,22 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
         toolInput: { page },
         toolResult: { content: [], structuredContent: { page } },
       });
-      const request = (method: string, params: unknown) =>
-        views.request(owner, launched.viewId, method, params);
+      const request = (method: string, params: unknown, afterAction?: boolean) =>
+        views.request(owner, launched.viewId, method, params, afterAction);
       const usage = { name: "get_usage_history", arguments: { origin: "nodex" } };
-      expect(yield* request(MOD_VIEW_METHODS.callNodexTool, usage)).toEqual({
-        content: [],
-        structuredContent: { count: 7 },
-      });
-      expect(calls).toEqual([
-        [{ modId: pluginId, projectId: project.projectId }, usage.name, usage.arguments],
-      ]);
+      // Only what follows an action in the view is the person's.
+      for (const afterAction of [true, undefined])
+        expect(yield* request(MOD_VIEW_METHODS.callNodexTool, usage, afterAction)).toEqual({
+          content: [],
+          structuredContent: { count: 7 },
+        });
+      expect(calls).toEqual(
+        ["person", "event"].map((cause) => [
+          { modId: pluginId, projectId: project.projectId, cause },
+          usage.name,
+          usage.arguments,
+        ]),
+      );
       expect(yield* Effect.flip(request("tools/call", { name: "anything" }))).toMatchObject({
         code: "unsupported",
       });
@@ -511,7 +555,7 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
           views.request(owner, replacement.viewId, MOD_VIEW_METHODS.callNodexTool, usage),
         ),
       ).toMatchObject({ code: "tool_not_declared", message: expect.stringContaining(usage.name) });
-      expect(calls).toHaveLength(1);
+      expect(calls).toHaveLength(2);
 
       if (process.platform === "win32") return; // File symlinks can require elevated privileges.
       yield* Effect.promise(async () => {
@@ -530,33 +574,10 @@ it.live("opens a static Mod view with a revocable generation and scoped host met
 it.live("keeps the Page of a native view current until the Page leaves the Project", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const packageRoot = yield* Effect.acquireRelease(
-        Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-page-mod-"))),
-        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+      const plugin = yield* modPackage(
+        [{ id: "page", title: "Page", ui: "./page.tsx", in: ["page"] }],
+        { "page.tsx": "export default () => null;" },
       );
-      yield* Effect.promise(async () => {
-        await mkdir(join(packageRoot, "app.jyu.nodex"));
-        await writeFile(
-          join(packageRoot, "plugin.json"),
-          await readFile(join(root, "plugin.json")),
-        );
-        await writeFile(
-          join(packageRoot, "app.jyu.nodex/mod.json"),
-          JSON.stringify({
-            version: 1,
-            views: [{ id: "page", title: "Page", ui: "./page.tsx", in: ["page"] }],
-          }),
-        );
-        await writeFile(join(packageRoot, "page.tsx"), "export default () => null;");
-      });
-      const read = yield* makeAgentPluginReader(packageFilesNode).read(packageRoot);
-      if (read.status !== "loaded") throw new Error("Fixture could not be loaded");
-      const plugin: CatalogPlugin = {
-        id: pluginId,
-        scope: { kind: "all" },
-        root: packageRoot,
-        package: read.package,
-      };
       const pageChanges = yield* PubSub.unbounded<void>();
       const events = yield* Queue.unbounded<PluginAppViewEvent>();
       let page = { id: "page", title: "Work", markdown: "- [ ] Write" };
@@ -568,8 +589,8 @@ it.live("keeps the Page of a native view current until the Page leaves the Proje
           resolveHeaders: () => Effect.succeed({}),
         }),
         files: { binary: () => Effect.die("No file grant") },
-        home: packageRoot,
-        documentsPath: packageRoot,
+        home: plugin.root,
+        documentsPath: plugin.root,
         windowFor: () => null,
         catalog: () => Effect.succeed([plugin]),
         changes: Stream.empty,
@@ -606,6 +627,102 @@ it.live("keeps the Page of a native view current until the Page leaves the Proje
       page = { ...page, markdown: "Private" };
       yield* PubSub.publish(pageChanges, undefined);
       expect(yield* next).toEqual({ kind: "revoked", viewId });
+    }),
+  ),
+);
+
+it.live("shares what a Mod keeps between its native views in one Space", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const plugin = yield* modPackage(
+        [
+          { id: "one", title: "One", ui: "./view.tsx", in: ["rail"] },
+          { id: "two", title: "Two", ui: "./view.tsx", in: ["rail"] },
+          { id: "html", title: "HTML", resource: "./view.html", in: ["rail"] },
+        ],
+        { "view.tsx": "export default () => null;", "view.html": "<h1>View</h1>" },
+      );
+      const another: CatalogPlugin = { ...plugin, id: "another@nodex-mods" };
+      const storage = yield* makeModStorage({
+        root: plugin.root,
+        list: Effect.succeed([plugin, another].map(({ id }) => ({ id }) as ModRecord)),
+        removals: Stream.never,
+      });
+      const views = yield* makePluginAppViews({
+        broker: yield* makePluginMcpBroker({
+          executableSearchPath: [],
+          windowsSystemRoot: process.env.SYSTEMROOT,
+          resolveHeaders: () => Effect.succeed({}),
+        }),
+        files: { binary: () => Effect.die("No file grant") },
+        home: plugin.root,
+        documentsPath: plugin.root,
+        windowFor: () => null,
+        catalog: () => Effect.succeed([plugin, another]),
+        changes: Stream.empty,
+        ownerIsCurrent: () => true,
+        projectIsActive: () => Effect.succeed(true),
+        findSessionLocation: () => Effect.succeed(null),
+        findPageLocation: () => Effect.succeed(null),
+        readPage: () => Effect.die("No Page"),
+        pageChanges: () => Stream.empty,
+        reportProblem: () => Effect.void,
+      }).pipe(Effect.provide(Layer.merge(unusedHostMethods, Layer.succeed(ModStorage, storage))));
+      const events = yield* Queue.unbounded<PluginAppViewEvent>();
+      const open = Effect.fnUntraced(function* (
+        entryTitle: string,
+        mod = pluginId,
+        spaceId = project.spaceId,
+      ) {
+        const owner = {
+          windowId: 1,
+          generation: "renderer",
+          spaceId,
+          emit: (event: PluginAppViewEvent) => void Queue.offerUnsafe(events, event),
+        };
+        const entry = (yield* views.list({ ...project, spaceId })).find(
+          (candidate) => candidate.pluginId === mod && candidate.entryTitle === entryTitle,
+        );
+        if (!entry) throw new Error(`${entryTitle} is missing from the catalog`);
+        const { viewId } = yield* views.open(owner, {
+          kind: "global",
+          projectId: project.projectId,
+          pluginId: mod,
+          entryId: entry.entry.id,
+        });
+        return {
+          viewId,
+          read: views.request(owner, viewId, MOD_UI_METHODS.readStored, undefined),
+          write: (params: unknown) =>
+            views.request(owner, viewId, MOD_UI_METHODS.writeStored, params),
+        };
+      });
+      const one = yield* open("One");
+      const two = yield* open("Two");
+      const html = yield* open("HTML");
+      const elsewhere = yield* open("One", pluginId, "another space");
+      const stranger = yield* open("One", another.id);
+
+      expect(yield* one.write({ key: "tasks", value: ["Write"] })).toEqual({ revision: 1 });
+      // The background module's change reaches both views, and a view's own only the other one.
+      yield* storage.write({ modId: pluginId, spaceId: project.spaceId }, "timer", 5);
+      const changes = yield* Queue.takeN(events, 3).pipe(Effect.timeout(ASYNC_WAIT_TIMEOUT_MS));
+      const tasks = { key: "tasks", value: ["Write"], revision: 1 };
+      const timer = { key: "timer", value: 5, revision: 2 };
+      expect(changes).toEqual([
+        { viewId: two.viewId, kind: "stored-changed", change: tasks },
+        { viewId: one.viewId, kind: "stored-changed", change: timer },
+        { viewId: two.viewId, kind: "stored-changed", change: timer },
+      ]);
+      expect(yield* two.read).toEqual({ values: { tasks: ["Write"], timer: 5 }, revision: 2 });
+      expect(yield* elsewhere.read).toMatchObject({ values: {} });
+      expect(yield* stranger.read).toMatchObject({ values: {} });
+
+      expect(yield* Effect.flip(one.write({ key: "", value: 1 }))).toMatchObject({
+        code: "storage_refused",
+      });
+      // An HTML view keeps what it stores in its own sandbox.
+      expect(yield* Effect.flip(html.read)).toMatchObject({ code: "unsupported" });
     }),
   ),
 );

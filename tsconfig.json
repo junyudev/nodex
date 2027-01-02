@@ -30,6 +30,9 @@
       "path": "./packages/insights/tsconfig.json"
     },
     {
+      "path": "./packages/mod/tsconfig.json"
+    },
+    {
       "path": "./packages/mod-ui/tsconfig.json"
     },
     {

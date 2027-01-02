@@ -11,6 +11,7 @@ import { DetailSection } from "@/components/ui/detail-page";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { InstructionsIcon } from "@/components/shared/icons";
+import { BackgroundWorkIcon, ChatIcon } from "@/components/shared/icons/canonical-icons";
 import { systemPromptReceives } from "@/features/instructions/system-prompt-presentation";
 import { modSystemPromptId } from "../../../../shared/system-prompts";
 import type { CustomizeNavigation } from "../customize-navigation";
@@ -21,15 +22,16 @@ import { useHiddenSidebarModSections } from "@/lib/use-workbench-profile-prefere
 import type {
   ModCommandContext,
   ModManifest,
+  ModMessagePart,
   ModSystemPrompt,
   ModTheme,
   ModView,
   ModViewPlacement,
 } from "../../../../shared/mods/manifest";
 import type { ModNodexToolName } from "../../../../shared/mods/nodex-tools";
-import type { ModDiagnostics } from "../../../../shared/mods/registry";
+import type { ModDiagnosticMessage, ModDiagnostics } from "../../../../shared/mods/registry";
 
-/** What each Nodex tool lets a Mod read, as the person approves it. */
+/** What each Nodex tool gives a Mod, as the person approves it. */
 const NODEX_TOOL_ACCESS: Record<
   ModNodexToolName,
   { readonly title: MessageDescriptor; readonly detail: MessageDescriptor }
@@ -44,7 +46,122 @@ const NODEX_TOOL_ACCESS: Record<
       defaultMessage: "Counts of your agents’ tokens, models and messages; no prompts or content",
     }),
   },
+  write_text: {
+    title: defineMessage({
+      id: "mods.contributions.writeText",
+      defaultMessage: "Text from your small model",
+    }),
+    detail: defineMessage({
+      id: "mods.contributions.writeTextDetail",
+      defaultMessage: "Uses your plan. What it writes about goes to that model",
+    }),
+  },
 };
+
+/** What a Mod does without a view: with messages to Agents, and while nothing of it is open. */
+interface ModWork {
+  readonly kind: "message" | "background";
+  readonly key: string;
+  readonly title: string;
+  readonly detail: string;
+}
+
+/** The senders whose messages a Mod takes part in besides the person. */
+function otherSendersLabel(from: ModMessagePart["from"], intl: IntlShape): string | null {
+  const automations = from.includes("automations");
+  const agents = from.includes("agents");
+  if (!automations && !agents) return null;
+  return intl.formatMessage(
+    {
+      id: "mods.contributions.otherSenders",
+      defaultMessage:
+        "{senders, select, automations {Also Automations’ messages} agents {Also other Agents’ messages} other {Also Automations’ and other Agents’ messages}}",
+    },
+    { senders: automations && agents ? "both" : automations ? "automations" : "agents" },
+  );
+}
+
+/** The parts of a Mod that work on messages or in the background, one entry for each. */
+function modWork(mod: ModManifest, intl: IntlShape): readonly ModWork[] {
+  const { main, message, watch } = mod;
+  const senders = message ? otherSendersLabel(message.from, intl) : null;
+  const detail = (...parts: readonly (string | null)[]) => parts.filter(Boolean).join(" · ");
+  const told = [
+    watch?.includes("chats")
+      ? intl.formatMessage({
+          id: "mods.contributions.watchesChats",
+          defaultMessage: "Is told when chats start, wait or finish",
+        })
+      : null,
+    watch?.includes("pages")
+      ? intl.formatMessage({
+          id: "mods.contributions.watchesPages",
+          defaultMessage: "Is told when Pages change",
+        })
+      : null,
+  ];
+  return [
+    ...(message?.rewrite
+      ? [
+          {
+            kind: "message" as const,
+            key: "message:rewrite",
+            title: intl.formatMessage({
+              id: "mods.contributions.rewritesMessages",
+              defaultMessage: "Changes the messages you send to Agents",
+            }),
+            detail: detail(senders),
+          },
+        ]
+      : []),
+    ...(message?.guard
+      ? [
+          {
+            kind: "message" as const,
+            key: "message:guard",
+            title: intl.formatMessage(
+              {
+                id: "mods.contributions.hidesFromAgents",
+                defaultMessage: "Hides from Agents: {labels}",
+              },
+              {
+                labels: intl.formatList([...message.guard], {
+                  type: "conjunction",
+                  style: "narrow",
+                }),
+              },
+            ),
+            detail: detail(
+              message.rewrite ? null : senders,
+              intl.formatMessage({
+                id: "mods.contributions.guardLimit",
+                defaultMessage: "Does not cover files Agents read themselves",
+              }),
+            ),
+          },
+        ]
+      : []),
+    ...(main
+      ? [
+          {
+            kind: "background" as const,
+            key: "background:main",
+            title: intl.formatMessage({
+              id: "mods.contributions.runsInBackground",
+              defaultMessage: "Runs in the background inside Nodex",
+            }),
+            detail: detail(
+              ...told,
+              intl.formatMessage({
+                id: "mods.contributions.backgroundLimit",
+                defaultMessage: "No access to your files or the network",
+              }),
+            ),
+          },
+        ]
+      : []),
+  ];
+}
 
 function modViewDetail(view: ModView, intl: IntlShape) {
   const placements = modPlacementsLabel(view.in, intl);
@@ -84,7 +201,7 @@ export function modPlacementsLabel(placements: readonly ModViewPlacement[], intl
         });
       return intl.formatMessage(
         { id: "mods.contributions.files", defaultMessage: "{extensions} files" },
-        { extensions: intl.formatList(placement.files, { type: "unit" }) },
+        { extensions: intl.formatList(placement.files, { type: "conjunction", style: "narrow" }) },
       );
     })
     .join(" · ");
@@ -151,39 +268,49 @@ const rowIcon = (glyph: ReactNode) => (
   </span>
 );
 
+const DIAGNOSTIC_TITLES = {
+  skipped: defineMessage({
+    id: "mods.contributions.skipped",
+    defaultMessage: "Nodex couldn’t use these parts",
+  }),
+  unknown: defineMessage({
+    id: "mods.contributions.unknown",
+    defaultMessage: "This version of Nodex ignores these parts",
+  }),
+  ran: defineMessage({
+    id: "mods.contributions.ran",
+    defaultMessage: "Problems since Nodex started",
+  }),
+};
+type ModDiagnosticKind = keyof typeof DIAGNOSTIC_TITLES;
+const diagnosticKind = ({ unknown, ran }: ModDiagnosticMessage): ModDiagnosticKind =>
+  unknown ? "unknown" : ran ? "ran" : "skipped";
+
 /**
  * What Nodex left out at its last read: parts with a mistake, or parts this version does not
- * have. Everything the section lists below works without them.
+ * have. Everything the section lists below works without them. Or what went wrong in use.
  */
 function ModDiagnosticsTile({
   messages,
-  unknown,
+  kind,
 }: {
-  readonly messages: ModDiagnostics["messages"];
-  readonly unknown: boolean;
+  readonly messages: readonly ModDiagnosticMessage[];
+  readonly kind: ModDiagnosticKind;
 }) {
   const intl = useIntl();
-  const shown = messages.filter((message) => (message.unknown ?? false) === unknown);
+  const shown = messages.filter((message) => diagnosticKind(message) === kind);
   if (shown.length === 0) return null;
   return (
     <CardTile
       iconContainerVariant="outline"
       icon={
         <WarningCircleIcon
-          className={unknown ? "text-(--color-text-secondary)" : "text-(--color-text-warning)"}
+          className={
+            kind === "unknown" ? "text-(--color-text-secondary)" : "text-(--color-text-warning)"
+          }
         />
       }
-      title={
-        unknown
-          ? intl.formatMessage({
-              id: "mods.contributions.unknown",
-              defaultMessage: "This version of Nodex ignores these parts",
-            })
-          : intl.formatMessage({
-              id: "mods.contributions.skipped",
-              defaultMessage: "Nodex couldn’t use these parts",
-            })
-      }
+      title={intl.formatMessage(DIAGNOSTIC_TITLES[kind])}
       description={
         <ul className="flex flex-col gap-0.5">
           {shown.map(({ path, message }, index) => (
@@ -221,7 +348,8 @@ function HomeSectionSwitch({ sectionId }: { readonly sectionId: SidebarModSectio
 
 /**
  * "Adds to Nodex": the views, commands, system prompts and themes a Mod contributes, with where
- * each appears. Shown on a Mod's page before what it gives Agents.
+ * each appears, and what it does with messages and in the background. Shown on a Mod's page before
+ * what it gives Agents.
  */
 export function ModContributionsSection({
   mod,
@@ -241,8 +369,13 @@ export function ModContributionsSection({
   const intl = useIntl();
   const localizations = mod?.localizations;
   const messages = diagnostics?.messages ?? [];
+  const work = mod ? modWork(mod, intl) : [];
   const count = mod
-    ? mod.views.length + mod.commands.length + mod.systemPrompts.length + mod.themes.length
+    ? mod.views.length +
+      mod.commands.length +
+      mod.systemPrompts.length +
+      mod.themes.length +
+      work.length
     : 0;
   const access = mod?.nodex ?? [];
   if (count === 0 && messages.length === 0 && access.length === 0) return null;
@@ -256,8 +389,25 @@ export function ModContributionsSection({
         count={count || undefined}
         inset={false}
       >
-        <ModDiagnosticsTile messages={messages} unknown={false} />
-        <ModDiagnosticsTile messages={messages} unknown />
+        <ModDiagnosticsTile messages={messages} kind="skipped" />
+        <ModDiagnosticsTile messages={messages} kind="unknown" />
+        <ModDiagnosticsTile messages={messages} kind="ran" />
+        {work.map(({ key, kind, title, detail }) => (
+          <CardTile
+            key={key}
+            iconContainerVariant="outline"
+            icon={rowIcon(
+              kind === "message" ? (
+                <ChatIcon className="icon-sm" />
+              ) : (
+                <BackgroundWorkIcon className="icon-sm" />
+              ),
+            )}
+            title={title}
+            description={detail || undefined}
+            descriptionClassName="text-xs leading-4"
+          />
+        ))}
         {mod?.views.map((view) => (
           <CardTile
             key={`view:${view.id}`}
@@ -346,8 +496,8 @@ export function ModContributionsSection({
       {access.length > 0 ? (
         <DetailSection
           title={intl.formatMessage({
-            id: "mods.contributions.readsFromNodex",
-            defaultMessage: "Reads from Nodex",
+            id: "mods.contributions.getsFromNodex",
+            defaultMessage: "Gets from Nodex",
           })}
           inset={false}
         >
@@ -386,6 +536,7 @@ export function modContributionLines(
   if (!mod) return [];
   const { localizations } = mod;
   return [
+    ...modWork(mod, intl),
     ...mod.views.map((view) => ({
       key: `view:${view.id}`,
       title: localizeModContribution(localizations, intl.locale, "views", view),

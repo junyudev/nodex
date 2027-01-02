@@ -384,6 +384,9 @@ importers:
       '@nodex/mobile-protocol':
         specifier: workspace:*
         version: link:packages/mobile-protocol
+      '@nodex/mod':
+        specifier: workspace:*
+        version: link:packages/mod
       '@nodex/mod-ui':
         specifier: workspace:*
         version: link:packages/mod-ui
@@ -1514,6 +1517,19 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
+
+  packages/mod:
+    dependencies:
+      quickjs-wasi:
+        specifier: 3.12.0
+        version: 3.12.0
+    devDependencies:
+      '@nodex/mod-ui':
+        specifier: workspace:*
+        version: link:../mod-ui
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
 
   packages/mod-ui:
     dependencies:
@@ -10766,6 +10782,10 @@ packages:
   quick-lru@5.1.1:
     resolution: {integrity: sha512-WuyALRjWPDGtt/wzJiadO5AXY+8hZ80hVpe6MyivgraREW751X3SbhRvG3eLKOYN+8VEvqLcf3wdnt44Z4S4SA==}
     engines: {node: '>=10'}
+
+  quickjs-wasi@3.12.0:
+    resolution: {integrity: sha512-hE78hEjGwRPXtMK3+hbBbGTg2Ms/DXF5dhZkpaEqpHwF9FkrlrZ4RKtb1UMbEdUoTlH7EfqX+MvGrvwzP7XzwQ==}
+    engines: {node: '>=20'}
 
   radix3@1.1.2:
     resolution: {integrity: sha512-b484I/7b8rDEdSDKckSSBA8knMpcdsXudlE/LNL639wFoHKwLbEkQFZHWEYwDC0wa0FKUcCY+GAF73Z7wxNVFA==}
@@ -21902,6 +21922,8 @@ snapshots:
       side-channel: 1.1.1
 
   quick-lru@5.1.1: {}
+
+  quickjs-wasi@3.12.0: {}
 
   radix3@1.1.2: {}
 

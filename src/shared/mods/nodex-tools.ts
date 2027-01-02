@@ -1,9 +1,13 @@
 /**
- * Nodex tools a Mod's views may call when its `mod.json` declares them. Each one runs on the
+ * Nodex tools a Mod's code may call when its `mod.json` declares them. Each one runs on the
  * person's authority rather than an Agent turn, so a tool joins this list only once it has an
  * executor that needs no turn. The person approves the declared tools when they review the Mod.
+ *
+ * - `get_usage_history`: how much the person's Agents were used.
+ * - `write_text`: asks the person's small model to write something. It uses their plan, and what
+ *   the Mod asks goes to that model's provider.
  */
-export const MOD_NODEX_TOOLS = ["get_usage_history"] as const;
+export const MOD_NODEX_TOOLS = ["get_usage_history", "write_text"] as const;
 
 export type ModNodexToolName = (typeof MOD_NODEX_TOOLS)[number];
 

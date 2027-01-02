@@ -11,6 +11,7 @@ import {
   type ModUiEvent,
   type ModUiProblem,
   type ModUiRender,
+  type ModUiStoredWrite,
 } from "../../shared/mods/ui/protocol";
 import { readModUiTree, type ModUiNode, type ModUiTree } from "../../shared/mods/ui/tree";
 import { packageFilesNode } from "../agent-plugins/PackageFilesNode";
@@ -41,8 +42,19 @@ interface Message {
 }
 
 /** Runs a view's document the way its sandbox does, and answers it the way Nodex does. */
-function runView(html: string, context: Readonly<Record<string, unknown>> = {}) {
+function runView(
+  html: string,
+  context: Readonly<Record<string, unknown>> = {},
+  stored: Record<string, unknown> = {},
+) {
   const problems: ModUiProblem[] = [];
+  let revision = 0;
+  /** Takes a value as Nodex does, which refuses anything called "No". */
+  const store = ({ key, value }: ModUiStoredWrite) => {
+    if (value === "No") return { error: { code: -32_000, message: "Nodex said no." } };
+    stored[key] = value;
+    return { result: { revision: ++revision } };
+  };
   let tree: ModUiTree = [];
   let ack = 0;
   let seq = 0;
@@ -59,8 +71,13 @@ function runView(html: string, context: Readonly<Record<string, unknown>> = {}) 
         tree = read.tree;
         ack = sent.ack;
       }
-      const result = message.method === "ui/initialize" ? { hostContext: context } : {};
-      queueMicrotask(() => deliver({ id: message.id, result }));
+      const answer =
+        message.method === MOD_UI_METHODS.writeStored
+          ? store(message.params as unknown as ModUiStoredWrite)
+          : message.method === MOD_UI_METHODS.readStored
+            ? { result: { values: { ...stored }, revision } }
+            : { result: message.method === "ui/initialize" ? { hostContext: context } : {} };
+      queueMicrotask(() => deliver({ id: message.id, ...answer }));
     },
   };
   const { window } = new JSDOM(html, {
@@ -103,8 +120,14 @@ function runView(html: string, context: Readonly<Record<string, unknown>> = {}) 
   return {
     window,
     problems,
+    stored,
     find,
     send,
+    /** Another view of the Mod stored a value. */
+    storeElsewhere: (key: string, value: unknown) => {
+      store({ key, value });
+      deliver({ method: MOD_UI_METHODS.storedChanged, params: { key, value, revision } });
+    },
     /** Sends what a person did and waits for the tree that took it in. */
     act: async (...args: Parameters<typeof send>) => {
       const sent = send(...args);
@@ -136,9 +159,58 @@ describe("a Mod's native view", () => {
           expect(view.find("Progress").props.max).toBe(25 * 60_000);
           expect(view.find("Item", { selected: true }).props.title).toBe("Write the report");
 
-          const stored = Object.keys(view.window.localStorage);
-          expect(stored.sort()).toEqual(["stored:tasks", "stored:timer"]);
+          expect(Object.keys(view.stored).sort()).toEqual(["tasks", "timer"]);
+          expect(view.stored.tasks).toMatchObject([{ title: "Write the report" }]);
           expect(view.problems).toEqual([]);
+          view.window.close();
+        });
+      }),
+    ),
+  );
+
+  it.live("shares what it stores and gives way to what Nodex kept", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const compiled = yield* compilePackage(
+          {
+            "view.tsx": [
+              'import { Input, Stack, Text, useStored } from "@nodex/mod-ui";',
+              "export default function View() {",
+              '  const [name, setName] = useStored<string | null>("name", "nobody");',
+              '  const [city] = useStored<string | null>("city", "nowhere");',
+              "  return (",
+              "    <Stack>",
+              '      <Input label="Name"',
+              '        value={name ?? "nameless"}',
+              "        onChange={(next) => setName(next || null)}",
+              "      />",
+              '      <Text>{city ?? "no city"}</Text>',
+              "    </Stack>",
+              "  );",
+              "}",
+            ].join("\n"),
+          },
+          "view.tsx",
+        );
+        expect(compiled.problems).toEqual([]);
+        const html = yield* modUiDocument(compiled, "rail", {});
+        yield* Effect.promise(async () => {
+          const view = runView(html, {}, { city: null });
+          await vi.waitFor(() => view.find("Input", { value: "nobody" }));
+          // A stored null is a value of its own, unlike a key with nothing under it.
+          expect(view.find("Text").children).toEqual(["no city"]);
+
+          await view.act(view.find("Input"), "onChange", "Sam");
+          await vi.waitFor(() => expect(view.stored.name).toBe("Sam"));
+          view.storeElsewhere("name", "Ada");
+          await vi.waitFor(() => view.find("Input", { value: "Ada" }));
+
+          view.send(view.find("Input"), "onChange", "No");
+          await vi.waitFor(() =>
+            expect(view.problems).toEqual([{ message: "Nodex said no.", path: "view.tsx:9" }]),
+          );
+          await vi.waitFor(() => view.find("Input", { value: "Ada" }));
+          expect(view.stored.name).toBe("Ada");
           view.window.close();
         });
       }),

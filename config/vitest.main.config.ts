@@ -6,7 +6,7 @@ import { testObservation } from "./vitest-observation";
 import { defineConfig } from "vite-plus";
 import { assertElectronTestRuntime } from "./electron-test-runtime";
 import { filesForSuite } from "./test-suites";
-import { modUiRuntimePlugin } from "./mod-ui-runtime";
+import { modRuntimesPlugin } from "./mod-runtimes";
 
 assertElectronTestRuntime("main");
 
@@ -14,7 +14,7 @@ const tier = resolveVitestTestTier(process.env.NODEX_TEST_TIER);
 const testFiles = filesForSuite("main", tier);
 
 export default defineConfig({
-  plugins: [modUiRuntimePlugin()],
+  plugins: [modRuntimesPlugin()],
   test: {
     ...observeTestFiles(["./config/setup-markdown.ts", "./config/setup-test-timeouts.ts"]),
     ...testObservation("main"),

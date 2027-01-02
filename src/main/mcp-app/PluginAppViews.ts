@@ -23,7 +23,11 @@ import {
   type PluginAppCatalogEntry,
 } from "../../shared/agent-plugins/app-entrypoints";
 import type { PluginAppBinding } from "../../shared/agent-plugins/app-binding";
-import type { ModPageContext, PluginAppLaunchInput } from "../../shared/agent-plugins/launch-input";
+import type {
+  ModCommandContextInput,
+  ModPageContext,
+  PluginAppLaunchInput,
+} from "../../shared/agent-plugins/launch-input";
 import {
   includesProject,
   pluginInstallation,
@@ -34,7 +38,6 @@ import type {
   AgentPluginFailure,
   PluginAppLaunch,
   PluginAppViewEvent,
-  ModCommandContextInput,
   ModCommandInvocation,
   ModCommandResult,
 } from "../../shared/agent-plugins/ipc";
@@ -58,7 +61,10 @@ import { modNameFromId } from "../../shared/mods/registry";
 import type { ModDiagnosticMessage } from "../../shared/mods/registry";
 import { MOD_UI_METHODS } from "../../shared/mods/ui/protocol";
 import { packageFilesNode } from "../../host/agent-plugins/PackageFilesNode";
+import { ModBackground } from "../../host/mods/ModBackground";
+import { ModStorage, type ModStorageRefused } from "../../host/mods/ModStorage";
 import { compileModUi, modUiDocument } from "../../host/mods/ModUiBundle";
+import type { ModPlaceResult } from "../../shared/mods/places";
 import { ModNodexTools } from "../mods/ModNodexTools";
 import { makeModViewNativeMethods } from "./mod-view-native-methods";
 import { pluginFileReadResult, resolvePluginFileResourceRequest } from "./plugin-app-file-resource";
@@ -102,6 +108,11 @@ const commandDeadline = {
   message: "The command timed out.",
 };
 const MOD_COMMAND_DEADLINE_MS = 30_000;
+/** What a command returned, from a server's tool or the Mod's own function. */
+type ModCommandAnswer = Omit<ModPlaceResult<"command">, "newChat" | "open"> & {
+  readonly newChat?: unknown;
+  readonly open?: unknown;
+};
 /** Typing in a Page changes it many times a second. A view beside it follows at this pace. */
 const PAGE_FOLLOW_INTERVAL = "250 millis";
 
@@ -114,6 +125,8 @@ const viewProblemInput = z.object({
   message: z.string().min(1).max(4_000),
   path: z.string().max(1_000).optional(),
 });
+
+const storedWriteInput = z.object({ key: z.string(), value: z.unknown().optional() });
 
 const callToolInput = z.object({
   name: z.string().min(1).max(128),
@@ -157,7 +170,7 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
   readonly readPage: (pageId: string) => Effect.Effect<ModPageContext, unknown>;
   /** Emits after the title or text of this Page changed. */
   readonly pageChanges: (pageId: string) => Stream.Stream<unknown, unknown>;
-  /** Tells a developing Mod's author what went wrong while a view of that generation ran. */
+  /** Remembers what went wrong while a view of that generation ran. */
   readonly reportProblem: (
     pluginId: string,
     generation: string,
@@ -165,6 +178,8 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
   ) => Effect.Effect<void>;
 }) {
   const nodexTools = yield* ModNodexTools;
+  const background = yield* ModBackground;
+  const storage = yield* ModStorage;
   const nativeMethods = yield* makeModViewNativeMethods({ documentsPath, windowFor });
   const views = new Map<string, View>();
   const leases = yield* FiberMap.make<string>();
@@ -262,6 +277,22 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
           Effect.flatMap(view.authorize, (active) => (active ? Effect.void : retire(id))),
         { concurrency: 4, discard: true },
       ),
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
+  /** The Mod whose storage a native view shares. HTML views keep theirs in their sandbox. */
+  const storageScope = ({ owner, binding, sourcePath }: View) =>
+    sourcePath === undefined ? null : { modId: binding.pluginId, spaceId: owner.spaceId };
+  yield* storage.changes.pipe(
+    Stream.runForEach(({ modId, spaceId, writer, ...change }) =>
+      Effect.sync(() => {
+        for (const [viewId, view] of views) {
+          const scope = storageScope(view);
+          if (viewId !== writer && scope?.modId === modId && scope.spaceId === spaceId)
+            view.owner.emit({ viewId, kind: "stored-changed", change });
+        }
+      }),
     ),
     Effect.forkScoped({ startImmediately: true }),
   );
@@ -544,14 +575,7 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
       const mod = plugin?.package?.mod;
       const command = mod?.commands.find(({ id }) => id === input.commandId);
       const source = plugin && sourceFor(plugin);
-      if (
-        !plugin ||
-        !mod ||
-        !command ||
-        !source ||
-        !source.servers.some(({ key }) => key === command.server)
-      )
-        return yield* Effect.fail(commandUnavailable);
+      if (!plugin || !mod || !command || !source) return yield* Effect.fail(commandUnavailable);
 
       const pageLocation = pageId
         ? findPageLocation(pageId).pipe(
@@ -583,46 +607,80 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
         ...(chatForCommand && sessionId && { chat: { sessionId } }),
         ...(projectId && command.context.includes("project") && { project: { projectId } }),
       };
-      const scope: PluginMcpLeaseScope = {
-        pluginId,
-        generation: source.generation,
-        serverKey: command.server,
-        project,
-        principal: { kind: "interface-view", id: randomUUID() },
-      };
-      const leaseAuthorized = Effect.gen(function* () {
-        if (!(yield* authorize)) return false;
-        if (context.page && (yield* pageLocation)?.projectId !== pageForCommand?.projectId)
-          return false;
-        if (context.chat && (yield* chatLocation)?.projectId !== chatForCommand?.projectId)
-          return false;
-        return true;
-      }).pipe(Effect.orElseSucceed(() => false));
-      const result = yield* Effect.acquireUseRelease(
-        broker.openLease(scope, source, {
-          authorize: leaseAuthorized,
-          approval: ({ tool }) => Effect.succeed(tool.name === command.tool ? "allow" : "deny"),
-          maxLifetimeMs: MOD_COMMAND_DEADLINE_MS,
-        }),
-        (lease) => broker.callTool(scope, lease, command.tool, { context }),
-        (lease) => broker.revokeLease(lease.id),
-      );
-      const text = result.content
-        .flatMap((item) => (item.type === "text" ? [item.text] : []))
-        .join("\n");
-      if (result.isError)
-        return yield* Effect.fail({
-          ...commandUnavailable,
-          message: text || commandUnavailable.message,
-        });
-      const requested = result._meta?.[MOD_NEW_CHAT_RESULT];
-      if (requested !== undefined) {
-        const read = readModNewChat(pluginId, mod, requested);
+
+      /** Calls the command's tool on one of the Mod's servers. */
+      const callCommandTool = Effect.fnUntraced(function* (serverKey: string, tool: string) {
+        if (!source.servers.some(({ key }) => key === serverKey))
+          return yield* Effect.fail(commandUnavailable);
+        const scope: PluginMcpLeaseScope = {
+          pluginId,
+          generation: source.generation,
+          serverKey,
+          project,
+          principal: { kind: "interface-view", id: randomUUID() },
+        };
+        const leaseAuthorized = Effect.gen(function* () {
+          if (!(yield* authorize)) return false;
+          if (context.page && (yield* pageLocation)?.projectId !== pageForCommand?.projectId)
+            return false;
+          if (context.chat && (yield* chatLocation)?.projectId !== chatForCommand?.projectId)
+            return false;
+          return true;
+        }).pipe(Effect.orElseSucceed(() => false));
+        const result = yield* Effect.acquireUseRelease(
+          broker.openLease(scope, source, {
+            authorize: leaseAuthorized,
+            approval: (request) => Effect.succeed(request.tool.name === tool ? "allow" : "deny"),
+            maxLifetimeMs: MOD_COMMAND_DEADLINE_MS,
+          }),
+          (lease) => broker.callTool(scope, lease, tool, { context }),
+          (lease) => broker.revokeLease(lease.id),
+        ).pipe(
+          Effect.timeoutOrElse({
+            duration: MOD_COMMAND_DEADLINE_MS,
+            orElse: () => Effect.fail(commandDeadline),
+          }),
+        );
+        const text = result.content
+          .flatMap((item) => (item.type === "text" ? [item.text] : []))
+          .join("\n");
+        if (result.isError)
+          return yield* Effect.fail({
+            ...commandUnavailable,
+            message: text || commandUnavailable.message,
+          });
+        return {
+          text,
+          newChat: result._meta?.[MOD_NEW_CHAT_RESULT],
+          open: result._meta?.[`${NODEX_PLUGIN_NAMESPACE}/open`],
+        };
+      });
+
+      /** Runs the command's function in the Mod's background module. */
+      const runCommandFunction = Effect.gen(function* () {
+        const runnable = (yield* background.modsFor(projectId)).mods.find(
+          ({ id, digest }) => id === pluginId && digest === source.generation,
+        );
+        if (!runnable) return yield* Effect.fail(commandUnavailable);
+        return yield* background.run(
+          runnable,
+          "command",
+          { id: command.id, context },
+          { projectId, cause: "person" },
+        );
+      }).pipe(Effect.mapError(({ message }) => ({ ...commandUnavailable, message })));
+
+      const answer: ModCommandAnswer =
+        command.server === undefined
+          ? yield* runCommandFunction
+          : yield* callCommandTool(command.server, command.tool);
+      const { text = "", newChat, open } = answer;
+      if (newChat !== undefined) {
+        const read = readModNewChat(pluginId, mod, newChat);
         return read.status === "read"
           ? { text, newChat: read.chat }
           : yield* Effect.fail({ ...commandUnavailable, message: read.message });
       }
-      const open = result._meta?.[`${NODEX_PLUGIN_NAMESPACE}/open`];
       const view = mod.views.find(({ id }) => id === open);
       if (!view) return { text };
       const placements = modViewPlacements(view);
@@ -672,14 +730,10 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
       typeof error === "object" &&
       error !== null &&
       "code" in error &&
-      error.code === commandUnavailable.code
-        ? (error as typeof commandUnavailable)
+      (error.code === commandUnavailable.code || error.code === commandDeadline.code)
+        ? (error as AgentPluginFailure)
         : commandUnavailable,
     ),
-    Effect.timeoutOrElse({
-      duration: MOD_COMMAND_DEADLINE_MS,
-      orElse: () => Effect.fail(commandDeadline),
-    }),
   );
 
   const unsupported = {
@@ -691,6 +745,7 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
     id: string,
     method: string,
     params: unknown,
+    afterAction = false,
   ) {
     const view = views.get(id);
     if (!view || !ownerMatches(view.owner, owner) || !ownerIsCurrent(owner))
@@ -700,6 +755,25 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
       yield* retire(id);
       return yield* Effect.fail(unavailable);
     });
+    // A view writes as the person types, and a last change may come as it closes. Both reach only
+    // what its own Mod keeps, so neither waits for the catalog.
+    const scope = storageScope(view);
+    const storageRefused = ({ message }: ModStorageRefused) => ({
+      code: "storage_refused",
+      message,
+    });
+    if (scope && method === MOD_UI_METHODS.readStored)
+      return yield* storage.readForPerson(scope).pipe(Effect.mapError(storageRefused));
+    if (scope && method === MOD_UI_METHODS.writeStored) {
+      const input = storedWriteInput.safeParse(params);
+      if (!input.success)
+        return yield* Effect.fail({ code: "invalid_input", message: "Invalid stored value." });
+      const { key, value } = input.data;
+      return yield* storage.write(scope, key, value, id).pipe(
+        Effect.map((revision) => ({ revision })),
+        Effect.mapError(storageRefused),
+      );
+    }
     yield* assertCurrent;
     const whileActive = <A>(operation: Effect.Effect<A, AgentPluginFailure>) =>
       Effect.raceFirst(operation, Deferred.await(view.retired)).pipe(
@@ -749,7 +823,8 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
             message: `The Mod did not declare the Nodex tool "${name}".`,
           });
         const { pluginId: modId, projectId } = view.binding;
-        return yield* whileActive(nodexTools.call({ modId, projectId }, name, args));
+        const cause = afterAction ? "person" : "event";
+        return yield* whileActive(nodexTools.call({ modId, projectId, cause }, name, args));
       }
       const server = view.server;
       if (!server) return yield* Effect.fail(unsupported);

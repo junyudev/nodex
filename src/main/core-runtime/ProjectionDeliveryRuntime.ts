@@ -70,10 +70,18 @@ export const live: Layer.Layer<
     const localCommits = yield* makeLocalCommitRuntime({
       expectedLibraryId: coreIdentity.libraryId,
       expectedStoreEpoch: coreIdentity.storeEpoch,
-      onDocument: (packet, documentId) =>
-        documentSessions
+      onDocument: (packet, documentId) => {
+        const edit = packet.document_effects.find(
+          ({ reference }) => reference.document_id === documentId,
+        );
+        return documentSessions
           .publishDocumentEffects(packet, documentId)
-          .pipe(Effect.andThen(applicationProjection.publishDocument(documentId))),
+          .pipe(
+            Effect.andThen(
+              applicationProjection.publishDocument(documentId, edit?.reference.page_id ?? null),
+            ),
+          );
+      },
       onProjection: () => Effect.void,
       onNotification: (packet, atom) =>
         applicationProjection.publish(

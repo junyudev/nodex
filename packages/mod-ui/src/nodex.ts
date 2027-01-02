@@ -1,29 +1,9 @@
 import { MOD_VIEW_METHODS } from "../../../src/shared/mods/nodex-tools";
 import type { ModToastTone } from "../../../src/shared/mods/nodex-tools";
+import { toolValue } from "../../../src/shared/mods/tool-value";
 import { request } from "./connection";
 
 /** What a view can ask Nodex to do. Each one works the same wherever the view is open. */
-
-interface ToolResult {
-  readonly content?: readonly { readonly type: string; readonly text?: string }[];
-  readonly structuredContent?: unknown;
-  readonly isError?: boolean;
-}
-
-/** A tool's structured content, or else its text, read as JSON when it is JSON. */
-function toolValue(result: unknown): unknown {
-  const { content = [], structuredContent, isError } = (result ?? {}) as ToolResult;
-  const text = content
-    .flatMap((part) => (part.type === "text" ? [part.text ?? ""] : []))
-    .join("\n");
-  if (isError) throw new Error(text || "The tool failed.");
-  if (structuredContent !== undefined) return structuredContent;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
 
 /** Calls a tool on the view's own `server` and returns its value. */
 export async function callTool<Value = unknown>(name: string, args: object = {}): Promise<Value> {

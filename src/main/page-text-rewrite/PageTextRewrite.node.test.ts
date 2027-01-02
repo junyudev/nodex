@@ -157,7 +157,7 @@ it.effect("runs a scripted utility without any Session or document writes", () =
     assert.equal(yield* service.generate(input), "**Short** [sentence](https://example.com).");
     assert.equal(calls.length, 1);
     const request = calls[0]!;
-    if ("gitDraft" in request) return assert.fail("Expected a rewrite request");
+    if ("writingModel" in request) return assert.fail("Expected a rewrite request");
     assert.equal(request.modelSelection.model, "gpt-6-luna");
     assert.equal(request.timeoutMs, PAGE_TEXT_REWRITE_LIMITS.timeoutMs);
     assert.equal(request.cwd, "/tmp/nodex-test");

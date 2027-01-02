@@ -10,10 +10,11 @@ import { ModDevelopReviews } from "../../host/mods/ModDevelopReviews";
 import { ModAuthoring, ModAuthoringError, type ModAuthoringEntry } from "./ModAuthoring";
 
 const authoringError = ({ message }: ModRegistryError) => new ModAuthoringError({ message });
+/** What went wrong in a Mod the person installed is for them: it can quote what the Mod worked on. */
 const entry = ({ record, package: pkg, diagnostics }: RegisteredMod): ModAuthoringEntry => ({
   record,
   package: pkg,
-  diagnostics,
+  diagnostics: record.source.kind === "develop" ? diagnostics : null,
 });
 
 /** Agents author Mods through the Profile's Mod registry on this host. */
@@ -57,7 +58,7 @@ export const live = Layer.effect(
       ),
       diagnostics: (id) =>
         registry.readPackage(id).pipe(
-          Effect.map((mod) => mod?.diagnostics ?? null),
+          Effect.map((mod) => (mod ? entry(mod).diagnostics : null)),
           Effect.mapError(authoringError),
         ),
       remove: Effect.fn("ModAuthoring.remove")(function* (id) {

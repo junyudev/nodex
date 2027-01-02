@@ -1,17 +1,10 @@
-import { z } from "zod";
 import { NODEX_PLUGIN_NAMESPACE } from "../agent-plugins/types";
 import { modSystemPromptId } from "../system-prompts";
 import type { ModManifest } from "./manifest";
+import { modNewChatRequest } from "./places";
 
 /** The result metadata with which a command opens a new chat. */
 export const MOD_NEW_CHAT_RESULT = `${NODEX_PLUGIN_NAMESPACE}/new-chat`;
-
-/** What a Mod asks for, in a command's result or from a view. */
-const modNewChatRequest = z.strictObject({
-  /** The id of one of the Mod's own system prompts. */
-  systemPrompt: z.string().max(128).optional(),
-  message: z.string().max(20_000).optional(),
-});
 
 /** A new chat a Mod prepared. The person reads it, changes it and sends it. */
 export interface ModNewChat {

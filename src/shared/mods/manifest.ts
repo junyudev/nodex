@@ -96,19 +96,59 @@ const modView = z
       : wrong("tool", "Declare the server’s launch tool.");
   });
 
-/** What Nodex hands a command's tool about where the person ran it. */
+/** What Nodex hands a command about where the person ran it. */
 const modCommandContext = z.enum(["page", "chat", "project"]);
 
 /**
- * A command the person runs from the command palette. Nodex calls its tool with the context it
- * names; the tool is for Nodex only and stays hidden from Agents.
+ * A command the person runs from the command palette. Nodex runs the function of that id in the
+ * Mod's `main`, or calls a tool on one of its servers, with the context it names. Such a tool is
+ * for Nodex only and stays hidden from Agents.
  */
-const modCommand = z.strictObject({
-  id: contributionId,
-  title,
-  ...toolReference,
-  context: z.array(modCommandContext).max(3).default([]),
-});
+const modCommand = z
+  .strictObject({
+    id: contributionId,
+    title,
+    server: toolReference.server.optional(),
+    tool: toolReference.tool.optional(),
+    context: z.array(modCommandContext).max(3).default([]),
+  })
+  .transform(({ server, tool, ...command }, ctx): ModCommand => {
+    if (server !== undefined && tool !== undefined) return { ...command, server, tool };
+    if (server === undefined && tool === undefined) return command;
+    ctx.addIssue({
+      code: "custom",
+      path: [server === undefined ? "server" : "tool"],
+      message: "Name both the server and its tool, or neither to run a function of main.",
+    });
+    return z.NEVER;
+  });
+
+/** What a guard calls the parts it hides. The Agent reads `[<label> hidden]` in their place. */
+const modHiddenLabel = z
+  .string()
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u, "Use up to 40 letters, digits and spaces.");
+
+/** Who else can send a message that a Mod takes part in, beside the person. */
+export const modMessageSenders = z.array(z.enum(["automations", "agents"])).max(2);
+export type ModMessageSender = z.output<typeof modMessageSenders>[number];
+
+/**
+ * How a Mod takes part in messages on their way to Agents. Without `from`, only in the ones the
+ * person sends.
+ */
+const modMessagePart = z
+  .strictObject({
+    guard: z.array(modHiddenLabel).min(1).max(16).optional(),
+    rewrite: z.literal(true).optional(),
+    from: modMessageSenders.default([]),
+  })
+  .refine(({ guard, rewrite }) => guard !== undefined || rewrite, {
+    message: "Declare guard with the labels it hides, rewrite, or both.",
+  });
+
+/** What a Mod is told about after it happened. */
+export const MOD_WATCHES = ["chats", "pages"] as const;
+const modWatch = z.array(z.enum(MOD_WATCHES)).min(1).max(MOD_WATCHES.length);
 
 /** A theme sets Nodex's accent color for light and dark appearances. */
 const modTheme = z.strictObject({
@@ -145,7 +185,17 @@ type Placed<View> = View extends unknown
   : never;
 export type ModView = Placed<z.infer<typeof modView>>;
 export type ModCommandContext = z.infer<typeof modCommandContext>;
-export type ModCommand = z.infer<typeof modCommand>;
+export type ModCommand = {
+  readonly id: string;
+  readonly title: string;
+  readonly context: readonly ModCommandContext[];
+} & (
+  | { readonly server: string; readonly tool: string }
+  /** Runs the function of this id in the Mod's `main`. */
+  | { readonly server?: undefined; readonly tool?: undefined }
+);
+export type ModMessagePart = z.infer<typeof modMessagePart>;
+export type ModWatch = (typeof MOD_WATCHES)[number];
 export type ModTheme = z.infer<typeof modTheme>;
 export type DeclaredModSystemPrompt = z.infer<typeof modSystemPrompt>;
 /** A system prompt with the words its file holds, or null where it keeps the Agent's own. */
@@ -163,8 +213,12 @@ export interface ModManifest {
   readonly icon?: string;
   /** A single-color SVG Nodex can tint to match its controls. */
   readonly glyph?: string;
-  /** The Nodex tools its views may call. */
+  /** The Nodex tools its code may call. */
   readonly nodex?: readonly ModNodexToolName[];
+  /** The module Nodex runs without a window. Commands, messages and watching need it. */
+  readonly main?: string;
+  readonly message?: ModMessagePart;
+  readonly watch?: readonly ModWatch[];
   readonly views: readonly ModView[];
   readonly commands: readonly ModCommand[];
   readonly themes: readonly ModTheme[];
@@ -240,6 +294,7 @@ function readPart<T>(
 }
 
 const UNKNOWN_PART = "This version of Nodex does not know this part.";
+const MAIN_MISSING = 'This needs a "main" file with its function.';
 
 /** What one entry of each list is called in a message to the Mod's author. */
 const ENTRY_NAMES: Readonly<Record<ModContributionKind, string>> = {
@@ -400,6 +455,19 @@ export function parseModManifest(value: unknown): ModManifestParse {
   const icon = readField(packagePath, "icon");
   const glyph = readField(packagePath.regex(/\.svg$/i, "Use an SVG file."), "glyph");
   const nodex = readNodexTools(value.nodex, report);
+  const main = readField(
+    packagePath.regex(/\.[jt]s$/i, "Use a .ts or .js file without JSX."),
+    "main",
+  );
+  /** A part whose functions live in `main` does nothing without it. */
+  const readMainPart = <T>(schema: z.ZodType<T>, field: string) => {
+    const part = readField(schema, field);
+    if (part === undefined || main !== undefined) return part;
+    report("skipped", field, MAIN_MISSING);
+    return undefined;
+  };
+  const message = readMainPart(modMessagePart, "message");
+  const watch = readMainPart(modWatch, "watch");
   const views = readEntries(
     value,
     "views",
@@ -411,7 +479,12 @@ export function parseModManifest(value: unknown): ModManifestParse {
     value,
     "commands",
     32,
-    (item, field) => readPart(modCommand, item, field, report),
+    (item, field) => {
+      const command = readPart(modCommand, item, field, report);
+      if (!command || command.server !== undefined || main !== undefined) return command;
+      report("skipped", field, MAIN_MISSING);
+      return undefined;
+    },
     report,
   );
   // Checked against every declared command, whatever it was skipped for.
@@ -448,6 +521,9 @@ export function parseModManifest(value: unknown): ModManifestParse {
       ...(icon === undefined ? {} : { icon }),
       ...(glyph === undefined ? {} : { glyph }),
       ...(nodex === undefined ? {} : { nodex }),
+      ...(main === undefined ? {} : { main }),
+      ...(message === undefined ? {} : { message }),
+      ...(watch === undefined ? {} : { watch }),
       views,
       commands,
       themes,
@@ -465,6 +541,9 @@ const MANIFEST_PARTS: ReadonlySet<string> = new Set([
   "icon",
   "glyph",
   "nodex",
+  "main",
+  "message",
+  "watch",
   "views",
   "commands",
   "themes",
@@ -477,8 +556,8 @@ export function modHostOnlyTools(
   manifest: Pick<ModManifest, "commands" | "skippedCommandTools">,
 ): ReadonlySet<string> {
   return new Set(
-    [...manifest.commands, ...(manifest.skippedCommandTools ?? [])].map(
-      ({ server, tool }) => `${server}\u0000${tool}`,
+    [...manifest.commands, ...(manifest.skippedCommandTools ?? [])].flatMap((command) =>
+      command.server !== undefined ? [`${command.server}\u0000${command.tool}`] : [],
     ),
   );
 }
@@ -494,4 +573,7 @@ export const isModHostOnlyTool = (
 
 /** Whether the Mod changes Nodex itself, as opposed to only giving Agents skills and tools. */
 export const modExtendsNodex = (manifest: ModManifest | null | undefined) =>
-  !!manifest && MOD_LOCALIZED_KINDS.some((kind) => manifest[kind].length > 0);
+  !!manifest &&
+  (!!manifest.message ||
+    !!manifest.watch ||
+    MOD_LOCALIZED_KINDS.some((kind) => manifest[kind].length > 0));

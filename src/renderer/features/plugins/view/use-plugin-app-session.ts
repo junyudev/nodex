@@ -181,23 +181,22 @@ export function usePluginAppSession({
         pluginApp: {
           modId,
           fullscreen: binding.kind === "global",
-          // Native views of a Mod share what they store; an HTML view keeps to itself.
-          originKey: launch.native
-            ? JSON.stringify(["mod-ui", rendererSpaceId(), binding.pluginId])
-            : JSON.stringify([
-                "plugin",
-                rendererSpaceId(),
-                binding.projectId,
-                binding.pluginId,
-                pluginAppBindingKey(binding),
-              ]),
+          originKey: JSON.stringify([
+            "plugin",
+            rendererSpaceId(),
+            binding.projectId,
+            binding.pluginId,
+            pluginAppBindingKey(binding),
+          ]),
           fileResource: binding.kind === "file",
           request: async (method, params) => {
             if (onUi(method, params)) return {};
             if (modId && method === MOD_VIEW_METHODS.showToast)
               return showToast(viewId, outside.current.logo, params);
             if (method === MOD_VIEW_METHODS.startChat) requireAction();
-            const result = await pluginAppAdapter.request(viewId, method, params);
+            // Nodex cannot see what a person does inside a view that draws itself.
+            const afterAction = store?.followsAction() ?? false;
+            const result = await pluginAppAdapter.request(viewId, method, params, afterAction);
             if (method === MOD_VIEW_METHODS.startChat) {
               const { openNewChat } = outside.current;
               if (retired || !openNewChat) throw inactive();
@@ -231,6 +230,10 @@ export function usePluginAppSession({
         }
         if (event.kind === "input-updated") {
           runtime.update({ ...config, toolInput: event.toolInput });
+          return;
+        }
+        if (event.kind === "stored-changed") {
+          runtime.notify(MOD_UI_METHODS.storedChanged, { ...event.change });
           return;
         }
         release();

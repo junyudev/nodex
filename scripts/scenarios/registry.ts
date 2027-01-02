@@ -39,7 +39,7 @@ import { automationsAskInInboxScenario } from "./scenarios/automations-ask-in-in
 import { spaceContentScenario } from "./scenarios/space-content";
 import { skillsPagesScenario } from "./scenarios/skills-pages";
 import { windowTitlesScenario } from "./scenarios/window-titles";
-import { modsPageToolsScenario } from "./scenarios/mods-page-tools";
+import { modsExamplesScenario } from "./scenarios/mods-examples";
 
 const scenarios = new Map<string, ScenarioDomainRecipe>([
   [agentsFleetScenario.id, agentsFleetScenario],
@@ -82,7 +82,7 @@ const scenarios = new Map<string, ScenarioDomainRecipe>([
   [spaceContentScenario.id, spaceContentScenario],
   [windowTitlesScenario.id, windowTitlesScenario],
   [skillsPagesScenario.id, skillsPagesScenario],
-  [modsPageToolsScenario.id, modsPageToolsScenario],
+  [modsExamplesScenario.id, modsExamplesScenario],
 ]);
 
 export const listScenarioIds = (): readonly string[] => [...scenarios.keys()];

@@ -7,26 +7,28 @@ import {
   type ModUiProgram,
   type ModUiRender,
 } from "../../../src/shared/mods/ui/protocol";
+import {
+  createModModuleLoader,
+  modModuleFunction,
+  type ModModuleExports,
+} from "../../../src/shared/mods/module-loader";
 import { connect, listen, onUiEvent, request } from "./connection";
-import { seedStored } from "./hooks";
 import * as modUi from "./index";
 import { setLaunch, type ModUiLaunch } from "./launch";
 import { createRoot } from "./renderer";
+import { openStored } from "./stored";
 
 /**
  * Runs a Mod's native view inside its sandbox: loads the view's modules, renders its default
  * export, and keeps Nodex's copy of the tree up to date.
  */
 
-type Exports = Record<string, unknown>;
-type Factory = (
-  require: (specifier: string) => unknown,
-  module: { exports: Exports },
-  exports: Exports,
-) => void;
-
 const MODULE_URL = "nodex-mod:///";
-const moduleOf = (value: object): Exports => ({ __esModule: true, default: value, ...value });
+const moduleOf = (value: object): ModModuleExports => ({
+  __esModule: true,
+  default: value,
+  ...value,
+});
 const provided: Readonly<Record<string, unknown>> = {
   react: moduleOf(React),
   "react/jsx-runtime": moduleOf(jsxRuntime),
@@ -57,38 +59,17 @@ function report(error: unknown, fatal = false) {
   void request(MOD_UI_METHODS.report, { ...problem }).catch(() => undefined);
 }
 
-const factories = new Map<string, Factory>();
-const loaded = new Map<string, { exports: Exports }>();
-
-function load(path: string): Exports {
-  const existing = loaded.get(path);
-  if (existing) return existing.exports;
-  const factory = factories.get(path);
-  if (!factory) throw new Error(`${path} could not be loaded.`);
-  const module = { exports: {} as Exports };
-  loaded.set(path, module);
-  factory((specifier) => resolve(path, specifier), module, module.exports);
-  return module.exports;
-}
-
-function resolve(from: string, specifier: string): unknown {
-  if (Object.hasOwn(provided, specifier)) return provided[specifier];
-  const path = program.imports[from]?.[specifier];
-  if (path === undefined) throw new Error(`${from} imports "${specifier}", which was not found.`);
-  return Object.hasOwn(program.assets, path)
-    ? { __esModule: true, default: program.assets[path] }
-    : load(path);
-}
+const loader = createModModuleLoader(program, provided);
 
 /** Runs each module's source as its own script, so an error names the author's file and line. */
 function defineModules() {
-  const scope = globalThis as unknown as { __nodexModDefine: (path: string, run: Factory) => void };
-  scope.__nodexModDefine = (path, run) => factories.set(path, run);
+  const scope = globalThis as unknown as { __nodexModDefine: typeof loader.define };
+  scope.__nodexModDefine = loader.define;
   for (const [path, source] of Object.entries(program.modules)) {
     const script = document.createElement("script");
     script.textContent =
-      `__nodexModDefine(${JSON.stringify(path)},function(require,module,exports){"use strict";` +
-      `${source}\n});\n//# sourceURL=${MODULE_URL}${encodeURI(path)}`;
+      `__nodexModDefine(${JSON.stringify(path)},${modModuleFunction(source)});\n` +
+      `//# sourceURL=${MODULE_URL}${encodeURI(path)}`;
     document.head.append(script);
   }
 }
@@ -141,25 +122,29 @@ onUiEvent((event) => {
 let received = JSON.stringify(program.launch);
 let launch: ModUiLaunch = { ...program.launch, surface: program.surface };
 setLaunch(launch);
-if (program.stored) seedStored(program.stored);
 
 async function start() {
   const connected = connect(() => root.render(null));
   try {
     defineModules();
-    const View = load(program.entry).default as React.ComponentType<ModUiLaunch> | undefined;
+    const View = loader.start() as React.ComponentType<ModUiLaunch> | undefined;
     if (typeof View !== "function")
       throw new Error(`${program.entry} must export a component as default.`);
     await connected;
-    const render = () => root.render(React.createElement(View, launch));
+    let drawn = false;
+    const render = () => {
+      drawn = true;
+      root.render(React.createElement(View, launch));
+    };
     listen("ui/notifications/tool-input", ({ arguments: next }) => {
       const sent = JSON.stringify(next);
       if (next === undefined || sent === received) return;
       received = sent;
       launch = { ...(next as object), surface: program.surface };
       setLaunch(launch);
-      render();
+      if (drawn) render();
     });
+    await openStored(report);
     render();
   } catch (error) {
     await connected;

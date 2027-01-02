@@ -33,7 +33,12 @@ export interface ProjectsChangeEvent {
 
 /** What a Page shows changed: its text, by the document that holds it, or its title. */
 export type PageContentInvalidation =
-  | { readonly kind: "document"; readonly documentId: string }
+  | {
+      readonly kind: "document";
+      readonly documentId: string;
+      /** Null for a document no Page owns, or a change that does not say whose it is. */
+      readonly pageId: string | null;
+    }
   | { readonly kind: "pages"; readonly pageIds: readonly string[] }
   | { readonly kind: "all" };
 

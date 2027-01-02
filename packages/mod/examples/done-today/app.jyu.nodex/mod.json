@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "displayName": "Done Today",
+  "icon": "./icon.svg",
+  "glyph": "./glyph.svg",
+  "main": "./main.ts",
+  "nodex": ["write_text"],
+  "watch": ["chats"],
+  "localizations": {
+    "zh-CN": {
+      "displayName": "今日完成",
+      "description": "记下今天聊天完成了什么，需要时写成小结。",
+      "views": { "today": "今日完成" },
+      "commands": { "write-up": "写今天的小结" }
+    }
+  },
+  "views": [
+    { "id": "today", "title": "Done today", "ui": "./ui/today.tsx", "in": ["sidebar", "rail"] }
+  ],
+  "commands": [{ "id": "write-up", "title": "Write up today" }]
+}

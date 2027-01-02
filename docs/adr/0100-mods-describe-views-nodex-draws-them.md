@@ -72,7 +72,8 @@ Agent checks its work without controlling the screen and without asking.
 ### One storage for a Mod's native views
 
 A Mod's native views in one Space share their storage, so a section and a rail view of the same Mod
-show the same data, live. HTML views keep an origin of their own.
+show the same data, live. Nodex keeps that data itself and gives a view its own Mod's values, so it
+does not depend on any one view's sandbox. HTML views keep an origin and web storage of their own.
 
 ## Alternatives
 
@@ -80,8 +81,8 @@ show the same data, live. HTML views keep an origin of their own.
   markup, and every class name would become a public contract. Sections would still be frames.
 - **A JSON manifest instead of code.** Enough for a static list. The first conditional, timer or
   calculation needs an expression language, and Agents already write React well.
-- **Run the code in a worker.** A worker cannot be given storage of its own per Mod, and the guest's
-  process, content policy and permission gates already exist.
+- **Run the code in a worker.** The guest's process, content policy and permission gates already
+  exist, and a worker would need all three again.
 
 ## Consequences
 

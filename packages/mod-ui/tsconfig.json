@@ -15,5 +15,5 @@
     "incremental": true,
     "tsBuildInfoFile": "../../.cache/typescript/mod-ui.tsbuildinfo"
   },
-  "include": ["src", "examples"]
+  "include": ["src", "examples", "../mod/examples/*/ui"]
 }

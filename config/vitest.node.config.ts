@@ -6,13 +6,13 @@ import { testObservation } from "./vitest-observation";
 import { defineConfig } from "vite-plus";
 import { rendererViteResolve } from "./renderer-vite-shared";
 import { filesForSuite } from "./test-suites";
-import { modUiRuntimePlugin } from "./mod-ui-runtime";
+import { modRuntimesPlugin } from "./mod-runtimes";
 
 const tier = resolveVitestTestTier(process.env.NODEX_TEST_TIER);
 const testFiles = filesForSuite("unit", tier);
 
 export default defineConfig({
-  plugins: [modUiRuntimePlugin()],
+  plugins: [modRuntimesPlugin()],
   resolve: rendererViteResolve,
   test: {
     ...observeTestFiles([

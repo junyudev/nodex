@@ -1,5 +1,5 @@
 // oxlint-disable-next-line typescript/triple-slash-reference -- Projects that only reach this file through an import must still see the virtual module.
-/// <reference path="./mod-ui-runtime.d.ts" />
+/// <reference path="./mod-runtimes.d.ts" />
 import { posix } from "node:path";
 import * as Effect from "effect/Effect";
 import type { ModDiagnosticMessage } from "../../shared/mods/registry";
@@ -9,16 +9,36 @@ import {
   type ModUiSurface,
 } from "../../shared/mods/ui/protocol";
 import type { PluginAppLaunchInput } from "../../shared/agent-plugins/launch-input";
+import type { ModModules } from "../../shared/mods/module-loader";
 import type { PackageFiles } from "../agent-plugins/PackageFiles";
 
 /**
- * Turns the source of a Mod's native view into one document for its sandbox. Authors write
- * TypeScript and JSX in the package and build nothing; Nodex translates each file by itself and
- * keeps its lines, so a mistake is reported where the author made it.
+ * Turns the source of a Mod's code into what its sandbox runs. Authors write TypeScript in the
+ * package and build nothing; Nodex translates each file by itself and keeps its lines, so a
+ * mistake is reported where the author made it.
  */
 
-/** What a view imports without having it in its package. */
-const PROVIDED: ReadonlySet<string> = new Set(["react", "react/jsx-runtime", "@nodex/mod-ui"]);
+interface SourceKind {
+  /** How a message to the author names it. */
+  readonly noun: string;
+  /** What it imports without having it in its package. */
+  readonly provided: readonly string[];
+  readonly imports: string;
+  /** Whether it has a screen to show an image on. */
+  readonly images: boolean;
+}
+const VIEW: SourceKind = {
+  noun: "view",
+  provided: ["react", "react/jsx-runtime", "@nodex/mod-ui"],
+  imports: "react, @nodex/mod-ui and files in its package",
+  images: true,
+};
+const MODULE: SourceKind = {
+  noun: "background module",
+  provided: ["@nodex/mod"],
+  imports: "@nodex/mod and files in its package",
+  images: false,
+};
 const SOURCE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js"] as const;
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
   ".png": "image/png",
@@ -31,10 +51,9 @@ const IMAGE_TYPES: Readonly<Record<string, string>> = {
 };
 const LIMITS = { files: 100, sourceBytes: 1024 * 1024, assetBytes: 4 * 1024 * 1024 } as const;
 
-type Modules = Pick<ModUiProgram, "entry" | "modules" | "assets" | "imports">;
-export interface ModUiCompilation {
-  readonly modules: Modules;
-  /** Mistakes that keep the view, or the part that needs the named file, from working. */
+export interface ModCompilation {
+  readonly modules: ModModules;
+  /** Mistakes that keep the code, or the part that needs the named file, from working. */
   readonly problems: readonly ModDiagnosticMessage[];
 }
 
@@ -50,10 +69,14 @@ async function loadTranslator() {
   ]);
   await init;
   return (source: string, path: string): Translated => {
-    const typed = /\.tsx?$/u.test(path);
     const script = transform(source, {
       filePath: path,
-      transforms: typed ? ["typescript", "jsx"] : ["jsx"],
+      // In a .ts file, `<Value>(…)` starts a type parameter and never an element.
+      transforms: path.endsWith(".ts")
+        ? ["typescript"]
+        : path.endsWith(".tsx")
+          ? ["typescript", "jsx"]
+          : ["jsx"],
       jsxRuntime: "automatic",
       production: true,
       disableESTransforms: true,
@@ -100,8 +123,9 @@ function resolveImport(files: PackageFiles, from: string, specifier: string): st
   return undefined;
 }
 
-/** Translates a view's entry file and everything it imports from the package. */
-export const compileModUi = Effect.fn("ModUiBundle.compile")(function* (
+/** Translates an entry file and everything it imports from the package. */
+const compile = Effect.fn("ModUiBundle.compile")(function* (
+  { noun, provided, imports: available, images }: SourceKind,
   files: PackageFiles,
   source: string,
 ) {
@@ -115,12 +139,12 @@ export const compileModUi = Effect.fn("ModUiBundle.compile")(function* (
   let assetBytes = 0;
 
   const missing = files.inspect(entry).kind !== "file";
-  if (missing) problems.push({ path: entry, message: "The view’s file is not in the package." });
+  if (missing) problems.push({ path: entry, message: `The ${noun}’s file is not in the package.` });
   const pending = missing ? [] : [entry];
   const seen = new Set(pending);
   for (const path of pending) {
     if (seen.size > LIMITS.files) {
-      problems.push({ path, message: `A view can use ${LIMITS.files} files.` });
+      problems.push({ path, message: `A ${noun} can use ${LIMITS.files} files.` });
       break;
     }
     const bytes = yield* files.read(path);
@@ -129,7 +153,10 @@ export const compileModUi = Effect.fn("ModUiBundle.compile")(function* (
     if (image || extension === ".json") {
       assetBytes += bytes.byteLength;
       if (assetBytes > LIMITS.assetBytes) {
-        problems.push({ path, message: "The view’s images and JSON take more than 4 MB." });
+        problems.push({
+          path,
+          message: `The ${noun}’s ${images ? "images and " : ""}JSON takes more than 4 MB.`,
+        });
         break;
       }
       if (image) assets[path] = `data:${image};base64,${Buffer.from(bytes).toString("base64")}`;
@@ -143,7 +170,7 @@ export const compileModUi = Effect.fn("ModUiBundle.compile")(function* (
     }
     sourceBytes += bytes.byteLength;
     if (sourceBytes > LIMITS.sourceBytes) {
-      problems.push({ path, message: "The view’s source takes more than 1 MB." });
+      problems.push({ path, message: `The ${noun}’s source takes more than 1 MB.` });
       break;
     }
     let translated: Translated;
@@ -156,12 +183,12 @@ export const compileModUi = Effect.fn("ModUiBundle.compile")(function* (
     modules[path] = translated.code;
     const resolved: Record<string, string> = {};
     for (const { specifier, line } of translated.imports) {
-      if (PROVIDED.has(specifier)) continue;
+      if (provided.includes(specifier)) continue;
       const at = `${path}:${line}`;
       if (!/^\.{1,2}\//u.test(specifier)) {
         problems.push({
           path: at,
-          message: `"${specifier}" is not available. A view can import react, @nodex/mod-ui and files in its package.`,
+          message: `"${specifier}" is not available. A ${noun} can import ${available}.`,
         });
         continue;
       }
@@ -174,11 +201,11 @@ export const compileModUi = Effect.fn("ModUiBundle.compile")(function* (
       if (
         !SOURCE_EXTENSIONS.some((known) => known === kind) &&
         kind !== ".json" &&
-        !IMAGE_TYPES[kind]
+        !(images && IMAGE_TYPES[kind])
       ) {
         problems.push({
           path: at,
-          message: `"${specifier}" cannot be imported. Import scripts, JSON or images.`,
+          message: `"${specifier}" cannot be imported. Import scripts${images ? ", JSON or images" : " or JSON"}.`,
         });
         continue;
       }
@@ -190,8 +217,15 @@ export const compileModUi = Effect.fn("ModUiBundle.compile")(function* (
     }
     imports[path] = resolved;
   }
-  return { modules: { entry, modules, assets, imports }, problems } satisfies ModUiCompilation;
+  return { modules: { entry, modules, assets, imports }, problems } satisfies ModCompilation;
 });
+
+/** Compiles a native view from its component's file. */
+export const compileModUi = (files: PackageFiles, source: string) => compile(VIEW, files, source);
+
+/** Compiles a background module from the manifest's `main`. */
+export const compileModMain = (files: PackageFiles, source: string) =>
+  compile(MODULE, files, source);
 
 /** JSON that stays data inside a script element, whatever the text holds. */
 const inlineJson = (value: unknown) =>
@@ -201,17 +235,15 @@ const inlineJson = (value: unknown) =>
 
 /** The document that runs a compiled view. It shows nothing itself. */
 export const modUiDocument = Effect.fn("ModUiBundle.document")(function* (
-  { modules }: ModUiCompilation,
+  { modules }: ModCompilation,
   surface: ModUiSurface,
   launch: PluginAppLaunchInput,
-  stored?: ModUiProgram["stored"],
 ) {
   const { default: runtime } = yield* Effect.promise(() => import("virtual:nodex-mod-ui-runtime"));
   const program: ModUiProgram = {
     ...modules,
     surface,
     launch: { ...launch },
-    ...(stored && { stored }),
   };
   return [
     '<!doctype html><html><head><meta charset="utf-8">',

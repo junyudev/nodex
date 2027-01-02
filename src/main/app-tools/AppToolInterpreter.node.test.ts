@@ -247,7 +247,7 @@ describe("AppToolInterpreter", () => {
         status: "read",
         manifest: {
           views: [{ id: "today" }, { id: "outline" }, { id: "help" }],
-          commands: [{}],
+          commands: [{ id: "summarize" }, { id: "count-words", server: "page-tools" }],
           systemPrompts: [{ id: "editor", instructions: false }],
           themes: [{}],
         },

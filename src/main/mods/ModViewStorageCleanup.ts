@@ -4,7 +4,7 @@ import * as Stream from "effect/Stream";
 import { ModRegistry } from "../../host/mods/ModRegistry";
 import { McpAppSandboxRuntime } from "../host-runtime/McpAppSandboxRuntime";
 
-/** A removed Mod's views forget what they stored, so nothing it kept outlives it. */
+/** A removed Mod's HTML views forget what they stored in their sandbox. */
 export const live = Layer.effectDiscard(
   Effect.gen(function* () {
     const registry = yield* ModRegistry;

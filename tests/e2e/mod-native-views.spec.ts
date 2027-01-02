@@ -4,26 +4,26 @@ import { expect, test } from "@playwright/test";
 
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import {
-  MODS_PAGE_TOOLS_DEVELOPING_MOD,
-  MODS_PAGE_TOOLS_SCENARIO_ID,
-  modsPageToolsFolder,
-} from "../../scripts/scenarios/scenarios/mods-page-tools";
+  MODS_EXAMPLES_DEVELOPING_MOD,
+  MODS_EXAMPLES_SCENARIO_ID,
+  seededModFolder,
+} from "../../scripts/scenarios/scenarios/mods-examples";
 import { seededSourceFolder } from "../../scripts/scenarios/seed/source-folder";
 
 test("a Mod's native view works in Home and the rail and follows its source", async () => {
   await withElectronScenario(
     {
       label: "mod-native-views",
-      scenarioId: MODS_PAGE_TOOLS_SCENARIO_ID,
+      scenarioId: MODS_EXAMPLES_SCENARIO_ID,
       seedThrough: "core",
     },
     async ({ page, profile }) => {
       const workspace = await seededSourceFolder(
         path.dirname(profile.nodexHome),
-        MODS_PAGE_TOOLS_SCENARIO_ID,
+        MODS_EXAMPLES_SCENARIO_ID,
       );
       const source = path.join(
-        modsPageToolsFolder(workspace, MODS_PAGE_TOOLS_DEVELOPING_MOD),
+        seededModFolder(workspace, MODS_EXAMPLES_DEVELOPING_MOD),
         "ui/today.tsx",
       );
       const original = await readFile(source, "utf8");
@@ -59,9 +59,9 @@ test("a Mod's native view works in Home and the rail and follows its source", as
         );
         await expect(section.getByText(/ui\/today\.tsx:\d+ No tasks file/u)).toBeVisible();
         await section.getByRole("button", { name: "Open in Mods" }).click();
-        await expect(page.getByText("Nodex couldn’t use these parts")).toBeVisible();
+        await expect(page.getByText("Problems since Nodex started")).toBeVisible();
         await writeFile(source, original);
-        await expect(page.getByText("Nodex couldn’t use these parts")).toBeHidden();
+        await expect(page.getByText("Problems since Nodex started")).toBeHidden();
       });
 
       await test.step("the Mod's page hides the section and shows it again", async () => {

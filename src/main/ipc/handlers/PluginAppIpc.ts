@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -5,6 +6,7 @@ import { z } from "zod";
 import { PluginMcpBroker } from "../../../host/agent-plugins/broker";
 import { PLUGIN_CATALOG_LOAD_DEADLINE } from "../../../host/agent-plugins/PluginCatalogCache";
 import { PluginCatalogSource } from "../../../host/agent-plugins/PluginCatalogSource";
+import { ModMessages } from "../../../host/mods/ModMessages";
 import { ModRegistry } from "../../../host/mods/ModRegistry";
 import { PluginManager } from "../../codex-application/PluginManager";
 import { LibraryModule } from "../../library-application/LibraryModule";
@@ -47,11 +49,19 @@ const commandSchema = z.strictObject({
     })
     .optional(),
 });
+const previewSchema = z.strictObject({
+  requestId: identitySchema,
+  projectId: projectIdSchema,
+  text: z.string().max(1_000_000),
+  withoutMods: z.array(identitySchema).max(256),
+  checksOnly: z.boolean().optional(),
+});
 const viewIdSchema = z.uuid();
 const requestSchema = z.strictObject({
   viewId: viewIdSchema,
   method: z.string().max(200),
   params: z.unknown().optional(),
+  afterAction: z.boolean(),
 });
 const invalid = { code: "invalid_input", message: "Invalid Mod app request." };
 const unavailable = {
@@ -72,6 +82,7 @@ export const live = Layer.effectDiscard(
     const catalog = yield* PluginCatalogSource;
     const broker = yield* PluginMcpBroker;
     const mods = yield* ModRegistry;
+    const messages = yield* ModMessages;
     const prompts = yield* SystemPrompts;
     const config = yield* MainConfig;
     const windows = yield* WindowRuntime;
@@ -113,6 +124,15 @@ export const live = Layer.effectDiscard(
           throw new Error("Core returned content for a different Page");
         return value.value;
       });
+    // App access follows the current catalog, never one a change has made stale.
+    const readCatalog = (projectId: string | null) =>
+      catalog
+        .read(projectId, { maxWait: PLUGIN_CATALOG_LOAD_DEADLINE, freshOnly: true })
+        .pipe(
+          Effect.flatMap((snapshot) =>
+            snapshot ? Effect.succeed(snapshot.entries) : Effect.fail(unavailable),
+          ),
+        );
     const views = yield* makePluginAppViews({
       broker,
       files,
@@ -120,15 +140,7 @@ export const live = Layer.effectDiscard(
       home: config.nodexHome,
       documentsPath: config.documentsPath,
       windowFor: windows.get,
-      // App access follows the current catalog, never one a change has made stale.
-      catalog: (projectId) =>
-        catalog
-          .read(projectId, { maxWait: PLUGIN_CATALOG_LOAD_DEADLINE, freshOnly: true })
-          .pipe(
-            Effect.flatMap((snapshot) =>
-              snapshot ? Effect.succeed(snapshot.entries) : Effect.fail(unavailable),
-            ),
-          ),
+      catalog: readCatalog,
       projectIsActive: (project) => projectIsActive(project.projectId),
       findSessionLocation: (sessionId) =>
         projects
@@ -164,7 +176,7 @@ export const live = Layer.effectDiscard(
           ),
           Stream.unwrap,
         ),
-      reportProblem: mods.reportViewProblem,
+      reportProblem: mods.reportProblem,
       ownerIsCurrent: (owner) =>
         windows.resolveRendererGeneration(owner.windowId) === owner.generation,
     });
@@ -238,6 +250,58 @@ export const live = Layer.effectDiscard(
         }),
       ),
     );
+    yield* ipc.handleQuery("agent-plugins:message-mods", (event, raw) =>
+      outcome(
+        Effect.gen(function* () {
+          const owner = yield* authorize(event);
+          const projectId = yield* decode(projectIdSchema, raw);
+          yield* projectFor(owner.spaceId, projectId);
+          const mods = yield* messages.list(projectId);
+          if (mods.length === 0) return [];
+          const entries = yield* readCatalog(projectId).pipe(Effect.orElseSucceed(() => []));
+          return mods.map((mod) => {
+            const pictures = entries.find(({ id }) => id === mod.id)?.presentation;
+            return {
+              ...mod,
+              glyphUrl: pictures?.glyphUrl ?? null,
+              logoUrl: pictures?.logoUrl ?? null,
+            };
+          });
+        }),
+      ),
+    );
+    /** Each window's previews, which a newer one with the same id replaces. */
+    const previews = new Map<string, Deferred.Deferred<never, AgentPluginFailure>>();
+    yield* ipc.handleQuery("agent-plugins:message-preview", (event, raw) =>
+      outcome(
+        Effect.gen(function* () {
+          const owner = yield* authorize(event);
+          const { requestId, ...input } = yield* decode(previewSchema, raw);
+          yield* projectFor(owner.spaceId, input.projectId);
+          const key = `${owner.windowId}:${requestId}`;
+          const replaced = yield* Deferred.make<never, AgentPluginFailure>();
+          const earlier = previews.get(key);
+          previews.set(key, replaced);
+          if (earlier)
+            yield* Deferred.fail(earlier, { code: "replaced", message: "A newer preview runs." });
+          return yield* Effect.raceFirst(messages.preview(input), Deferred.await(replaced)).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (previews.get(key) === replaced) previews.delete(key);
+              }),
+            ),
+          );
+        }),
+      ),
+    );
+    yield* ipc.handlePlainCommand("agent-plugins:message-skip-rewrite", (event, raw) =>
+      outcome(
+        Effect.gen(function* () {
+          yield* authorize(event);
+          yield* messages.skipRewrite(yield* decode(identitySchema, raw));
+        }),
+      ),
+    );
     yield* ipc.handleQuery("agent-plugins:app-entries", (event, raw) =>
       outcome(
         Effect.gen(function* () {
@@ -270,8 +334,8 @@ export const live = Layer.effectDiscard(
       outcome(
         Effect.gen(function* () {
           const owner = yield* authorize(event);
-          const { viewId, method, params } = yield* decode(requestSchema, raw);
-          return yield* views.request(owner, viewId, method, params);
+          const { viewId, method, params, afterAction } = yield* decode(requestSchema, raw);
+          return yield* views.request(owner, viewId, method, params, afterAction);
         }),
       ),
     );

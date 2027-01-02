@@ -20,7 +20,7 @@ export class CoreApplicationProjectionRuntime extends Context.Service<
       atom: CoreAuthorizedDeliveryAtom,
       libraryId: string,
     ) => Effect.Effect<void>;
-    readonly publishDocument: (documentId: string) => Effect.Effect<void>;
+    readonly publishDocument: (documentId: string, pageId: string | null) => Effect.Effect<void>;
     readonly publishResync: (input: {
       readonly commitSeq: number;
       readonly libraryId: string;
@@ -193,8 +193,8 @@ export const live: Layer.Layer<
 
     return CoreApplicationProjectionRuntime.of({
       publish,
-      publishDocument: (documentId) =>
-        notifications.notifyPageContentChanged({ kind: "document", documentId }),
+      publishDocument: (documentId, pageId) =>
+        notifications.notifyPageContentChanged({ kind: "document", documentId, pageId }),
       publishResync,
     });
   }),
