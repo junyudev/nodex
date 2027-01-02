@@ -1,6 +1,7 @@
 import { runWithCleanup } from "./run-with-cleanup";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { CommandKeymapState } from "../../shared/command-keybindings";
+import type { PluginAppCatalogEntry } from "../../shared/agent-plugins/app-entrypoints";
 import type { LibraryRouteTarget } from "../../shared/library-module";
 import type { WorkbenchSceneOwner } from "../../shared/workbench-scene";
 import { readWorkbenchAgentContext } from "./workbench-agent-context";
@@ -18,6 +19,7 @@ import type { PanelId } from "./types";
 /** What a New tab can become. */
 export type WorkbenchNewTabIntent =
   | { readonly kind: "action"; readonly action: PanelNewTabActionKind }
+  | { readonly kind: "app"; readonly app: PluginAppCatalogEntry }
   | { readonly kind: "tab"; readonly tabId: string }
   | {
       readonly kind: "library-target";
@@ -37,6 +39,8 @@ export interface WorkbenchNewTabPlacement {
 /** The owner-specific capabilities a New tab presents. */
 export interface WorkbenchNewTabOwnerContext {
   readonly actions: readonly PanelNewTabAction[];
+  /** True beside a chat on this computer, where views of Mods and plugins can open. */
+  readonly offersApps: boolean;
   /** New tab search ranks Pages from this Project first. */
   readonly currentProjectId: string | null;
   readonly taskProject?: ProjectViewOwner | null;
@@ -67,6 +71,11 @@ export interface WorkbenchNewTabOwnerCommands {
   /** Opens an action in the placement; resolves false when nothing opened. */
   readonly runAction: (
     action: PanelNewTabActionKind,
+    placement: WorkbenchNewTabPlacement,
+  ) => Promise<boolean>;
+  /** Opens a Mod's or plugin's view beside its chat; resolves false when nothing opened. */
+  readonly openApp: (
+    app: PluginAppCatalogEntry,
     placement: WorkbenchNewTabPlacement,
   ) => Promise<boolean>;
   readonly openLibraryTarget: (
@@ -113,7 +122,7 @@ export function useWorkbenchNewTabPortValue({
   readonly commandKeymapState: CommandKeymapState | null;
   readonly commands: WorkbenchNewTabOwnerCommands;
 }): WorkbenchNewTabPort {
-  const { resolveOwnerContext, runAction, openLibraryTarget } = commands;
+  const { resolveOwnerContext, runAction, openApp, openLibraryTarget } = commands;
   // One intent per New tab at a time: a second click while a Page is being created must not
   // create another one.
   const [pendingSurfaceIds] = useState(() => new Set<string>());
@@ -150,7 +159,9 @@ export function useWorkbenchNewTabPortValue({
     const opened =
       intent.kind === "action"
         ? await runAction(intent.action, placement)
-        : await openLibraryTarget(intent.target, { ...placement, title: intent.title });
+        : intent.kind === "app"
+          ? await openApp(intent.app, placement)
+          : await openLibraryTarget(intent.target, { ...placement, title: intent.title });
     if (!opened) return;
 
     const plan = planNewTabReplacement({ newTabId: surfaceId, before, after: observe(owner) });

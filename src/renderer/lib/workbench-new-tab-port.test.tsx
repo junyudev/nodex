@@ -55,6 +55,7 @@ describe("New tab port", () => {
         commands: {
           resolveOwnerContext: () => null,
           runAction,
+          openApp: async () => false,
           openLibraryTarget: async () => false,
         },
       }),
@@ -162,6 +163,7 @@ describe("New tab port", () => {
           commands: {
             resolveOwnerContext: () => null,
             runAction: async () => false,
+            openApp: async () => false,
             openLibraryTarget: async () => false,
           },
         }),

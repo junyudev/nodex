@@ -272,12 +272,12 @@ describe("decodeNewTabShortcutPreferences", () => {
     expect(
       decodeNewTabShortcutPreferences({
         right: {
-          order: ["browser", "files", 3, "files", "unknown", "new_page", "page_stage"],
+          order: ["browser", "files", 3, "files", "unknown", "app:notes/list", "new_page", "app:"],
           pinned: ["terminal", null, "browser", "terminal", "new_page", "unknown", "page_stage"],
         },
       }),
     ).toEqual({
-      right: { order: ["files", "new_page"], pinned: ["terminal", "new_page"] },
+      right: { order: ["files", "app:notes/list", "new_page"], pinned: ["terminal", "new_page"] },
     });
   });
 
