@@ -19,6 +19,7 @@ import {
 import { BrowserAnnotations } from "../browser/BrowserAnnotations";
 import { randomUUID } from "node:crypto";
 import { BrowserPageDialogs } from "../browser/BrowserPageDialogs";
+import { getMainIntl } from "../i18n/main-intl";
 import { noteKeyboardIn } from "../guests/guest-keyboard";
 import { onGuestPress } from "../guests/guest-press";
 import { installBrowserPageDialogAdapter } from "../platform/electron/BrowserPageDialogAdapter";
@@ -31,6 +32,7 @@ import type { DurableFileError } from "../durable-file";
 import { permissionOrigin, type BrowserPermissionStore } from "../browser/browser-permission-store";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   BROWSER_SIDEBAR_PARTITION,
@@ -73,6 +75,7 @@ import {
   type BrowserPageZoom,
 } from "../../shared/browser/browser-page-zoom";
 import { isBlankBrowserUrl } from "../../shared/browser-url";
+import type { BrowserDownloadRecord } from "../../shared/browser-download";
 import type { BrowserDownloadDoneStatus } from "../browser/browser-download-service";
 import {
   isExternalAppUrl,
@@ -103,7 +106,7 @@ import {
   buildBrowserContextMenuTemplate,
   type BrowserContextMenuParams,
 } from "../browser/browser-context-menu";
-import { fetchBrowserImage } from "../browser/browser-image-attachment";
+import { BrowserPageMedia } from "../browser/browser-page-media";
 import type { TemporaryAssetsService } from "../local-store/assets";
 import type { BrowserSidebarEventPublisher } from "../browser/BrowserSidebarEventHub";
 import type { SiteStatusPolicyRuntime } from "../browser-use/site-status-policy-service";
@@ -276,39 +279,6 @@ function browserTabKey(input: BrowserSidebarTabIdentity): string {
   return makeBrowserSidebarTabKey(browserIdentity(input));
 }
 
-const BROWSER_CONTEXT_MENU_MEDIA_TYPES = new Set([
-  "none",
-  "image",
-  "audio",
-  "video",
-  "canvas",
-  "file",
-  "plugin",
-]);
-
-function isBrowserContextMenuParams(
-  value: BrowserContextMenuParams | undefined,
-): value is BrowserContextMenuParams {
-  return Boolean(
-    value &&
-    Number.isFinite(value.x) &&
-    Number.isFinite(value.y) &&
-    typeof value.linkURL === "string" &&
-    typeof value.srcURL === "string" &&
-    BROWSER_CONTEXT_MENU_MEDIA_TYPES.has(value.mediaType) &&
-    typeof value.hasImageContents === "boolean" &&
-    typeof value.isEditable === "boolean" &&
-    typeof value.selectionText === "string" &&
-    value.selectionText.length <= 8_192 &&
-    typeof value.formControlType === "string" &&
-    typeof value.editFlags === "object" &&
-    value.editFlags !== null &&
-    typeof value.editFlags.canCopy === "boolean" &&
-    typeof value.editFlags.canCut === "boolean" &&
-    typeof value.editFlags.canPaste === "boolean",
-  );
-}
-
 interface PendingWebviewTeardown extends BrowserSidebarTabIdentity {
   mountGeneration: number;
   reason: BrowserSidebarDestroyWebviewRequest["reason"];
@@ -371,6 +341,7 @@ export class BrowserState {
   private readonly sounds: BrowserPageSounds;
   private readonly devices: BrowserPageDevices;
   readonly pictures: BrowserPagePictures;
+  private readonly media: BrowserPageMedia;
   private readonly pageEmulation: BrowserPageEmulationRuntime;
   private readonly runtimeRegistry: BrowserRuntimeRegistry;
   private readonly webContentsListeners: BrowserWebContentsListenerRuntime;
@@ -407,6 +378,10 @@ export class BrowserState {
     this.devices = new BrowserPageDevices(deps.fork, (webContentsId, devicesInUse) => {
       const key = this.webContentsTabIds.get(webContentsId);
       if (key && this.tabs.has(key)) this.updateTab(key, { devicesInUse });
+    });
+    this.media = new BrowserPageMedia({
+      decodeImage: deps.electron.decodeImage,
+      writeImage: deps.clipboard.writeImage,
     });
     this.pictures = new BrowserPagePictures({
       pictures: deps.electron.pictures,
@@ -1204,6 +1179,36 @@ export class BrowserState {
     if (status === "completed") this.fork(this.closeBrowserTab(tab));
   }
 
+  /** Whether a download is one that its page's person asked for in the page menu. */
+  claimSave(webContentsId: number, requestedUrl: string): boolean {
+    return this.media.claimSave(webContentsId, requestedUrl);
+  }
+
+  /** Tells whoever saved a file how that went. Someone who cancelled it knows. */
+  handleSaveFinished(
+    webContentsId: number,
+    { id, fileName }: Pick<BrowserDownloadRecord, "id" | "fileName">,
+    status: BrowserDownloadDoneStatus,
+  ): void {
+    const key = this.webContentsTabIds.get(webContentsId);
+    const tab = key ? this.tabs.get(key) : null;
+    if (!tab || status === "cancelled") return;
+    this.events.publish({
+      kind: "contextMenuAction",
+      value:
+        status === "completed"
+          ? { ...browserIdentity(tab), action: "media-saved", downloadId: id, fileName }
+          : {
+              ...browserIdentity(tab),
+              action: "error",
+              message: getMainIntl().formatMessage(
+                { id: "main.browserPage.saveFailed", defaultMessage: "Could not save {fileName}" },
+                { fileName },
+              ),
+            },
+    });
+  }
+
   setDownloadActive(identity: BrowserSidebarTabIdentity, activeDownload: boolean): void {
     const key = browserTabKey(identity);
     if (this.tabs.get(key)?.activeDownload === activeDownload) return;
@@ -1960,36 +1965,30 @@ export class BrowserState {
             };
           if (command.mode === "comment" && this.refusesAnnotating(tab))
             return { ok: true, snapshot: tab };
+          if (command.mode === "comment")
+            return { ok: true, snapshot: this.beginAnnotating(key, tab, command.once ?? false) };
           const snapshot = this.updateTab(key, {
-            interactionMode: command.mode,
-            annotationFlow: command.flow ?? "batch",
+            interactionMode: "browse",
             annotationSuspended: false,
           });
-          this.askAboutAnnotating(key);
           return { ok: true, snapshot };
         }
 
-        if (command.type === "quick-annotate") {
+        if (command.type === "annotate-at") {
           if (this.isBrowserUseIdentity(command))
             return { ok: false, message: "The Agent controls this page" };
           const contents = this.getAttachedWebContents(tab);
           if (!contents) return { ok: false, message: "Browser webview is not attached" };
           if (this.refusesAnnotating(tab)) return { ok: true, snapshot: tab };
-          const snapshot = this.updateTab(key, {
-            interactionMode: "comment",
-            annotationFlow: "quick",
-            annotationSuspended: false,
-          });
-          this.askAboutAnnotating(key);
+          const snapshot = this.beginAnnotating(key, tab, true);
           contents.send("browser-annotation-mode", {
             enabled: true,
             selectionMode: "inspect",
             sessionId: command.sessionId,
           });
-          contents.send("browser-annotation-quick-select", {
+          contents.send("browser-annotation-select-at", {
             sessionId: command.sessionId,
-            x: command.point.x,
-            y: command.point.y,
+            point: command.point,
           });
           return { ok: true, snapshot };
         }
@@ -2035,7 +2034,7 @@ export class BrowserState {
             active.guestWebContentsId,
             contents,
             tab,
-            active.sourceUrl,
+            { srcURL: active.sourceUrl, frameURL: tab.url },
           );
         }
 
@@ -2120,52 +2119,67 @@ export class BrowserState {
     if (!ownership || !tab || contents.isDestroyed()) return;
 
     const identity = browserIdentity(ownership);
-    const annotationScale = Math.max(tab.zoomPercent / 100, 0.01);
+    const reportError = (message: string) =>
+      this.events.publish({
+        kind: "contextMenuAction",
+        value: { ...identity, action: "error", message },
+      });
     const template = buildBrowserContextMenuTemplate({
-      canAnnotate: this.siteStatus.cachedCommentModeBlocked(tab.url) !== true,
+      canAnnotate:
+        !this.isBrowserUseIdentity(tab) &&
+        this.siteStatus.cachedCommentModeBlocked(tab.url) !== true,
       canGoBack: contents.canGoBack(),
       canGoForward: contents.canGoForward(),
       canReload: tab.hasBrowserPage || tab.failure !== undefined,
       params,
       actions: {
-        annotate: (action) => {
+        annotate: () => {
           this.events.publish({
             kind: "contextMenuAction",
             value: {
               ...identity,
-              action,
-              point: {
-                x: params.x / annotationScale,
-                y: params.y / annotationScale,
-              },
+              action: "annotate",
+              windowPoint: { x: params.x, y: params.y },
             },
           });
         },
-        attachImage: (sourceUrl) => {
+        attachImage: () => {
           this.fork(
-            this.prepareBrowserImageAttachment(webContentsId, contents, tab, sourceUrl).pipe(
-              Effect.tap((result) =>
-                Effect.sync(() => {
-                  this.events.publish({
-                    kind: "contextMenuAction",
-                    value: result.ok
-                      ? {
-                          ...identity,
-                          action: "image-attached",
-                          attachment: result.imageAttachment,
-                        }
-                      : { ...identity, action: "error", message: result.message },
-                  });
-                }),
-              ),
-              Effect.asVoid,
+            this.prepareBrowserImageAttachment(webContentsId, contents, tab, params).pipe(
+              Effect.map((result) => {
+                if (!result.ok) return reportError(result.message);
+                this.events.publish({
+                  kind: "contextMenuAction",
+                  value: {
+                    ...identity,
+                    action: "image-attached",
+                    attachment: result.imageAttachment,
+                  },
+                });
+              }),
             ),
           );
         },
         back: () => {
           if (!contents.isDestroyed() && contents.canGoBack()) contents.goBack();
         },
-        copyLink: (url) => {
+        copyImage: () => {
+          if (contents.isDestroyed()) return;
+          this.fork(
+            this.media.copyImage(contents, params).pipe(
+              Effect.catch((error) => {
+                reportError(
+                  getMainIntl().formatMessage({
+                    id: "main.browserPage.copyImageFailed",
+                    defaultMessage: "Could not copy the image",
+                  }),
+                );
+                return Effect.logWarning("Browser image could not be copied", error);
+              }),
+            ),
+          );
+        },
+        copyUrl: (url) => {
           this.fork(
             this.clipboard
               .writeText(url)
@@ -2175,8 +2189,8 @@ export class BrowserState {
         forward: () => {
           if (!contents.isDestroyed() && contents.canGoForward()) contents.goForward();
         },
-        inspect: (point) => {
-          if (!contents.isDestroyed()) contents.inspectElement(point.x, point.y);
+        inspect: () => {
+          if (!contents.isDestroyed()) contents.inspectElement(params.x, params.y);
         },
         openExternal: (url) => {
           if (isExternallyOpenableUrl(url)) {
@@ -2192,6 +2206,9 @@ export class BrowserState {
           this.openNewTab({ ...identity, url, background: false, openInNewWindow: true });
         },
         reload: () => this.reloadGuest(webContentsId, false),
+        saveMedia: () => {
+          if (!contents.isDestroyed()) this.media.save(contents, params);
+        },
       },
     });
 
@@ -2219,25 +2236,18 @@ export class BrowserState {
     webContentsId: number,
     contents: BrowserWebContentsLike,
     tab: BrowserSidebarTabSnapshot,
-    sourceUrl: string,
+    image: Parameters<BrowserPageMedia["fetchImage"]>[1],
   ): Effect.Effect<
     { ok: true; imageAttachment: BrowserImageAttachment } | { ok: false; message: string }
   > {
     const identity = browserIdentity(tab);
     return Effect.gen(
       function* (this: BrowserState) {
-        const fetched = yield* Effect.exit(
-          Effect.promise(() =>
-            fetchBrowserImage({
-              fetch: contents.session.fetch.bind(contents.session),
-              pageUrl: tab.url,
-              sourceUrl,
-            }),
-          ),
-        );
-        if (fetched._tag === "Failure") {
-          this.logger.warn("Failed to attach Browser image", { ...identity, cause: fetched.cause });
-          return { ok: false as const, message: Cause.pretty(fetched.cause) };
+        const fetched = yield* Effect.result(this.media.fetchImage(contents, image));
+        if (Result.isFailure(fetched)) {
+          const message = readBoundedErrorMessage(fetched.failure.cause);
+          this.logger.warn("Failed to attach Browser image", { ...identity, error: message });
+          return { ok: false as const, message };
         }
         if (
           contents.isDestroyed() ||
@@ -2250,9 +2260,9 @@ export class BrowserState {
         }
         const saved = yield* Effect.promise(() =>
           this.saveBrowserImage({
-            name: fetched.value.name,
-            mimeType: fetched.value.mimeType,
-            bytes: fetched.value.bytes,
+            name: fetched.success.name,
+            mimeType: fetched.success.mimeType,
+            bytes: fetched.success.bytes,
           }),
         );
         if (
@@ -2268,7 +2278,7 @@ export class BrowserState {
           ok: true,
           imageAttachment: {
             id: saved.fileName,
-            fileName: fetched.value.name,
+            fileName: fetched.success.name,
             source: saved.source,
           },
         } as const;
@@ -2381,6 +2391,25 @@ export class BrowserState {
       value: { ...browserIdentity(tab), action: "annotating-refused" },
     });
     return true;
+  }
+
+  /**
+   * Annotating for one note ends with it. A note that is asked for while its page is being annotated
+   * anyway ends nothing.
+   */
+  private beginAnnotating(
+    key: string,
+    tab: BrowserSidebarTabSnapshot,
+    once: boolean,
+  ): BrowserSidebarTabSnapshot {
+    const isAnnotatingAnyway = tab.interactionMode === "comment" && !tab.annotatingOnce;
+    const snapshot = this.updateTab(key, {
+      interactionMode: "comment",
+      annotatingOnce: once && !isAnnotatingAnyway,
+      annotationSuspended: false,
+    });
+    this.askAboutAnnotating(key);
+    return snapshot;
   }
 
   /**
@@ -2620,6 +2649,7 @@ export class BrowserState {
       );
       const disposers: Array<() => void> = [
         () => this.initialLoads.delete(webContentsId),
+        () => this.media.forget(webContentsId),
         () => {
           releaseDialogs();
           if (contents.isDestroyed()) dialogs.settle();
@@ -2654,9 +2684,7 @@ export class BrowserState {
         this.runtimeRegistry.releaseGuest(webContentsId);
       });
       add("context-menu", (...args) => {
-        const params = args[1] as BrowserContextMenuParams | undefined;
-        if (!isBrowserContextMenuParams(params)) return;
-        this.showBrowserContextMenu(webContentsId, contents, params);
+        this.showBrowserContextMenu(webContentsId, contents, args[1] as BrowserContextMenuParams);
       });
       add("before-input-event", (event, input) => {
         if (input && event)

@@ -6,12 +6,16 @@ import {
   shell,
   webContents,
   type MenuItemConstructorOptions,
+  type NativeImage,
   type WebContents,
   type WebFrameMain,
 } from "electron";
+import type * as Effect from "effect/Effect";
 import { getMainIntl } from "../../i18n/main-intl";
 import type { BrowserPageEmulationTarget } from "../../browser/browser-page-emulation";
+import type { ElectronHiddenPageError } from "./ElectronHiddenPage";
 import { electronPictures, type ElectronPictures } from "./ElectronPictures";
+import { decodeWebImage } from "./ElectronWebImages";
 
 export type BrowserPageFrame = Pick<
   WebFrameMain,
@@ -26,6 +30,8 @@ export type BrowserWebContentsLike = Pick<
   | "canGoBack"
   | "canGoForward"
   | "capturePage"
+  | "copyImageAt"
+  | "downloadURL"
   | "focusedFrame"
   | "getTitle"
   | "getURL"
@@ -96,9 +102,13 @@ export type BrowserWebContentsLike = Pick<
   stopFindInPage?: (action: "clearSelection" | "keepSelection" | "activateSelection") => void;
 };
 
-/** Stateless Electron adapter for the Browser aggregate's synchronous physical operations. */
+/** Stateless Electron adapter for the Browser aggregate's physical operations. */
 export interface BrowserElectronPlatform {
   readonly confirmLeavePage: (ownerWebContentsId: number) => boolean;
+  readonly decodeImage: (image: {
+    readonly bytes: Uint8Array;
+    readonly mimeType: string;
+  }) => Effect.Effect<NativeImage, ElectronHiddenPageError>;
   readonly sessionFromPartition: typeof session.fromPartition;
   readonly openExternal: typeof shell.openExternal;
   readonly pictures: ElectronPictures;
@@ -136,6 +146,7 @@ export const browserElectronPlatform: BrowserElectronPlatform = {
       }) === 0
     );
   },
+  decodeImage: decodeWebImage,
   sessionFromPartition: (partition) => session.fromPartition(partition),
   openExternal: (url, options) => shell.openExternal(url, options),
   pictures: electronPictures,

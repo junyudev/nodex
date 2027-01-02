@@ -47,8 +47,9 @@ export interface BrowserImageAttachment {
 
 export type BrowserSidebarContextMenuActionEvent =
   | (BrowserSidebarTabIdentity & {
-      action: "annotate" | "quick-annotate";
-      point: {
+      action: "annotate";
+      /** In the window and unzoomed, which is how Chromium places the menu of a page within it. */
+      windowPoint: {
         x: number;
         y: number;
       };
@@ -56,6 +57,12 @@ export type BrowserSidebarContextMenuActionEvent =
   | (BrowserSidebarTabIdentity & {
       action: "image-attached";
       attachment: BrowserImageAttachment;
+    })
+  | (BrowserSidebarTabIdentity & {
+      /** A picture, video or sound that someone saved from the page is among the downloads. */
+      action: "media-saved";
+      downloadId: string;
+      fileName: string;
     })
   | (BrowserSidebarTabIdentity & {
       /** The page's site takes no notes, which it may say only once someone annotates it. */
@@ -239,7 +246,8 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
   annotations?: BrowserSavedAnnotation[];
   annotationDestination?: string | null;
   annotationSessionId?: string | null;
-  annotationFlow?: import("./browser-annotation-interaction").BrowserAnnotationFlow;
+  /** Annotating began for one note, and ends with it. */
+  annotatingOnce?: boolean;
   annotationSuspended?: boolean;
   annotationPinsVisible?: boolean;
   annotationAgentControlled?: boolean;
@@ -561,11 +569,14 @@ export type BrowserSidebarCommand =
   | BrowserSidebarTargetedCommand<{
       type: "set-interaction-mode";
       mode: BrowserSidebarInteractionMode;
-      flow?: import("./browser-annotation-interaction").BrowserAnnotationFlow;
+      /** To annotate for one note, and go back to browsing with it. */
+      once?: boolean;
     }>
+  /** Begins one note, on what someone has selected at a point or on the element there. */
   | BrowserSidebarTargetedCommand<{
-      type: "quick-annotate";
+      type: "annotate-at";
       sessionId: string;
+      /** As shares of the page's width and height, which hold at any zoom and drawn size. */
       point: {
         x: number;
         y: number;

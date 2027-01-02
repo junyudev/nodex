@@ -1,12 +1,6 @@
-export type BrowserAnnotationFlow = "batch" | "quick";
 export type BrowserAnnotationAction = "save" | "send";
-export function browserAnnotationDefaultAction(
-  flow: BrowserAnnotationFlow,
-): BrowserAnnotationAction {
-  return flow === "quick" ? "send" : "save";
-}
+/** Enter keeps a note on the page, and with ⌘ or Ctrl it goes to the chat at once. */
 export function browserAnnotationKeyAction(input: {
-  flow: BrowserAnnotationFlow;
   key: string;
   shiftKey: boolean;
   metaKey: boolean;
@@ -15,8 +9,7 @@ export function browserAnnotationKeyAction(input: {
   repeat: boolean;
 }): BrowserAnnotationAction | null {
   if (input.key !== "Enter" || input.shiftKey || input.isComposing || input.repeat) return null;
-  const primary = browserAnnotationDefaultAction(input.flow);
-  return input.metaKey || input.ctrlKey ? (primary === "save" ? "send" : "save") : primary;
+  return input.metaKey || input.ctrlKey ? "send" : "save";
 }
 export function browserAnnotationAvailability(input: {
   enabled: boolean;

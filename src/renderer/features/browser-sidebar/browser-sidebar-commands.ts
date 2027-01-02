@@ -27,6 +27,7 @@ type BrowserSidebarRegisteredCommand = ReturnType<typeof defineBrowserSidebarCom
 /** Exhaustive semantic registration for the aggregate Browser runtime channel. */
 const browserSidebarCommandDefinitions = {
   "retain-annotations": defineBrowserSidebarCommand("retain-annotations"),
+  "annotate-at": defineBrowserSidebarCommand("annotate-at"),
   "set-annotation-presentation": defineBrowserSidebarCommand("set-annotation-presentation"),
   "configure-annotations": defineBrowserSidebarCommand("configure-annotations"),
   "save-annotation": defineBrowserSidebarCommand("save-annotation"),
@@ -58,7 +59,6 @@ const browserSidebarCommandDefinitions = {
   "open-permission-system-settings": defineBrowserSidebarCommand("open-permission-system-settings"),
   "page-picture-ready": defineBrowserSidebarCommand("page-picture-ready"),
   print: defineBrowserSidebarCommand("print"),
-  "quick-annotate": defineBrowserSidebarCommand("quick-annotate"),
   "register-host": defineBrowserSidebarCommand("register-host"),
   "register-renderer-session": defineBrowserSidebarCommand("register-renderer-session"),
   "register-tab": defineBrowserSidebarCommand("register-tab"),

@@ -7,6 +7,8 @@ import {
   captureBrowserAnnotationAnchor,
   resolveBrowserAnnotationAnchor,
   hitTestBrowserAnnotation,
+  isBrowserAnnotationSelectionAt,
+  isInBrowserAnnotationRect,
   resolveBrowserAnnotationFrame,
   resolveBrowserAnnotationSelector,
 } from "./browser-annotation-anchors";
@@ -24,12 +26,23 @@ import type {
   BrowserAnnotationSelectionEvent,
 } from "../shared/browser-annotation";
 
+interface AnnotationTarget {
+  readonly anchor: BrowserAnnotationAnchor;
+  readonly element: Element;
+}
+
+/** How far a press may move and still be a click on what is under it. */
+const DRAG_DISTANCE = 4;
 const ANNOTATION_OVERLAY_ATTRIBUTE = "data-nodex-browser-annotation-overlay";
 installBrowserWebMcp();
 let annotationSessionId: string | null = null;
 let annotationSelectionMode: "inspect" | "region" = "inspect";
 let hoveredElement: Element | null = null;
 let overlay: HTMLDivElement | null = null;
+/** The selected text that someone opened the page menu on. */
+let menuText: AnnotationTarget | null = null;
+/** Where the press that a click ends with began. */
+let pressStart: { x: number; y: number } | null = null;
 let regionStart: { x: number; y: number; pointerId: number; document: Document } | null = null;
 let annotationSuspended = false;
 let annotationAgentControlled = false;
@@ -81,20 +94,21 @@ function ensureOverlay(): HTMLDivElement {
   return overlay;
 }
 
-function anchorFromElement(
-  element: Element,
-  stableId = makeAnnotationId(),
-): BrowserAnnotationAnchor {
-  return captureBrowserAnnotationAnchor(element, stableId, window);
+/** All of an element, whatever is selected on the page. */
+function elementTarget(element: Element | null): AnnotationTarget | null {
+  if (!element || element.closest(`[${ANNOTATION_OVERLAY_ATTRIBUTE}]`)) return null;
+  const anchor = captureBrowserAnnotationAnchor(element, makeAnnotationId(), window, "element");
+  return { anchor, element };
 }
-function rememberSelectedElement(anchor: BrowserAnnotationAnchor, element: Element): void {
+/** What is selected on the page, or all of the element when nothing is. */
+const selectionTarget = (element: Element): AnnotationTarget => ({
+  anchor: captureBrowserAnnotationAnchor(element, makeAnnotationId(), window),
+  element,
+});
+function sendSelection({ anchor, element }: AnnotationTarget, multiSelect: boolean): void {
+  if (!annotationSessionId) return;
   liveAnchors.set(anchor.id, anchor);
   selectedElementsByAnchorId.set(anchor.id, element);
-}
-function sendElementSelection(element: Element, multiSelect: boolean): void {
-  if (!annotationSessionId) return;
-  const anchor = anchorFromElement(element);
-  rememberSelectedElement(anchor, element);
   ipcRenderer.send("browser-annotation-selection", {
     sessionId: annotationSessionId,
     multiSelect,
@@ -117,13 +131,12 @@ function scheduleAnchorUpdates(): void {
   });
 }
 
-function updateOverlay(element: Element | null): void {
+function updateOverlay(rect: BrowserAnnotationAnchor["rect"] | null): void {
   const annotationOverlay = ensureOverlay();
-  if (!element) {
+  if (!rect) {
     annotationOverlay.style.display = "none";
     return;
   }
-  const rect = anchorFromElement(element).rect;
   Object.assign(annotationOverlay.style, {
     display: "block",
     left: `${rect.x}px`,
@@ -142,15 +155,19 @@ function onAnnotationPointerMove(event: PointerEvent): void {
     onAnnotationPointerDrag(event);
     return;
   }
-  const target = event
+  const hovered = event
     .composedPath()
     .find(
       (candidate) =>
         (candidate as Node).nodeType === 1 &&
         !(candidate as Element).hasAttribute(ANNOTATION_OVERLAY_ATTRIBUTE),
     );
-  hoveredElement = target && (target as Node).nodeType === 1 ? (target as Element) : null;
-  updateOverlay(hoveredElement);
+  hoveredElement = hovered && (hovered as Node).nodeType === 1 ? (hovered as Element) : null;
+  const target =
+    hoveredElement && event.buttons & 1
+      ? selectionTarget(hoveredElement)
+      : elementTarget(hoveredElement);
+  updateOverlay(target?.anchor.rect ?? null);
 }
 
 function onAnnotationClick(event: MouseEvent): void {
@@ -170,7 +187,14 @@ function onAnnotationClick(event: MouseEvent): void {
   if (!element) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  sendElementSelection(element, event.shiftKey);
+  // Text is meant only by whoever has just selected it. The page can hold on to an older selection,
+  // and with Shift it extends one to wherever the next element is clicked.
+  const selectsText =
+    event.detail > 1 ||
+    (pressStart !== null &&
+      Math.hypot(event.clientX - pressStart.x, event.clientY - pressStart.y) > DRAG_DISTANCE);
+  const target = selectsText ? selectionTarget(element) : elementTarget(element);
+  if (target) sendSelection(target, event.shiftKey);
 }
 
 function onAnnotationPointerDown(event: PointerEvent): void {
@@ -182,7 +206,9 @@ function onAnnotationPointerDown(event: PointerEvent): void {
       )
   )
     return;
-  if (event.button !== 0 || !annotationActive() || annotationSelectionMode !== "region") return;
+  if (event.button !== 0 || !annotationActive()) return;
+  pressStart = { x: event.clientX, y: event.clientY };
+  if (annotationSelectionMode !== "region") return;
   event.preventDefault();
   event.stopImmediatePropagation();
   regionStart = {
@@ -306,30 +332,36 @@ function followTargets(targets: readonly BrowserAnnotationAnchor[]): void {
   if (unknown.length > 0) scheduleAnchorUpdates();
 }
 
+/**
+ * Remembers the text that the page menu opens on. By the time someone picks an item of it, macOS has
+ * selected the word under the pointer itself. A picture within the text is what its menu is about.
+ */
+function onPageMenu(event: MouseEvent): void {
+  menuText = null;
+  const element = event.composedPath()[0] as Element | undefined;
+  if (element?.nodeType !== 1 || /^(img|video|audio|canvas)$/.test(element.localName)) return;
+  if (!isBrowserAnnotationSelectionAt(element, event.clientX, event.clientY)) return;
+  menuText = selectionTarget(element);
+}
+
+/** That text where it is now, unless the point is no longer on it. */
+function menuTextAt(x: number, y: number): AnnotationTarget | null {
+  const anchor = menuText && resolveBrowserAnnotationAnchor(document, menuText.anchor);
+  if (!menuText || !anchor || !isInBrowserAnnotationRect(anchor.rect, x, y)) return null;
+  return { anchor, element: menuText.element };
+}
+
 ipcRenderer.on(
-  "browser-annotation-quick-select",
-  (
-    _event,
-    payload: {
-      sessionId?: unknown;
-      x?: unknown;
-      y?: unknown;
-    },
-  ) => {
-    if (
-      typeof payload?.sessionId !== "string" ||
-      payload.sessionId !== annotationSessionId ||
-      annotationSelectionMode !== "inspect" ||
-      typeof payload.x !== "number" ||
-      !Number.isFinite(payload.x) ||
-      typeof payload.y !== "number" ||
-      !Number.isFinite(payload.y)
-    ) {
-      return;
-    }
-    const target = hitTestBrowserAnnotation(document, payload.x, payload.y);
-    if (!target || target.hasAttribute(ANNOTATION_OVERLAY_ATTRIBUTE)) return;
-    sendElementSelection(target, false);
+  "browser-annotation-select-at",
+  (_event, { sessionId, point }: { sessionId: string; point: { x: number; y: number } }) => {
+    if (sessionId !== annotationSessionId || annotationSelectionMode !== "inspect") return;
+    const x = point.x * window.innerWidth;
+    const y = point.y * window.innerHeight;
+    const target = menuTextAt(x, y) ?? elementTarget(hitTestBrowserAnnotation(document, x, y));
+    menuText = null;
+    if (!target) return;
+    sendSelection(target, false);
+    updateOverlay(target.anchor.rect);
   },
 );
 
@@ -968,6 +1000,7 @@ function observeAnnotationDocument(doc: Document): void {
   doc.addEventListener("pointerdown", onAnnotationPointerDown, true);
   doc.addEventListener("pointerup", onAnnotationPointerUp, true);
   doc.addEventListener("pointercancel", onAnnotationPointerCancel, true);
+  doc.addEventListener("contextmenu", onPageMenu, true);
   doc.addEventListener("keydown", onAnnotationKeyDown, true);
   if (doc !== document) {
     doc.defaultView?.addEventListener("keydown", onWorkbenchGuestKeyDown, true);

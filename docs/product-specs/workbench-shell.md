@@ -134,12 +134,12 @@ unless someone has moved on in the meantime.
 - Opening a Page on the right keeps its original tab and opens the same Page in the adjacent tab group, creating the group if needed. Repeating the action from the original tab selects the Page already open in that group.
 - Page File surfaces: `page_file` presents one Page File in a tab of its Page's group, right after the Page tab, wherever `page_stage` is allowed. It is previewable like `page_stage` and workspace `files`; one tab exists per Page and File in a Scene, and opening it again activates that tab. Its descriptor keeps the Page, File and Page path, follows a renamed path or a replaced entry, and never retains a preview admission. Viewer behavior is specified in [Page Files Behavior](./page-files-behavior.md#opening-files).
 - Opening an HTTP or HTTPS link in a new window clones the current Project or Session Scene, selects a new Browser surface, and retains its Project/Session context. The new window has independent Browser tab and storage identities and does not reopen an unrelated closed window. Library, Inbox, and empty Scenes do not offer this action.
-- Browser chrome includes back/forward, reload/stop, address and connection state, find, open external, annotations, page options, the full zoom ladder, printing, image screenshots, a device toolbar, Profile-wide data clearing, download status, and Browser settings. The app-shell Browser tab icon is live runtime chrome: it shows a double-circle throbber alone while waiting for the first response, clips an available favicon inside that throbber after response, and completes its 250 ms favicon transition before removing the throbber when loading settles. Stopping before the first page appears keeps the address for Reload. Stopping on the way to another page returns the address and Reload to the page still showing. Stop, failure, blank, detached, restored, and suspended states are settled; they never retain a hidden loading animation. The resolved app reduced-motion preference keeps the same readable phases while removing throbber animation and completion transition. Waiting/loading truth remains transient Browser runtime state and is never persisted into Scene configuration. Blank tabs are New tabs (see New tab below); their local-server section shows one row of up to four server tiles with live thumbnails, hides when the Project has no known servers, and keeps refresh, show-mode, sort, hide, and `Show more` controls. DNS, offline, refused, timeout, certificate, policy, renderer-crash, and generic failures retain the tab and expose a safe recovery action. Browser tab context menus put `New tab to the right`, `Reload`, `Duplicate`, and `Mute tab` before the generic move, close, and split actions; page context menus add policy-checked navigation, copy/edit, image attachment, annotation, and inspect actions.
+- Browser chrome includes back/forward, reload/stop, address and connection state, find, open external, annotations, page options, the full zoom ladder, printing, image screenshots, a device toolbar, Profile-wide data clearing, download status, and Browser settings. The app-shell Browser tab icon is live runtime chrome: it shows a double-circle throbber alone while waiting for the first response, clips an available favicon inside that throbber after response, and completes its 250 ms favicon transition before removing the throbber when loading settles. Stopping before the first page appears keeps the address for Reload. Stopping on the way to another page returns the address and Reload to the page still showing. Stop, failure, blank, detached, restored, and suspended states are settled; they never retain a hidden loading animation. The resolved app reduced-motion preference keeps the same readable phases while removing throbber animation and completion transition. Waiting/loading truth remains transient Browser runtime state and is never persisted into Scene configuration. Blank tabs are New tabs (see New tab below); their local-server section shows one row of up to four server tiles with live thumbnails, hides when the Project has no known servers, and keeps refresh, show-mode, sort, hide, and `Show more` controls. DNS, offline, refused, timeout, certificate, policy, renderer-crash, and generic failures retain the tab and expose a safe recovery action. Browser tab context menus put `New tab to the right`, `Reload`, `Duplicate`, and `Mute tab` before the generic move, close, and split actions; see [Browser page menu](#browser-page-menu) for the menu of the page itself.
 - Page size: a Browser page fills its panel until its device toolbar gives it a size of its own, which is a device's, typed in, or dragged at the page's edges. Such a page shows whole in the middle of its panel, scaled down when there is less room, and the toolbar then says at what percentage. Only the drawing is scaled: the page lays out, scrolls and takes clicks at its own size, and stays sharp. The size of a phone or tablet comes with a touch screen. A page keeps its size and scroll position behind another tab. A size an Agent asks for shows in the same toolbar as `Set by Agent`; see [Pages an Agent sees and controls](desktop-control-surfaces.md#pages-an-agent-sees-and-controls).
 - Page zoom: a web page shows at 100% until its person zooms it. The zoom belongs to the site, which is a host on any port, or all files on this computer: every tab shows the site at it, pages an Agent opens included, and a restart keeps it. The percentage in Browser options is always what the page is shown at. Zooming the app never zooms a page.
 - A New tab’s search field (its address bar) drives the list beneath it on the page instead of a dropdown, and keeps focus while it does. Before typing, that list is Recents (see New tab below) with nothing selected: ArrowDown enters it, ArrowUp from its first row returns to the field, and Enter opens the selected row. While typing, `Open`, local servers, and Recents give way to the query's matches directly under the field: tools the New tab offers, other tabs across both panels of its Scene, and Space content that is not open in a tab. Tool and tab matches start at a word boundary, may span words, and prioritize exact and title-prefix matches. Pages use [Library search matches](command-palette-behavior.md#page-search-model), including matches in Page content, and the Scene's current Project ranks its Pages first, as in Page pickers; Databases and Canvases match by title. Strong Page key, identity, and title matches appear before web search, followed by the remaining matches. URL navigation always leads. The list keeps at most eight rows, including the typed navigation or search choice, and selects its first row. Explicit schemes and `www.` suppress workspace matches. Arrow keys wrap a query's selection, Enter accepts, hover selects, leaving the list returns selection to its default, and pointer acceptance retains input focus. Escape clears the search first, then releases a selected Recent, then leaves the field. The field ignores composition keys. Tools and Space content replace the New tab in its own group. Switching to an existing tab activates it before closing the New tab. A New tab's search runs only on Enter or an accepted suggestion. Its text and matching results stay with the tab when you leave the field, switch tabs or Projects, hide the panel, or move the tab between groups in the same window. Clearing the field, opening something in the tab, or closing the tab ends the draft. A page's address field follows the page until somebody types in it. The typed address opens once, on Enter or when the field is left for something else; leaving an untouched field opens nothing. Enter on the unchanged address gives the page focus, or retries the address if the first load stopped or the page failed.
 - Every row of a New tab's list reads the same way: a glyph, the title, a second line saying what the row is and where, and a trailing hint. A workflow Page shows its Status glyph, other Space content its kind glyph, and the second line starts with that same Status or kind (Page, Database, Canvas), followed by its location or, when a query matched the content rather than the title, the matching excerpt. Matched text gains weight and full contrast, a Page key appears before the title only when the query matched it, and the trailing hint is the edit time. Tools read `Tool` with their shortcut, a Mod's or plugin's view the name of its Mod or plugin, which also finds it, tabs `Switch to tab`, and the typed choice `Website` or `Search the web`.
-- Downloads are Profile-level durable history with progress, pause/resume/cancel, open/reveal, removal, and collision-safe save paths. An agent download requires a short-lived one-use grant for the exact route and URL chain. Annotations support element, selected-text, and region anchors, multi-selection, comments and constrained design previews, original view, discard, and bounded screenshot evidence added through the shared composer attachment model. In non-Electron runtime Browser renders an explicit desktop-only unavailable state.
+- Downloads are Profile-level durable history with progress, pause/resume/cancel, open/reveal, removal, and collision-safe save paths. An agent download requires a short-lived one-use grant for the exact route and URL chain. What someone saves from the [page menu](#browser-page-menu) needs none, also while an Agent controls the page. Annotations support element, selected-text, and region anchors, multi-selection, comments and constrained design previews, original view, discard, and bounded screenshot evidence added through the shared composer attachment model. In non-Electron runtime Browser renders an explicit desktop-only unavailable state.
 - A Session content panel has a resize handle on the edge adjoining its Conversation in split view. Full view removes that divider and shows either the selected content tab or Chat; selecting Chat fills the Scene with the Conversation while keeping content tabs listed. The titlebar workspace control returns it to split view. Project and Pages surface stacks have neither resize nor restore-width controls because full width is their structural layout.
 
 ## Scene And Surface Semantics
@@ -508,14 +508,39 @@ View, and Back and Forward. Address and tab actions use the Browser that has
 focus, and Back and Forward move through the page's own history. Configured
 shortcuts apply to the focused page. Text editing stays with the Browser page.
 
+### Browser page menu
+
+A right-click in a page first offers what any browser does with what is under the
+pointer, then what Nodex does with it, and Inspect last:
+
+- A link opens in a new tab, a new window or the default browser.
+- A link's address, an image, and an image's web address can be copied. Selected text
+  and fields have the usual edit actions. Save image puts the file in Downloads, and a
+  notice offers to reveal it. Video and sound have the same for their address and file,
+  and a canvas can be copied. An image that links somewhere has the actions of both.
+- The bare page has Back, Forward and Reload.
+- Add to chat attaches an image to the composer. Annotate starts a note there.
+
+An action that could do nothing is left out: a stream has no file to save, an image the
+page made itself has no address, and Annotate is absent while an Agent controls the page
+or where the site is known to refuse notes. Copying and saving go on working then. Images
+can be copied out of frames of other sites too, and are requested the way their page
+requests them, because many sites refuse them otherwise.
+
 ### Browser annotations
 
 Annotate selects an element, text, or region and opens a comment editor beside
-it, or below or above it when neither side has room. Entered from the toolbar,
-the shortcut, or the page menu's Annotate, Enter saves the annotation and
-Cmd/Ctrl+Enter sends it as its own chat message. Entered from the page menu's
-Quick annotate, which starts at the clicked target, the two are swapped. The
-editor shows both actions and their shortcuts. Shift+Enter adds a line. Escape
+it, or below or above it when neither side has room. Enter saves the annotation
+and Cmd/Ctrl+Enter sends it as its own chat message; the editor shows both. The
+toolbar and the shortcut start annotating until someone leaves it. The page menu's
+Annotate starts one note, on the selected text when that is what was clicked and on
+the clicked element otherwise, and a pin opens the note it stands for. Annotating
+that began with either ends once that note is saved, sent, removed or cancelled. A
+page that was being annotated already goes on being so.
+
+A click annotates the element under it, whatever is selected elsewhere. Text is
+annotated by dragging over it or double-clicking a word. Shift adds another target.
+Shift+Enter adds a line. Escape
 cancels an editor or gesture first, then leaves annotation mode when neither is
 open, as long as focus is in that Browser or its editor. The editor takes the
 keyboard from the page it opens over, and the page has it again once the note is
@@ -540,9 +565,9 @@ has then. Opening another page drops it.
 Notes are saved before screenshots are captured. Capture failure retains the note
 and its chip says `No screenshot`. Direct sends wait for capture to settle and use
 the chat's ordinary admission path, including steering or queueing a running Agent.
-The person's composer text and attachments stay intact. Quick notes do not leave
-pins after a successful send, and quick mode ends. If admission is unavailable or
-refused, the note becomes a saved annotation and Nodex explains what happened.
+The person's composer text and attachments stay intact. A note leaves no pin after
+a successful send. If admission is unavailable or refused, it becomes a saved
+annotation and Nodex explains what happened.
 The toolbar can send all saved annotations in one message. Admission consumes only
 the included set; notes created during that send remain pending.
 

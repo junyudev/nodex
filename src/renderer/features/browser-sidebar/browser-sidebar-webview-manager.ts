@@ -805,6 +805,21 @@ export class BrowserSidebarRendererWebviewManager {
     return this.hosts.get(makeHostKey(input))?.pageOverlayHost ?? null;
   }
 
+  /** Where a point of the window is on a tab's page, as shares of the page's width and height. */
+  readPagePoint(
+    input: WebviewHostKey,
+    windowPoint: { readonly x: number; readonly y: number },
+  ): { x: number; y: number } | null {
+    const page = this.getPageOverlayHost(input)?.getBoundingClientRect();
+    if (!page?.width || !page.height) return null;
+    const windowZoom = readWindowZoomFactor();
+    const share = (value: number) => Math.min(Math.max(value, 0), 1);
+    return {
+      x: share((windowPoint.x / windowZoom - page.left) / page.width),
+      y: share((windowPoint.y / windowZoom - page.top) / page.height),
+    };
+  }
+
   /**
    * Gives a tab's page the keyboard, as opening an address does in any browser. A page that is
    * still being made or hidden gets it once it shows, unless the person has moved on by then.

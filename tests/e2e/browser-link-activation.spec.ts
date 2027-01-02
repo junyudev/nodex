@@ -38,7 +38,7 @@ test("Links in a Browser page open where the page asked @automatic", async () =>
         await expect(source).toBeVisible();
         await expect(visibleBrowserGuest(page)).toBeVisible();
         const click = (elementId: string, modifiers?: Array<"Meta" | "Control">) =>
-          clickInBrowserPage(harness, page, visibleBrowserGuest(page), elementId, modifiers);
+          clickInBrowserPage(harness, page, visibleBrowserGuest(page), elementId, { modifiers });
 
         // Each new tab is named by its page, which also proves Browser state settles: the
         // title only reaches the tab once Main stops broadcasting.

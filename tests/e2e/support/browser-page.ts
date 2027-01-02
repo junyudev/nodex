@@ -67,7 +67,13 @@ export async function clickInBrowserPage(
   page: Page,
   guest: Locator,
   elementId: string,
-  modifiers: Array<"Meta" | "Control" | "Shift"> = [],
+  {
+    modifiers = [],
+    button = "left",
+  }: {
+    readonly modifiers?: ReadonlyArray<"Meta" | "Control" | "Shift">;
+    readonly button?: "left" | "right";
+  } = {},
 ) {
   const guestId = await browserGuestId(guest);
   const measure = async () => {
@@ -112,7 +118,7 @@ export async function clickInBrowserPage(
   );
   for (const modifier of modifiers) await page.keyboard.down(modifier);
   try {
-    await page.mouse.click(point.x, point.y);
+    await page.mouse.click(point.x, point.y, { button });
   } finally {
     for (const modifier of modifiers) await page.keyboard.up(modifier);
   }

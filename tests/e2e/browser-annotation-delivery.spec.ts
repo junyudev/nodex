@@ -16,6 +16,7 @@ import {
   waitForFinalMarker,
   waitForRuntimeCompletedAgentTurn,
 } from "./support/agent-smoke-harness";
+import { selectNativeContextMenuItem } from "./support/native-context-menu";
 import {
   browserGuestId,
   browserPageHtml,
@@ -134,19 +135,21 @@ test("saved Browser annotations reach an existing chat with evidence and survive
             },
           },
           {
-            name: "quick annotation sends on Enter and exits",
-            match: (request) => request.hasUserInputText("Quick browser note"),
+            name: "an annotation from the page menu ends annotating",
+            match: (request) => request.hasUserInputText("Page menu note"),
             respond: (request) => {
-              expect(JSON.stringify(request.inputItems())).not.toContain("Keep this draft unsent");
+              const input = JSON.stringify(request.inputItems());
+              expect(input).toContain("Checkout target");
+              expect(input).not.toContain("Keep this draft unsent");
               received++;
               return responses.stream([
-                responses.created("quick"),
+                responses.created("menu"),
                 responses.assistantMessage(
-                  "quick-message",
-                  "Quick annotation received",
+                  "menu-message",
+                  "Page menu annotation received",
                   "final_answer",
                 ),
-                responses.completed("quick", true),
+                responses.completed("menu", true),
               ]);
             },
           },
@@ -330,26 +333,29 @@ respect_system_proxy = false
           await expect(composer).toHaveText("Keep this draft unsent");
           await expect.poll(pins).toEqual([]);
           await expect(page.getByRole("button", { name: /^\d+\. Together/ })).toHaveCount(0);
-          const { state: browserState } = (await invokeIpc(
+          const field = page.getByRole("textbox", { name: "Annotation note" });
+          const annotateFromMenu = () =>
+            selectNativeContextMenuItem(harness.application, "annotate", () =>
+              clickInBrowserPage(harness, page, guest, "target", { button: "right" }),
+            );
+          // The page is being annotated already, and one note from its menu changes nothing.
+          await annotateFromMenu();
+          await field.press("Escape");
+          await expect(field).toHaveCount(0);
+          await clickAboveBrowserPage(
             page,
-            "browser-sidebar-runtime-snapshot",
-          )) as BrowserSidebarRuntimeSnapshot;
-          const source = browserState.tabs.find((tab) => tab.webContentsId === guestId);
-          if (!source?.annotationSessionId) throw new Error("Missing annotation editor identity");
-          await invokeIpc(page, "browser-sidebar-command", {
-            type: "quick-annotate",
-            browserConversationId: source.browserConversationId,
-            browserViewScopeId: source.browserViewScopeId,
-            browserTabId: source.browserTabId,
-            sessionId: source.annotationSessionId,
-            point: { x: 60, y: 60 },
-          });
-          await page.getByRole("textbox", { name: "Annotation note" }).fill("Quick browser note");
-          await page.getByRole("textbox", { name: "Annotation note" }).press("Enter");
-          await verifyReply("Quick annotation received");
+            page.getByRole("button", { name: "Exit comment mode", exact: true }),
+          );
+          const annotate = page.getByRole("button", { name: "Annotate", exact: true });
+          await expect(annotate).toBeVisible();
+
+          await annotateFromMenu();
+          await field.fill("Page menu note");
+          await field.press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+          await expect(annotate).toBeVisible();
+          await verifyReply("Page menu annotation received");
           await expect(composer).toHaveText("Keep this draft unsent");
           await expect.poll(pins).toEqual([]);
-          await expect(page.getByRole("button", { name: "Annotate", exact: true })).toBeVisible();
           expect(received).toBe(5);
         } finally {
           await harness.close();

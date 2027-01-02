@@ -68,11 +68,7 @@ const BrowserContextMenuPointSchema = z
 export const BrowserSidebarContextMenuActionEventSchema = z.discriminatedUnion("action", [
   BrowserSidebarTabIdentitySchema.extend({
     action: z.literal("annotate"),
-    point: BrowserContextMenuPointSchema,
-  }).strict(),
-  BrowserSidebarTabIdentitySchema.extend({
-    action: z.literal("quick-annotate"),
-    point: BrowserContextMenuPointSchema,
+    windowPoint: BrowserContextMenuPointSchema,
   }).strict(),
   BrowserSidebarTabIdentitySchema.extend({
     action: z.literal("image-attached"),
@@ -83,6 +79,11 @@ export const BrowserSidebarContextMenuActionEventSchema = z.discriminatedUnion("
         source: BrowserManagedAssetSourceSchema,
       })
       .strict(),
+  }).strict(),
+  BrowserSidebarTabIdentitySchema.extend({
+    action: z.literal("media-saved"),
+    downloadId: BrowserIdSchema,
+    fileName: BrowserTextSchema,
   }).strict(),
   BrowserSidebarTabIdentitySchema.extend({
     action: z.literal("error"),
@@ -315,12 +316,12 @@ export const BrowserSidebarCommandSchema = z.union([
   TargetedCommandSchema({
     type: z.literal("set-interaction-mode"),
     mode: z.enum(["browse", "comment"]),
-    flow: z.enum(["batch", "quick"]).optional(),
+    once: z.boolean().optional(),
   }),
   TargetedCommandSchema({
-    type: z.literal("quick-annotate"),
+    type: z.literal("annotate-at"),
     sessionId: BrowserIdSchema,
-    point: BrowserContextMenuPointSchema,
+    point: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict(),
   }),
   TargetedCommandSchema({ type: z.literal("close-find"), atMatch: z.boolean() }),
   TargetedCommandSchema({ type: z.literal("set-find-query"), query: BrowserTextSchema.min(1) }),

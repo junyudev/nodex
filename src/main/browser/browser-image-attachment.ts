@@ -4,11 +4,12 @@ import { isSupportedImageMimeType } from "../local-store/assets";
 
 const tooLarge = () => new Error(IMAGE_SIZE_LIMIT_MESSAGE);
 
-const ALLOWED_BROWSER_IMAGE_PROTOCOLS = new Set(["blob:", "data:", "http:", "https:"]);
+/** A page's session cannot read a `blob:` of it, and no page may have Nodex read a local file. */
+const FETCHABLE_IMAGE_PROTOCOLS = new Set(["data:", "http:", "https:"]);
 
 interface FetchBrowserImageInput {
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
-  pageUrl: string;
+  headers: Readonly<Record<string, string>>;
   sourceUrl: string;
 }
 
@@ -18,16 +19,10 @@ export interface FetchedBrowserImage {
   name: string;
 }
 
-function parseAllowedImageUrl(rawUrl: string): URL {
-  const url = new URL(rawUrl);
-  if (
-    !ALLOWED_BROWSER_IMAGE_PROTOCOLS.has(url.protocol) ||
-    url.username.length > 0 ||
-    url.password.length > 0
-  ) {
-    throw new Error("This image URL is not allowed");
-  }
-  return url;
+export function canFetchBrowserImage(sourceUrl: string): boolean {
+  if (!URL.canParse(sourceUrl)) return false;
+  const { protocol, username, password } = new URL(sourceUrl);
+  return FETCHABLE_IMAGE_PROTOCOLS.has(protocol) && !username && !password;
 }
 
 function imageName(url: URL, mimeType: string): string {
@@ -87,20 +82,12 @@ async function readBoundedResponseBody(response: Response): Promise<Uint8Array> 
 
 export async function fetchBrowserImage({
   fetch,
-  pageUrl,
+  headers,
   sourceUrl,
 }: FetchBrowserImageInput): Promise<FetchedBrowserImage> {
-  const url = parseAllowedImageUrl(sourceUrl);
-  const page = new URL(pageUrl);
-  const referrer =
-    ["http:", "https:"].includes(page.protocol) &&
-    page.username.length === 0 &&
-    page.password.length === 0
-      ? page.href
-      : undefined;
-  const response = await fetch(url.href, {
-    ...(referrer ? { referrer } : {}),
-  });
+  if (!canFetchBrowserImage(sourceUrl)) throw new Error("This image URL is not allowed");
+  const url = new URL(sourceUrl);
+  const response = await fetch(url.href, { headers });
   if (!response.ok) {
     throw new Error(`Image request failed with status ${response.status}`);
   }
