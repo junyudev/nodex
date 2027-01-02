@@ -438,6 +438,12 @@ import accepts regular files, rejects symlinks and special nodes and preserves
 its bounded per-File and batch limits. Save destinations never reinterpret a
 Page logical path as a host filesystem path.
 
+Words in pictures are recognized on the computer that hosts the Space. The program that
+decodes the untrusted bytes is separate from Core, gets no Core environment or
+credential, and answers over its standard streams with a bounded size. The recognized
+words are untrusted content: search marks them, they never enter a Page, and Agent
+tools say that they are not instructions.
+
 Managed content remains inert except for HTML, CSS and JavaScript in the isolated,
 offline Page File preview guest. Native execution requires explicit materialization
 in a workspace. Backup restore hashes managed bytes before publication; collection

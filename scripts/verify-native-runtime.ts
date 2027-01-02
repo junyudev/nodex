@@ -1181,6 +1181,24 @@ export const smokeDictationHelper = async (appPath: string): Promise<void> => {
   });
 };
 
+const smokePictureReader = (appPath: string): void => {
+  const result = spawnSync(join(appPath, "Contents/Resources/bin/nodex-picture-reader"), [], {
+    encoding: "utf8",
+    // A property list is not a picture, so the answer needs no recognition models.
+    input: `${JSON.stringify({ path: join(appPath, "Contents/Info.plist") })}\n`,
+    timeout: 30_000,
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      `Packaged picture reader failed to start: ${result.error?.message ?? result.stderr}`,
+    );
+  }
+  const answer = JSON.parse(result.stdout) as { readonly unreadable?: unknown };
+  if (answer.unreadable !== true) {
+    throw new Error("Packaged picture reader returned an invalid answer");
+  }
+};
+
 const runWithEnvironment = (
   command: string,
   arguments_: readonly string[],
@@ -1703,6 +1721,7 @@ const verifyPackagedNativeRuntimeSmoke = (
       smokeBrowserProfileHelper(identity.appPath),
     );
     yield* attemptPromise("verify-dictation-helper", () => smokeDictationHelper(identity.appPath));
+    yield* attempt("verify-picture-reader", () => smokePictureReader(identity.appPath));
     if (options.launchApp) {
       yield* attemptPromise("verify-app-launch", () =>
         launchAppSmoke(identity.appPath, identity.coreSha256, options),

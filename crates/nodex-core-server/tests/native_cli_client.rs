@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Cursor;
+use std::io::{BufRead, BufReader, Cursor};
 use std::path::Path;
 use std::process::Command;
 use std::thread;
@@ -404,6 +404,155 @@ fn assert_thread_asset_streams(client: &CoreClient, project_id: &str) {
             .read_thread_asset_blob(Some(project_id), thread_id, &prepared.blob_etag)
             .is_err()
     );
+}
+
+/// The reader is a program of its own, so a picture that ends it costs that picture only.
+#[cfg(unix)]
+#[test]
+fn a_picture_that_ends_the_reader_leaves_the_others_found_and_the_search_incomplete() {
+    use nodex_core_contracts::library::{
+        LibraryFileChange, LibraryFileLifecycle, LibraryFileUsageFilter, LibraryPictureCoverage,
+        LibraryPictureCoverageState,
+    };
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempdir().expect("Core home");
+    let home = directory.path().canonicalize().expect("absolute home");
+    let reader = home.join("picture-reader.sh");
+    fs::write(
+        &reader,
+        r#"#!/bin/sh
+while IFS= read -r request; do
+  path=${request#*:\"}
+  words=$(/bin/cat "${path%%\"*}")
+  [ "$words" = "ends the reader" ] && exit 1
+  printf '{"lines":[{"text":"%s","x":0,"y":0,"width":100,"height":10}]}\n' "$words"
+done
+"#,
+    )
+    .expect("picture reader");
+    fs::set_permissions(&reader, fs::Permissions::from_mode(0o700)).expect("executable reader");
+    let executable = Path::new(env!("CARGO_BIN_EXE_nodex-core"));
+    let mut core = Command::new(executable)
+        .args(["--home", home.to_str().expect("UTF-8 home")])
+        .env("NODEX_PICTURE_READER_EXECUTABLE", &reader)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn Core");
+    let guard = ProcessGuard(core.id());
+    // Core says when it is ready. Connecting earlier would start another one without the reader.
+    let mut ready = String::new();
+    BufReader::new(core.stdout.as_mut().expect("Core output"))
+        .read_line(&mut ready)
+        .expect("Core is ready");
+    let client = connect_or_launch(&home, "picture-reading-test", Some(executable))
+        .expect("connect to the running Core");
+    assert_eq!(client.handshake.generation.pid, core.id());
+
+    for (index, words) in ["ends the reader", "boarding pass"].into_iter().enumerate() {
+        let operation_id = format!("picture:{index}");
+        let prepared = client
+            .prepare_file_blob(
+                None,
+                &operation_id,
+                &client.handshake.store_epoch,
+                None,
+                &mut Cursor::new(words),
+                words.len() as u64,
+            )
+            .expect("picture bytes");
+        let created = client
+            .library_apply(
+                None,
+                ModuleApplyRequest {
+                    contract_version: nodex_core_contracts::library::LIBRARY_CONTRACT_VERSION,
+                    operation_id,
+                    store_epoch: StoreEpoch(client.handshake.store_epoch.clone()),
+                    intent: LibraryIntent::ApplyFileChange {
+                        change: LibraryFileChange::Create {
+                            file_id: format!("picture-{index}"),
+                            default_name: format!("{index}.png"),
+                            mime_type: "image/png".to_owned(),
+                            prepared_blob_receipt_id: prepared.receipt_id,
+                        },
+                        turn_id: None,
+                    },
+                },
+            )
+            .expect("create the picture");
+        assert!(matches!(created.0, ResponseEnvelope::Ok(_)), "{created:?}");
+    }
+
+    let found = |query: &str| {
+        let ResponseEnvelope::Ok(snapshot) = client
+            .library_read(
+                None,
+                LibraryRead::Files {
+                    query: Some(query.to_owned()),
+                    lifecycle: LibraryFileLifecycle::Live,
+                    usage: LibraryFileUsageFilter::All,
+                    cursor: None,
+                    limit: None,
+                },
+            )
+            .expect("File catalog")
+            .0
+        else {
+            panic!("expected Files");
+        };
+        let LibraryReadValue::Files { value } = snapshot.value else {
+            panic!("expected Files");
+        };
+        value
+            .items
+            .into_iter()
+            .map(|file| file.file_id)
+            .collect::<Vec<_>>()
+    };
+    let coverage = || {
+        let ResponseEnvelope::Ok(snapshot) = client
+            .library_read(
+                None,
+                LibraryRead::ProjectPageSearch {
+                    project_filter_ids: None,
+                    query: "boarding".to_owned(),
+                    instant: false,
+                    exclude_page_ids: Vec::new(),
+                    data_source_ids: None,
+                    preferred_project_id: None,
+                    recent_page_ids: Vec::new(),
+                    limit: None,
+                },
+            )
+            .expect("Page search")
+            .0
+        else {
+            panic!("expected Page search");
+        };
+        let LibraryReadValue::ProjectPageSearch {
+            picture_coverage, ..
+        } = snapshot.value
+        else {
+            panic!("expected Page search");
+        };
+        picture_coverage
+    };
+    let incomplete = LibraryPictureCoverage {
+        state: LibraryPictureCoverageState::Partial,
+        waiting: 1,
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while coverage() != incomplete {
+        assert!(Instant::now() < deadline, "{:?}", coverage());
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(found("boarding"), ["picture-1"]);
+    assert!(found("ends").is_empty());
+
+    drop(client);
+    drop(guard);
+    core.wait().expect("Core ended");
 }
 
 fn wait_for_runtime_cleanup(home: &Path) {

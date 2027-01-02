@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use nodex_core_contracts::BoundModuleContext;
 use nodex_core_contracts::agent::AgentExecutionAuthorization;
 use nodex_core_contracts::library::{
-    LibraryAgentSearchResult, LibraryAgentSearchScope, LibraryAgentSearchTarget, LibraryReadValue,
-    LibrarySearchCoverage, LibrarySearchSourceKind,
+    LibraryAgentSearchResult, LibraryAgentSearchScope, LibraryAgentSearchTarget,
+    LibraryPictureCoverage, LibraryReadValue, LibrarySearchCoverage, LibrarySearchSourceKind,
 };
 use nodex_search_kernel::{QueryWord, page_query_words};
 use rusqlite::Connection;
@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 
-use super::block_search::{self, IndexedHit};
+use super::block_search::{self, HitSource, IndexedHit};
 use super::page_search::{
-    self, PageSearchIndex, SearchResults, agent_quality, contract_quality, join_parts,
+    self, PageSearchIndex, SearchResults, agent_quality, contract_quality, in_picture, join_parts,
     merge_highlights,
 };
 use super::{agent_execution, cursor};
@@ -38,6 +38,7 @@ pub(super) fn read(
     requested_cursor: Option<&str>,
     limit: Option<u32>,
     page_search_index: &PageSearchIndex,
+    picture_coverage: LibraryPictureCoverage,
 ) -> Result<LibraryReadValue, StoreError> {
     let query = validate_query(query)?;
     let words = page_query_words(query).map_err(invalid)?;
@@ -118,6 +119,7 @@ pub(super) fn read(
         items,
         truncated,
         coverage,
+        picture_coverage,
         next_cursor,
         has_more,
     })
@@ -128,6 +130,7 @@ fn empty() -> Result<LibraryReadValue, StoreError> {
         items: Vec::new(),
         truncated: false,
         coverage: LibrarySearchCoverage::Complete,
+        picture_coverage: LibraryPictureCoverage::default(),
         next_cursor: None,
         has_more: false,
     })
@@ -161,7 +164,11 @@ pub(super) fn search_blocks(
     let (window, has_more) = search_window(complete.iter().map(|(id, _)| id), after, limit)?;
     let mut items = Vec::new();
     for (id, terms) in complete.drain(window) {
-        let Some(BlockWindows { first, windows }) = block_windows(connection, words, &terms)?
+        let Some(BlockWindows {
+            first,
+            source,
+            windows,
+        }) = block_windows(connection, words, &terms)?
         else {
             continue;
         };
@@ -172,13 +179,12 @@ pub(super) fn search_blocks(
             .expect("complete Block");
         items.push(LibraryAgentSearchResult::Block {
             id,
-            block_type: first.block_type.clone(),
-            owner_page_id: first.page_id.clone(),
-            source: if first.source == "document_title" {
-                LibrarySearchSourceKind::DocumentTitle
-            } else {
-                LibrarySearchSourceKind::DocumentBlock
-            },
+            block_type: first
+                .block
+                .map(|(_, block_type)| block_type)
+                .unwrap_or_default(),
+            owner_page_id: first.page_id,
+            source,
             quality: agent_quality(contract_quality(quality)),
             excerpt: windows
                 .iter()
@@ -248,6 +254,7 @@ pub(super) fn ranked_blocks(
 /// text window with its highlights merged.
 pub(super) struct BlockWindows {
     pub first: block_search::BlockSearchHit,
+    pub source: LibrarySearchSourceKind,
     pub windows: Vec<Vec<nodex_core_contracts::library::LibraryPageSearchTextPart>>,
 }
 
@@ -262,23 +269,36 @@ pub(super) fn block_windows(
             revealed.push(evidence);
         }
     }
-    let mut windows: Vec<Vec<_>> = Vec::new();
+    let is_picture =
+        |hit: &block_search::BlockSearchHit| matches!(hit.source, HitSource::Picture { .. });
+    let mut windows: Vec<(bool, Vec<_>)> = Vec::new();
     for hit in &revealed {
         let parts = &hit.parts;
         let text = join_parts(parts);
-        if let Some(existing) = windows
+        if let Some((_, existing)) = windows
             .iter_mut()
-            .find(|existing| join_parts(existing) == text)
+            .find(|(picture, existing)| *picture == is_picture(hit) && join_parts(existing) == text)
         {
             *existing = merge_highlights(existing, parts);
         } else {
-            windows.push(parts.clone());
+            windows.push((is_picture(hit), parts.clone()));
         }
     }
-    Ok(revealed
-        .into_iter()
-        .next()
-        .map(|first| BlockWindows { first, windows }))
+    let from_picture = revealed.iter().any(is_picture);
+    Ok(revealed.into_iter().next().map(|first| BlockWindows {
+        source: if from_picture {
+            LibrarySearchSourceKind::Picture
+        } else if first.source == HitSource::Title {
+            LibrarySearchSourceKind::DocumentTitle
+        } else {
+            LibrarySearchSourceKind::DocumentBlock
+        },
+        first,
+        windows: windows
+            .into_iter()
+            .map(|(picture, parts)| if picture { in_picture(parts) } else { parts })
+            .collect(),
+    }))
 }
 
 fn validate_query(query: &str) -> Result<&str, StoreError> {

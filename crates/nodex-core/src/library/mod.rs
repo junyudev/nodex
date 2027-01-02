@@ -45,6 +45,8 @@ mod page_file_entry_mutation;
 mod page_file_inventory;
 mod page_projection;
 pub(crate) mod page_search;
+mod pictures;
+pub use pictures::{PictureReading, TextLine, WaitingPicture};
 pub(crate) mod query;
 mod search_match;
 mod search_snapshot;
@@ -698,11 +700,13 @@ impl LibraryModule {
         let (Some(readers), Some(writer)) = (&self.readers, &self.writer) else {
             return Ok(false);
         };
-        self.page_search_maintenance
+        let more = self
+            .page_search_maintenance
             .lock()
             .map_err(|_| invalid_input("Page search maintenance is unavailable"))?
             .maintain(readers, writer)
-            .map_err(core_error)
+            .map_err(core_error)?;
+        Ok(more || pictures::reindex_slice(readers, writer).map_err(core_error)?)
     }
 
     /// The server supplies OS liveness evidence for each Host process run;

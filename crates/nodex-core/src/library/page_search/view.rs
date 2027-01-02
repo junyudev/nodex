@@ -639,6 +639,7 @@ fn read_view_keys(
                     parts: vec![LibraryPageSearchTextPart {
                         text: resolution.matched_page_key.clone(),
                         highlighted: true,
+                        picture: false,
                     }],
                     kind: EvidenceKind::PageKey {
                         page_key: resolution.matched_page_key,

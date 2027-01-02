@@ -6,9 +6,11 @@ use nodex_search_kernel::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::document::search_projection::{PAGE_WORDS, PICTURE_WORDS, WordIndex};
 use crate::infrastructure::sqlite::StoreError;
 
 use super::page_search::{bounded_fragment_parts, bounded_fragment_parts_around, core_text_part};
+use super::pictures::{self, PictureUse};
 use super::search_match::rank_with_context;
 
 const MAX_DICTIONARY_TERMS: usize = 256;
@@ -68,28 +70,60 @@ pub(super) enum Target {
 
 #[derive(Clone)]
 pub(super) struct IndexedHit {
+    /// A search unit, or a picture when `picture` tells where that is used.
     pub rowid: i64,
     pub quality: MatchQuality,
     pub rank: f64,
     pub field_rank: usize,
+    pub picture: Option<PictureUse>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) enum HitSource {
+    Title,
+    Body,
+    Context,
+    Picture { file_id: String },
 }
 
 pub(super) struct BlockSearchHit {
     pub page_id: String,
-    pub block_id: String,
-    pub block_type: String,
-    pub source: String,
+    /// The Block and its type. A picture that is only in Page Files has none.
+    pub block: Option<(String, String)>,
+    pub source: HitSource,
     pub parts: Vec<LibraryPageSearchTextPart>,
 }
 
 impl IndexedHit {
+    fn preference(&self) -> (usize, f64, i64, bool) {
+        let without_block = self
+            .picture
+            .as_ref()
+            .is_some_and(|used| used.block.is_none());
+        (self.field_rank, self.rank, self.rowid, without_block)
+    }
+
+    fn unit(&self, connection: &Connection) -> Result<SearchUnit, StoreError> {
+        let Some(used) = &self.picture else {
+            return SearchUnit::read(connection, self.rowid);
+        };
+        Ok(SearchUnit {
+            page_id: used.page_id.clone(),
+            block: used.block.clone(),
+            source: HitSource::Picture {
+                file_id: used.file_id.clone(),
+            },
+            text: pictures::text(connection, self.rowid)?,
+        })
+    }
+
     /// Read original text only after the caller has ranked and windowed results.
     pub(super) fn reveal(
         &self,
         connection: &Connection,
         word: &QueryWord,
     ) -> Result<Option<BlockSearchHit>, StoreError> {
-        let unit = SearchUnit::read(connection, self.rowid)?;
+        let unit = self.unit(connection)?;
         Ok(word
             .match_text(
                 &unit.text,
@@ -98,8 +132,7 @@ impl IndexedHit {
             )
             .map(|matched| BlockSearchHit {
                 page_id: unit.page_id,
-                block_id: unit.block_id,
-                block_type: unit.block_type,
+                block: unit.block,
                 source: unit.source,
                 parts: bounded_fragment_parts(
                     &matched
@@ -114,9 +147,8 @@ impl IndexedHit {
 
 struct SearchUnit {
     page_id: String,
-    block_id: String,
-    block_type: String,
-    source: String,
+    block: Option<(String, String)>,
+    source: HitSource,
     text: String,
 }
 
@@ -135,9 +167,12 @@ impl SearchUnit {
             .query_row([rowid], |row| {
                 Ok(Self {
                     page_id: row.get(0)?,
-                    block_id: row.get(1)?,
-                    block_type: row.get(2)?,
-                    source: row.get(3)?,
+                    block: Some((row.get(1)?, row.get(2)?)),
+                    source: match row.get_ref(3)?.as_str()? {
+                        "document_title" => HitSource::Title,
+                        "document_context" => HitSource::Context,
+                        _ => HitSource::Body,
+                    },
                     text: row.get(4)?,
                 })
             })
@@ -145,22 +180,36 @@ impl SearchUnit {
     }
 }
 
-pub(super) struct CombinedBodyHit {
-    pub block_id: String,
-    pub block_type: String,
+/// One Block or one picture that has every word of the query.
+pub(super) struct CombinedHit {
+    pub block: Option<(String, String)>,
+    pub source: HitSource,
     pub matches: Vec<(MatchQuality, Vec<LibraryPageSearchTextPart>)>,
 }
 
-pub(super) fn reveal_combined_body(
+pub(super) fn reveal_combined(
     connection: &Connection,
-    rowid: i64,
+    hit: &IndexedHit,
     words: &[QueryWord],
     allow_typo: impl Fn(usize) -> bool,
-) -> Result<Option<CombinedBodyHit>, StoreError> {
-    let unit = SearchUnit::read(connection, rowid)?;
-    let Some(matches) = match_words(&unit.text, words, TextKind::LongText, allow_typo) else {
-        return Ok(None);
-    };
+) -> Result<Option<CombinedHit>, StoreError> {
+    let unit = hit.unit(connection)?;
+    Ok(
+        combined_parts(&unit.text, words, allow_typo).map(|matches| CombinedHit {
+            block: unit.block,
+            source: unit.source,
+            matches,
+        }),
+    )
+}
+
+/// Each word's match in a text that has all of them, in one window around them.
+pub(super) fn combined_parts(
+    text: &str,
+    words: &[QueryWord],
+    allow_typo: impl Fn(usize) -> bool,
+) -> Option<Vec<(MatchQuality, Vec<LibraryPageSearchTextPart>)>> {
+    let matches = match_words(text, words, TextKind::LongText, allow_typo)?;
     let matches = matches
         .into_iter()
         .map(|matched| {
@@ -186,21 +235,17 @@ pub(super) fn reveal_combined_body(
             })
         })
         .reduce(|left, right| left.start.min(right.start)..left.end.max(right.end));
-    let matches = matches
-        .into_iter()
-        .map(|(quality, parts)| {
-            let bounded = span
-                .as_ref()
-                .and_then(|span| bounded_fragment_parts_around(&parts, span.clone()))
-                .unwrap_or_else(|| bounded_fragment_parts(&parts));
-            (quality, bounded)
-        })
-        .collect();
-    Ok(Some(CombinedBodyHit {
-        block_id: unit.block_id,
-        block_type: unit.block_type,
-        matches,
-    }))
+    let bounded = |parts: &[LibraryPageSearchTextPart]| {
+        span.as_ref()
+            .and_then(|span| bounded_fragment_parts_around(parts, span.clone()))
+            .unwrap_or_else(|| bounded_fragment_parts(parts))
+    };
+    Some(
+        matches
+            .iter()
+            .map(|(quality, parts)| (*quality, bounded(parts)))
+            .collect(),
+    )
 }
 
 #[derive(Default)]
@@ -208,7 +253,8 @@ pub(super) struct BlockSearchResults {
     pub owners: HashMap<String, String>,
     pub resources: HashMap<String, Vec<(usize, IndexedHit)>>,
     pub ordered: HashSet<String>,
-    pub combined_body: HashMap<String, i64>,
+    /// For a Page, the Block or else the picture that has every word.
+    pub combined: HashMap<String, IndexedHit>,
     pub truncated: bool,
     pub coverage: LibrarySearchCoverage,
 }
@@ -254,10 +300,13 @@ impl ViewBodyHit {
                 Some((index, matched.quality, bounded_fragment_parts(&parts)))
             })
             .collect();
+        let Some((block_id, block_type)) = unit.block else {
+            return Ok(None);
+        };
         Ok(Some(ViewBodyEvidence {
-            block_id: unit.block_id,
-            block_type: unit.block_type,
-            context: unit.source == "document_context",
+            block_id,
+            block_type,
+            context: unit.source == HitSource::Context,
             matches,
         }))
     }
@@ -332,10 +381,10 @@ pub(super) fn view_word_pages(
     if let [needle] = word.segments()
         && needle.chars().take(4).count() == 4
     {
-        let (infix, infix_truncated) = infix_terms(connection, word, needle)?;
+        let (infix, infix_truncated) = infix_terms(connection, &PAGE_WORDS, word, needle)?;
         truncated |= infix_truncated;
         if !strong {
-            let (typos, typo_truncated) = typo_terms(connection, word, needle)?;
+            let (typos, typo_truncated) = typo_terms(connection, &PAGE_WORDS, word, needle)?;
             truncated |= typo_truncated;
             if !typos.is_empty() {
                 collect(&typos.join(" OR "), MatchQuality::Typo)?;
@@ -375,6 +424,194 @@ pub(super) fn view_coverage(
     })
 }
 
+/// What people wrote and what pictures say are found the same way in two separate indexes.
+#[derive(Clone, Copy, PartialEq)]
+enum Corpus {
+    Pages,
+    Pictures,
+}
+
+const CORPORA: [Corpus; 2] = [Corpus::Pages, Corpus::Pictures];
+
+impl Corpus {
+    fn words(self) -> &'static WordIndex {
+        match self {
+            Self::Pages => &PAGE_WORDS,
+            Self::Pictures => &PICTURE_WORDS,
+        }
+    }
+}
+
+struct Candidate {
+    resource_id: String,
+    page_id: String,
+    hit: IndexedHit,
+}
+
+struct Candidates<'a> {
+    connection: &'a Connection,
+    scope: &'a Scope<'a>,
+    target: Target,
+    in_scope: HashSet<&'a str>,
+    page_ids: String,
+    block_types: Option<String>,
+}
+
+impl<'a> Candidates<'a> {
+    fn new(connection: &'a Connection, scope: &'a Scope<'a>, target: Target) -> Self {
+        Self {
+            connection,
+            scope,
+            target,
+            in_scope: scope.page_ids.iter().copied().collect(),
+            page_ids: serde_json::json!(scope.page_ids).to_string(),
+            block_types: scope
+                .block_types
+                .map(|types| serde_json::json!(types).to_string()),
+        }
+    }
+
+    fn visit(
+        &self,
+        corpus: Corpus,
+        expression: &str,
+        quality: MatchQuality,
+        mut visit: impl FnMut(Candidate),
+    ) -> Result<(), StoreError> {
+        match corpus {
+            Corpus::Pages => self.units(expression, quality, &mut visit),
+            Corpus::Pictures => pictures::postings(
+                self.connection,
+                self.scope.library_id,
+                expression,
+                |posting| {
+                    if !self.in_scope.contains(posting.used.page_id.as_str()) {
+                        return;
+                    }
+                    let resource_id = match (self.target, &posting.used.block) {
+                        (Target::Page, _) => posting.used.page_id.clone(),
+                        (Target::Block, None) => return,
+                        (Target::Block, Some((id, block_type))) => {
+                            if self
+                                .scope
+                                .block_types
+                                .is_some_and(|types| !types.contains(block_type))
+                            {
+                                return;
+                            }
+                            id.clone()
+                        }
+                    };
+                    visit(Candidate {
+                        resource_id,
+                        page_id: posting.used.page_id.clone(),
+                        hit: IndexedHit {
+                            rowid: posting.picture_id,
+                            rank: posting.rank,
+                            quality,
+                            // Recognized words come after everything a person wrote.
+                            field_rank: rank_with_context(quality, 4, true),
+                            picture: Some(posting.used),
+                        },
+                    });
+                },
+            ),
+        }
+    }
+
+    fn units(
+        &self,
+        expression: &str,
+        quality: MatchQuality,
+        visit: &mut impl FnMut(Candidate),
+    ) -> Result<(), StoreError> {
+        let mut statement = self
+            .connection
+            .prepare_cached(&body_candidate_sql(&ranked_postings()))?;
+        let mut rows = statement.query(params![
+            expression,
+            self.scope.library_id,
+            self.page_ids,
+            self.scope.include_titles,
+            self.block_types,
+            matches!(self.target, Target::Block),
+            ANALYZER_VERSION,
+        ])?;
+        while let Some(row) = rows.next()? {
+            let source: &str = row
+                .get_ref(2)?
+                .as_str()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            let field = if source == "document_title" { 2 } else { 4 };
+            visit(Candidate {
+                resource_id: row.get(0)?,
+                page_id: row.get(4)?,
+                hit: IndexedHit {
+                    rowid: row.get(1)?,
+                    rank: row.get(3)?,
+                    quality,
+                    field_rank: rank_with_context(quality, field, source == "document_context"),
+                    picture: None,
+                },
+            });
+        }
+        Ok(())
+    }
+
+    /// The resources whose text has the whole expression in one Block or one picture, each with
+    /// that Block or picture when it can stand for a Page.
+    fn together(
+        &self,
+        corpus: Corpus,
+        expression: &str,
+        page_ids: &str,
+    ) -> Result<HashMap<String, Option<IndexedHit>>, StoreError> {
+        // The caller only needs the text; the quality of each word is read from it again.
+        let mut found = HashMap::<String, Option<IndexedHit>>::new();
+        if corpus == Corpus::Pictures {
+            self.visit(corpus, expression, MatchQuality::Exact, |candidate| {
+                let best = found.entry(candidate.resource_id).or_default();
+                if best
+                    .as_ref()
+                    .is_none_or(|best| candidate.hit.preference() < best.preference())
+                {
+                    *best = Some(candidate.hit);
+                }
+            })?;
+            return Ok(found);
+        }
+        let postings = ranked_postings();
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT CASE WHEN ?6 THEN unit.block_id ELSE unit.owner_block_id END AS resource_id,
+                    min(CASE WHEN unit.source_kind = 'document_block' THEN unit.rowid END)
+             {postings}
+             GROUP BY resource_id"
+        ))?;
+        let mut rows = statement.query(params![
+            expression,
+            self.scope.library_id,
+            page_ids,
+            self.scope.include_titles,
+            self.block_types,
+            matches!(self.target, Target::Block),
+            ANALYZER_VERSION,
+        ])?;
+        while let Some(row) = rows.next()? {
+            found.insert(
+                row.get(0)?,
+                row.get::<_, Option<i64>>(1)?.map(|rowid| IndexedHit {
+                    rowid,
+                    quality: MatchQuality::Exact,
+                    rank: 0.0,
+                    field_rank: rank_with_context(MatchQuality::Exact, 4, false),
+                    picture: None,
+                }),
+            );
+        }
+        Ok(found)
+    }
+}
+
 pub(super) fn search(
     connection: &Connection,
     words: &[QueryWord],
@@ -385,12 +622,7 @@ pub(super) fn search(
     if scope.page_ids.is_empty() {
         return Ok(BlockSearchResults::default());
     }
-    let page_ids = serde_json::json!(scope.page_ids).to_string();
-    let block_types = scope
-        .block_types
-        .map(|types| serde_json::json!(types).to_string());
-    let postings = ranked_postings();
-    let mut statement = connection.prepare_cached(&body_candidate_sql(&postings))?;
+    let candidates = Candidates::new(connection, &scope, target);
     let indexing = connection
         .prepare_cached(
             "SELECT EXISTS (
@@ -400,7 +632,7 @@ pub(super) fn search(
                   AND page.block_id IN (SELECT value FROM json_each(?2))
             )",
         )?
-        .query_row(params![ANALYZER_VERSION, page_ids], |row| row.get::<_, bool>(0))?;
+        .query_row(params![ANALYZER_VERSION, candidates.page_ids], |row| row.get::<_, bool>(0))?;
     let mut result = BlockSearchResults {
         coverage: if indexing {
             LibrarySearchCoverage::Indexing
@@ -410,85 +642,85 @@ pub(super) fn search(
         ..Default::default()
     };
 
-    let mut word_expressions = Vec::new();
+    // For each word, the expressions that found it, by corpus.
+    let mut alternatives = Vec::<[Vec<String>; 2]>::new();
     for (word_index, word) in words.iter().enumerate() {
         let mut best = HashMap::<String, IndexedHit>::new();
-        let mut alternatives = Vec::new();
-        let mut collect = |expression: &str, quality: MatchQuality| -> Result<bool, StoreError> {
-            let mut rows = statement.query(params![
-                expression,
-                scope.library_id,
-                page_ids,
-                scope.include_titles,
-                block_types,
-                matches!(target, Target::Block),
-                ANALYZER_VERSION,
-            ])?;
-            let mut found = false;
-            while let Some(row) = rows.next()? {
-                found = true;
-                let source: &str = row
-                    .get_ref(2)?
-                    .as_str()
-                    .map_err(|_| rusqlite::Error::InvalidQuery)?;
-                let field = if source == "document_title" { 2 } else { 4 };
-                let candidate = IndexedHit {
-                    rowid: row.get(1)?,
-                    rank: row.get(3)?,
-                    quality,
-                    field_rank: rank_with_context(quality, field, source == "document_context"),
-                };
-                let key = |hit: &IndexedHit| (hit.field_rank, hit.rank, hit.rowid);
-                let resource_id: String = row.get(0)?;
-                if best
-                    .get(&resource_id)
-                    .is_none_or(|previous| key(&candidate) < key(previous))
-                {
-                    if matches!(target, Target::Block) && !result.owners.contains_key(&resource_id)
+        let mut found_by = [Vec::new(), Vec::new()];
+        let mut collect =
+            |corpus: Corpus, expression: &str, quality: MatchQuality| -> Result<bool, StoreError> {
+                let mut found = false;
+                candidates.visit(corpus, expression, quality, |candidate| {
+                    found = true;
+                    let Candidate {
+                        resource_id,
+                        page_id,
+                        hit,
+                    } = candidate;
+                    if best
+                        .get(&resource_id)
+                        .is_none_or(|previous| hit.preference() < previous.preference())
                     {
-                        result.owners.insert(resource_id.clone(), row.get(4)?);
+                        if matches!(target, Target::Block)
+                            && !result.owners.contains_key(&resource_id)
+                        {
+                            result.owners.insert(resource_id.clone(), page_id);
+                        }
+                        best.insert(resource_id, hit);
                     }
-                    best.insert(resource_id, candidate);
+                })?;
+                if found && matches!(target, Target::Page) && words.len() > 1 {
+                    found_by[corpus as usize].push(expression.to_owned());
                 }
-            }
-            if found && matches!(target, Target::Page) && words.len() > 1 {
-                alternatives.push(expression.to_owned());
-            }
-            Ok(found)
-        };
+                Ok(found)
+            };
 
         let exact = phrase(word.segments(), false);
         let prefix = word
             .allows_prefix(TextKind::LongText)
             .then(|| phrase(word.segments(), true));
         let direct = prefix.as_deref().unwrap_or(&exact);
-        let mut strong = collect(&exact, MatchQuality::Exact)?;
-        if let Some(prefix) = &prefix {
-            strong |= collect(&format!("{prefix} NOT {exact}"), MatchQuality::Prefix)?;
+        let mut strong = CORPORA.map(|_| false);
+        for corpus in CORPORA {
+            let strong = &mut strong[corpus as usize];
+            *strong = collect(corpus, &exact, MatchQuality::Exact)?;
+            if let Some(prefix) = &prefix {
+                *strong |= collect(
+                    corpus,
+                    &format!("{prefix} NOT {exact}"),
+                    MatchQuality::Prefix,
+                )?;
+            }
+            if let Some(stem) = word.stem().filter(|stem| *stem != word.segments()[0]) {
+                *strong |= collect(
+                    corpus,
+                    &format!("{}* NOT {direct}", quoted(stem)),
+                    MatchQuality::Stem,
+                )?;
+            }
         }
-        if let Some(stem) = word.stem().filter(|stem| *stem != word.segments()[0]) {
-            strong |= collect(
-                &format!("{}* NOT {direct}", quoted(stem)),
-                MatchQuality::Stem,
-            )?;
-        }
-        if strong {
+        // Only written text shows that a word is spelled right: a picture can be misread, and
+        // must not hide what a corrected spelling finds in a Page.
+        if strong[Corpus::Pages as usize] {
             strong_terms.insert(word.text().to_owned());
         }
         if let [needle] = word.segments()
             && needle.chars().take(4).count() == 4
         {
-            if !strong_terms.contains(word.text()) {
-                let (terms, truncated) = typo_terms(connection, word, needle)?;
+            let written = strong_terms.contains(word.text());
+            for corpus in CORPORA {
+                if !written && !strong[corpus as usize] {
+                    let (terms, truncated) = typo_terms(connection, corpus.words(), word, needle)?;
+                    result.truncated |= truncated;
+                    if !terms.is_empty() {
+                        collect(corpus, &terms.join(" OR "), MatchQuality::Typo)?;
+                    }
+                }
+                let (terms, truncated) = infix_terms(connection, corpus.words(), word, needle)?;
                 result.truncated |= truncated;
                 if !terms.is_empty() {
-                    collect(&terms.join(" OR "), MatchQuality::Typo)?;
+                    collect(corpus, &terms.join(" OR "), MatchQuality::Infix)?;
                 }
-            }
-            let (terms, truncated) = infix_terms(connection, word, needle)?;
-            result.truncated |= truncated;
-            if !terms.is_empty() {
-                collect(&terms.join(" OR "), MatchQuality::Infix)?;
             }
         }
         for (resource, hit) in best {
@@ -498,7 +730,7 @@ pub(super) fn search(
                 .or_default()
                 .push((word_index, hit));
         }
-        word_expressions.push(format!("({})", alternatives.join(" OR ")));
+        alternatives.push(found_by);
     }
     if words.len() > 1 && !result.resources.is_empty() {
         let expression = words
@@ -506,52 +738,45 @@ pub(super) fn search(
             .map(|word| phrase(word.segments(), word.allows_prefix(TextKind::LongText)))
             .collect::<Vec<_>>()
             .join(" + ");
-        let mut combined = connection.prepare_cached(&format!(
-            "SELECT CASE WHEN ?6 THEN unit.block_id ELSE unit.owner_block_id END AS resource_id,
-                    min(CASE WHEN unit.source_kind = 'document_block' THEN unit.rowid END)
-             {postings}
-             GROUP BY resource_id"
-        ))?;
-        let mut lookup = |expression: &str, page_ids: &str| {
-            combined
-                .query_map(
-                    params![
-                        expression,
-                        scope.library_id,
-                        page_ids,
-                        scope.include_titles,
-                        block_types,
-                        matches!(target, Target::Block),
-                        ANALYZER_VERSION,
-                    ],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)),
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()
-        };
-        for (id, rowid) in lookup(&expression, &page_ids)? {
-            if let Some(rowid) = rowid
-                && matches!(target, Target::Page)
-            {
-                result.combined_body.insert(id.clone(), rowid);
+        for corpus in CORPORA {
+            for (id, hit) in candidates.together(corpus, &expression, &candidates.page_ids)? {
+                if let Some(hit) = hit
+                    && matches!(target, Target::Page)
+                {
+                    result.combined.entry(id.clone()).or_insert(hit);
+                }
+                result.ordered.insert(id);
             }
-            result.ordered.insert(id);
         }
         if matches!(target, Target::Page) {
-            let remaining = result
-                .resources
-                .iter()
-                .filter(|(id, hits)| {
-                    hits.len() == words.len() && !result.combined_body.contains_key(*id)
-                })
-                .map(|(id, _)| id)
-                .collect::<Vec<_>>();
-            if !remaining.is_empty() {
+            for corpus in CORPORA {
+                let remaining = result
+                    .resources
+                    .iter()
+                    .filter(|(id, hits)| {
+                        hits.len() == words.len() && !result.combined.contains_key(*id)
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect::<HashSet<_>>();
+                let expressions = alternatives
+                    .iter()
+                    .map(|found_by| &found_by[corpus as usize])
+                    .collect::<Vec<_>>();
+                if remaining.is_empty() || expressions.iter().any(|found| found.is_empty()) {
+                    continue;
+                }
+                let expression = expressions
+                    .iter()
+                    .map(|found| format!("({})", found.join(" OR ")))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
                 let ids = serde_json::json!(remaining).to_string();
-                let expression = word_expressions.join(" AND ");
-                result.combined_body.extend(
-                    lookup(&expression, &ids)?
+                result.combined.extend(
+                    candidates
+                        .together(corpus, &expression, &ids)?
                         .into_iter()
-                        .filter_map(|(id, rowid)| Some((id, rowid?))),
+                        .filter_map(|(id, hit)| Some((id, hit?)))
+                        .filter(|(id, _)| remaining.contains(id)),
                 );
             }
         }
@@ -561,6 +786,15 @@ pub(super) fn search(
 
 fn quoted(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+/// Every word, spelled as typed or longer, anywhere in one text.
+pub(super) fn every_word(words: &[QueryWord]) -> String {
+    words
+        .iter()
+        .map(|word| phrase(word.segments(), word.allows_prefix(TextKind::LongText)))
+        .collect::<Vec<_>>()
+        .join(" AND ")
 }
 
 fn phrase(segments: &[String], prefix: bool) -> String {
@@ -573,13 +807,15 @@ fn phrase(segments: &[String], prefix: bool) -> String {
 
 fn infix_terms(
     connection: &Connection,
+    index: &WordIndex,
     word: &QueryWord,
     needle: &str,
 ) -> Result<(Vec<String>, bool), StoreError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT term FROM page_search_dictionary
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT term FROM {}
          WHERE instr(term, ?1) > 1 ORDER BY unit_count, term LIMIT ?2",
-    )?;
+        index.dictionary
+    ))?;
     let mut terms = statement
         .query_map(params![needle, (MAX_DICTIONARY_TERMS + 1) as i64], |row| {
             row.get::<_, String>(0)
@@ -601,6 +837,7 @@ fn infix_terms(
 
 fn typo_terms(
     connection: &Connection,
+    index: &WordIndex,
     word: &QueryWord,
     needle: &str,
 ) -> Result<(Vec<String>, bool), StoreError> {
@@ -610,9 +847,10 @@ fn typo_terms(
     let mut initials = needle.chars().take(2).collect::<Vec<_>>();
     initials.dedup();
     let mut terms = Vec::new();
-    let mut statement = connection.prepare_cached(
-        "SELECT term FROM page_search_dictionary WHERE term >= ?1 AND term <= ?2",
-    )?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT term FROM {} WHERE term >= ?1 AND term <= ?2",
+        index.dictionary
+    ))?;
     for initial in initials {
         let mut rows =
             statement.query(params![initial.to_string(), format!("{initial}\u{10ffff}")])?;
@@ -656,6 +894,7 @@ mod tests {
         connection
             .execute_batch(include_str!("../../schema/migrations/v212_to_v213.sql"))
             .unwrap();
+        super::super::pictures::install_search_fixture(connection);
         connection
             .execute_batch(&format!(
                 "CREATE TRIGGER fixture_document_ai AFTER INSERT ON documents BEGIN
@@ -776,7 +1015,7 @@ mod tests {
         assert_eq!(hit.quality, MatchQuality::Exact);
         let evidence = hit.reveal(&connection, &words[0]).unwrap().unwrap();
         assert_eq!(evidence.parts[0].text, "Checkpoint");
-        assert_eq!(evidence.block_id, "block");
+        assert_eq!(evidence.block.unwrap().0, "block");
     }
 
     #[test]

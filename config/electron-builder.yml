@@ -115,6 +115,7 @@ mac:
         - nodex
         - nodex-appshot-helper
         - nodex-dictation-helper
+        - nodex-picture-reader
         - nodex-browser-profile-helper
         - nodex-core
         - rust-core-runtime.json
@@ -164,6 +165,7 @@ mac:
     - Contents/Resources/bin/nodex
     - Contents/Resources/bin/nodex-appshot-helper
     - Contents/Resources/bin/nodex-dictation-helper
+    - Contents/Resources/bin/nodex-picture-reader
     - Contents/Resources/bin/nodex-browser-profile-helper
     - Contents/Resources/bin/nodex-core
     - Contents/Helpers/Nodex Service.app/Contents/MacOS/nodex-service

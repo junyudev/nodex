@@ -127,13 +127,17 @@ async function main(): Promise<void> {
     if (target.runtime === "macos") {
       task("appshot-helper:build:dev");
       task("dictation-helper:build:dev");
+      task("picture-reader:build:dev");
     }
     task("core:binaries:prepare:dev");
     return;
   }
   if (operation === "build") {
     buildMacBridges(target);
-    if (target.runtime === "macos") task("appshot-helper:build:dev");
+    if (target.runtime === "macos") {
+      task("appshot-helper:build:dev");
+      task("picture-reader:build:dev");
+    }
     tsx("prepared-electron-build", "build");
     task("bundles:verify-build");
     return;

@@ -27,6 +27,7 @@ import {
 } from "../src/shared/development-features";
 import {
   NODEX_BROWSER_PROFILE_HELPER_EXECUTABLE_ENV,
+  NODEX_PICTURE_READER_EXECUTABLE_ENV,
   NODEX_CORE_EXECUTABLE_ENV,
 } from "../src/shared/native-runtime-environment";
 import { runProcessMain } from "../src/main/app/EffectProcessEntry";
@@ -403,6 +404,17 @@ export const createDevLaunchPlan = (input: {
           }
         : customDevExecutables),
     ...managedDevFallbacks,
+    ...(input.platform === "darwin"
+      ? {
+          // Core looks for it beside its own executable, which only an installed app has.
+          [NODEX_PICTURE_READER_EXECUTABLE_ENV]:
+            input.environment[NODEX_PICTURE_READER_EXECUTABLE_ENV] ??
+            path.join(
+              input.home.repositoryRealpath,
+              ".generated/dev-runtime/bin/nodex-picture-reader",
+            ),
+        }
+      : {}),
     NODEX_HOME: input.home.nodexHome,
     CODEX_HOME: input.home.codexHome,
     ...(input.arguments.appComponents ? { NODEX_DEV_APP_COMPONENTS: "1" } : {}),

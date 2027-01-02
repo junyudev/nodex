@@ -106,8 +106,8 @@ pub(super) fn read(
             usage,
             cursor,
             limit,
-        } => Ok(LibraryReadValue::Files {
-            value: super::file_queries::catalog(
+        } => {
+            let mut value = super::file_queries::catalog(
                 connection,
                 context,
                 query.as_deref(),
@@ -115,8 +115,14 @@ pub(super) fn read(
                 usage,
                 cursor.as_deref(),
                 limit,
-            )?,
-        }),
+            )?;
+            value.picture_coverage = page_search_registry.picture_coverage(
+                connection,
+                query.as_deref().unwrap_or_default(),
+                false,
+            )?;
+            Ok(LibraryReadValue::Files { value })
+        }
         LibraryRead::File { file_id } => Ok(LibraryReadValue::File {
             value: super::file_queries::metadata(connection, context, &file_id)?,
         }),
@@ -435,6 +441,7 @@ pub(super) fn read(
                 cursor.as_deref(),
                 limit,
                 &page_search_index,
+                page_search_registry.picture_coverage(connection, &query, false)?,
             )
         }
         LibraryRead::PageTarget { page_id } => Ok(LibraryReadValue::PageTarget {
@@ -573,6 +580,8 @@ pub(super) fn read(
                 items: results.items,
                 truncated: results.truncated,
                 coverage: results.coverage,
+                picture_coverage: page_search_registry
+                    .picture_coverage(connection, &query, instant)?,
             })
         }
         LibraryRead::ProjectBlockSearch {
@@ -596,6 +605,8 @@ pub(super) fn read(
                 items: results.items,
                 truncated: results.truncated,
                 coverage: results.coverage,
+                picture_coverage: page_search_registry
+                    .picture_coverage(connection, &query, false)?,
             })
         }
         LibraryRead::ProjectPageSearchMetadata {

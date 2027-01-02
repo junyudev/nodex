@@ -405,6 +405,27 @@ their timers and power-resume listener together.
 
 Read [Backup, Restore, and Maintenance](reliability/backup-restore-and-maintenance.md).
 
+### Words in pictures
+
+Core keeps one row per picture content, added by the transaction that adds the File
+version. A background loop takes the newest waiting picture, asks
+`nodex-picture-reader` for its words, and publishes them in one short maintenance
+transaction that also updates the picture word index. Recognition itself holds no
+transaction, and a backlog takes the writer once per picture for a few milliseconds.
+
+The reader is a program of its own at background priority. It serves pictures one at a
+time and ends when nothing waits, which returns its memory. It ends itself when
+recognition makes no progress for a minute; Core starts another. macOS prepares each
+model when the program first uses it, in seconds or, on a busy computer, in many
+minutes, so that first use has half an hour. A picture that fails twice is
+left for the next Core and counted as not searched. After three such pictures in a row
+Core stops asking for ten minutes and search reports pictures as unavailable. A failure
+is never stored as a picture without words. A file that is not a readable picture is an
+answer and is not tried again.
+
+Deleting the content removes its words by foreign key. A backup contains the words, so
+a restored Library is not read again.
+
 ## Space host lifecycle
 
 `nodex serve init` prepares the team identity and certificate without listening.

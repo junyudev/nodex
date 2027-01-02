@@ -7,7 +7,7 @@ use nodex_core_contracts::document::{
 use nodex_core_contracts::library::{LibraryCanvasDestination, LibraryFileReadSource};
 use serde_json::{Value, json};
 
-const CANVAS_ID: &str = "01990000-0000-7000-8000-000000000001";
+pub(super) const CANVAS_ID: &str = "01990000-0000-7000-8000-000000000001";
 const DOCUMENT_ID: &str = "01990000-0000-7000-8000-000000000002";
 
 fn binding(slot: &str) -> Value {
@@ -52,6 +52,10 @@ fn mutate(fixture: &Fixture, operation: &str, head: i64, mutation: Value) {
 }
 
 fn seed_canvas(fixture: &Fixture) {
+    seed_canvas_at(fixture, LibraryCanvasDestination::Library { before: None });
+}
+
+pub(super) fn seed_canvas_at(fixture: &Fixture, destination: LibraryCanvasDestination) {
     let library = crate::library::LibraryModule::new("profile-1", "library-1", &fixture.kernel);
     create_image(fixture, &library);
     apply_intent(
@@ -61,7 +65,7 @@ fn seed_canvas(fixture: &Fixture) {
             canvas_id: CANVAS_ID.to_owned(),
             document_id: DOCUMENT_ID.to_owned(),
             display_name: "Images".to_owned(),
-            destination: LibraryCanvasDestination::Library { before: None },
+            destination,
         },
     );
     mutate(

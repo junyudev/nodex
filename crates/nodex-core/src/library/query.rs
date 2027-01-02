@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use nodex_core_contracts::BoundModuleContext;
 use nodex_core_contracts::library::{
     LibraryFileLifecycle, LibraryFileUsageFilter, LibraryNavigationNode, LibraryNavigationParent,
-    LibraryPageProjectionFileKind, LibraryRead, LibraryReadValue,
+    LibraryPageProjectionFileKind, LibraryPageSearchMatch, LibraryRead, LibraryReadValue,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -180,12 +180,20 @@ impl QueryContext<'_> {
             },
         )?;
         let truncated = u8::from(hits.truncated);
+        let picture_coverage = self
+            .page_search
+            .picture_coverage(self.connection, query, false)?;
         Ok(hits.items
             .into_iter()
             .enumerate()
             .map(|(ordinal, hit)| {
+                let picture_match = hit
+                    .matches
+                    .iter()
+                    .any(|matched| matches!(matched, LibraryPageSearchMatch::Picture { .. }));
                 json!({
                     "page_id":hit.page_id,"title":hit.title,"snippet":hit.excerpt.unwrap_or_default(),"ordinal":ordinal,"truncated":truncated,"coverage":hits.coverage.as_str(),
+                    "picture_match":u8::from(picture_match),"picture_coverage":picture_coverage.state.as_str(),
                 })
             })
             .collect())

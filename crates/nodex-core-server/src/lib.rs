@@ -14,6 +14,7 @@ mod logging;
 mod member_presence;
 mod metrics;
 mod phone_bridge;
+mod picture_reading;
 pub mod private_filesystem;
 mod remote;
 /// Authenticated request windows, one source for the listener and its tests.
@@ -4850,6 +4851,7 @@ pub async fn run_with_options(
             tokio::time::sleep(delay).await;
         }
     });
+    let picture_reading = tokio::spawn(picture_reading::run(Arc::clone(&state)));
     let server = axum::serve(
         listener,
         router(Arc::clone(&state)).into_make_service_with_connect_info::<PeerIdentity>(),
@@ -4889,6 +4891,11 @@ pub async fn run_with_options(
     let _ = import_maintenance.await;
     search_maintenance.abort();
     let _ = search_maintenance.await;
+    state
+        .request_executor
+        .cancel(picture_reading::CONNECTION, picture_reading::REQUEST);
+    picture_reading.abort();
+    let _ = picture_reading.await;
     match &result {
         Ok(()) => tracing::info!(subsystem = "lifecycle", "Core server stopped"),
         Err(_) => tracing::error!(subsystem = "lifecycle", "Core server stopped with an error"),

@@ -6236,6 +6236,14 @@ export interface components {
             readonly quality: components["schemas"]["LibraryAgentSearchMatchQuality"];
             /** @enum {string} */
             readonly source: "body";
+        } | {
+            /** @description The Block that shows the picture; absent for a picture that is only in the Page's Files. */
+            readonly block_id?: string | null;
+            readonly excerpt: string;
+            readonly file_id: string;
+            readonly quality: components["schemas"]["LibraryAgentSearchMatchQuality"];
+            /** @enum {string} */
+            readonly source: "picture";
         };
         /** @enum {string} */
         readonly LibraryAgentSearchMatchQuality: "exact" | "prefix" | "joined" | "stem" | "typo" | "infix";
@@ -6851,8 +6859,16 @@ export interface components {
             readonly has_more: boolean;
             readonly items: readonly components["schemas"]["LibraryFile"][];
             readonly next_cursor?: string | null;
+            readonly picture_coverage?: components["schemas"]["LibraryPictureCoverage"];
+            /** @description For each item whose picture says every word of the query, the words around them. */
+            readonly picture_matches?: readonly components["schemas"]["LibraryFilePictureMatch"][];
             /** Format: int64 */
             readonly total: number;
+        };
+        /** @description Words recognized in a picture. Nobody wrote them, and the recognition can be wrong. */
+        readonly LibraryFilePictureMatch: {
+            readonly file_id: string;
+            readonly parts: readonly components["schemas"]["LibraryPageSearchTextPart"][];
         };
         /**
          * @description One authorized content target. Historical names and bytes are independent
@@ -7882,6 +7898,14 @@ export interface components {
             readonly quality: components["schemas"]["LibraryPageSearchMatchQuality"];
             /** @enum {string} */
             readonly source: "body";
+        } | {
+            /** @description The Block that shows the picture; absent for a picture that is only in the Page's Files. */
+            readonly block_id?: string | null;
+            readonly file_id: string;
+            readonly parts: readonly components["schemas"]["LibraryPageSearchTextPart"][];
+            readonly quality: components["schemas"]["LibraryPageSearchMatchQuality"];
+            /** @enum {string} */
+            readonly source: "picture";
         };
         /** @enum {string} */
         readonly LibraryPageSearchMatchQuality: "exact" | "prefix" | "joined" | "stem" | "typo" | "infix";
@@ -7921,6 +7945,8 @@ export interface components {
         readonly LibraryPageSearchPriority: "p0-critical" | "p1-high" | "p2-medium" | "p3-low";
         readonly LibraryPageSearchTextPart: {
             readonly highlighted: boolean;
+            /** @description The text was recognized in a picture. */
+            readonly picture?: boolean;
             readonly text: string;
         };
         readonly LibraryPageTarget: {
@@ -7974,6 +8000,19 @@ export interface components {
             readonly kind: "data_source";
             readonly view_id?: string | null;
         };
+        readonly LibraryPictureCoverage: {
+            readonly state: components["schemas"]["LibraryPictureCoverageState"];
+            /**
+             * Format: int32
+             * @description Pictures in the whole Library whose words cannot be found yet.
+             */
+            readonly waiting: number;
+        };
+        /**
+         * @description Whether the words in the Library's pictures can be found yet.
+         * @enum {string}
+         */
+        readonly LibraryPictureCoverageState: "complete" | "indexing" | "partial" | "unavailable";
         /**
          * @description Resources with a Block placement in Library navigation. Files have independent
          *     identity and authorization; Page entries never give them a Block placement.
@@ -8167,7 +8206,7 @@ export interface components {
             readonly page_id: string;
         };
         /** @enum {string} */
-        readonly LibrarySearchSourceKind: "document_title" | "document_block";
+        readonly LibrarySearchSourceKind: "document_title" | "document_block" | "picture";
         readonly LibraryStructuralClipboardToken: {
             readonly bundle_id: string;
             readonly capability: string;
@@ -15556,6 +15595,7 @@ export interface components {
                     /** @enum {string} */
                     readonly kind: "agent_search";
                     readonly next_cursor?: string | null;
+                    readonly picture_coverage?: components["schemas"]["LibraryPictureCoverage"];
                     /** @description Candidate collection was capped before complete results could be returned. */
                     readonly truncated?: boolean;
                 } | {
@@ -15591,6 +15631,7 @@ export interface components {
                     readonly items: readonly components["schemas"]["LibraryProjectPageSearchHit"][];
                     /** @enum {string} */
                     readonly kind: "project_page_search";
+                    readonly picture_coverage?: components["schemas"]["LibraryPictureCoverage"];
                     /** @description Candidate collection was capped before complete results could be returned. */
                     readonly truncated?: boolean;
                 } | {
@@ -15598,6 +15639,7 @@ export interface components {
                     readonly items: readonly components["schemas"]["LibraryProjectBlockSearchHit"][];
                     /** @enum {string} */
                     readonly kind: "project_block_search";
+                    readonly picture_coverage?: components["schemas"]["LibraryPictureCoverage"];
                     readonly truncated: boolean;
                 } | {
                     readonly items: readonly components["schemas"]["LibraryPageSearchMetadataDocument"][];

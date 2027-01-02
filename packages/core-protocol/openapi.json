@@ -25199,6 +25199,40 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Words recognized in a picture. They are not text anyone wrote in the Page, and the\nrecognition can be wrong.",
+            "required": [
+              "quality",
+              "file_id",
+              "excerpt",
+              "source"
+            ],
+            "properties": {
+              "block_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The Block that shows the picture; absent for a picture that is only in the Page's Files."
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "file_id": {
+                "type": "string"
+              },
+              "quality": {
+                "$ref": "#/components/schemas/LibraryAgentSearchMatchQuality"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "picture"
+                ]
+              }
+            }
           }
         ]
       },
@@ -27812,10 +27846,39 @@
               "null"
             ]
           },
+          "picture_coverage": {
+            "$ref": "#/components/schemas/LibraryPictureCoverage"
+          },
+          "picture_matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryFilePictureMatch"
+            },
+            "description": "For each item whose picture says every word of the query, the words around them."
+          },
           "total": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "LibraryFilePictureMatch": {
+        "type": "object",
+        "description": "Words recognized in a picture. Nobody wrote them, and the recognition can be wrong.",
+        "required": [
+          "file_id",
+          "parts"
+        ],
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryPageSearchTextPart"
+            }
           }
         }
       },
@@ -32167,6 +32230,43 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Words recognized in a picture. They are not text anyone wrote in the Page, and the\nrecognition can be wrong.",
+            "required": [
+              "quality",
+              "file_id",
+              "parts",
+              "source"
+            ],
+            "properties": {
+              "block_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The Block that shows the picture; absent for a picture that is only in the Page's Files."
+              },
+              "file_id": {
+                "type": "string"
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LibraryPageSearchTextPart"
+                }
+              },
+              "quality": {
+                "$ref": "#/components/schemas/LibraryPageSearchMatchQuality"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "picture"
+                ]
+              }
+            }
           }
         ]
       },
@@ -32343,6 +32443,10 @@
         "properties": {
           "highlighted": {
             "type": "boolean"
+          },
+          "picture": {
+            "type": "boolean",
+            "description": "The text was recognized in a picture."
           },
           "text": {
             "type": "string"
@@ -32586,6 +32690,34 @@
               }
             }
           }
+        ]
+      },
+      "LibraryPictureCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "waiting"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/LibraryPictureCoverageState"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Pictures in the whole Library whose words cannot be found yet.",
+            "minimum": 0
+          }
+        }
+      },
+      "LibraryPictureCoverageState": {
+        "type": "string",
+        "description": "Whether the words in the Library's pictures can be found yet.",
+        "enum": [
+          "complete",
+          "indexing",
+          "partial",
+          "unavailable"
         ]
       },
       "LibraryPlacedResourceTarget": {
@@ -33381,7 +33513,8 @@
         "type": "string",
         "enum": [
           "document_title",
-          "document_block"
+          "document_block",
+          "picture"
         ]
       },
       "LibraryStructuralClipboardToken": {
@@ -65916,6 +66049,9 @@
                               "null"
                             ]
                           },
+                          "picture_coverage": {
+                            "$ref": "#/components/schemas/LibraryPictureCoverage"
+                          },
                           "truncated": {
                             "type": "boolean",
                             "description": "Candidate collection was capped before complete results could be returned."
@@ -66094,6 +66230,9 @@
                               "project_page_search"
                             ]
                           },
+                          "picture_coverage": {
+                            "$ref": "#/components/schemas/LibraryPictureCoverage"
+                          },
                           "truncated": {
                             "type": "boolean",
                             "description": "Candidate collection was capped before complete results could be returned."
@@ -66123,6 +66262,9 @@
                             "enum": [
                               "project_block_search"
                             ]
+                          },
+                          "picture_coverage": {
+                            "$ref": "#/components/schemas/LibraryPictureCoverage"
                           },
                           "truncated": {
                             "type": "boolean"
