@@ -245,10 +245,12 @@ Expired observations and changed presentation require a new observation.
 
 `open_in_nodex` opens a selected file, Browser tab, GitHub thread, Terminal,
 Review, Page, View or Canvas in the calling Session's panel, or an explicitly
-selected Session. Its tool description alone says when to use it: after creating or editing an
-artifact, when seeing the result helps. Nodex's standing guidance neither asks Agents to open
-results nor tells them not to, because every Agent reads it, including delegated tasks, whose
-tabs open in the person's chat. A person who wants something else writes it as
+selected Session. The Agent a person talks to opens what it made for them to look at, such as a
+proposal, report, mockup or Page, before it replies and without being asked. It opens the one main
+result and links that and the rest. Nodex's standing guidance says so, because some Agents see only a tool's
+name until they search for it and would never read when to use it. Delegated tasks are told to name
+their files in their result instead, since their tabs would open in the person's chat; the Agent
+that delegated the work shows what matters. A person who wants something else writes it as
 [their own instruction](agent-instructions-behavior.md#your-instructions).
 Hidden Sessions retain their opened tabs without navigation. Its receipt names the
 surface that opened, including its URL for a Page, View, Browser or GitHub tab.

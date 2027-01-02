@@ -75,7 +75,7 @@ const descriptions: Record<keyof typeof sessionPresentationSchemas, string> = {
   navigate_to_session:
     "Show a Session in your Turn's submission window and wait until it is shown. Without a submission window, pass a window reference returned by Workbench context.",
   open_in_nodex:
-    "Show a file (optionally at a line), Browser URL or tab, GitHub issue or pull request, Terminal, Review, Page, View or Canvas beside the chat. Use it after creating or editing an artifact when seeing the result helps. A local HTML file opens rendered; set line to open its source. Set sessionId only for an explicitly requested other Session. Status queued means it opens when that Session is next shown.",
+    "Show a file (optionally at a line), Browser URL or tab, GitHub issue or pull request, Terminal, Review, Page, View or Canvas beside the chat. Use it once you finish something the person should see; a subagent names it in its result instead. A local HTML file opens rendered; set line to open its source. Set sessionId only for an explicitly requested other Session. Status queued means it opens when that Session is next shown.",
 };
 export const sessionPresentationToolCatalog: readonly Tool[] = Object.entries(
   sessionPresentationSchemas,
