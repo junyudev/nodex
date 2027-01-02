@@ -18,7 +18,6 @@ import {
   ChevronRightIcon,
   ClockIcon,
   CloseIcon,
-  DispatchIcon,
   EditIcon,
   PageIcon,
   TodoIcon,
@@ -63,7 +62,7 @@ import { InboxMessageSender } from "./inbox-message";
 import { InboxMessageDocument } from "./inbox-message-document";
 import { NodexMarkGlyph } from "./inbox-nodex-bar";
 import { describeInboxAction, INBOX_HOLD_LABELS } from "./inbox-presentation";
-import { AdviceSpinner, Decision } from "./inbox-row-parts";
+import { AdviceSpinner, Decision, HandleManuallyAction } from "./inbox-row-parts";
 import {
   inboxConfirmableMove,
   inboxConfirmableMoves,
@@ -459,21 +458,6 @@ function FollowUpBatch({
           }
         >
           <NodexDropdownItem
-            leftSlot={<DispatchIcon className="icon-xs" />}
-            onSelect={() =>
-              setDraft({
-                ...draftFromAction(batch.action, batch.name),
-                chat: batch.chat,
-                basis: batch.members,
-              })
-            }
-          >
-            <FormattedMessage
-              id="inbox.inboxMessage.handleManually"
-              defaultMessage="Handle manually"
-            />
-          </NodexDropdownItem>
-          <NodexDropdownItem
             leftSlot={<TodoIcon className="icon-xs" />}
             onSelect={() => void actions.keep(pageIds)}
           >
@@ -494,31 +478,42 @@ function FollowUpBatch({
           </NodexDropdownItem>
         </NodexDropdownMenu>
         {draft ? null : (
-          <span className="flex max-w-56 min-w-0 shrink-0">
-            <Decision
-              label={presentation.verb}
-              target={presentation.target}
-              why={
-                <>
-                  <span>{batch.action.prompt}</span>
-                  {batch.producedBy ? (
-                    <span className="text-token-description-foreground">
-                      <FormattedMessage
-                        id="inbox.inboxTriage.suggestedBy"
-                        defaultMessage="Suggested by"
-                      />{" "}
-                      {batch.producedBy}
-                    </span>
-                  ) : null}
-                </>
-              }
-              icon={INBOX_ACTION_ICONS[batch.action.type]}
-              variant="outline"
+          <>
+            <HandleManuallyAction
               onClick={() =>
-                void actions.dispatch(pageIds, batch.action, batch.members, batch.chat)
+                setDraft({
+                  ...draftFromAction(batch.action, batch.name),
+                  chat: batch.chat,
+                  basis: batch.members,
+                })
               }
             />
-          </span>
+            <span className="flex max-w-56 min-w-0 shrink-0">
+              <Decision
+                label={presentation.verb}
+                target={presentation.target}
+                why={
+                  <>
+                    <span>{batch.action.prompt}</span>
+                    {batch.producedBy ? (
+                      <span className="text-token-description-foreground">
+                        <FormattedMessage
+                          id="inbox.inboxTriage.suggestedBy"
+                          defaultMessage="Suggested by"
+                        />{" "}
+                        {batch.producedBy}
+                      </span>
+                    ) : null}
+                  </>
+                }
+                icon={INBOX_ACTION_ICONS[batch.action.type]}
+                variant="outline"
+                onClick={() =>
+                  void actions.dispatch(pageIds, batch.action, batch.members, batch.chat)
+                }
+              />
+            </span>
+          </>
         )}
       </div>
       {batch.rationale || startsItself ? (

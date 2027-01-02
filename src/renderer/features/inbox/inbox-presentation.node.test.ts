@@ -728,11 +728,11 @@ describe("inbox presentation", () => {
       ).toBe(false);
     });
 
-    it("keeps Handle manually in the menu beside a suggestion, where it changes the suggestion", () => {
+    it("keeps Handle manually in the row beside a suggestion, and asks again from it only when that helps", () => {
       const current = { kind: "suggestion", proposal: proposal(), refreshing: false } as const;
       expect(offers({ ...current, refreshError: null })).toMatchObject({
         done: true,
-        handleManually: false,
+        handleManually: true,
         suggest: false,
       });
       // An outdated or failed suggestion asks again from the row, so the menu does not.

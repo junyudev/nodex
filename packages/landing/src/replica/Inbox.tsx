@@ -23,7 +23,6 @@ import {
   NewChatActionIcon,
   NoteIcon,
   PlusIcon,
-  RefreshIcon,
   SendToChatIcon,
   SpinnerIcon,
   TodoIcon,
@@ -59,6 +58,12 @@ export function InboxCard({
   const strip = phase === "suggested" || phase === "decided";
   const notes = message.dispatch.kind === "save_to_notes";
   const fromUser = source === "user";
+  // Beside a suggestion it changes that one; until one arrives it is the next thing to do.
+  const handleManually = (
+    <IconButton label={copy.handleManually}>
+      <DispatchIcon className="size-4" />
+    </IconButton>
+  );
   return (
     <div className={cx("flex w-full flex-col gap-1", fromUser ? "items-end" : "items-start")}>
       {!fromUser ? (
@@ -101,29 +106,19 @@ export function InboxCard({
               <IconButton label={copy.messageActions}>
                 <MoreIcon className="size-4" />
               </IconButton>
-              {phase === "suggested" ? (
-                <>
-                  <IconButton label={copy.suggestAgain}>
-                    <RefreshIcon className="size-4" />
-                  </IconButton>
-                  <IconButton label={copy.snooze}>
-                    <ClockIcon className="size-4" />
-                  </IconButton>
-                  {notes ? null : (
-                    <IconButton label={copy.addToTodo}>
-                      <TodoIcon className="size-4" />
-                    </IconButton>
-                  )}
-                </>
-              ) : null}
+              {phase === "suggested" ? handleManually : null}
+              <IconButton label={copy.snooze}>
+                <ClockIcon className="size-4" />
+              </IconButton>
+              {phase === "suggested" && notes ? null : (
+                <IconButton label={copy.addToTodo}>
+                  <TodoIcon className="size-4" />
+                </IconButton>
+              )}
               <IconButton label={copy.markDone}>
                 <CheckIcon className="size-4" />
               </IconButton>
-              {phase === "waiting" ? (
-                <IconButton label={copy.handleManually}>
-                  <DispatchIcon className="size-4" />
-                </IconButton>
-              ) : null}
+              {phase === "suggested" ? null : handleManually}
             </div>
             {phase === "waiting" ? (
               <span className="mr-5 flex text-app-muted" aria-label={copy.findingDestination}>
