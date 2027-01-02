@@ -68,6 +68,13 @@ need sign-in, connected apps and hooks stay Codex-only, because their credential
 and trust live in Codex. Customize states these limits on the plugin instead of
 showing per-Agent delivery status.
 
+Each Session has its own process for a stdio server, because the server may keep state for its
+caller. The process ends with the Session's lease, however the Session ends: released when idle,
+replaced, failed, or cut off with the Agent Runtime or Nodex. Agents read every server's tools as
+a Session starts and most Sessions never use them, so a stdio server that has only listed its
+tools stops after a minute and starts again on first use. Once used, it stays for the life of the
+lease.
+
 Every Agent built on the ACP adapter, Antigravity included, receives the same ACP
 delivery: the adapter names the shape it consumes, and the Host decides only which
 plugins the Session's Project may use. ACP harnesses that advertise HTTP MCP receive

@@ -193,10 +193,9 @@ export const makePluginMcpBroker = Effect.fn("PluginMcpBroker.make")(function* (
   const serverProjection = (lease: ServerLease) => ({
     listTools: withLease(
       lease,
-      dispatch(
-        lease,
-        Effect.flatMap(lease.entry.upstream.get, (connection) => connection.listTools),
-      ).pipe(Effect.map((tools) => tools.filter(({ name }) => toolVisible(lease, name)))),
+      dispatch(lease, lease.entry.upstream.discover).pipe(
+        Effect.map((tools) => tools.filter(({ name }) => toolVisible(lease, name))),
+      ),
     ),
     callTool: (name: string, args: Record<string, unknown>) =>
       withLease(
