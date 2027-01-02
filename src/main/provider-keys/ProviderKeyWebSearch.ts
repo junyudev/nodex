@@ -28,7 +28,7 @@ interface Request {
 
 interface ConnectionChecks {
   readonly requests: Queue.Queue<Request>;
-  /** The Run that last prompted a question about each model, and how many were asked. */
+  /** For each listed model, the Run that last prompted a question and how many were asked. */
   readonly asked: Map<string, { readonly runId: string | null; readonly times: number }>;
 }
 
@@ -70,9 +70,9 @@ export const makeProviderKeyWebSearch = Effect.fn("ProviderKeyWebSearch.make")(f
       const { activeRunId: runId, model: modelId, providerInstanceId } = change.activity;
       const checks = connections.get(providerKeyConnectionIdOfInstanceId(providerInstanceId) ?? "");
       const last = checks?.asked.get(modelId);
-      if (!checks || last?.runId === runId || (last?.times ?? 0) >= MAX_ATTEMPTS)
+      if (!checks || !last || last.runId === runId || last.times >= MAX_ATTEMPTS)
         return Effect.void;
-      checks.asked.set(modelId, { runId, times: (last?.times ?? 0) + 1 });
+      checks.asked.set(modelId, { runId, times: last.times + 1 });
       return Queue.offer(checks.requests, { modelId, again: false });
     }),
     Effect.forkScoped({ startImmediately: true }),
@@ -109,13 +109,14 @@ export const makeProviderKeyWebSearch = Effect.fn("ProviderKeyWebSearch.make")(f
           ? chosen
           : providerKeyRecommendedModel(preset, modelIds);
       const checks: ConnectionChecks = {
-        requests: yield* Queue.unbounded<Request>(),
+        // Room for every question these models can prompt, so asking never waits or drops one.
+        requests: yield* Queue.bounded<Request>(models.length * MAX_ATTEMPTS),
         asked: new Map(),
       };
       for (const model of models) {
-        if (model.id !== first && !(again && model.webSearch !== undefined)) continue;
-        checks.asked.set(model.id, { runId: null, times: 1 });
-        yield* Queue.offer(checks.requests, { modelId: model.id, again });
+        const now = model.id === first || (again && model.webSearch !== undefined);
+        checks.asked.set(model.id, { runId: null, times: now ? 1 : 0 });
+        if (now) yield* Queue.offer(checks.requests, { modelId: model.id, again });
       }
       connections.set(id, checks);
       // One question at a time, so a connection never searches for several models at once.
