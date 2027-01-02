@@ -386,9 +386,10 @@ whenever an Agent process stops.
 
 Quitting, updating or losing Nodex cuts the replies under way. When Nodex opens again, each one
 goes on in its own chat, whichever Agent works there and however many were running: Nodex asks the
-Agent to continue the same conversation from where it stopped. A reply stays stopped when its chat
-is archived, settled or snoozed, when it waits for the person's answer, or once Nodex has
-continued it three times in a row.
+Agent to continue the same conversation from where it stopped. So does a chat its person
+settled or snoozed, since setting a chat aside leaves its work going. A reply stays stopped when its
+chat is archived, when it waits for the person's answer, or once Nodex has continued it three times
+in a row.
 
 Continue on the latest failed reply submits a new follow-up asking the Agent to
 continue from where it left off, with the existing conversation context. It does not
