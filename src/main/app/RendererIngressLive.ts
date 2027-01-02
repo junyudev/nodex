@@ -4,6 +4,7 @@ import * as SourcesIpc from "../ipc/handlers/SourcesIpc";
 import * as WorkIpc from "../ipc/handlers/WorkIpc";
 import * as FindIpc from "../ipc/handlers/FindIpc";
 import * as UsageHistoryIpc from "../ipc/handlers/UsageHistoryIpc";
+import * as ExternalHistoryIpc from "../ipc/handlers/ExternalHistoryIpc";
 import * as InstructionFilesIpc from "../ipc/handlers/InstructionFilesIpc";
 import * as SkillInventoryIpc from "../ipc/handlers/SkillInventoryIpc";
 import * as PluginManagerIpc from "../ipc/handlers/PluginManagerIpc";
@@ -188,6 +189,7 @@ export const live = Layer.mergeAll(
   CodexWorkspaceIpc.live,
   FindIpc.live,
   UsageHistoryIpc.live,
+  ExternalHistoryIpc.live,
   CoreDocumentIpc.live,
   CoreMutationIpc.live,
   DocumentRecoveryIpc.live,

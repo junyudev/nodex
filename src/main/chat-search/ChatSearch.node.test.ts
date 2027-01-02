@@ -5,6 +5,7 @@ import {
   type NativeSearchHistoryState,
   type NativeSearchItem,
 } from "@nodex/agent-runtime/orchestration/NativeSearchHistory";
+import { fieldRank, rankQuality } from "@nodex/agent-runtime/orchestration/SessionSearchText";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,12 +15,15 @@ import * as TestClock from "effect/testing/TestClock";
 import type { ChatSearchOptions } from "./ChatSearch";
 import { coreRuntimeError, type CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
-import { fixture, row, metadata, fact, type Fact } from "./ChatSearch.test-support";
+import { at, fixture, row, metadata, fact, type Fact } from "./ChatSearch.test-support";
+import type { ChatSearchMatch } from "../../shared/chat-search";
+import { externalChatId } from "../../shared/external-history";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
 import type { AgentRuntimeSessionActivityChange } from "../../shared/agent-runtime-api";
 import {
   MEMBER_CHAT_CATALOG_MAX_ENTRIES,
   projectChat,
+  projectExternalChat,
   type ChatListingItem,
 } from "./ChatCatalogProjection";
 import { makeFindService } from "../find/FindService";
@@ -875,6 +879,75 @@ describe("ChatSearch", () => {
         });
         assert.deepEqual(result.matches[0]?.titleRanges, [{ start: 0, end: 10 }]);
         assert.deepEqual(result.sources[0], { source: "runtime", state: "partial" });
+      }),
+    ),
+  );
+
+  it.effect("returns conversations held outside Nodex only to a search that asks for them", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const id = "7f3c1f5e-0000-4000-8000-000000000001";
+        const conversation = {
+          id,
+          threadId: nativeSearchThreadId("claude-code", id),
+          home: "/home/.claude",
+          title: "Trip from a terminal",
+          cwd: "/workspace",
+          branch: null,
+          createdAt: at,
+          updatedAt: at,
+          sourceRemovedAt: at,
+        };
+        const chats = [projectExternalChat(conversation, { id: "project", name: "Project" })];
+        const typoQuality = rankQuality(fieldRank("typo", "message"));
+        const typo = { matchedText: "noodle", quality: typoQuality, wordQuality: typoQuality };
+        const asked: unknown[] = [];
+        let covered = false;
+        const search = yield* fixture({
+          rows: () => [row("own", "Trip in Nodex"), row("misspelled")],
+          search: () => Effect.succeed(runtimePage([fact("misspelled", "a noodle", typo)])),
+          searchExternal: (input) =>
+            Effect.sync(() => {
+              asked.push(input.threadIds);
+              return {
+                ...runtimePage([fact(conversation.threadId, "the needle it found")]),
+                strongWords: [true],
+              };
+            }),
+          external: {
+            catalog: Effect.sync(() => ({ chats, covered })),
+            changes: Stream.sync(() => ({ chats, covered })),
+          },
+        }).service;
+        const ids = (result: { readonly matches: readonly ChatSearchMatch[] }) =>
+          result.matches.map(({ chat }) => chat.sessionId).sort();
+
+        // A picker that links or mentions a chat can only use one of Nodex's own.
+        const title = { query: "trip", limit: 5 };
+        const input = { query: "needle", limit: 5 };
+        const recents = { query: "", limit: 5, includeExternal: true };
+        assert.deepEqual(ids(yield* search.search(title)), ["own"]);
+        assert.deepEqual(ids(yield* search.searchMessages(input)), ["misspelled"]);
+        assert.deepEqual(ids(yield* search.search(recents)), ["misspelled", "own"]);
+        assert.isEmpty(asked);
+
+        assert.deepEqual(ids(yield* search.search({ ...title, includeExternal: true })), [
+          externalChatId(id),
+          "own",
+        ]);
+        const everywhere = { ...input, includeExternal: true };
+        const partial = yield* search.searchMessages(everywhere);
+        // The word is found as typed outside Nodex, so a misspelling inside gives way.
+        assert.deepEqual(ids(partial), [externalChatId(id)]);
+        assert.deepEqual(partial.matches[0]?.chat.external, {
+          agent: "claude-code",
+          originalRemoved: true,
+        });
+        assert.deepEqual(asked, [[conversation.threadId]]);
+        assert.deepInclude(partial.sources, { source: "external", state: "partial" });
+        covered = true;
+        const complete = yield* search.searchMessages({ ...everywhere, limit: 6 });
+        assert.deepInclude(complete.sources, { source: "external", state: "complete" });
       }),
     ),
   );

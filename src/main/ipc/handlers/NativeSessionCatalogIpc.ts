@@ -52,6 +52,7 @@ const ImportPreviewInput = z.union([
   }),
   z.strictObject({ ...CodexSource, reference: previewReference }),
   z.strictObject({ ...ProfileSource, reference: previewReference }),
+  z.strictObject({ backendKind: ProfileSource.backendKind, reference: previewReference }),
 ]);
 const ImportFields = {
   requestId: z.uuid(),

@@ -208,6 +208,10 @@ active chats precede archived chats and the active Project is preferred within
 each archive group. This order applies before the result limit.
 The archived-chats settings page provides restore and delete actions.
 
+Once the person allows it, a typed query in All and Chats also finds their
+[Claude Code chats outside Nodex](external-history-behavior.md). Until then, a row
+after the chat results offers it.
+
 Search matches titles, Projects, branches, pull requests, opening prompts, and
 available messages. Agent Runtime indexes messages from every available Provider,
 including native Codex. It also indexes completed command lines up to 4,096 characters
@@ -309,7 +313,7 @@ Executing a command result:
 Executing a chat result:
 
 - closes the palette
-- opens that chat's Session
+- opens that chat's Session, or a [chat outside Nodex](external-history-behavior.md#opening-one) in a dialog
 - for a history result with a message location, reveals the matched message and opens the chat domain of Workbench Find on its text with the matching occurrence active. Command and file-change matches open the chat.
 - reports that the chat couldn’t be opened if it was removed after it was listed
 

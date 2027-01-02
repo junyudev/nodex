@@ -37,6 +37,7 @@ export const findRequestSchema = z.strictObject({
   preferredProjectId: identity.optional(),
   recentPageIds: z.array(identity).max(100).optional(),
   startedChatsOnly: z.boolean().optional(),
+  externalChats: z.boolean().optional(),
   excludePageIds: z.array(identity).max(100).optional(),
   dataSourceIds: z.array(identity).max(100).optional(),
 });
@@ -234,6 +235,7 @@ export function makeFindService<R>(sources: FindSources<R>) {
       projectId,
       preferredProjectId: request.preferredProjectId,
       startedOnly: request.startedChatsOnly,
+      includeExternal: request.externalChats,
       includeArchived: true,
       limit: CHAT_SEARCH_MAX_LIMIT,
     };

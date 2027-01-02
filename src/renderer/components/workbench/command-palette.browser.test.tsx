@@ -7,7 +7,7 @@ import { useWorkbenchChatSearchReveal } from "@/lib/workbench-surface-reveal";
 import type { PageSearchResult } from "@/lib/types";
 import type { ChatSearchReveal } from "@/lib/chat-search-reveal";
 import { act, waitFor } from "@testing-library/react";
-import { renderWithAppMaitai as render } from "@/test/app-maitai";
+import { renderWithAppQueries as render } from "@/test/app-maitai";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

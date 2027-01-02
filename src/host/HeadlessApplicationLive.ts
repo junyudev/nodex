@@ -27,6 +27,7 @@ import { AgentRuntimeApplication } from "../main/agent-runtime/AgentRuntimeAppli
 import { AgentRuntimeSessionActivity } from "../main/agent-runtime/AgentRuntimeSessionActivity";
 import { AgentsMap } from "../main/agent-runtime/AgentsMap";
 import { ChatSearch, live as chatSearch } from "../main/chat-search/ChatSearch";
+import { none as noExternalHistory } from "../main/external-history/ExternalHistory";
 import { live as backendRegistry } from "../main/agent-backend/AgentBackendRegistry";
 import { live as imageFitting } from "../main/platform/node/ImageFitting";
 import { CodexGitProbe, make as makeGitProbe } from "../main/codex-application/CodexGitProbe";
@@ -239,6 +240,7 @@ export const live = (input: {
   const runtime = AgentRuntime.runtime.pipe(Layer.provideMerge(presence));
   // Members search the chats they may read here, as a desktop searches its own.
   const chats = chatSearch({ workerPath: `${input.workerDirectory}/chat-search-worker.js` }).pipe(
+    Layer.provide(noExternalHistory),
     Layer.provideMerge(runtime),
   );
   const work = Kernel.workApplication.pipe(Layer.provideMerge(chats));

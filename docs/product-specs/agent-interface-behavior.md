@@ -100,6 +100,10 @@ combination of `page`, `block`, and `chat`. Use
 results appear after active results. Use SQL `search_hits` for structured
 Page filters and joins.
 
+Chat hits include the person's [Claude Code chats outside Nodex](external-history-behavior.md#search-results)
+once they allow it. `read_session` reads such a hit by its `claude-code:` id; no other Session tool
+accepts one.
+
 A hit includes its kind, identity, title, location, archive state, rank, and
 highlighted evidence. For a Block hit, all required words match within that
 Block. Fetch a Page or Block by identity. For message and Runtime history hits,

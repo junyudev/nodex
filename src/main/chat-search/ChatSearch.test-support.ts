@@ -11,6 +11,7 @@ import type { ProjectWorkspaceRead } from "../core-client/types";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { DatabaseNotifierRuntime } from "../host-runtime/DatabaseNotifierRuntime";
+import { ExternalHistory, noHistory } from "../external-history/ExternalHistory";
 import { HostInvocation } from "../../host/HostInvocation";
 import { make } from "./ChatSearch";
 import {
@@ -134,6 +135,8 @@ interface Options {
   readonly activityChanges?: AgentRuntimeSessionActivity["Service"]["activityChanges"];
   readonly search?: AgentRuntimeApplication["Service"]["sessionSearch"];
   readonly resolve?: AgentRuntimeApplication["Service"]["sessionSearchResolve"];
+  readonly external?: Partial<ExternalHistory["Service"]>;
+  readonly searchExternal?: AgentRuntimeApplication["Service"]["searchExternalHistory"];
 }
 export const fixture = (options: Options = {}) => {
   const reads: ProjectWorkspaceRead[] = [];
@@ -157,6 +160,7 @@ export const fixture = (options: Options = {}) => {
           strongWords: [],
           truncated: false,
         })),
+    searchExternalHistory: options.searchExternal,
     sessionSearchResolve:
       options.resolve ?? (() => Effect.succeed({ runtimeId: "runtime", items: [] })),
   } as unknown as AgentRuntimeApplication["Service"];
@@ -200,8 +204,11 @@ export const fixture = (options: Options = {}) => {
     // The desktop ranks in its worker; tests run the same engine on their own thread.
     Effect.provideServiceEffect(
       ChatSearchEngine,
-      makeChatSearchEngine((request) =>
-        runtime.sessionSearch(request).pipe(
+      makeChatSearchEngine((request, source) =>
+        (source === "external"
+          ? runtime.searchExternalHistory(request)
+          : runtime.sessionSearch(request)
+        ).pipe(
           Effect.provideService(CoreApplicationAgent, null),
           Effect.mapError(
             (cause) =>
@@ -212,6 +219,7 @@ export const fixture = (options: Options = {}) => {
     ),
     Effect.provideService(CoreModules, core),
     Effect.provideService(AgentRuntimeApplication, runtime),
+    Effect.provideService(ExternalHistory, { ...noHistory, ...options.external }),
     Effect.provideService(DatabaseNotifierRuntime, {
       projectSessionInvalidations: options.invalidations ?? Stream.never,
     } as DatabaseNotifierRuntime["Service"]),

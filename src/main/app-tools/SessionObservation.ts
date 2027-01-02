@@ -24,6 +24,8 @@ import type { make as makeNativeExecution } from "./NativeSessionExecution";
 import type { makeNativeSessionHistory } from "./NativeSessionHistory";
 import { runtimeSessionHistory } from "./RuntimeSessionHistory";
 import { readSessionExecutionDetails, type SessionReadExecution } from "./SessionReadDetails";
+import type { makeExternalChatRead } from "./ExternalChatRead";
+import { externalConversationId, type ExternalChatSource } from "../../shared/external-history";
 import type { makeNativeSessionReadDetails } from "./NativeSessionReadDetails";
 import {
   readSessionHistory,
@@ -50,6 +52,8 @@ export interface SessionObservationResult {
   readonly schemaVersion: 2;
   readonly sessionId: string;
   readonly url: string;
+  /** Present when this is not one of Nodex's chats, so it can be read but not continued. */
+  readonly external?: ExternalChatSource;
   readonly projectId: string | null;
   readonly threadId: string | null;
   readonly title: string;
@@ -151,6 +155,8 @@ export interface NativeSessionObservation {
   readonly history: Effect.Success<typeof makeNativeSessionHistory>;
   readonly details: Effect.Success<typeof makeNativeSessionReadDetails>;
   readonly execution: Effect.Success<typeof makeNativeExecution>;
+  /** Conversations held outside Nodex, which only the desktop that keeps them can read. */
+  readonly external: Effect.Success<typeof makeExternalChatRead>;
 }
 
 export const makeWithNative = (nativePort: NativeSessionObservation | null) =>
@@ -479,6 +485,11 @@ export const makeWithNative = (nativePort: NativeSessionObservation | null) =>
         }).pipe(Effect.provideService(CoreApplicationAgent, provenance)),
       read: (input, provenance) =>
         Effect.gen(function* () {
+          const conversationId = externalConversationId(input.sessionId);
+          if (conversationId !== null && nativePort)
+            return yield* nativePort
+              .external(conversationId, input)
+              .pipe(Effect.mapError(mapReadError));
           const before = yield* authorize(input.sessionId, provenance);
           const resolved = yield* resolve(before, true, input.execution);
           const live = before.session.execution_ref

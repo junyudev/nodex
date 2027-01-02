@@ -81,6 +81,13 @@ import {
 } from "../../lib/command-palette-highlight";
 import { chatFieldHighlightSegments, chatHighlightSegments } from "../../lib/chat-search";
 import {
+  externalHistoryDeclinedAtom,
+  isReadingExternalHistory,
+  useExternalHistoryState,
+} from "@/lib/external-history";
+import { basename } from "@/lib/file-path";
+import { usePersistedAtomValue } from "@/lib/maitai";
+import {
   buildCommandPalettePageSearchScopeKey,
   getCommandPalettePageSearchPlan,
   normalizeCommandPaletteSearchText,
@@ -107,6 +114,7 @@ import { isSnoozeCommandId, useSnoozePhraseCommand } from "@/lib/snooze-palette-
 import type { Project } from "@/lib/types";
 import {
   buildCommandPaletteSectionsModel,
+  EXTERNAL_CHATS_OFFER_ID,
   FILE_SEARCH_RETRY_ID,
   DEFAULT_DISCOVERY_LIMITS,
   getCommandPaletteChatLimit,
@@ -395,11 +403,20 @@ function RowGlyph({ selected, children }: { selected: boolean; children: ReactNo
 }
 
 /**
- * Trailing details on the title line: an Archived marker and the result's Project in a fixed
- * column, so locations line up across Pages and chats.
+ * Trailing details on the title line: an Archived or Claude Code marker and the result's Project
+ * in a fixed column, so locations line up across Pages and chats.
  */
-function RowTrailing({ archived, location }: { archived: boolean; location: ReactNode }) {
-  if (!archived && !location) return null;
+function RowTrailing({
+  archived,
+  external = false,
+  location,
+}: {
+  archived: boolean;
+  /** The chat was held with Claude Code outside Nodex. */
+  external?: boolean;
+  location: ReactNode;
+}) {
+  if (!archived && !external && !location) return null;
   return (
     // The box takes the title's line height so smaller labels centre on the title line.
     <span className="ms-auto flex h-lh shrink-0 items-center gap-2 text-token-description-foreground">
@@ -411,6 +428,7 @@ function RowTrailing({ archived, location }: { archived: boolean; location: Reac
           />
         </span>
       ) : null}
+      {external ? <span className="text-xs">Claude Code</span> : null}
       {location ? <span className="w-24 truncate text-end text-sm">{location}</span> : null}
     </span>
   );
@@ -558,8 +576,12 @@ function ChatRow({
       </div>
       <RowTrailing
         archived={chat.archived === true}
+        external={chat.external !== undefined}
         location={
-          projectSegments ? renderSegments(projectSegments, `${item.id}:project`) : chat.projectName
+          projectSegments
+            ? renderSegments(projectSegments, `${item.id}:project`)
+            : // Outside a Project, the folder tells chats with the same opening words apart.
+              (chat.projectName ?? (chat.external && chat.cwd ? basename(chat.cwd) : null))
         }
       />
     </div>
@@ -758,6 +780,10 @@ const MORE_MATCHES_LABEL = {
 
 /** Lasting chat-search states; a search in progress shows the corner spinner instead. */
 const CHAT_STATUS_LABELS = {
+  reading: {
+    id: "workbench.commandPaletteSurface.readingExternalChats",
+    defaultMessage: "Still reading your Claude Code chats, newest first",
+  },
   incomplete: {
     id: "workbench.commandPaletteSurface.incompleteChatHistory",
     defaultMessage: "Some chat history couldn’t be searched",
@@ -912,6 +938,22 @@ export const CommandPaletteSurface = forwardRef<
   const chatLimit = getCommandPaletteChatLimit(currentMode, query, discoveryLimits);
   const pageSearchPlan = getCommandPalettePageSearchPlan(currentMode, query);
   const selectedProject = projects.find((project) => project.id === placeProjectId);
+  const externalHistory = useExternalHistoryState(
+    open && !activePage && (mode === "root" || mode === "chats") && query.trim().length > 0,
+  );
+  const readingExternalChats = isReadingExternalHistory(externalHistory);
+  const [externalReading, setExternalReading] = useState({ active: false, finished: 0 });
+  if (externalReading.active !== readingExternalChats)
+    setExternalReading(({ finished }) => ({
+      active: readingExternalChats,
+      finished: readingExternalChats ? finished : finished + 1,
+    }));
+  const externalHistoryDeclined = usePersistedAtomValue(externalHistoryDeclinedAtom);
+  const offerExternalChats =
+    externalHistory?.access === "unset" &&
+    externalHistory.found &&
+    externalHistoryDeclined.status !== "loading" &&
+    !externalHistoryDeclined.value;
   const kinds: FindKind[] = [];
   if (pageSearchPlan && !injectedPageSearchBatch) kinds.push("page");
   if (chatLimit !== null) kinds.push("chat");
@@ -925,8 +967,13 @@ export const CommandPaletteSurface = forwardRef<
       limit: kinds.length > 1 ? 160 : (pageSearchPlan?.searchLimit ?? chatLimit ?? 1),
       preferredProjectId: activeProjectId ?? undefined,
       recentPageIds,
+      externalChats: true,
     },
-    { enabled: open && kinds.length > 0 && !spelledCommand, refreshKey: openTriggerTick },
+    {
+      enabled: open && kinds.length > 0 && !spelledCommand,
+      // Once every Claude Code chat is read, the query on screen is answered again.
+      refreshKey: openTriggerTick + externalReading.finished,
+    },
   );
   const pageSearchScopeKey = buildCommandPalettePageSearchScopeKey(
     selectedProject ? [selectedProject.id] : undefined,
@@ -983,6 +1030,8 @@ export const CommandPaletteSurface = forwardRef<
         findResponse: find.response,
         findPending: find.pending,
         findFailed: find.failed,
+        offerExternalChats,
+        readingExternalChats,
         files,
         fileSearchRetry: fileSearchRetry?.target ?? null,
         textMatches,
@@ -1004,6 +1053,8 @@ export const CommandPaletteSurface = forwardRef<
       find.response,
       find.pending,
       find.failed,
+      offerExternalChats,
+      readingExternalChats,
       files,
       fileSearchRetry?.target,
       textMatches,
@@ -1505,7 +1556,8 @@ export const CommandPaletteSurface = forwardRef<
                   showHeading={
                     mode !== "text" &&
                     !(activePage && section.title === "Suggested") &&
-                    section.items[0]?.id !== FILE_SEARCH_RETRY_ID
+                    section.items[0]?.id !== FILE_SEARCH_RETRY_ID &&
+                    section.items[0]?.id !== EXTERNAL_CHATS_OFFER_ID
                   }
                   items={section.items}
                   listId={listId}

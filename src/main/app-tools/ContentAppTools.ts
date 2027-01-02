@@ -103,6 +103,7 @@ export const makeWithCapture = (
                 kinds: request.kinds ?? ["page", "chat"],
                 place: request.place ?? { kind: "everywhere" },
                 preferredProjectId: authority.actorProjectId ?? undefined,
+                externalChats: true,
                 limit: count,
               },
               "complete",
@@ -119,6 +120,9 @@ export const makeWithCapture = (
                   evidence: hit.evidence,
                   rank: hit.rank,
                   archived: hit.archived,
+                  ...(hit.kind === "chat" && hit.chatMatch.chat.external
+                    ? { external: hit.chatMatch.chat.external }
+                    : {}),
                 })),
                 truncated: result.truncated,
                 coverage: result.coverage,

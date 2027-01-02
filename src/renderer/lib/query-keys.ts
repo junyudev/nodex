@@ -252,6 +252,13 @@ export const queryKeys = {
     recents: (limit: number, startedOnly: boolean, preferredProjectId: string | null) =>
       spaceQueryKey(["chatSearch", "recents", limit, startedOnly, preferredProjectId] as const),
   },
+  externalHistory: {
+    state: () => ["externalHistory", "state"] as const,
+    conversation: (id: string, around: string | null) =>
+      ["externalHistory", "conversation", id, around] as const,
+    /** Where a conversation can be continued from, and the copy Nodex may already have. */
+    original: (id: string, home: string) => ["externalHistory", "original", id, home] as const,
+  },
   pageChats: {
     all: () => spaceQueryKey(["pageChats"] as const),
     activity: (pageId: string) => spaceQueryKey(["pageChats", "activity", pageId] as const),

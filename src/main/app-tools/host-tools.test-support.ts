@@ -56,11 +56,13 @@ import { DatabaseNotifierRuntime } from "../host-runtime/DatabaseNotifierRuntime
 import { CodexApplicationEventHub } from "../codex-application/CodexApplicationEventHub";
 import { AgentRuntimeSupervisor } from "../agent-runtime/AgentRuntimeSupervisor";
 import { UsageHistory } from "../usage-history/UsageHistory";
+import * as ExternalHistory from "../external-history/ExternalHistory";
 /** Constructs real Host executors; unused infrastructure fails if a test crosses its boundary. */
 export const hostToolTestServices = Layer.mergeAll(
   Layer.succeed(AgentRuntimeSessionActivity, inactive),
   Layer.mock(ChatSearch, {}),
   Layer.mock(UsageHistory, {}),
+  ExternalHistory.none,
   Layer.mock(LibraryModule, {}),
   nativeQuestionTestLayers,
   FileSystem.layerNoop({}),

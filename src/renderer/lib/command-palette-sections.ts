@@ -51,8 +51,11 @@ export function getCommandPaletteChatLimit(
   return Math.min(MAX_DISCOVERY_RESULTS, discoveryLimits.chats + 1);
 }
 
-/** Message history is still being searched, could not all be searched, or chats are unavailable. */
-export type CommandPaletteChatStatus = "searching" | "incomplete" | "failed";
+/**
+ * Message history is still being searched, could not all be searched, or chats are unavailable.
+ * While Claude Code chats are first read, a search covers only those read so far.
+ */
+export type CommandPaletteChatStatus = "searching" | "reading" | "incomplete" | "failed";
 
 /** A capped group of results; "Show more" expands matches, never the blank-query recents. */
 function discoverySection(
@@ -124,6 +127,22 @@ function fileSearchRetryItem(target: "files" | "path", intl: IntlShape): Command
   };
 }
 
+/** The selectable row that asks to search the person's Claude Code chats as well. */
+export const EXTERNAL_CHATS_OFFER_ID = "searchExternalChats";
+
+const externalChatsOfferItem = (intl: IntlShape): CommandPaletteCommand => ({
+  kind: "command",
+  id: EXTERNAL_CHATS_OFFER_ID,
+  title: intl.formatMessage({
+    id: "lib.commandPaletteSections.searchExternalChats",
+    defaultMessage: "Also search chats from Claude Code in your terminal…",
+  }),
+  subtitle: "",
+  keywords: [],
+  group: "Suggested",
+  priority: 0,
+});
+
 interface CommandPaletteSectionsInput {
   discoveryLimits?: DiscoveryLimits;
   files?: readonly CommandPaletteFile[];
@@ -142,6 +161,10 @@ interface CommandPaletteSectionsInput {
   findResponse?: FindResponse | null;
   findPending?: boolean;
   findFailed?: boolean;
+  /** This person has Claude Code chats outside Nodex and was not asked about them yet. */
+  offerExternalChats?: boolean;
+  /** Claude Code chats are being read for the first time. */
+  readingExternalChats?: boolean;
   pageSearchBatch?: CommandPalettePageSearchBatch | null;
   pageSearchScopeKey?: string | null;
 }
@@ -172,6 +195,8 @@ export function buildCommandPaletteSectionsModel(
     findResponse,
     findPending = false,
     findFailed = false,
+    offerExternalChats = false,
+    readingExternalChats = false,
     pageSearchBatch,
     pageSearchScopeKey,
     files = [],
@@ -243,6 +268,7 @@ export function buildCommandPaletteSectionsModel(
   const history = findResponse?.coverage.filter(
     (source) => source.source === "runtime" || source.source === "codex",
   );
+  const externalHistory = findResponse?.coverage.find((source) => source.source === "external");
   const chatsPending = chatLimit !== null && !findResponse && !findFailed;
   const chatStatus: CommandPaletteChatStatus | null =
     chatLimit === null
@@ -253,7 +279,20 @@ export function buildCommandPaletteSectionsModel(
           ? "searching"
           : history?.some((source) => source.state !== "complete") || catalog?.state === "partial"
             ? "incomplete"
-            : null;
+            : externalHistory && externalHistory.state !== "complete"
+              ? readingExternalChats
+                ? "reading"
+                : "incomplete"
+              : null;
+  // All offers it only when no chat answered; the Chats scope is where someone looks for one.
+  const chatsOffer =
+    offerExternalChats &&
+    chatStatus !== "searching" &&
+    !chatsPending &&
+    query.trim() &&
+    (mode === "chats" || (mode === "root" && allChats.length === 0))
+      ? externalChatsOfferItem(intl)
+      : null;
   const chatSearchTruncated = chatLimit !== null && !findPending && catalog?.truncated === true;
   const pageSearchPlan = getCommandPalettePageSearchPlan(mode, query);
   const pageSearchPending = isCommandPalettePageSearchPending({
@@ -352,6 +391,7 @@ export function buildCommandPaletteSectionsModel(
             normalizedQuery.length > 0,
           ),
         );
+      if (chatsOffer) sections.push({ title: chatsOffer.group, items: [chatsOffer] });
       return sections;
     }
 
@@ -361,6 +401,7 @@ export function buildCommandPaletteSectionsModel(
           title: intl.formatMessage(DISCOVERY_TITLES.chats),
           items: visibleChats.slice(0, CHATS_SCOPE_LIMIT),
         },
+        ...(chatsOffer ? [{ title: chatsOffer.group, items: [chatsOffer] }] : []),
       ];
     }
 

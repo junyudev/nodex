@@ -1,6 +1,8 @@
 import type { components } from "@nodex/core-protocol";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import { type ChatActivity, type ChatCatalogEntry } from "../../shared/chat-search";
+import { claudeAgent } from "../../shared/agents/claude";
+import { externalChatId, type ExternalConversation } from "../../shared/external-history";
 import {
   summaryOf,
   withSessionMetadata,
@@ -41,6 +43,32 @@ const activityOf = (status: string, flags: readonly string[]): ChatActivity => {
   if (flags.includes("waitingOnUserInput")) return "waitingOnUserInput";
   return status === "active" ? "running" : "idle";
 };
+
+/** A conversation held outside Nodex, listed beside the Profile's own chats when a search asks. */
+export const projectExternalChat = (
+  conversation: ExternalConversation,
+  project: { readonly id: string; readonly name: string } | null,
+): ChatCatalogItem => ({
+  sessionId: externalChatId(conversation.id),
+  external: { agent: "claude-code", originalRemoved: conversation.sourceRemovedAt !== null },
+  threadId: conversation.threadId,
+  title: conversation.title,
+  projectId: project?.id ?? null,
+  projectName: project?.name ?? null,
+  cwd: conversation.cwd,
+  branch: conversation.branch,
+  pullRequests: [],
+  pinned: false,
+  pinnedOrder: null,
+  unread: false,
+  activity: "idle",
+  createdAt: Date.parse(conversation.createdAt),
+  recencyAt: Date.parse(conversation.updatedAt),
+  preview: "",
+  opens: null,
+  binding: null,
+  backend: claudeAgent.capabilities.nativeHistory,
+});
 
 /** Catalog and message hits share Core placement and the same bounded presentation. */
 export const projectChat = (

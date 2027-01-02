@@ -1,4 +1,5 @@
 import type { MessageSearchRank } from "@nodex/agent-runtime/palette-search";
+import type { ExternalChatSource } from "./external-history";
 
 /**
  * Chat search contract shared by every chat picker (command palette, composer context,
@@ -30,7 +31,10 @@ export interface ChatPullRequest {
 
 /** One chat as every picker sees it. A chat is a Nodex Session; its Thread is optional. */
 export interface ChatCatalogEntry {
+  /** For an external chat, the id of `externalChatId`, which names no Session. */
   readonly sessionId: string;
+  /** Present for a conversation held outside Nodex. Only searches that ask for them return any. */
+  readonly external?: ExternalChatSource;
   readonly archived?: boolean;
   /** The native Thread or Runtime root Thread; null for a chat that has not started yet. */
   readonly threadId: string | null;
@@ -98,6 +102,8 @@ export interface ChatSearchInput {
   readonly projectId?: string;
   readonly preferredProjectId?: string;
   readonly includeArchived?: boolean;
+  /** Also match conversations held outside Nodex. An empty query never lists them. */
+  readonly includeExternal?: boolean;
   readonly instant?: boolean;
 }
 
@@ -113,8 +119,11 @@ export interface ChatSearchResult {
   readonly truncated?: boolean;
 }
 
-/** One Runtime-owned history index, including canonical native Codex history. */
-export type ChatMessageSource = "runtime";
+/**
+ * The index of Nodex's own chats, including canonical native Codex history, and the separate one
+ * of conversations held outside Nodex.
+ */
+export type ChatMessageSource = "runtime" | "external";
 
 export interface ChatMessageSourceState {
   readonly source: ChatMessageSource;

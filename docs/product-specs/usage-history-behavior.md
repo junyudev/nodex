@@ -17,6 +17,8 @@ Reading Claude Code and Codex history needs one grant per Profile, **Agent histo
   - when a Mod that declares `get_usage_history` asks. Nodex then shows its own confirmation and
     names the Mod.
 - Agents cannot change it.
+- It covers counts only. Searching what those conversations say needs
+  [a grant of its own](external-history-behavior.md#access), and neither grant implies the other.
 - Withdrawing access forgets everything read through it. A read still in progress stops before
   anything is forgotten, so nothing it found is kept. Asking again starts over.
 

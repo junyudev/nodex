@@ -44,12 +44,12 @@ export const serveChatSearchWorker = (port: ChatSearchWorkerPort, epoch: number)
         Deferred.Deferred<SessionSearchPage, ChatSearchEngineUnavailable>
       >();
       let nextHistory = 1;
-      const engine = yield* makeChatSearchEngine((request) =>
+      const engine = yield* makeChatSearchEngine((request, source) =>
         Effect.suspend(() => {
           const id = nextHistory++;
           const reply = Deferred.makeUnsafe<SessionSearchPage, ChatSearchEngineUnavailable>();
           histories.set(id, reply);
-          port.post({ type: "history", id, request });
+          port.post({ type: "history", id, source, request });
           return Deferred.await(reply).pipe(
             // A search that times out or is cancelled stops its Runtime request too.
             Effect.onInterrupt(() => Effect.sync(() => port.post({ type: "history-cancel", id }))),

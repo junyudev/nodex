@@ -8,6 +8,7 @@ import { parseCodexHeartbeatAssistantMessage } from "../../shared/automation-hea
 import { resolveCodexTurnNotificationReply } from "../../shared/codex-thread-notification";
 import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../../shared/chat-reply-preview";
 import { antigravityAgent } from "../../shared/agents/antigravity";
+import { claudeAgent } from "../../shared/agents/claude";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { CODEX_APP_LOCAL_HOST_ID } from "../codex/codex-app-meta-thread-tools";
@@ -83,6 +84,7 @@ import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
@@ -928,6 +930,14 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     if (result.value.kind !== "agent_authority" || !result.value.resolution.authority)
       return yield* failure("caller", "The Agent connection is no longer available");
   });
+
+  /** Claude Code homes the person uses outside Nodex, as opposed to homes Nodex made for itself. */
+  const externalHistoryHomes = (connection: AgentRuntimeApplicationConnection) =>
+    Effect.map(options.usageHistorySources?.(connection) ?? Effect.succeed([]), (sources) =>
+      sources.flatMap(({ provider, origin, home }) =>
+        provider === claudeAgent.capabilities.usageLedger && origin === "external" ? [home] : [],
+      ),
+    );
 
   const projectScope = Effect.fn("AgentRuntimeApplication.projectScope")(function* (
     projectId: string | null,
@@ -3021,6 +3031,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     return { sessionId, threadId, projectId: input.projectId };
   });
 
+  // Whoever misses one still sees the import when it next reads from the Runtime.
+  const importedConversations = yield* PubSub.sliding<string>(256);
   /** One request lane covers the no-binding proof, source validation and admission. */
   const submitNativeImport = Effect.fn("AgentRuntimeApplication.submitNativeImport")(function* (
     input: NativeConversationImportInput,
@@ -5498,6 +5510,11 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         ownedWrite(
           "import",
           submitNativeImport(input, prepare, resolveProject, pendingHistoricalRunId).pipe(
+            Effect.tap(({ kind }) =>
+              kind === "imported"
+                ? PubSub.publish(importedConversations, input.nativeSessionId)
+                : Effect.void,
+            ),
             Effect.scoped,
           ),
         ),
@@ -5900,6 +5917,72 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           yield* validateCaller();
           const connection = yield* options.connect;
           return yield* connection.request("usage.history.access.set", { granted });
+        }),
+      ),
+    externalHistoryState: owned(
+      "external-history",
+      Effect.gen(function* () {
+        yield* validateCaller();
+        const connection = yield* options.connect;
+        return yield* connection.request("external-history.state", {
+          homes: yield* externalHistoryHomes(connection),
+        });
+      }),
+    ),
+    /** Each conversation Nodex holds a copy of from now on, by the id its own Agent gave it. */
+    importedConversations: Stream.fromPubSub(importedConversations),
+    setExternalHistoryAccess: (granted: boolean) =>
+      owned(
+        "external-history",
+        Effect.gen(function* () {
+          yield* validateCaller();
+          const connection = yield* options.connect;
+          yield* connection.request("external-history.access.set", { granted });
+        }),
+      ),
+    /**
+     * Starts reading what changed in the person's Claude Code homes and lists what a search may
+     * cover. Only while execution already runs; null means it is stopped and nothing was read.
+     */
+    followExternalHistory: owned(
+      "external-history",
+      Effect.gen(function* () {
+        yield* validateCaller();
+        if (!options.whileRunning) return null;
+        return yield* options.whileRunning(
+          Effect.gen(function* () {
+            const connection = yield* options.connect;
+            const homes = yield* externalHistoryHomes(connection);
+            yield* connection.request("external-history.refresh", { homes });
+            // The state comes first: conversations read since are in the list, never the reverse.
+            const state = yield* connection.request("external-history.state", { homes });
+            return {
+              state,
+              conversations: yield* connection.request("external-history.catalog", {}),
+            };
+          }),
+        );
+      }),
+    ),
+    searchExternalHistory: (input: AgentRuntimeOperations["external-history.search"]["input"]) =>
+      owned(
+        "external-history",
+        Effect.gen(function* () {
+          yield* validateCaller();
+          const connection = yield* options.connect;
+          const page = yield* connection
+            .request("external-history.search", input)
+            .pipe(Effect.mapError(searchFailure));
+          return { runtimeId: connection.identity.runtimeId, ...page };
+        }),
+      ),
+    readExternalConversation: (input: AgentRuntimeOperations["external-history.read"]["input"]) =>
+      owned(
+        "external-history",
+        Effect.gen(function* () {
+          yield* validateCaller();
+          const connection = yield* options.connect;
+          return yield* connection.request("external-history.read", input);
         }),
       ),
     /** Runtime-owned discovery metadata; Core joins exact current Session placement separately. */

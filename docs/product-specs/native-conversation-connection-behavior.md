@@ -12,6 +12,9 @@ Opening the page reads every configured native source to its end, newest first, 
 arrive; rows only append while older history is still being read. Leaving the page stops reading, and
 each visit reads afresh. Refresh keeps the current rows until the new read replaces them.
 
+Finding a Claude Code conversation does not need an import: once the person allows it, search covers
+[chats outside Nodex](external-history-behavior.md), and continuing one from there makes the same copy.
+
 The search field filters loaded conversations as the list grows. It applies
 [chat search text matching](command-palette-behavior.md#text-matching) to titles
 and folders and keeps the list in order. A native conversation ID or a `codex://threads/<id>` link instead looks up that exact conversation, whatever

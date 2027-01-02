@@ -524,6 +524,14 @@ Agent history access is the Profile grant that lets Nodex read provider
 transcripts into Usage history. Only the person changes it, in Settings or in a
 Nodex confirmation a Mod can ask for; withdrawing it forgets what was read.
 
+### Chat outside Nodex
+
+A chat outside Nodex is a conversation the person had with Claude Code in a
+terminal or another app. Once the person allows it, Nodex keeps a searchable
+copy and shows it read-only. It is not a Session: continuing one makes a Session
+from a copy and leaves the original alone. See the
+[specification](docs/product-specs/external-history-behavior.md).
+
 ### Insights
 
 Insights is the Bundled Mod that draws Usage history as a page and two share

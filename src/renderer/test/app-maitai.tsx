@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, type RenderOptions } from "@testing-library/react";
 import { useEffect, type ReactElement, type ReactNode } from "react";
 import { MaitaiProvider } from "@/lib/maitai/maitai-scope";
@@ -24,6 +25,17 @@ export function renderWithAppMaitai(ui: ReactElement, options?: RenderOptions) {
       <TestMaitaiRoot store={store}>
         {NestedWrapper ? <NestedWrapper>{children}</NestedWrapper> : children}
       </TestMaitaiRoot>
+    ),
+  });
+}
+
+/** `renderWithAppMaitai` with an empty query cache, for surfaces that read Main themselves. */
+export function renderWithAppQueries(ui: ReactElement, options?: Omit<RenderOptions, "wrapper">) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderWithAppMaitai(ui, {
+    ...options,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
   });
 }

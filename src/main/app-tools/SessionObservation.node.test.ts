@@ -14,6 +14,7 @@ import { CodexNativeThreadLookup } from "../codex-application/CodexNativeThreadL
 import { CodexThreadDirectory } from "../codex-application/CodexThreadDirectory";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { CoreModules } from "../core-runtime/CoreModules";
+import { ExternalHistory, noHistory } from "../external-history/ExternalHistory";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { make } from "./NativeSessionObservation";
 import type { SessionHistoryInput } from "./SessionObservation";
@@ -118,6 +119,7 @@ const fixture = (kind: Kind = "runtime") => {
     };
   };
   const owner = make.pipe(
+    Effect.provideService(ExternalHistory, noHistory),
     Effect.provideService(AgentRuntimeSessionActivity, inactive),
     Effect.provideService(CodexMainConversationManagers, {
       get: () => Effect.die("History does not search native catalogs"),

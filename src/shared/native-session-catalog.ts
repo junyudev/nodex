@@ -46,6 +46,8 @@ export interface NativeSessionCatalogPage {
 export type NativeConversationImportPreviewInput = (
   | NativeSessionSource
   | { readonly backendKind?: undefined; readonly instanceConfigId?: string }
+  /** Looks in every enabled profile's history of this kind. */
+  | { readonly backendKind: ProfileNativeHistory; readonly instanceConfigId?: undefined }
 ) & { readonly reference: string };
 
 export type NativeConversationImportPreview = NativeSessionSource & {

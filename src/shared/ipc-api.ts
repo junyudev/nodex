@@ -33,6 +33,11 @@ import type {
 } from "./skill-inventory";
 import type { SpaceAdministrationIpcApi } from "./space-administration";
 import type {
+  ExternalConversationPage,
+  ExternalConversationReadInput,
+  ExternalHistoryState,
+} from "./external-history";
+import type {
   AgentHistoryAccessState,
   UsageHistoryQuery,
   UsageHistoryResult,
@@ -2599,6 +2604,19 @@ export interface IpcApi
   "usage-history:access": {
     args: [input: { readonly granted: boolean }];
     result: AgentHistoryAccessState;
+  };
+
+  "external-history:state": {
+    args: [];
+    result: ExternalHistoryState;
+  };
+  "external-history:access": {
+    args: [input: { readonly granted: boolean }];
+    result: ExternalHistoryState;
+  };
+  "external-history:read": {
+    args: [input: ExternalConversationReadInput];
+    result: ExternalConversationPage | null;
   };
 
   "codex:thread:summary:get": {

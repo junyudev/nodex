@@ -55,11 +55,14 @@ export const searchOutputSchema = z.strictObject({
           ordered: z.boolean(),
         }),
         archived: z.boolean(),
+        external: z
+          .strictObject({ agent: z.literal("claude-code"), originalRemoved: z.boolean() })
+          .optional(),
       }),
     ),
     coverage: z.array(
       z.strictObject({
-        source: z.enum(["pages", "blocks", "chat_catalog", "runtime", "codex"]),
+        source: z.enum(["pages", "blocks", "chat_catalog", "runtime", "external", "codex"]),
         state: z.enum(["complete", "pending", "indexing", "partial", "unavailable", "timed_out"]),
         truncated: z.boolean().optional(),
       }),

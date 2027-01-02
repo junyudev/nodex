@@ -18,6 +18,8 @@ export interface FindRequest {
   readonly preferredProjectId?: string;
   readonly recentPageIds?: readonly string[];
   readonly startedChatsOnly?: boolean;
+  /** Also find conversations held outside Nodex. */
+  readonly externalChats?: boolean;
   readonly excludePageIds?: readonly string[];
   readonly dataSourceIds?: readonly string[];
 }
@@ -55,7 +57,7 @@ export type FindHit = FindHitFields &
   );
 
 export interface FindCoverage {
-  readonly source: "pages" | "blocks" | "chat_catalog" | "runtime" | "codex";
+  readonly source: "pages" | "blocks" | "chat_catalog" | "runtime" | "external" | "codex";
   readonly truncated?: boolean;
   readonly state: "complete" | "pending" | "indexing" | "partial" | "unavailable" | "timed_out";
 }

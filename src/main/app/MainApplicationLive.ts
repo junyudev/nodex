@@ -33,6 +33,7 @@ import { SpacePageFileHosts } from "../page-files/SpacePageFileHosts";
 import { SessionSnoozeRuntime } from "../host-runtime/SessionSnoozeRuntime";
 import { ChatSearch, live as chatSearchLive } from "../chat-search/ChatSearch";
 import { live as usageHistoryLive } from "../usage-history/UsageHistory";
+import { live as externalHistoryLive } from "../external-history/ExternalHistory";
 import { live as modNodexToolsLive } from "../mods/ModNodexToolsLive";
 import { live as modPreviewLive } from "../mods/ModPreviewLive";
 import { live as modViewStorageCleanupLive } from "../mods/ModViewStorageCleanup";
@@ -201,7 +202,7 @@ const interactionsGraph = ConversationApplicationLive.interactions.pipe(
       memoryRecorder,
       gitActions,
       modViewStorageCleanupLive,
-    ).pipe(Layer.provideMerge(executionGraph)),
+    ).pipe(Layer.provideMerge(externalHistoryLive), Layer.provideMerge(executionGraph)),
   ),
   Layer.provideMerge(
     Layer.merge(modNodexToolsLive, modPreviewLive).pipe(

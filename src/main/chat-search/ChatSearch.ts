@@ -42,6 +42,7 @@ import {
   type ChatSearchCatalog,
 } from "./ChatSearchEngine";
 import * as ChatSearchWorker from "./ChatSearchWorker";
+import { ExternalHistory } from "../external-history/ExternalHistory";
 
 interface ChatCatalog {
   readonly entries: readonly ChatCatalogItem[];
@@ -85,6 +86,7 @@ export const ChatSearchInputSchema = z.strictObject({
   limit: z.number().int().min(1).max(CHAT_SEARCH_MAX_LIMIT),
   startedOnly: z.boolean().optional(),
   includeArchived: z.boolean().optional(),
+  includeExternal: z.boolean().optional(),
   instant: z.boolean().optional(),
   projectId: z.string().min(1).max(256).optional(),
   preferredProjectId: z.string().min(1).max(256).optional(),
@@ -150,6 +152,7 @@ export const make = Effect.gen(function* () {
   const events = yield* CodexApplicationEventHub;
   const activity = yield* AgentRuntimeSessionActivity;
   const engine = yield* ChatSearchEngine;
+  const external = yield* ExternalHistory;
   const revision = yield* Ref.make(0);
   const refreshQueue = yield* Queue.sliding<void>(1);
   /** Chats changed since the catalog last caught up; "all" when a change named none. */
@@ -361,6 +364,13 @@ export const make = Effect.gen(function* () {
   const catchUpWaiting = yield* Ref.make(false);
   const catalogGeneration = yield* Ref.make(0);
   const catalogLock = yield* Semaphore.make(1);
+  /** The ranking engine diffs what it receives, so only changed chats are indexed again. */
+  const publish = (own: readonly ChatCatalogItem[]) =>
+    Effect.flatMap(external.catalog, ({ chats }) =>
+      engine
+        .publish(chats.length ? [...own, ...chats].sort((a, b) => b.recencyAt - a.recencyAt) : own)
+        .pipe(Effect.andThen(Ref.update(catalogGeneration, (generation) => generation + 1))),
+    );
   const install = (
     byId: ReadonlyMap<string, ChatCatalogItem>,
     capped: boolean,
@@ -370,15 +380,13 @@ export const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const sorted = [...byId.values()].sort((a, b) => b.recencyAt - a.recencyAt);
-      // The ranking engine diffs what it receives, so only changed chats are indexed again.
-      yield* engine.publish(sorted);
+      yield* publish(sorted);
       const catalog: ChatCatalog = {
         entries: sorted,
         complete: !capped && stale.size === 0,
         prepared: true,
       };
       yield* Ref.set(warm, { catalog, byId, fullAt, capped, stale, bare });
-      yield* Ref.update(catalogGeneration, (generation) => generation + 1);
       // The next catch-up reads them again, whatever starts it.
       if (stale.size)
         yield* Ref.update(dirty, (current) =>
@@ -497,6 +505,16 @@ export const make = Effect.gen(function* () {
     Effect.forkScoped({ startImmediately: true }),
   );
 
+  yield* external.changes.pipe(
+    Stream.runForEach(() =>
+      Ref.get(warm).pipe(
+        Effect.flatMap((current) => (current ? publish(current.catalog.entries) : Effect.void)),
+        catalogLock.withPermits(1),
+      ),
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
   /** The Member a host call carries, whose own reads are never shared; null for this desktop. */
   const member = Effect.map(HostInvocation, (invocation) => invocation !== null);
   const catalog = Effect.flatMap(member, (forMember) =>
@@ -541,7 +559,18 @@ export const make = Effect.gen(function* () {
       const ranked = yield* engine
         .searchMessages({ catalog: source, input, now })
         .pipe(Effect.mapError((cause) => failure("search-messages", cause)));
-      return { ...ranked, catalogComplete: admitted.complete } satisfies ChatMessageSearchResult;
+      const covered =
+        !input.includeExternal || source.kind === "inline" || (yield* external.catalog).covered;
+      return {
+        ...ranked,
+        sources: covered
+          ? ranked.sources
+          : [
+              ...ranked.sources.filter(({ source }) => source !== "external"),
+              { source: "external", state: "partial" },
+            ],
+        catalogComplete: admitted.complete,
+      } satisfies ChatMessageSearchResult;
     });
   const cache = yield* Cache.makeWith(
     (key: string) => messageMatches((JSON.parse(key) as { input: ChatMessageSearchInput }).input),
@@ -571,6 +600,7 @@ export const make = Effect.gen(function* () {
     });
     const current = !options?.current || (yield* member) || (yield* takeInChanges);
     const { admitted, source } = yield* admittedCatalog(!parsed.instant);
+    if (parsed.includeExternal) yield* external.noticeSearch;
     if (parsed.instant && source.kind === "shared" && !admitted.prepared)
       return { matches: [], complete: false, loading: true } satisfies ChatSearchResult;
     const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);

@@ -32,7 +32,7 @@ import type {
   ChatSearchResult,
 } from "../../../shared/chat-search";
 import { openNodexMenu, settleAsyncRender, textContent } from "../../test/dom";
-import { renderWithAppMaitai as render } from "../../test/app-maitai";
+import { renderWithAppQueries as render } from "../../test/app-maitai";
 import { createCommandKeymapState } from "../../../shared/command-keybindings";
 import {
   RENAME_THREAD_COMMAND_ID,

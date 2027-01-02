@@ -6,6 +6,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
+import type { ChatMessageSource } from "../../shared/chat-search";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { CoreRequestClass } from "../core-runtime/CoreRequestClass";
@@ -163,8 +164,16 @@ export const live = (
 
       // History search is background work: it never takes capacity kept for what a person
       // opens, and the worker cancels it once its search stops.
-      const answerHistory = (worker: WorkerSession, id: number, request: SessionSearchRequest) =>
-        runtime.sessionSearch(request).pipe(
+      const answerHistory = (
+        worker: WorkerSession,
+        id: number,
+        source: ChatMessageSource,
+        request: SessionSearchRequest,
+      ) =>
+        (source === "external"
+          ? runtime.searchExternalHistory(request)
+          : runtime.sessionSearch(request)
+        ).pipe(
           Effect.provideService(CoreApplicationAgent, null),
           Effect.provideService(CoreRequestClass, "background"),
           Effect.exit,
@@ -202,7 +211,7 @@ export const live = (
             yield* FiberMap.run(
               histories,
               historyKey(worker, raw.id),
-              answerHistory(worker, raw.id, raw.request),
+              answerHistory(worker, raw.id, raw.source, raw.request),
             );
             return;
           }

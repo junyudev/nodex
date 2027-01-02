@@ -7,7 +7,11 @@ import type * as Scope from "effect/Scope";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import { nativeSearchThreadId } from "@nodex/agent-runtime/orchestration/NativeSearchHistory";
 import type { CatalogWordRanks } from "@nodex/agent-runtime/orchestration/SessionSearchIndex";
-import { corpusHighlights } from "@nodex/agent-runtime/orchestration/SessionSearchText";
+import {
+  corpusHighlights,
+  fieldRank,
+  rankQuality,
+} from "@nodex/agent-runtime/orchestration/SessionSearchText";
 import {
   chatArchiveTier,
   compareChatPlacement,
@@ -120,10 +124,18 @@ const unavailable = (source: ChatMessageSource): SourceResult => ({
   matches: [],
   state: { source, state: "unavailable" },
 });
+/** The chat's id in the history index that holds it. A chat in neither index has no history. */
 const indexId = (chat: ChatCatalogItem) =>
   chat.binding?.kind === "native"
     ? nativeSearchThreadId(chat.binding.hostId, chat.binding.threadId)
-    : chat.threadId;
+    : chat.binding || chat.external
+      ? chat.threadId
+      : null;
+const sourceOf = (chat: ChatCatalogItem): ChatMessageSource =>
+  chat.external ? "external" : "runtime";
+const typoQualities = new Set(
+  (["message", "action"] as const).map((field) => rankQuality(fieldRank("typo", field))),
+);
 const preferred = (chat: ChatCatalogEntry, input: Pick<ChatSearchInput, "preferredProjectId">) =>
   input.preferredProjectId !== undefined && chat.projectId === input.preferredProjectId;
 const preferredProjectOrder = (
@@ -132,10 +144,11 @@ const preferredProjectOrder = (
   input: Pick<ChatSearchInput, "preferredProjectId">,
 ) => Number(preferred(b, input)) - Number(preferred(a, input));
 
-/** The engine itself, with Runtime history reached through `sessionSearch`. */
+/** The engine itself, with each history index reached through `sessionSearch`. */
 export const makeChatSearchEngine = (
   sessionSearch: (
     request: SessionSearchRequest,
+    source: ChatMessageSource,
   ) => Effect.Effect<SessionSearchPage, ChatSearchEngineUnavailable>,
 ): Effect.Effect<ChatSearchEngine["Service"], never, Scope.Scope> =>
   Effect.gen(function* () {
@@ -153,6 +166,7 @@ export const makeChatSearchEngine = (
         ...admitted,
         entries: admitted.entries.filter(
           (chat) =>
+            (!chat.external || (input.includeExternal === true && input.query !== "")) &&
             (input.includeArchived || !chat.archived) &&
             (!input.startedOnly || chat.threadId !== null) &&
             (input.projectId === undefined || chat.projectId === input.projectId),
@@ -160,7 +174,8 @@ export const makeChatSearchEngine = (
       };
     };
 
-    const runtimeMatches = Effect.fn("ChatSearchEngine.runtimeMatches")(function* (
+    const historyMatches = Effect.fn("ChatSearchEngine.historyMatches")(function* (
+      history: ChatMessageSource,
       input: ChatMessageSearchInput,
       admitted: { readonly entries: readonly ChatCatalogItem[] },
       matches: RankedMatch[],
@@ -179,8 +194,8 @@ export const makeChatSearchEngine = (
       // the results take: lane, preferred Project, then rank.
       const subjects = new Map<string, HistorySubject>();
       for (const chat of admitted.entries) {
-        const id = indexId(chat);
-        if (!chat.binding || !id) continue;
+        const id = sourceOf(chat) === history ? indexId(chat) : null;
+        if (!id) continue;
         subjects.set(id, {
           threadId: id,
           sessionId: chat.sessionId,
@@ -189,8 +204,9 @@ export const makeChatSearchEngine = (
           ...(chat.archived ? { archived: true } : {}),
           ...(preferred(chat, input) ? { preferred: true } : {}),
         });
-        if (chat.binding.kind === "native") nativeChats.set(id, chat);
-        else runtimeChats.set(`${chat.binding.runtimeId}\0${id}`, chat);
+        if (chat.binding?.kind === "runtime")
+          runtimeChats.set(`${chat.binding.runtimeId}\0${id}`, chat);
+        else nativeChats.set(id, chat);
       }
       const shown = () =>
         new Set(
@@ -215,6 +231,7 @@ export const makeChatSearchEngine = (
                 limit: input.limit,
               }
             : { query: input.query, cursor, limit: input.limit },
+          history,
         );
         if (page.runtimeId === null && subjects.size === 0)
           return { incomplete: false, hasMore: false };
@@ -306,16 +323,16 @@ export const makeChatSearchEngine = (
       const catalogMatch = prepareChatCatalog(candidates, query, input.query, now);
       const observedStrong = [...catalogMatch.strongWords];
       const metadata = catalogMatch.facts.flatMap(({ entry, metadata }) => {
-        if (!entry.binding || !entry.threadId || !metadata.withTypos.some((rank) => rank !== null))
-          return [];
+        const threadId = indexId(entry);
+        if (!threadId || !metadata.withTypos.some((rank) => rank !== null)) return [];
         return [
           {
-            threadId:
-              entry.binding.kind === "native"
-                ? nativeSearchThreadId(entry.binding.hostId, entry.threadId)
-                : entry.threadId,
-            withoutTypos: metadata.withoutTypos,
-            withTypos: metadata.withTypos,
+            source: sourceOf(entry),
+            ranks: {
+              threadId,
+              withoutTypos: metadata.withoutTypos,
+              withTypos: metadata.withTypos,
+            },
           },
         ];
       });
@@ -336,26 +353,41 @@ export const makeChatSearchEngine = (
         const match = catalogMatchesFor().get(sessionId);
         return match?.kind === "metadata" && match.rank.word;
       };
-      const source = yield* sourceResult(
-        "runtime",
-        (matches) =>
-          runtimeMatches(input, admitted, matches, {
-            metadata,
-            strongWords: catalogMatch.strongWords,
-            observedStrong,
-            now,
-            suppressHistory,
-          }),
-        "3 seconds",
+      // Conversations held outside Nodex have an index of their own. It is asked only when the
+      // search may return one.
+      const histories: readonly ChatMessageSource[] = admitted.entries.some((chat) => chat.external)
+        ? ["runtime", "external"]
+        : ["runtime"];
+      const sources = yield* Effect.forEach(
+        histories,
+        (history) =>
+          sourceResult(
+            history,
+            (matches) =>
+              historyMatches(history, input, admitted, matches, {
+                metadata: metadata.flatMap(({ source, ranks }) =>
+                  source === history ? [ranks] : [],
+                ),
+                strongWords: catalogMatch.strongWords,
+                observedStrong,
+                now,
+                suppressHistory,
+              }),
+            "3 seconds",
+          ),
+        { concurrency: histories.length },
       );
-      const sources = [source];
       const catalogMatches = catalogMatchesFor();
+      // One index cannot know the other holds every word as typed, and misspellings then give way.
+      const typosGiveWay =
+        histories.length > 1 && observedStrong.length > 0 && observedStrong.every(Boolean);
       const ranked = sources
         .flatMap((source) => source.matches)
         .flatMap((match) => {
           const { chat, snippet, role, historyMatch } = match;
           const rank = scoreMessageSearch(match, chatSearchSubject(chat), now);
           if (suppressHistory(chat.sessionId)) return [];
+          if (typosGiveWay && match.wordQuality && typoQualities.has(match.wordQuality)) return [];
           return [
             {
               entry: chat,
@@ -400,7 +432,7 @@ export const makeChatSearchEngine = (
       return {
         matches: distinct.slice(0, input.limit).map(({ render }) => render()),
         sources: sources.map((source) => source.state),
-        truncated: distinct.length > input.limit || source.hasMore === true,
+        truncated: distinct.length > input.limit || sources.some((source) => source.hasMore),
       } satisfies ChatMessagesRanked;
     });
 
@@ -451,6 +483,7 @@ export const makeChatSearchEngine = (
           rankCatalog(
             catalogOf(catalog).entries.filter(
               (entry) =>
+                !entry.external &&
                 Boolean(entry.archived) === archived &&
                 (projectId === undefined || entry.projectId === projectId),
             ),

@@ -3472,6 +3472,7 @@ export function WorkbenchRuntime({
     setPendingWorktreeClientThreadId,
     setSettingsPath,
     setAutomationsPath,
+    openAgentSettings,
     onOpenProjectSessionInNewWindow,
     commandKeymapState,
     setCommandPaletteOpen,

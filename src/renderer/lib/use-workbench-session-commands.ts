@@ -1,6 +1,16 @@
 import { flushSync } from "react-dom";
 import { captureNewChatDraft } from "@/features/local-conversation/view/composer/composer-draft-state";
-import { getConcretePersistedAtom, preloadPersistedAtom, useMaitaiStore } from "./maitai";
+import {
+  appScope,
+  getConcretePersistedAtom,
+  preloadPersistedAtom,
+  useMaitaiStore,
+  useScopeHandle,
+} from "./maitai";
+import { openModal } from "./modal-registry";
+import { externalConversationId } from "../../shared/external-history";
+import { claudeAgent } from "../../shared/agents/claude";
+import type { AgentSettingsKind } from "./agent-settings-navigation";
 import {
   agentRuntimeChoiceKey,
   agentRuntimeComposerChoicesAtom,
@@ -22,6 +32,7 @@ import { collectCodexSubagentThreadIds } from "../../shared/codex-subagent-metad
 import { conversationTurnsWithOverlay } from "../../shared/codex-conversation-state/codex-conversation-state";
 import { readLocalConversation } from "@/features/local-conversation/local-conversation-store";
 import {
+  lazy,
   useLayoutEffect,
   useCallback,
   useEffect,
@@ -137,6 +148,11 @@ import { resolveChatSessionForThreadId } from "./chat-session-for-thread";
 import { findKnownChat } from "./known-chat";
 import type { ChatSearchReveal } from "./chat-search-reveal";
 import type { WorkbenchSessionCatalogEntry } from "./workbench-window-state";
+
+const ExternalConversationDialog = lazy(async () => ({
+  default: (await import("@/features/external-history/external-conversation-dialog"))
+    .ExternalConversationDialog,
+}));
 
 /** A chat whose Agent Runtime binding the window already holds. */
 function runtimeBound<
@@ -268,6 +284,7 @@ interface WorkbenchSessionCommandsInput {
   ) => void;
   readonly setSettingsPath: (path: string | null) => void;
   readonly setAutomationsPath: (path: string | null) => void;
+  readonly openAgentSettings: (kind?: AgentSettingsKind) => void;
   readonly onOpenProjectSessionInNewWindow?: (session: ProjectSession) => Promise<void>;
   readonly commandKeymapState?: CommandKeymapState | null;
   readonly setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>;
@@ -468,6 +485,7 @@ export function useWorkbenchSessionCommands({
   setPendingWorktreeClientThreadId,
   setSettingsPath,
   setAutomationsPath,
+  openAgentSettings,
   onOpenProjectSessionInNewWindow,
   commandKeymapState,
   setCommandPaletteOpen,
@@ -479,6 +497,7 @@ export function useWorkbenchSessionCommands({
   const launchAgentRuntimeSession = useAgentRuntimeSessionLaunch();
   const windowOwner = useWorkbenchWindowOwner();
   const store = useMaitaiStore();
+  const appHandle = useScopeHandle(appScope);
   const { holdPlace, inheritForkedScene } = windowOwner;
   const panelControllerRef = useRef(controller);
   useLayoutEffect(() => {
@@ -548,10 +567,8 @@ export function useWorkbenchSessionCommands({
   );
 
   /** Opens a chat from what the window already holds; only an unknown chat is read first. */
-  const openProjectSessionById = useCallback(
-    async (sessionId: string, reveal?: ChatSearchReveal): Promise<void> => {
-      const normalizedSessionId = sessionId.trim();
-      if (!normalizedSessionId) throw new Error("Chat ID is required");
+  const openOwnSessionById = useCallback(
+    async (normalizedSessionId: string, reveal?: ChatSearchReveal): Promise<void> => {
       const placement = reveal ? { reveal } : undefined;
       const listed = knownSessions.find((session) => session.id === normalizedSessionId);
       if (listed) {
@@ -575,6 +592,24 @@ export function useWorkbenchSessionCommands({
       selectSession(session, placement);
     },
     [knownSessions, openSessionEntry, queryClient, selectSession, sessionCatalog],
+  );
+
+  /** Opens any chat a search or link can name. One held outside Nodex is read in a dialog. */
+  const openProjectSessionById = useCallback(
+    async (sessionId: string, reveal?: ChatSearchReveal): Promise<void> => {
+      const normalizedSessionId = sessionId.trim();
+      if (!normalizedSessionId) throw new Error("Chat ID is required");
+      const conversationId = externalConversationId(normalizedSessionId);
+      if (conversationId === null) await openOwnSessionById(normalizedSessionId, reveal);
+      else
+        openModal(appHandle, ExternalConversationDialog, {
+          conversationId,
+          reveal,
+          onOpenSession: openOwnSessionById,
+          onOpenAgentSettings: () => openAgentSettings(claudeAgent.settingsAnchor),
+        });
+    },
+    [appHandle, openAgentSettings, openOwnSessionById],
   );
 
   /** Opens a Page's linked chat, telling the person when it is gone instead of failing silently. */

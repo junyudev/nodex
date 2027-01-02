@@ -840,6 +840,15 @@ export const settingsMessages = defineMessages({
     defaultMessage:
       "Count tokens, models and messages from your Claude Code and Codex history on this computer, for Insights and your agents. Nodex keeps only the counts.",
   },
+  generalExternalHistoryLabel: {
+    id: "externalHistory.settings.label",
+    defaultMessage: "Search Claude Code chats",
+  },
+  generalExternalHistoryDescription: {
+    id: "externalHistory.settings.description",
+    defaultMessage:
+      "Let you and your agents find chats you had with Claude Code in a terminal or another app. Nodex keeps a copy of them on this computer.",
+  },
   generalLinkFaviconLabel: {
     id: "settings.general.linkFavicons.label",
     defaultMessage: "Website icons for links",
@@ -1909,6 +1918,11 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.generalAgentHistoryLabel,
             settingsMessages.generalAgentHistoryDescription,
             ["Insights", "usage history", "tokens", "Claude Code", "Codex"],
+          ),
+          entry(
+            settingsMessages.generalExternalHistoryLabel,
+            settingsMessages.generalExternalHistoryDescription,
+            ["terminal", "history", "sessions"],
           ),
           entry(
             settingsMessages.generalLinkFaviconLabel,

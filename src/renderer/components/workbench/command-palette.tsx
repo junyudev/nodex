@@ -8,6 +8,7 @@ import { customizeItemKey, type CustomizeItem } from "@/features/plugins/customi
 import { CustomizeItemOpenerContext } from "./customize-item-opener-context";
 import type { FileSearchScope, FileSearchMatch } from "../../../shared/file-search";
 import {
+  lazy,
   type ComponentProps,
   useContext,
   useEffect,
@@ -43,6 +44,9 @@ import {
   type CommandPaletteShellCommandContext,
   type CommandPaletteShellCommandHandlers,
 } from "@/lib/command-palette-commands";
+import { EXTERNAL_CHATS_OFFER_ID } from "@/lib/command-palette-sections";
+import { appScope, useScopeHandle } from "@/lib/maitai";
+import { openModal } from "@/lib/modal-registry";
 import { configureInteractivePageSearch } from "@/lib/interactive-page-search";
 import type { SpaceSwitchCommands } from "@/features/spaces/space-switching";
 import { readSnoozeCommand, type SnoozeCommand } from "@/lib/snooze-palette-commands";
@@ -57,6 +61,11 @@ import {
   settingsCommandId,
   type SettingsSectionId,
 } from "./workbench-settings-sections";
+
+const ExternalHistoryAccessDialog = lazy(async () => ({
+  default: (await import("@/features/external-history/external-history-access"))
+    .ExternalHistoryAccessDialog,
+}));
 
 export interface CustomizePaletteResult {
   readonly item: Extract<
@@ -270,6 +279,7 @@ function CommandPaletteContents({
     onOpenSettingsSection,
   } = palette;
   const intl = useIntl();
+  const appHandle = useScopeHandle(appScope);
   const openCustomizeItem = useContext(CustomizeItemOpenerContext);
   const offeredComponents = useOfferedAppComponentIds(open && onOpenSettingsSection !== undefined);
   const isMac = isMacPlatform();
@@ -371,6 +381,14 @@ function CommandPaletteContents({
       return;
     }
     if (item.disabled) return;
+    if (item.id === EXTERNAL_CHATS_OFFER_ID) {
+      // Saying yes returns to the words that were being searched, which the palette remembers.
+      openModal(appHandle, ExternalHistoryAccessDialog, {
+        granting: true,
+        onGranted: () => palette.onOpenChange(true),
+      });
+      return;
+    }
     const customizeResult = customizeResultsById.get(item.id);
     if (customizeResult) {
       openCustomizeItem?.(customizeResult.item, { title: customizeResult.title });

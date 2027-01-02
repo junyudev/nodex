@@ -1524,6 +1524,25 @@ provides attribution, and removing it drops Agent authorship.
 
 See [usage history](product-specs/usage-history-behavior.md).
 
+### Claude Code chats outside Nodex
+
+- **The grant.** Keeping the content of these chats needs an explicit per-Profile grant separate from
+  Agent history access. Only the person gives it, in a Nodex dialog. Its channels accept the trusted
+  Nodex window alone, and no Agent or Mod tool reads or changes it. The store file is the grant: without the file nothing is
+  read beyond the names of session files.
+- **Withdrawing.** Withdrawing stops a read in progress and deletes the store with its write-ahead
+  log before it reports success.
+- **What is kept.** Messages, command lines and changed paths, in plain text in the Profile's
+  directory with the same file protection as the execution store. Tool output and thinking are not
+  kept. A secret someone typed into Claude Code is kept with its message, and outlives Claude Code's own copy.
+- **Who reads it.** The person's windows and their own Agents, whose model provider receives what an
+  Agent reads. A call another Member makes through a Space is refused, and a Space host holds no such store.
+- **Where paths come from.** Main derives the homes from the Profile's own Claude settings. A caller
+  names a conversation by its id and never a path.
+- Backups and Profile snapshots leave the store out, and logs name files but never their content.
+
+See [Claude Code chats outside Nodex](product-specs/external-history-behavior.md).
+
 ## Current Gaps
 
 - Security logging/auditing is still local-first and not audit-grade. Backend logs redact common secret-bearing fields (for example authorization headers, tokens, API keys, passwords, cookies, and session values) before writing JSON-line log records; optional Sentry crash diagnostics are for failure triage, not an audit trail.

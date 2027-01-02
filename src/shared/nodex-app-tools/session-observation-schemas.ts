@@ -223,7 +223,7 @@ export const sessionObservationToolCatalog: readonly Tool[] = [
   {
     name: "read_session",
     description:
-      "Read a Session without opening or resuming it; omit sessionId for your own. view messages returns messages and plans; activity returns typed JSON with tools and file changes. newest_first pages older items; oldest_first reads forward and its tailCursor resumes later appends. Keep page and content cursors separate. Use itemId to read a search hit; execution.threadId selects a child execution.",
+      "Read a Session without opening or resuming it; omit sessionId for your own. view messages returns messages and plans; activity returns typed JSON with tools and file changes. newest_first pages older items; oldest_first reads forward and its tailCursor resumes later appends. Keep page and content cursors separate. Use itemId to read a search hit; execution.threadId selects a child execution. A claude-code: id from search is a chat held outside Nodex: it can only be read.",
     inputSchema: toolInputSchema(sessionObservationSchemas.read_session),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
