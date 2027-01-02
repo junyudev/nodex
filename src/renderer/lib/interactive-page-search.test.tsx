@@ -77,3 +77,34 @@ test("ignores enrichment from an earlier query while keeping live instant matche
   expect(hook.result.current.enrichment).toBe("settled");
   expect(hook.result.current.rows[0]?.title).toBe("enriched");
 });
+
+test("an open search finds a picture that is read later, and then rests", async () => {
+  vi.useFakeTimers();
+  try {
+    const coverage = (state: "indexing" | "complete") => [{ source: "pictures" as const, state }];
+    let read = false;
+    invoke.mockReset();
+    invoke.mockImplementation(async (_channel, _input: FindRequest, phase: FindPhase) =>
+      phase === "instant"
+        ? findFixture(phase)
+        : read
+          ? findFixture(phase, [pageFindHit(page("Receipt"))], { coverage: coverage("complete") })
+          : findFixture(phase, [], { coverage: coverage("indexing") }),
+    );
+    const hook = renderHook(() => useInteractivePageSearch({ query: "latte" }));
+    const pass = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    await pass(1_000);
+    expect(hook.result.current).toMatchObject({ rows: [], enrichment: "settled" });
+    read = true;
+    await pass(10_000);
+    expect(hook.result.current.rows[0]?.title).toBe("Receipt");
+    const searches = invoke.mock.calls.length;
+    await pass(120_000);
+    expect(invoke).toHaveBeenCalledTimes(searches);
+  } finally {
+    vi.useRealTimers();
+  }
+});

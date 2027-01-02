@@ -38,6 +38,8 @@ export interface FindEvidence {
   readonly field: string;
   readonly parts: readonly PageSearchTextPart[];
   readonly anchor?: FindAnchor;
+  /** The picture whose recognized words matched. */
+  readonly fileId?: string;
 }
 
 interface FindHitFields {
@@ -57,9 +59,18 @@ export type FindHit = FindHitFields &
   );
 
 export interface FindCoverage {
-  readonly source: "pages" | "blocks" | "chat_catalog" | "runtime" | "external" | "codex";
+  readonly source:
+    | "pages"
+    | "blocks"
+    | "pictures"
+    | "chat_catalog"
+    | "runtime"
+    | "external"
+    | "codex";
   readonly truncated?: boolean;
   readonly state: "complete" | "pending" | "indexing" | "partial" | "unavailable" | "timed_out";
+  /** Pictures in the whole Library whose words cannot be found yet. */
+  readonly waiting?: number;
 }
 
 export interface FindResponse {

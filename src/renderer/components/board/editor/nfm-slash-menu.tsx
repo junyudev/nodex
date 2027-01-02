@@ -99,6 +99,7 @@ import {
   type MentionSuggestionRank,
 } from "@/lib/editor-model/mention-suggestion-model";
 import type { CommandPaletteHighlightSegment } from "@/lib/command-palette-highlight";
+import { PictureTextLabel, startsPictureText } from "@/components/shared/search-match-text";
 import { StatusIcon } from "@/lib/status-presentation";
 import { contentRoutingContextKey } from "../../../../shared/content-routing-context";
 import { NFM_TURN_INTO_DEFINITIONS } from "@/lib/nfm-turn-into-targets";
@@ -628,6 +629,7 @@ function renderSuggestionSegments(
       key={`${keyPrefix}:${index}`}
       className={segment.highlight ? "font-medium text-token-foreground" : undefined}
     >
+      {startsPictureText(segments, index) ? <PictureTextLabel /> : null}
       {segment.text}
     </span>
   ));

@@ -15,6 +15,7 @@ export type {
   PageSearchCoverage,
   PageSearchResult,
   PageSearchTextPart,
+  PictureSearchCoverage,
   PageCreatePlacement,
   RecurrenceConfig,
   RecurrenceFrequency,

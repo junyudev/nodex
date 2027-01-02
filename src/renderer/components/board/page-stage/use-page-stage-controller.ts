@@ -57,6 +57,8 @@ interface UsePageStageControllerResult {
   onRetryRelatedChats?: () => Promise<void> | void;
   onLoadMoreRelatedChats?: () => Promise<void> | void;
   openPageFile?: PageStageProps["onOpenPageFile"];
+  /** Where the search result that opened this Page points, while the Page is in front. */
+  searchReveal?: PageStageProps["searchReveal"];
   handleClose: () => Promise<void>;
   handleDelete: () => Promise<void>;
   handleToggleContentWidth: () => void;
@@ -383,7 +385,8 @@ export function usePageStageController(
   };
 
   // A search hit opens the rich editor for this surface, without changing the default.
-  if (props.searchReveal && props.isActivePanelTab !== false && showRawContent) {
+  const searchReveal = isActivePanelTab ? props.searchReveal : undefined;
+  if (searchReveal && searchReveal.target.place !== "file" && showRawContent) {
     setShowRawContent(false);
   }
 
@@ -431,6 +434,7 @@ export function usePageStageController(
     onRetryRelatedChats,
     onLoadMoreRelatedChats,
     openPageFile: props.onOpenPageFile,
+    searchReveal,
     handleClose,
     handleDelete,
     handleToggleContentWidth,

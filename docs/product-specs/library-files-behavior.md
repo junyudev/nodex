@@ -44,6 +44,9 @@ occupying the details body. Versions precede Uses in full-width stacked sections
 their headings use normal capitalization. Action failures and the selected
 historical version remain visible in context.
 
+Searching the catalog matches File names and, for pictures, the words in them.
+A picture found by its words shows them in place of its size and date.
+
 The catalog covers the current Profile Library in every Project context. When the surface is opened for a particular Page, `Add to Page`
 creates only that Page's entry after asking for a path. The picker supplies the
 File name as an editable default, rejects an occupied explicit path, and excludes
@@ -64,6 +67,33 @@ items from being attempted. The selection remains bounded to 100 Files and
 File creation and each immutable version record a Core-derived Actor. Execution
 Project identity is separate from the Member, delegated Agent or Service that
 changed the File.
+
+## Words in pictures
+
+On macOS, Nodex recognizes the Chinese and English words in Library pictures, so a
+search for them finds the picture. Recognition happens on the computer that hosts the
+Space; pictures are not uploaded for it. It covers every picture in the Library, in a
+Page body, a Canvas, Page Files or only the catalog. A picture that exists only in a
+chat is not a Library File and is not read.
+
+The words belong to the picture's content. They are not added to the Page, its
+history, Markdown, copies or exports, and they follow the picture: Nodex finds it
+through the Pages that show or keep it now. The same content is read once, however
+many Files, Pages or versions hold it.
+
+People find pictures in the command palette, a new tab, Page mentions and links, and
+`Library files`. Agents find them with `search`, `nodex search` and SQL `search_hits`.
+Every result says that the words come `In a picture`, since they can be misread. What
+people wrote ranks first. Typos are corrected against a picture's words only when no
+Page spells the query's word. Database View search does not look into pictures.
+
+A new picture can be found a moment after it is added. Older pictures are read in the
+background, newest first, one at a time. On battery power, only pictures from the last
+day are read and the rest wait. A search that could not look at every picture says how
+many are left: they are still being read, could not be read, or are on a computer that
+cannot read pictures, such as a Linux or Windows host. While pictures are being
+read, an open search updates on its own, after two seconds at first and then less often,
+but at least every half minute.
 
 ## Page relationships
 

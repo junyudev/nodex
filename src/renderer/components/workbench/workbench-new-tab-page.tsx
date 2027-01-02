@@ -32,6 +32,7 @@ import {
 } from "@/features/browser-sidebar/browser-new-tab-list";
 import { ShortcutKeycaps } from "@/components/ui/shortcut-keycaps";
 import { StatusIcon } from "@/lib/status-presentation";
+import { MatchText } from "@/components/shared/search-match-text";
 import type { PageSearchTextPart } from "@/lib/types";
 import { readWorkbenchAgentContext } from "@/lib/workbench-agent-context";
 import { resolveFileResourceIcon } from "@/components/shared/file-resource-icon";
@@ -342,22 +343,6 @@ function ContentGlyph({ item }: { readonly item: SpaceContentItem }) {
     return <CanvasIcon className="icon-xs text-token-charts-orange" />;
   }
   return <BoardIcon className="icon-xs text-token-charts-green" />;
-}
-
-/** Matched text gains weight and full contrast; the rest keeps its line's colour. */
-function MatchText({ parts }: { readonly parts: readonly PageSearchTextPart[] }) {
-  let offset = 0;
-  return parts.map(({ text, highlighted }) => {
-    const start = offset;
-    offset += text.length;
-    return highlighted ? (
-      <span key={start} className="font-medium text-token-text-primary">
-        {text}
-      </span>
-    ) : (
-      text
-    );
-  });
 }
 
 const hasHighlight = (parts: readonly PageSearchTextPart[] | undefined) =>

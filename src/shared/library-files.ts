@@ -3,6 +3,7 @@ import type { components } from "@nodex/core-protocol";
 type Schemas = components["schemas"];
 export type LibraryFile = Schemas["LibraryFile"];
 export type LibraryFilePage = Schemas["LibraryFilePage"];
+export type LibraryFilePictureMatch = Schemas["LibraryFilePictureMatch"];
 export type LibraryFilePresentation = Schemas["LibraryFilePresentation"];
 export type LibraryFileReadBinding = Schemas["LibraryFileReadBinding"];
 export type LibraryFileReadSource = Schemas["LibraryFileReadSource"];

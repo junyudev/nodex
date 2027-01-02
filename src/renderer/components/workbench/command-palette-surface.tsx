@@ -62,6 +62,11 @@ import {
   SidePanelSideChatIcon,
   SidebarVisibleIcon,
 } from "@/components/shared/icons";
+import {
+  PictureCoverageMessage,
+  PictureTextLabel,
+  startsPictureText,
+} from "@/components/shared/search-match-text";
 import { hasOpenNodexFloatingEscapeLayer } from "@/components/ui/floating-surface";
 import {
   getCommandPaletteScopes,
@@ -383,6 +388,7 @@ function renderSegments(segments: Array<CommandPaletteHighlightSegment>, keyPref
       // Matches gain weight and full contrast; everything else keeps its line's own colour.
       className={segment.highlight ? "font-medium text-token-foreground" : undefined}
     >
+      {startsPictureText(segments, index) ? <PictureTextLabel /> : null}
       {segment.text}
     </span>
   ));
@@ -979,6 +985,7 @@ export const CommandPaletteSurface = forwardRef<
     selectedProject ? [selectedProject.id] : undefined,
   );
   const pageSource = find.response?.coverage.find((source) => source.source === "pages");
+  const pictureSource = find.response?.coverage.find((source) => source.source === "pictures");
   const usePreview = !find.response || pageSource?.state === "unavailable";
   const pagePreview = usePageMetadataPreview({
     enabled: open && Boolean(pageSearchPlan) && !injectedPageSearchBatch && usePreview,
@@ -1003,6 +1010,12 @@ export const CommandPaletteSurface = forwardRef<
             : "success",
         error: null,
         coverage: pageSource?.state === "indexing" ? "indexing" : undefined,
+        pictures:
+          pictureSource?.state === "indexing" ||
+          pictureSource?.state === "partial" ||
+          pictureSource?.state === "unavailable"
+            ? { state: pictureSource.state, waiting: pictureSource.waiting ?? 0 }
+            : undefined,
         truncated: pageSource?.truncated,
       },
     [
@@ -1015,6 +1028,7 @@ export const CommandPaletteSurface = forwardRef<
       find.pending,
       find.failed,
       pageSource,
+      pictureSource,
     ],
   );
   const visibleModel = useMemo(
@@ -1589,6 +1603,11 @@ export const CommandPaletteSurface = forwardRef<
                 id="workbench.commandPaletteSurface.stillIndexingPages"
                 defaultMessage="Still indexing Pages. Some matches may not appear yet."
               />
+            </SearchStatusRow>
+          ) : null}
+          {visibleModel.unsearchedPictures ? (
+            <SearchStatusRow>
+              <PictureCoverageMessage coverage={visibleModel.unsearchedPictures} />
             </SearchStatusRow>
           ) : null}
           {visibleModel.chatSearchTruncated ||

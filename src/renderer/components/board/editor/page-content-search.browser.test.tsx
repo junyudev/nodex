@@ -310,7 +310,12 @@ test("Page reveal activates the addressed Block and focused child editors retain
       preferredDomain: "page",
       contextId: "child",
       query: "migration",
-      pageReveal: { kind: "page-search", blockId: "second-child", text: "migration" },
+      pageReveal: {
+        kind: "page-search",
+        place: "text",
+        blockId: "second-child",
+        text: "migration",
+      },
     });
   });
   await waitFor(() => expect(getNfmSearchState(child).activeIndex).toBe(1));
@@ -322,7 +327,12 @@ test("Page reveal activates the addressed Block and focused child editors retain
       preferredDomain: "page",
       contextId: "child",
       query: "migration",
-      pageReveal: { kind: "page-search", blockId: "second-child", text: "migration" },
+      pageReveal: {
+        kind: "page-search",
+        place: "text",
+        blockId: "second-child",
+        text: "migration",
+      },
     });
   });
   await waitFor(() => expect(find.state.loadingDomain).toBeNull());

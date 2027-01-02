@@ -120,7 +120,7 @@ describe("Workbench Space content items", () => {
       titleParts: firstHit.titleParts,
       excerptParts: firstHit.excerptParts,
       searchMatches: firstHit.matches,
-      reveal: { kind: "page-search", blockId: "release-block", text: "release" },
+      reveal: { kind: "page-search", place: "text", blockId: "release-block", text: "release" },
     });
     expect(items[2]?.titleParts).toBeUndefined();
     expect(items[2]?.excerptParts).toBeUndefined();

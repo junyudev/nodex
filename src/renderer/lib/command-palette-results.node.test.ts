@@ -256,7 +256,46 @@ describe("command palette page results", () => {
         ],
         projects: [project],
       });
-      expect(page?.reveal).toEqual({ kind: "page-search", blockId: "block:one", text: "迁移" });
+      expect(page?.reveal).toEqual({
+        kind: "page-search",
+        place: "text",
+        blockId: "block:one",
+        text: "迁移",
+      });
+    });
+
+    test("says that words were recognized in a picture and opens where the picture is", () => {
+      const parts = [
+        { text: "季度", highlighted: false, picture: true },
+        { text: "营收", highlighted: true, picture: true },
+      ];
+      const found = (blockId: string | null) =>
+        buildCommandPalettePagesFromSearchResults({
+          results: [
+            result({
+              excerpt: "季度营收",
+              excerptParts: parts,
+              matches: [
+                { source: "picture", quality: "exact", fileId: "file:chart", blockId, parts },
+              ],
+            }),
+          ],
+          projects: [project],
+        })[0];
+      expect(found("block:chart")?.searchPreview?.segments).toEqual([
+        { text: "季度", highlight: false, picture: true },
+        { text: "营收", highlight: true, picture: true },
+      ]);
+      expect(found("block:chart")?.reveal).toEqual({
+        kind: "page-search",
+        place: "picture",
+        blockId: "block:chart",
+      });
+      expect(found(null)?.reveal).toEqual({
+        kind: "page-search",
+        place: "file",
+        fileId: "file:chart",
+      });
     });
 
     test("treats an empty-query Core request as pending until its batch arrives", () => {

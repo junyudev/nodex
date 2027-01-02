@@ -64,12 +64,27 @@ const mapPageMatch = (match: CorePageMatch) => {
       excerpt: match.excerpt,
     } as const;
   }
+  if (match.source === "picture") {
+    return {
+      source: match.source,
+      quality: match.quality,
+      fileId: match.file_id,
+      blockId: match.block_id ?? null,
+      excerpt: match.excerpt,
+    } as const;
+  }
   return {
     source: match.source,
     quality: match.quality,
     excerpt: match.excerpt,
   } as const;
 };
+
+const BLOCK_SOURCES = {
+  document_title: "title",
+  document_block: "body",
+  picture: "picture",
+} as const;
 
 const mapResult = (result: CoreSearchResult) => {
   if (result.kind === "page") {
@@ -87,7 +102,7 @@ const mapResult = (result: CoreSearchResult) => {
     id: result.id,
     blockType: result.block_type,
     ownerPageId: result.owner_page_id,
-    source: result.source === "document_title" ? ("title" as const) : ("body" as const),
+    source: BLOCK_SOURCES[result.source],
     quality: result.quality,
     excerpt: result.excerpt,
   } as const;
@@ -141,6 +156,7 @@ export async function readNativeSearch(
           results: snapshot.value.items.map(mapResult),
           ...(snapshot.value.truncated ? { truncated: true } : {}),
           coverage: snapshot.value.coverage ?? "complete",
+          pictureCoverage: snapshot.value.picture_coverage,
         },
         page: {
           hasMore: snapshot.value.has_more,

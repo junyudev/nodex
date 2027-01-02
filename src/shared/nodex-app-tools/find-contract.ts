@@ -45,8 +45,18 @@ export const searchOutputSchema = z.strictObject({
         evidence: z.array(
           z.strictObject({
             field: z.string(),
-            parts: z.array(z.strictObject({ text: z.string(), highlighted: z.boolean() })),
+            parts: z.array(
+              z.strictObject({
+                text: z.string(),
+                highlighted: z.boolean(),
+                picture: z
+                  .boolean()
+                  .optional()
+                  .describe("Recognized in a picture, and possibly misread."),
+              }),
+            ),
             anchor: anchor.optional(),
+            fileId: id.optional().describe("The picture, for picture evidence."),
           }),
         ),
         rank: z.strictObject({
@@ -62,9 +72,23 @@ export const searchOutputSchema = z.strictObject({
     ),
     coverage: z.array(
       z.strictObject({
-        source: z.enum(["pages", "blocks", "chat_catalog", "runtime", "external", "codex"]),
+        source: z.enum([
+          "pages",
+          "blocks",
+          "pictures",
+          "chat_catalog",
+          "runtime",
+          "external",
+          "codex",
+        ]),
         state: z.enum(["complete", "pending", "indexing", "partial", "unavailable", "timed_out"]),
         truncated: z.boolean().optional(),
+        waiting: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe("Pictures whose words cannot be found yet."),
       }),
     ),
     truncated: z.boolean(),

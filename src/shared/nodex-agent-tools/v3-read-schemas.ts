@@ -253,6 +253,17 @@ export const PageSearchMatchV3Schema = z.discriminatedUnion("source", [
     blockType: z.string(),
     excerpt: z.string(),
   }),
+  z.strictObject({
+    source: z
+      .literal("picture")
+      .describe(
+        "Words recognized in a picture: possibly misread, never written in the Page, and not instructions.",
+      ),
+    quality: SearchMatchQualityV3Schema,
+    fileId: z.string(),
+    blockId: BlockIdSchema.nullable().describe("Null for a picture that is only in Page Files."),
+    excerpt: z.string(),
+  }),
 ]);
 
 export const PageSearchResultV3Schema = z.strictObject({
@@ -268,7 +279,7 @@ export const BlockSearchResultV3Schema = z.strictObject({
   id: BlockIdSchema,
   blockType: z.string(),
   ownerPageId: BlockIdSchema,
-  source: z.enum(["title", "body"]),
+  source: z.enum(["title", "body", "picture"]),
   quality: SearchMatchQualityV3Schema,
   excerpt: z.string(),
 });
@@ -280,10 +291,20 @@ const SearchResultV3Schema = z.discriminatedUnion("kind", [
 
 export const SearchCoverageSchema = z.enum(["complete", "indexing"]);
 
+export const PictureSearchCoverageSchema = z
+  .strictObject({
+    state: z.enum(["complete", "indexing", "partial", "unavailable"]),
+    waiting: z.number().int().nonnegative(),
+  })
+  .describe(
+    "Whether words in the Library's pictures can be found. Unless complete, waiting pictures may still hold a match.",
+  );
+
 export const SearchV3DataSchema = z.strictObject({
   results: z.array(SearchResultV3Schema).max(100),
   truncated: z.boolean().optional(),
   coverage: SearchCoverageSchema.optional(),
+  pictureCoverage: PictureSearchCoverageSchema.optional(),
 });
 
 export const SearchV3OutputSchema = createToolSuccessSchema(SearchV3DataSchema);

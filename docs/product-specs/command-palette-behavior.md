@@ -174,23 +174,30 @@ classes.
 Find searches every readable Library Page, including standalone Pages and
 Pages in Databases without a Project. It puts active results before archived
 results and prefers the active Project within each group before limiting the
-answer. Matching can span the Page key, ID, title, Properties, and body Blocks.
+answer. Matching can span the Page key, ID, title, Properties, body Blocks, and
+the [words in pictures](library-files-behavior.md#words-in-pictures) the Page shows or keeps.
 Strong matches lead loose matches within each placement group. Page key and ID
-lead each tier, followed by title, Property values, body, and context. A phrase
+lead each tier, followed by title, Property values, body, and context. Words in a
+picture rank with context, so a Page that says them in its text comes first. A phrase
 in one field or Block breaks ties, followed by recent use, relevance, edit time,
 and stable identity.
 
 Keys, titles, IDs, and Properties appear first. Body evidence and loose matches
 follow, with the relative order of already shown results preserved. While body
 coverage is incomplete, Pages shows “Still indexing Pages. Some matches may not
-appear yet.” Use a Database View for structured filtering.
+appear yet.” Pictures whose words could not be searched have a note of their own.
+Use a Database View for structured filtering.
 
 ### Page result presentation
 
 Rows show a Page icon, the Page key and title, and a fixed-width location column at the trailing edge: the Project's name, or the Page's Library path for Pages outside a Project. Matching title text highlights in place. A second line appears only to explain a match.
 In Pages, compact badges on that line can identify a matching tag, assignee, status, or ID.
 
-Body or Property hits show an excerpt centered on the matched text. Up to three
+Body, picture or Property hits show an excerpt centered on the matched text. `In a
+picture` precedes words that were recognized in one, and their excerpt starts at the
+line that matched. Opening a picture hit scrolls to
+the picture and outlines it for a moment, or opens it in Page Files when the body does
+not show it. Up to three
 fragments can show different contributing words. The excerpt fits one line in All
 and two in Pages. A settled search that reaches its search budget shows
 `More matches exist. Keep typing to narrow them.` below the ranked results.

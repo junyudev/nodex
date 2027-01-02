@@ -105,7 +105,9 @@ function NfmPageLinkPicker({
         if (row.pageId !== hostRuntime.hostPageId || row.matches.length === 0) {
           return [row];
         }
-        const matches = row.matches.filter((match) => match.source !== "body");
+        const matches = row.matches.filter(
+          (match) => match.source !== "body" && match.source !== "picture",
+        );
         if (matches.length === 0) return [];
         return [
           {

@@ -346,6 +346,8 @@ export interface PageSearchInput {
 export interface PageSearchTextPart {
   text: string;
   highlighted: boolean;
+  /** Recognized in a picture: nobody wrote it, and it can be misread. */
+  picture?: boolean;
 }
 
 export type PageSearchMatchQuality =
@@ -376,6 +378,14 @@ export type PageSearchMatch =
       quality: PageSearchMatchQuality;
       blockId: string;
       blockType: string;
+      parts: PageSearchTextPart[];
+    }
+  | {
+      source: "picture";
+      quality: PageSearchMatchQuality;
+      fileId: string;
+      /** The Block that shows the picture; null for a picture in Page Files. */
+      blockId: string | null;
       parts: PageSearchTextPart[];
     };
 
@@ -413,6 +423,9 @@ export interface PageSearchResult {
 
 export type PageSearchCoverage = "complete" | "indexing";
 
+/** Whether the words in the Library's pictures can be found, and how many pictures are left. */
+export type PictureSearchCoverage = CoreProtocolComponents["schemas"]["LibraryPictureCoverage"];
+
 export interface PageSearchSnapshot {
   libraryId: string;
   storeEpoch: string;
@@ -420,6 +433,7 @@ export interface PageSearchSnapshot {
   results: PageSearchResult[];
   truncated?: boolean;
   coverage?: PageSearchCoverage;
+  pictureCoverage?: PictureSearchCoverage;
 }
 
 export interface PageSearchMetadataProperty {

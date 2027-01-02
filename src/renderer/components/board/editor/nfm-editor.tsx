@@ -11,6 +11,7 @@ import {
 } from "@/features/content-search/content-search-context";
 import { CONTENT_SEARCH_INPUT_ID } from "@/features/content-search/content-search-model";
 import { createPageContentSearchSource } from "./page-content-search-source";
+import { revealNfmSearchBlock } from "./search-extension";
 import type {
   PageChatLaunchInput,
   PageChatSend,
@@ -1329,7 +1330,13 @@ function NfmEditorInstance({
       },
       focusBlock: (blockId) => focusNfmEditorBlock(editor, blockId),
       revealSearchMatch: (target) => {
-        if (!editor.domElement || !editor.prosemirrorView || !requestFind) return false;
+        if (target.place === "file") return false;
+        if (!editor.domElement || !editor.prosemirrorView) return false;
+        if (target.place === "picture") {
+          revealNfmSearchBlock(editor, target.blockId, { onScroll: onSearchScroll, mark: true });
+          return true;
+        }
+        if (!requestFind) return false;
         requestFind({
           preferredDomain: "page",
           contextId: pageFindSource.contextId,
@@ -1352,7 +1359,7 @@ function NfmEditorInstance({
         return true;
       },
     }),
-    [editor, pageFindSource.contextId, requestFind],
+    [editor, onSearchScroll, pageFindSource.contextId, requestFind],
   );
 
   useEffect(() => {

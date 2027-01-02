@@ -23,6 +23,12 @@ export async function findContent(
   }
 }
 
+/**
+ * Pictures are read one at a time, many minutes for a large Library, and nothing announces each
+ * one. An open search asks again on its own instead, less often the longer that takes.
+ */
+export const pictureRefreshDelay = (attempt: number) => Math.min(2_000 * 2 ** attempt, 30_000);
+
 interface FindState {
   readonly key: string;
   readonly scopeKey: string;
@@ -48,6 +54,21 @@ export function useFind(
     const search = JSON.parse(input) as FindRequest;
     const accept = (response: FindResponse | null, pending: boolean) =>
       setState({ key, scopeKey, query: search.query, response, pending });
+    const followPictures = (shown: FindResponse, attempt = 0) => {
+      if (
+        !shown.coverage.some(({ source, state }) => source === "pictures" && state === "indexing")
+      )
+        return;
+      timer = setTimeout(() => {
+        void findContent(search, "complete", controller.signal, requestId)
+          .catch(() => shown)
+          .then((response) => {
+            if (controller.signal.aborted) return;
+            if (JSON.stringify(response) !== JSON.stringify(shown)) accept(response, false);
+            followPictures(response, attempt + 1);
+          });
+      }, pictureRefreshDelay(attempt));
+    };
     const load = async () => {
       const instant = await findContent(search, "instant", controller.signal, requestId).catch(
         () => null,
@@ -62,7 +83,9 @@ export function useFind(
       timer = setTimeout(() => {
         void findContent(search, "complete", controller.signal, requestId).then(
           (response) => {
-            if (!controller.signal.aborted) accept(response, false);
+            if (controller.signal.aborted) return;
+            accept(response, false);
+            followPictures(response);
           },
           () => {
             if (!controller.signal.aborted) accept(instant, false);
