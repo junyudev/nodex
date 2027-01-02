@@ -179,7 +179,7 @@ export function PluginDetailActions({
     );
   }
 
-  let primary: ReactNode;
+  let primary: ReactNode = null;
   switch (action) {
     case "uninstalling":
       primary = (
@@ -384,7 +384,9 @@ export function PluginDetailActions({
           })}
         </ToolbarButton>
       ) : null}
-      <AnimatedPrimaryAction measurement={primary}>{primary}</AnimatedPrimaryAction>
+      {primary ? (
+        <AnimatedPrimaryAction measurement={primary}>{primary}</AnimatedPrimaryAction>
+      ) : null}
     </div>
   );
 }

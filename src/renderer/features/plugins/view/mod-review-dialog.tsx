@@ -267,17 +267,19 @@ export function ReviewBody({
             )}
           </ReviewRow>
         )}
-        <ReviewRow
-          label={intl.formatMessage({
-            id: "plugins.folderPluginDialog.agents",
-            defaultMessage: "Agents",
-          })}
-        >
-          {agents}
-          {codexOnly == null ? null : (
-            <span className="block text-token-description-foreground">{codexOnly}</span>
-          )}
-        </ReviewRow>
+        {preview.nodexOnly ? null : (
+          <ReviewRow
+            label={intl.formatMessage({
+              id: "plugins.folderPluginDialog.agents",
+              defaultMessage: "Agents",
+            })}
+          >
+            {agents}
+            {codexOnly == null ? null : (
+              <span className="block text-token-description-foreground">{codexOnly}</span>
+            )}
+          </ReviewRow>
+        )}
       </dl>
       {inPlace ? (
         <p className="text-sm text-token-description-foreground">

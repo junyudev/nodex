@@ -189,7 +189,7 @@ export function PluginInstallationSection({
             onChange={(next) => void changeScope(next)}
           />
         </DetailProperty>
-        {view.nodexOnly ? null : (
+        {view.row.nodexOnly ? null : (
           <DetailProperty
             label={intl.formatMessage({
               id: "plugins.pluginInstallationSection.agents",

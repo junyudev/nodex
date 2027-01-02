@@ -34,6 +34,17 @@ export const runnableServer = ({ transport, vendorAuth }: AgentPluginMcpServer) 
       /^(?:authorization|proxy-authorization|cookie|x-api-key|api-key)$/iu.test(key),
     ));
 
+/** Skills, servers, hooks or apps: the parts of a package that an Agent can use. */
+export const hasAgentParts = (pkg: AgentPluginPackage) =>
+  pkg.skills.some(({ valid }) => valid) ||
+  pkg.mcpServers.length > 0 ||
+  pkg.hooks.length > 0 ||
+  pkg.apps.length > 0;
+
+/** Whether the package only changes Nodex. Native layouts can hold parts Nodex does not read. */
+export const isNodexOnly = (pkg: AgentPluginPackage) =>
+  pkg.layout === "portable-1.0.0" && !hasAgentParts(pkg);
+
 export function describeAgentSupport(pkg: AgentPluginPackage): PluginAgentSupport {
   const limitations: PluginAgentSupport["limitations"] = [
     ...pkg.mcpServers

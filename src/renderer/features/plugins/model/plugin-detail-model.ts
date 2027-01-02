@@ -104,10 +104,11 @@ export type PluginPrimaryAction =
   | "unavailable"
   | "install"
   | "enable"
-  | "try";
+  | "try"
+  | "none";
 
 export function pluginPrimaryAction(input: {
-  readonly row: Pick<PluginRow, "summary" | "actionState">;
+  readonly row: Pick<PluginRow, "summary" | "actionState" | "nodexOnly">;
   readonly pending: "installing" | "uninstalling" | undefined;
 }): PluginPrimaryAction {
   const { row, pending } = input;
@@ -115,7 +116,8 @@ export function pluginPrimaryAction(input: {
   if (pending === "installing") return "installing";
   if (row.summary.availability === "DISABLED_BY_ADMIN") return "disabled_by_admin";
   if (!row.summary.installed) return row.actionState === "unavailable" ? "unavailable" : "install";
-  return row.summary.enabled ? "try" : "enable";
+  if (!row.summary.enabled) return "enable";
+  return row.nodexOnly ? "none" : "try";
 }
 
 /** Which data-sharing notice the page ends with, from how many apps the plugin connects. */

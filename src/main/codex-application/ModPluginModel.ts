@@ -10,7 +10,7 @@ import type {
   PluginRow,
 } from "../../shared/codex-plugin-management";
 import { MODS_MARKETPLACE, MODS_MARKETPLACE_DISPLAY_NAME, modId } from "../../shared/mods/registry";
-import { describeAgentSupport } from "../../host/agent-plugins/PluginCatalog";
+import { describeAgentSupport, isNodexOnly } from "../../host/agent-plugins/PluginCatalog";
 import type { AvailableBundledMod, RegisteredMod } from "../../host/mods/ModRegistry";
 
 function projectInterface(root: string, pkg: AgentPluginPackage): PluginInterface {
@@ -102,6 +102,7 @@ export function modRow(
     stableIdentity: record.id,
     nativeId: record.id,
     origin: record.source,
+    ...(pkg && isNodexOnly(pkg) && { nodexOnly: true }),
     ...(pkg?.mod?.localizations && { localizations: pkg.mod.localizations }),
     localFolder: record.source.kind === "folder" ? record.source.path : null,
     glyphUrl: pkg?.presentation?.glyph ? authorizeLogo(join(root, pkg.presentation.glyph)) : null,
@@ -161,7 +162,6 @@ export function modDetail(
   return {
     mod: pkg?.mod ?? null,
     modDiagnostics: mod.diagnostics,
-    ...(mod.nodexOnly && { nodexOnly: true }),
     row,
     summary,
     projectScope,
