@@ -190,6 +190,8 @@ export const live = (
         isAgentControlled: (identity) => browser.projection.isBrowserUseIdentity(identity),
         onDownloadStarted: browser.downloadStarted,
         onDownloadDone: browser.downloadFinished,
+        claimSave: browser.claimSave,
+        onSaveDone: browser.saveFinished,
         onSnapshot: (snapshot) => {
           projectDownloadState(browser.projection, snapshot);
           callbacks.fork(

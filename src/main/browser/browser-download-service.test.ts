@@ -94,6 +94,8 @@ describe("browser-download-service", () => {
         readonly unknownPage?: boolean;
         readonly onDownloadStarted?: BrowserDownloadRuntimeOptions["onDownloadStarted"];
         readonly onDownloadDone?: BrowserDownloadRuntimeOptions["onDownloadDone"];
+        readonly claimSave?: BrowserDownloadRuntimeOptions["claimSave"];
+        readonly onSaveDone?: BrowserDownloadRuntimeOptions["onSaveDone"];
       } = {},
     ) =>
       Effect.gen(function* () {
@@ -113,6 +115,8 @@ describe("browser-download-service", () => {
           now: options.now ?? (() => 100),
           onDownloadStarted: options.onDownloadStarted,
           onDownloadDone: options.onDownloadDone,
+          claimSave: options.claimSave,
+          onSaveDone: options.onSaveDone,
           onSnapshot: (snapshot) => snapshots.push(snapshot.downloads),
           platform: options.platform,
           resolveIdentity: () => (options.unknownPage ? null : identity),
@@ -246,6 +250,36 @@ describe("browser-download-service", () => {
         const replayEvent = { preventDefault: vi.fn() };
         test.session.emit("will-download", replayEvent, replay, { id: 7 });
         assert.strictEqual(replayEvent.preventDefault.mock.calls.length, 1);
+        yield* Scope.close(test.scope, Exit.void);
+      }),
+    );
+
+    it.effect("saves what its person asked for on a page that an Agent controls", () =>
+      Effect.gen(function* () {
+        const requested = "https://example.com/photo";
+        const onSaveDone = vi.fn();
+        const test = yield* fixture({
+          agentControlled: true,
+          claimSave: (webContentsId, url) => webContentsId === 7 && url === requested,
+          onSaveDone,
+        });
+        const begin = (...chain: string[]) => {
+          const item = new FakeDownloadItem();
+          item.url = chain.at(-1)!;
+          item.chain = chain;
+          test.session.emit("will-download", { preventDefault: vi.fn() }, item, { id: 7 });
+          return item;
+        };
+        assert.isTrue(begin("https://example.com/other").cancelled);
+        // Someone asks for an address. Where the site sends it on to is not theirs to know.
+        const saved = begin(requested, "https://cdn.example/photo.png");
+        assert.isFalse(saved.cancelled);
+        saved.emit("done", {}, "completed");
+        yield* Effect.yieldNow;
+        assert.deepEqual(
+          onSaveDone.mock.calls.map(([page, { id }, status]) => [page, id, status]),
+          [[7, "download-1", "completed"]],
+        );
         yield* Scope.close(test.scope, Exit.void);
       }),
     );
@@ -612,7 +646,7 @@ describe("BrowserAnnotations", () => {
 describe("browser-image-attachment", () => {
   const vi = vibrowserimageattachment;
   describe("fetchBrowserImage", () => {
-    test("uses the page referrer and returns a supported bounded image", async () => {
+    test("sends what its page would and returns a supported bounded image", async () => {
       const fetch = vi.fn(
         async () =>
           new Response(new Uint8Array([137, 80, 78, 71]), {
@@ -624,7 +658,7 @@ describe("browser-image-attachment", () => {
       await expect(
         fetchBrowserImage({
           fetch,
-          pageUrl: "https://example.test/gallery",
+          headers: { Referer: "https://example.test/" },
           sourceUrl: "https://cdn.example.test/photo.png",
         }),
       ).resolves.toMatchObject({
@@ -633,7 +667,7 @@ describe("browser-image-attachment", () => {
         name: "photo.png",
       });
       expect(fetch).toHaveBeenCalledWith("https://cdn.example.test/photo.png", {
-        referrer: "https://example.test/gallery",
+        headers: { Referer: "https://example.test/" },
       });
     });
 
@@ -643,14 +677,14 @@ describe("browser-image-attachment", () => {
       await expect(
         fetchBrowserImage({
           fetch,
-          pageUrl: "https://example.test",
+          headers: {},
           sourceUrl: "https://user:secret@example.test/image.png",
         }),
       ).rejects.toThrow("not allowed");
       await expect(
         fetchBrowserImage({
           fetch,
-          pageUrl: "https://example.test",
+          headers: {},
           sourceUrl: "file:///Users/example/private.png",
         }),
       ).rejects.toThrow("not allowed");
@@ -664,7 +698,7 @@ describe("browser-image-attachment", () => {
             new Response("not an image", {
               headers: { "content-type": "text/html" },
             }),
-          pageUrl: "https://example.test",
+          headers: {},
           sourceUrl: "https://example.test/image",
         }),
       ).rejects.toThrow("supported image");
@@ -678,7 +712,7 @@ describe("browser-image-attachment", () => {
                 "content-type": "image/png",
               },
             }),
-          pageUrl: "https://example.test",
+          headers: {},
           sourceUrl: "https://example.test/image.png",
         }),
       ).rejects.toThrow("Images can be up to 64 MB");

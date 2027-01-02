@@ -184,6 +184,77 @@ test("a note being written goes along when its page changes its own address, a s
   }
 });
 
+test("a note is about the clicked spot, and about selected text only where that was meant", async () => {
+  await import("../../../preload/browser-guest");
+  const page = document.body.appendChild(document.createElement("main"));
+  page.innerHTML = '<p id="text">Alpha Bravo</p><button id="other">Other</button><img id="photo">';
+  const element = (id: string) => page.querySelector<HTMLElement>(`#${id}`)!;
+  const box = (x: number, y: number) =>
+    ({ x, y, width: 50, height: 20 }) as unknown as DOMRect & DOMRectList;
+  // jsdom lays nothing out: the selected words are at the top left, and the button is below.
+  const rects = { bounding: vi.fn(() => box(0, 0)), all: vi.fn(() => [box(0, 0)]) };
+  Object.assign(Range.prototype, {
+    getBoundingClientRect: rects.bounding,
+    getClientRects: rects.all,
+  });
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: (_x: number, y: number) => element(y < 20 ? "text" : "other"),
+  });
+  const words = element("text").firstChild!;
+  const mode = guest.listeners.get("browser-annotation-mode")!;
+  const at = (x: number, y: number) => ({ clientX: x, clientY: y, bubbles: true });
+  const openMenu = (id: string, x: number, y: number) =>
+    element(id).dispatchEvent(new MouseEvent("contextmenu", at(x, y)));
+  const annotated = (act: () => void) => {
+    guest.send.mockClear();
+    act();
+    const { anchor } = guest.send.mock.calls.find(
+      ([channel]) => channel === "browser-annotation-selection",
+    )?.[1] as BrowserAnnotationSelectionEvent;
+    return [anchor.kind, anchor.selectedText ?? anchor.selector];
+  };
+  const pick = (x: number, y: number) =>
+    annotated(() =>
+      guest.listeners.get("browser-annotation-select-at")!(
+        {},
+        { sessionId: "menu", point: { x: x / innerWidth, y: y / innerHeight } },
+      ),
+    );
+  const click = (x: number, y: number, detail = 1) =>
+    annotated(() => {
+      const target = element(y < 20 ? "text" : "other");
+      target.dispatchEvent(new PointerEvent("pointerdown", { ...at(5, y), button: 0 }));
+      target.dispatchEvent(new MouseEvent("click", { ...at(x, y), detail }));
+    });
+  try {
+    mode({}, { enabled: true, sessionId: "menu", selectionMode: "inspect" });
+    getSelection()!.setBaseAndExtent(words, 6, words, 11);
+    openMenu("text", 10, 10);
+    // macOS selects the word under the pointer once the menu is open.
+    getSelection()!.setBaseAndExtent(words, 0, words, 5);
+    expect(pick(10, 10)).toEqual(["text", "Bravo"]);
+    // One menu, one note.
+    expect(pick(10, 10)).toEqual(["element", "#text"]);
+
+    openMenu("other", 10, 30);
+    expect(pick(10, 30)).toEqual(["element", "#other"]);
+    openMenu("photo", 10, 10);
+    expect(pick(10, 10)).toEqual(["element", "#text"]);
+
+    expect(click(6, 30)).toEqual(["element", "#other"]);
+    expect(click(40, 10)).toEqual(["text", "Alpha"]);
+    expect(click(5, 10, 2)).toEqual(["text", "Alpha"]);
+  } finally {
+    mode({}, { enabled: false });
+    getSelection()!.removeAllRanges();
+    Reflect.deleteProperty(document, "elementFromPoint");
+    Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    Reflect.deleteProperty(Range.prototype, "getClientRects");
+    page.remove();
+  }
+});
+
 test.each(["released outside the page", "blur", "pagehide"])(
   "cancels a region when the pointer is %s",
   async (interruption) => {

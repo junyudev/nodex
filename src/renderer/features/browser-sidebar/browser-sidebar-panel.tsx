@@ -3,10 +3,8 @@ import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { deliverBrowserAnnotations } from "./browser-annotation-delivery";
 import { waitForBrowserAnnotationEvidence } from "./browser-annotation-attachments";
 import {
-  browserAnnotationDefaultAction,
   browserAnnotationKeyAction,
   type BrowserAnnotationAction,
-  type BrowserAnnotationFlow,
 } from "../../../shared/browser-annotation-interaction";
 import { useBrowserAnnotationKeymap } from "./browser-annotation-keyboard";
 import { observeAnchoredSurface, readAnchoredSurfaceGeometry } from "@/lib/anchored-surface";
@@ -89,6 +87,7 @@ import {
   type BrowserSidebarTabSnapshot,
   type BrowserUseCursorState,
 } from "../../../shared/browser-sidebar";
+import { getFileManagerRevealMessage } from "../../../shared/file-link-openers";
 import type {
   BrowserDownloadAction,
   BrowserDownloadRecord,
@@ -445,7 +444,7 @@ export function BrowserSidebarPanel({
   const annotationCount =
     snapshot.annotations?.filter((annotation) => annotation.deliveryState !== "sending").length ??
     0;
-  const annotationFlow = snapshot.annotationFlow ?? "batch";
+  const annotatingOnce = snapshot.annotatingOnce === true;
   const annotationAgentControlled = snapshot.annotationAgentControlled === true;
   const annotationKeymap = useBrowserAnnotationKeymap();
   const annotationShortcuts = useMemo(
@@ -620,7 +619,12 @@ export function BrowserSidebarPanel({
           intent: annotation.intent ?? "comment",
           designChange: annotation.designChanges?.[0] ?? null,
         });
-        void command({ type: "set-interaction-mode", ...browserIdentity, mode: "comment" })
+        void command({
+          type: "set-interaction-mode",
+          ...browserIdentity,
+          mode: "comment",
+          once: true,
+        })
           .then((result) => {
             if (!result.ok) showBrowserStatus(result.message);
           })
@@ -711,15 +715,12 @@ export function BrowserSidebarPanel({
         showBrowserStatus(result.message);
         return;
       }
-      const idleEditorId = createSecureRuntimeId("annotation-editor");
       if (editorIdRef.current === submittedEditorId) {
         setAnnotationDraft((current) => resetBrowserAnnotationDraft(current));
-        editorIdRef.current = idleEditorId;
+        editorIdRef.current = createSecureRuntimeId("annotation-editor");
       }
-      if (action !== "send" || !result.annotation) return;
-      const admitted = await sendSavedAnnotations([result.annotation.id]);
-      if (admitted && annotationFlow === "quick" && editorIdRef.current === idleEditorId)
-        await command({ type: "set-interaction-mode", ...browserIdentity, mode: "browse" });
+      if (action === "send" && result.annotation)
+        await sendSavedAnnotations([result.annotation.id]);
     };
     return submit()
       .catch((error: unknown) =>
@@ -744,7 +745,6 @@ export function BrowserSidebarPanel({
         type: "set-interaction-mode",
         ...browserIdentity,
         mode: commentMode ? "browse" : "comment",
-        flow: "batch",
       }).then((result) => {
         if (!result.ok) showBrowserStatus(result.message);
       });
@@ -1049,6 +1049,31 @@ export function BrowserSidebarPanel({
         );
         return;
       }
+      if (event.action === "media-saved") {
+        const { downloadId, fileName } = event;
+        toast.success(
+          getIntl().formatMessage(
+            {
+              id: "browser.browserSidebarPanel.mediaSaved",
+              defaultMessage: "Saved {fileName} to Downloads",
+            },
+            { fileName },
+          ),
+          {
+            id: BROWSER_STATUS_TOAST_ID,
+            action: {
+              label: getIntl().formatMessage(getFileManagerRevealMessage(navigator.platform)),
+              onClick: () =>
+                void runBrowserDownloadAction({ downloadId, action: "show-in-folder" }).then(
+                  (result) => {
+                    if (!result.ok) showBrowserStatus(result.message);
+                  },
+                ),
+            },
+          },
+        );
+        return;
+      }
       if (event.action === "error") {
         showBrowserStatus(event.message);
         return;
@@ -1063,24 +1088,21 @@ export function BrowserSidebarPanel({
         return;
       }
 
+      const point = browserSidebarRendererWebviewManager.readPagePoint(
+        browserIdentity,
+        event.windowPoint,
+      );
+      if (!point) return;
       changeAnnotation((current) => ({
         ...current,
         selectionMode: "inspect",
       }));
-      void command(
-        event.action === "quick-annotate"
-          ? {
-              type: "quick-annotate",
-              ...browserIdentity,
-              sessionId: annotationSessionIdRef.current,
-              point: event.point,
-            }
-          : {
-              type: "set-interaction-mode",
-              ...browserIdentity,
-              mode: "comment",
-            },
-      ).then((result) => {
+      void command({
+        type: "annotate-at",
+        ...browserIdentity,
+        sessionId: annotationSessionIdRef.current,
+        point,
+      }).then((result) => {
         if (!result.ok) showBrowserStatus(result.message);
       });
     });
@@ -1115,6 +1137,16 @@ export function BrowserSidebarPanel({
     if (noteDone && isVisible && !readWorkbenchFocusedElement())
       browserSidebarRendererWebviewManager.focusPage(browserIdentity);
   }, [browserIdentity, isVisible, shownPageUrl, writesNote]);
+
+  // Annotating that began for one note ends with it. Words that lost their target wait for another.
+  const hasNote = annotationAnchors.length > 0 || annotationNote !== "";
+  const hadNoteRef = useRef(false);
+  useEffect(() => {
+    const noteDone = hadNoteRef.current && !hasNote;
+    hadNoteRef.current = hasNote;
+    if (noteDone && commentMode && annotatingOnce)
+      void command({ type: "set-interaction-mode", ...browserIdentity, mode: "browse" });
+  }, [annotatingOnce, browserIdentity, command, commentMode, hasNote]);
 
   useEffect(() => {
     if (!commentMode || !isVisible) return;
@@ -2099,7 +2131,6 @@ export function BrowserSidebarPanel({
                           ),
                         );
                     }}
-                    flow={annotationFlow}
                     pending={annotationSending}
                     onSubmit={(action) => {
                       void submitBrowserAnnotation(action);
@@ -3721,7 +3752,6 @@ export function BrowserAnnotationComposer({
   onRemoveAnchor,
   onDiscard,
   onSubmit,
-  flow = "batch",
   pending = false,
   editing = false,
   onRemove,
@@ -3745,7 +3775,6 @@ export function BrowserAnnotationComposer({
   onRemoveAnchor: (anchorId: string) => void;
   onDiscard: () => void;
   onSubmit: (action: BrowserAnnotationAction) => void;
-  flow?: BrowserAnnotationFlow;
   pending?: boolean;
   editing?: boolean;
   onRemove?: () => void;
@@ -4045,7 +4074,6 @@ export function BrowserAnnotationComposer({
         })}
         onKeyDown={(event) => {
           const action = browserAnnotationKeyAction({
-            flow,
             key: event.key,
             shiftKey: event.shiftKey,
             metaKey: event.metaKey,
@@ -4096,12 +4124,7 @@ export function BrowserAnnotationComposer({
             defaultMessage: "Cancel",
           })}
         </button>
-        {(
-          [
-            browserAnnotationDefaultAction(flow),
-            browserAnnotationDefaultAction(flow) === "save" ? "send" : "save",
-          ] as const
-        ).map((action, index) => (
+        {(["save", "send"] as const).map((action) => (
           <button
             key={action}
             type="button"
@@ -4119,7 +4142,7 @@ export function BrowserAnnotationComposer({
             disabled={pending}
             className={cn(
               "inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs",
-              index === 0
+              action === "save"
                 ? "bg-token-foreground font-medium text-token-background hover:opacity-90"
                 : "text-token-text-secondary hover:bg-token-list-hover-background",
             )}
@@ -4135,7 +4158,7 @@ export function BrowserAnnotationComposer({
                   defaultMessage: "Send",
                 })}
             <span aria-hidden="true" className="opacity-60">
-              {index === 0
+              {action === "save"
                 ? "↵"
                 : navigator.platform.toUpperCase().includes("MAC")
                   ? "⌘↵"
@@ -4217,9 +4240,11 @@ function makeInitialSnapshot(
   };
 }
 
-/** Reports the outcome of a Browser action; a newer outcome replaces the one still showing. */
+/** The outcome of a Browser action. A newer one replaces the one still showing. */
+const BROWSER_STATUS_TOAST_ID = "browser-status";
+
 function showBrowserStatus(message: string): void {
-  toast.info(message, { id: "browser-status" });
+  toast.info(message, { id: BROWSER_STATUS_TOAST_ID });
 }
 
 function readWebviewHostPlacement(element: HTMLElement) {

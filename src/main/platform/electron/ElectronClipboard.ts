@@ -20,6 +20,8 @@ import type { ClipboardPastePayload } from "../../../shared/types";
 
 const require = createRequire(import.meta.url);
 const MAX_FORMAT_BYTES = 8 * 1024 * 1024;
+/** A photograph takes several times its own file's size as a PNG. */
+const MAX_IMAGE_BYTES = 256 * 1024 * 1024;
 
 export class ClipboardOperationError extends Schema.TaggedError<ClipboardOperationError>()(
   "ClipboardOperationError",
@@ -125,7 +127,7 @@ export const makeElectronClipboardPort = (dependencies: {
         try: () => {
           if (image.isEmpty()) throw new ClipboardOperationError({ reason: "invalid_payload" });
           const bytes = image.toPNG();
-          if (bytes.length > MAX_FORMAT_BYTES)
+          if (bytes.length > MAX_IMAGE_BYTES)
             throw new ClipboardOperationError({ reason: "too_large" });
           return dependencies.writePng(bytes);
         },

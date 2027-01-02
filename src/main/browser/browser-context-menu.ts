@@ -1,35 +1,40 @@
-import type { MenuItemConstructorOptions } from "electron";
+import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
 import { getMainIntl } from "../i18n/main-intl";
 import { isExternallyOpenableUrl, isHttpUrl } from "../../shared/browser-url-policy";
+import { canFetchBrowserImage } from "./browser-image-attachment";
+import { canCopyBrowserImage } from "./browser-page-media";
 
-export interface BrowserContextMenuParams {
-  x: number;
-  y: number;
-  linkURL: string;
-  srcURL: string;
-  mediaType: "none" | "image" | "audio" | "video" | "canvas" | "file" | "plugin";
-  hasImageContents: boolean;
-  isEditable: boolean;
-  selectionText: string;
-  formControlType: string;
-  editFlags: {
-    canCopy: boolean;
-    canCut: boolean;
-    canPaste: boolean;
-  };
-}
+export type BrowserContextMenuParams = Pick<
+  ContextMenuParams,
+  | "editFlags"
+  | "formControlType"
+  | "frame"
+  | "frameURL"
+  | "hasImageContents"
+  | "isEditable"
+  | "linkURL"
+  | "mediaFlags"
+  | "mediaType"
+  | "referrerPolicy"
+  | "selectionText"
+  | "srcURL"
+  | "x"
+  | "y"
+>;
 
 interface BrowserContextMenuActions {
-  annotate(mode: "annotate" | "quick-annotate"): void;
-  attachImage(sourceUrl: string): void;
+  annotate(): void;
+  attachImage(): void;
   back(): void;
-  copyLink(url: string): void;
+  copyImage(): void;
+  copyUrl(url: string): void;
   forward(): void;
-  inspect(point: { x: number; y: number }): void;
+  inspect(): void;
   openExternal(url: string): void;
   openLink(url: string): void;
   openWindow(url: string): void;
   reload(): void;
+  saveMedia(): void;
 }
 
 interface BuildBrowserContextMenuInput {
@@ -40,6 +45,8 @@ interface BuildBrowserContextMenuInput {
   canReload: boolean;
   params: BrowserContextMenuParams;
 }
+
+type MenuItems = MenuItemConstructorOptions[];
 
 function isPlainPageContext(params: BrowserContextMenuParams): boolean {
   return (
@@ -52,146 +59,219 @@ function isPlainPageContext(params: BrowserContextMenuParams): boolean {
   );
 }
 
-function canAttachImage(params: BrowserContextMenuParams): boolean {
-  return params.mediaType === "image" && params.hasImageContents && params.srcURL.length > 0;
-}
-
 function hasCopyableSelection(params: BrowserContextMenuParams): boolean {
   return !params.formControlType.endsWith("password") && params.selectionText.trim().length > 0;
 }
 
-function pushSeparator(template: MenuItemConstructorOptions[]): void {
-  if (template.length === 0 || template.at(-1)?.type === "separator") return;
-  template.push({ type: "separator" });
+function openItems({ linkURL }: BrowserContextMenuParams, actions: BrowserContextMenuActions) {
+  const items: MenuItems = [];
+  if (isHttpUrl(linkURL)) {
+    items.push(
+      {
+        id: "open-in-tab",
+        label: getMainIntl().formatMessage({
+          id: "main.contextMenu.openInTab",
+          defaultMessage: "Open in new tab",
+        }),
+        click: () => actions.openLink(linkURL),
+      },
+      {
+        id: "open-in-window",
+        label: getMainIntl().formatMessage({
+          id: "main.contextMenu.openInWindow",
+          defaultMessage: "Open in new window",
+        }),
+        click: () => actions.openWindow(linkURL),
+      },
+    );
+  }
+  if (isExternallyOpenableUrl(linkURL)) {
+    items.push({
+      id: "open-external",
+      label: getMainIntl().formatMessage({
+        id: "main.contextMenu.openExternal",
+        defaultMessage: "Open in default browser",
+      }),
+      click: () => actions.openExternal(linkURL),
+    });
+  }
+  return items;
 }
 
-export function buildBrowserContextMenuTemplate({
-  actions,
-  canAnnotate,
-  canGoBack,
-  canGoForward,
-  canReload,
-  params,
-}: BuildBrowserContextMenuInput): MenuItemConstructorOptions[] {
-  const template: MenuItemConstructorOptions[] = [];
-
-  const hasLink = params.linkURL.length > 0;
-  if (hasLink) {
-    if (isHttpUrl(params.linkURL)) {
-      template.push(
-        {
-          label: getMainIntl().formatMessage({
-            id: "main.contextMenu.openInTab",
-            defaultMessage: "Open in new tab",
-          }),
-          click: () => actions.openLink(params.linkURL),
-        },
-        {
-          label: getMainIntl().formatMessage({
-            id: "main.contextMenu.openInWindow",
-            defaultMessage: "Open in new window",
-          }),
-          click: () => actions.openWindow(params.linkURL),
-        },
-      );
-    }
-    if (isExternallyOpenableUrl(params.linkURL)) {
-      template.push({
-        label: getMainIntl().formatMessage({
-          id: "main.contextMenu.openExternal",
-          defaultMessage: "Open in default browser",
-        }),
-        click: () => actions.openExternal(params.linkURL),
-      });
-    }
-  }
-
-  const edits: MenuItemConstructorOptions[] = [];
-  if (hasLink) {
-    edits.push({
+function textItems(params: BrowserContextMenuParams, actions: BrowserContextMenuActions) {
+  const items: MenuItems = [];
+  if (params.linkURL.length > 0) {
+    items.push({
+      id: "copy-link",
       label: getMainIntl().formatMessage({
         id: "main.contextMenu.copyLink",
         defaultMessage: "Copy link",
       }),
-      click: () => actions.copyLink(params.linkURL),
+      click: () => actions.copyUrl(params.linkURL),
     });
   }
+  // A role on its own is named in English, whatever language the app is in.
   if (params.isEditable && params.editFlags.canCut) {
-    edits.push({ role: "cut" });
+    items.push({
+      id: "cut",
+      role: "cut",
+      label: getMainIntl().formatMessage({ id: "main.contextMenu.cut", defaultMessage: "Cut" }),
+    });
   }
   if ((params.isEditable || hasCopyableSelection(params)) && params.editFlags.canCopy) {
-    edits.push({ role: "copy" });
+    items.push({
+      id: "copy",
+      role: "copy",
+      label: getMainIntl().formatMessage({ id: "main.contextMenu.copy", defaultMessage: "Copy" }),
+    });
   }
   if (params.isEditable && params.editFlags.canPaste) {
-    edits.push({ role: "paste" });
+    items.push({
+      id: "paste",
+      role: "paste",
+      label: getMainIntl().formatMessage({
+        id: "main.contextMenu.paste",
+        defaultMessage: "Paste",
+      }),
+    });
   }
-  if (edits.length > 0) {
-    pushSeparator(template);
-    template.push(...edits);
-  }
+  return items;
+}
 
-  if (isPlainPageContext(params)) {
-    if (canGoBack)
-      template.push({
-        label: getMainIntl().formatMessage({ id: "main.contextMenu.back", defaultMessage: "Back" }),
-        click: actions.back,
-      });
-    if (canGoForward)
-      template.push({
-        label: getMainIntl().formatMessage({
-          id: "main.contextMenu.forward",
-          defaultMessage: "Forward",
-        }),
-        click: actions.forward,
-      });
-    if (canReload)
-      template.push({
-        label: getMainIntl().formatMessage({
-          id: "main.contextMenu.reload",
-          defaultMessage: "Reload",
-        }),
-        click: actions.reload,
-      });
+/** What someone can take from a picture, a video or a sound that is on the page. */
+function mediaItems(params: BrowserContextMenuParams, actions: BrowserContextMenuActions) {
+  const { mediaType: kind, srcURL } = params;
+  const items: MenuItems = [];
+  // A canvas has a picture to copy, but no address and no file.
+  const hasPicture = kind === "canvas" || (kind === "image" && params.hasImageContents);
+  if (hasPicture && canCopyBrowserImage(params)) {
+    items.push({
+      id: "copy-image",
+      label: getMainIntl().formatMessage({
+        id: "main.contextMenu.copyImage",
+        defaultMessage: "Copy image",
+      }),
+      click: actions.copyImage,
+    });
   }
-
-  if (canAnnotate) {
-    pushSeparator(template);
-    template.push(
-      {
-        label: getMainIntl().formatMessage({
-          id: "main.contextMenu.quickAnnotate",
-          defaultMessage: "Quick annotate",
-        }),
-        click: () => actions.annotate("quick-annotate"),
-      },
-      {
-        label: getMainIntl().formatMessage({
-          id: "main.contextMenu.annotate",
-          defaultMessage: "Annotate",
-        }),
-        click: () => actions.annotate("annotate"),
-      },
-    );
+  if (kind !== "image" && kind !== "video" && kind !== "audio") return items;
+  if (isHttpUrl(srcURL)) {
+    items.push({
+      id: "copy-media-link",
+      label: getMainIntl().formatMessage(
+        {
+          id: "main.contextMenu.copyMediaLink",
+          defaultMessage:
+            "{kind, select, image {Copy image link} video {Copy video link} other {Copy audio link}}",
+        },
+        { kind },
+      ),
+      click: () => actions.copyUrl(srcURL),
+    });
   }
+  // Chromium answers for what it plays: a stream has no file. About images it says nothing.
+  if (srcURL && (kind === "image" ? params.hasImageContents : params.mediaFlags.canSave)) {
+    items.push({
+      id: "save-media",
+      label: getMainIntl().formatMessage(
+        {
+          id: "main.contextMenu.saveMedia",
+          defaultMessage:
+            "{kind, select, image {Save image} video {Save video} other {Save audio}}",
+        },
+        { kind },
+      ),
+      click: actions.saveMedia,
+    });
+  }
+  return items;
+}
 
-  if (canAttachImage(params)) {
-    pushSeparator(template);
-    template.push({
+function navigationItems(input: BuildBrowserContextMenuInput) {
+  const { actions } = input;
+  const items: MenuItems = [];
+  if (!isPlainPageContext(input.params)) return items;
+  if (input.canGoBack)
+    items.push({
+      id: "back",
+      label: getMainIntl().formatMessage({ id: "main.contextMenu.back", defaultMessage: "Back" }),
+      click: actions.back,
+    });
+  if (input.canGoForward)
+    items.push({
+      id: "forward",
+      label: getMainIntl().formatMessage({
+        id: "main.contextMenu.forward",
+        defaultMessage: "Forward",
+      }),
+      click: actions.forward,
+    });
+  if (input.canReload)
+    items.push({
+      id: "reload",
+      label: getMainIntl().formatMessage({
+        id: "main.contextMenu.reload",
+        defaultMessage: "Reload",
+      }),
+      click: actions.reload,
+    });
+  return items;
+}
+
+function chatItems({ actions, canAnnotate, params }: BuildBrowserContextMenuInput) {
+  const items: MenuItems = [];
+  if (
+    params.mediaType === "image" &&
+    params.hasImageContents &&
+    canFetchBrowserImage(params.srcURL)
+  ) {
+    items.push({
+      id: "attach-image",
       label: getMainIntl().formatMessage({
         id: "main.contextMenu.attachImage",
         defaultMessage: "Add to chat",
       }),
-      click: () => actions.attachImage(params.srcURL),
+      click: actions.attachImage,
     });
   }
+  if (canAnnotate) {
+    items.push({
+      id: "annotate",
+      label: getMainIntl().formatMessage({
+        id: "main.contextMenu.annotate",
+        defaultMessage: "Annotate",
+      }),
+      click: actions.annotate,
+    });
+  }
+  return items;
+}
 
-  pushSeparator(template);
-  template.push({
-    label: getMainIntl().formatMessage({
-      id: "main.contextMenu.inspect",
-      defaultMessage: "Inspect",
-    }),
-    click: () => actions.inspect({ x: params.x, y: params.y }),
-  });
-  return template;
+/**
+ * What every browser offers for the clicked spot comes first, then what Nodex does with it.
+ * An item that could do nothing here is left out.
+ */
+export function buildBrowserContextMenuTemplate(
+  input: BuildBrowserContextMenuInput,
+): MenuItemConstructorOptions[] {
+  const { actions, params } = input;
+  const groups: MenuItems[] = [
+    openItems(params, actions),
+    [...textItems(params, actions), ...mediaItems(params, actions)],
+    navigationItems(input),
+    chatItems(input),
+    [
+      {
+        id: "inspect",
+        label: getMainIntl().formatMessage({
+          id: "main.contextMenu.inspect",
+          defaultMessage: "Inspect",
+        }),
+        click: actions.inspect,
+      },
+    ],
+  ];
+  return groups
+    .filter((items) => items.length > 0)
+    .flatMap((items, index) => (index === 0 ? items : [{ type: "separator" as const }, ...items]));
 }

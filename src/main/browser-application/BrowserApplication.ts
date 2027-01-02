@@ -204,6 +204,8 @@ export class BrowserApplication extends Context.Service<
     readonly setConversationArchived: (browserConversationId: string, archived: boolean) => void;
     readonly downloadStarted: BrowserState["handleDownloadStarted"];
     readonly downloadFinished: BrowserState["handleDownloadFinished"];
+    readonly claimSave: BrowserState["claimSave"];
+    readonly saveFinished: BrowserState["handleSaveFinished"];
     readonly events: BrowserSidebarEventHubService;
     readonly guest: BrowserGuestHost;
     readonly history: BrowserHistoryRuntime;
@@ -386,6 +388,9 @@ export const live = (
         downloadStarted: (webContentsId, downloadId) =>
           state.handleDownloadStarted(webContentsId, downloadId),
         downloadFinished: (downloadId, status) => state.handleDownloadFinished(downloadId, status),
+        claimSave: (webContentsId, requestedUrl) => state.claimSave(webContentsId, requestedUrl),
+        saveFinished: (webContentsId, download, status) =>
+          state.handleSaveFinished(webContentsId, download, status),
         events,
         guest,
         history,

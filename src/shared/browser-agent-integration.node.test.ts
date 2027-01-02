@@ -1,6 +1,5 @@
 import { expect, test, describe, vi } from "vite-plus/test";
 import {
-  browserAnnotationDefaultAction,
   browserAnnotationKeyAction,
   browserAnnotationAvailability,
 } from "./browser-annotation-interaction";
@@ -43,23 +42,15 @@ describe("browser annotation interaction", () => {
     isComposing: false,
     repeat: false,
   };
-  test("batch saves by default and quick sends, with the modifier selecting the other action", () => {
-    expect(browserAnnotationDefaultAction("batch")).toBe("save");
-    expect(browserAnnotationDefaultAction("quick")).toBe("send");
-    for (const flow of ["batch", "quick"] as const) {
-      expect(browserAnnotationKeyAction({ ...key, flow })).toBe(flow === "batch" ? "save" : "send");
-      expect(browserAnnotationKeyAction({ ...key, flow, metaKey: true })).toBe(
-        flow === "batch" ? "send" : "save",
-      );
-      expect(browserAnnotationKeyAction({ ...key, flow, ctrlKey: true })).toBe(
-        flow === "batch" ? "send" : "save",
-      );
-    }
+  test("Enter saves, and the modifier sends", () => {
+    expect(browserAnnotationKeyAction(key)).toBe("save");
+    expect(browserAnnotationKeyAction({ ...key, metaKey: true })).toBe("send");
+    expect(browserAnnotationKeyAction({ ...key, ctrlKey: true })).toBe("send");
   });
   test.each([{ shiftKey: true }, { isComposing: true }, { repeat: true }, { key: "a" }])(
     "does not submit %j",
     (patch) => {
-      expect(browserAnnotationKeyAction({ ...key, flow: "batch", ...patch })).toBeNull();
+      expect(browserAnnotationKeyAction({ ...key, ...patch })).toBeNull();
     },
   );
   test("suspension and Agent control gate interaction without changing the requested mode", () => {

@@ -82,6 +82,13 @@ export interface BrowserDownloadRuntimeOptions {
   /** Told once the download is listed, so its page can point there. */
   readonly onDownloadStarted?: (webContentsId: number, downloadId: string) => void;
   readonly onDownloadDone?: (downloadId: string, status: BrowserDownloadDoneStatus) => void;
+  /** Whether someone asked to save this from their page, which an Agent's control does not stop. */
+  readonly claimSave?: (webContentsId: number, requestedUrl: string) => boolean;
+  readonly onSaveDone?: (
+    webContentsId: number,
+    download: BrowserDownloadRecord,
+    status: BrowserDownloadDoneStatus,
+  ) => void;
   readonly platform?: NodeJS.Platform;
   readonly resolveIdentity: (webContentsId: number) => BrowserSidebarTabIdentity | null;
   readonly session: BrowserDownloadSession;
@@ -263,10 +270,13 @@ export const makeBrowserDownloadRuntime = (
       webContents: { id: number } | undefined,
     ): void => {
       const identity = webContents ? options.resolveIdentity(webContents.id) : null;
+      const isSave =
+        webContents !== undefined &&
+        (options.claimSave?.(webContents.id, item.getURLChain()[0] ?? item.getURL()) ?? false);
       if (
         !webContents ||
         identity === null ||
-        !consumeAgentGrantIfRequired(identity, item.getURL(), webContents.id)
+        !(isSave || consumeAgentGrantIfRequired(identity, item.getURL(), webContents.id))
       ) {
         event.preventDefault();
         item.cancel();
@@ -313,7 +323,10 @@ export const makeBrowserDownloadRuntime = (
         liveItems.delete(id);
         livePaths.delete(id);
         runCallback(
-          Effect.sync(() => options.onDownloadDone?.(id, status)).pipe(
+          Effect.sync(() => {
+            options.onDownloadDone?.(id, status);
+            if (isSave) options.onSaveDone?.(webContents.id, record, status);
+          }).pipe(
             Effect.andThen(
               updateRecord(id, {
                 status,

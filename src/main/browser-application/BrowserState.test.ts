@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import type { MenuItemConstructorOptions } from "electron";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -101,9 +102,12 @@ class FakeWebContents extends EventEmitter {
       this.title = active.title;
     },
   };
+  readonly fetched: unknown[] = [];
   readonly session = {
-    fetch: async () =>
-      new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } }),
+    fetch: async (...request: readonly unknown[]) => {
+      this.fetched.push(request);
+      return new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } });
+    },
   };
 
   canGoBack() {
@@ -136,6 +140,14 @@ class FakeWebContents extends EventEmitter {
   goBack() {}
   goForward() {}
   inspectElement() {}
+  readonly copiedAt: [number, number][] = [];
+  copyImageAt(x: number, y: number) {
+    this.copiedAt.push([x, y]);
+  }
+  readonly saved: [string, unknown][] = [];
+  downloadURL(url: string, options?: unknown) {
+    this.saved.push([url, options]);
+  }
   isDestroyed() {
     return this.destroyed;
   }
@@ -232,6 +244,9 @@ const makeFixture = (
       setBackgroundThrottling: () => undefined,
     });
     const events: BrowserSidebarEvent[] = [];
+    const menus: MenuItemConstructorOptions[][] = [];
+    /** What the clipboard has been given. */
+    const copied: unknown[] = [];
     const externalUrls: string[] = [];
     const clearedStorage: { partition: string; origin: string | undefined }[] = [];
     const leavePage = { accept: false, requests: [] as number[] };
@@ -261,14 +276,18 @@ const makeFixture = (
           compose: () => assert.fail("Nothing is taken in parts"),
           toStill: () => assert.fail("Nothing is covered"),
         },
-        presentContextMenu: () => undefined,
+        decodeImage: () => Effect.succeed(decodedImage as never),
+        presentContextMenu: (template) => void menus.push(template),
         webContentsFromId: (webContentsId) => {
           if (webContentsId === 7) return owner as unknown as BrowserWebContentsLike;
           const guest = webContentsId === contents.id ? contents : options.replacement;
           return guest?.id === webContentsId ? (guest as unknown as BrowserWebContentsLike) : null;
         },
       },
-      clipboard: { writeImage: () => Effect.void, writeText: () => Effect.void },
+      clipboard: {
+        writeImage: (image) => Effect.sync(() => void copied.push(image)),
+        writeText: (text) => Effect.sync(() => void copied.push(text)),
+      },
       events: { publish: (event) => events.push(event) },
       fork: (effect) => void runBackground(effect),
       logger: { debug: () => undefined, info: () => undefined, warn: () => undefined },
@@ -292,6 +311,8 @@ const makeFixture = (
       contents,
       owner,
       events,
+      menus,
+      copied,
       externalUrls,
       clearedStorage,
       leavePage,
@@ -337,6 +358,43 @@ function readTab(state: BrowserState, tabIdentity: BrowserSidebarTabIdentity = i
 /** Its person clicks somewhere in the page. */
 const click = (contents: FakeWebContents) =>
   contents.emit("before-mouse-event", {}, { type: "mouseDown" });
+
+const decodedImage = { isEmpty: () => false };
+
+const pageMenuParams = {
+  x: 30,
+  y: 60,
+  linkURL: "",
+  srcURL: "",
+  mediaType: "none",
+  hasImageContents: false,
+  isEditable: false,
+  selectionText: "",
+  formControlType: "none",
+  frame: null as object | null,
+  frameURL: "https://example.com/",
+  referrerPolicy: "default",
+  mediaFlags: { canSave: false },
+  editFlags: { canCopy: true, canCut: false, canPaste: false },
+};
+
+/** Opens the page menu, and answers with its items by their ids. A line between them is "|". */
+function openPageMenu(
+  { contents, menus }: { contents: FakeWebContents; menus: MenuItemConstructorOptions[][] },
+  params: Partial<typeof pageMenuParams>,
+) {
+  contents.emit("context-menu", {}, { ...pageMenuParams, ...params });
+  const template = menus.at(-1) ?? [];
+  return {
+    ids: template.map(({ id, type }) => (type === "separator" ? "|" : id)).join(" "),
+    pick: (id: string) => {
+      const item = template.find((candidate) => candidate.id === id);
+      if (!item?.click) throw new Error(`The page menu has no ${id}`);
+      (item.click as () => void)();
+      return TestClock.adjust(0);
+    },
+  };
+}
 
 /** An Agent starts to work in the tab. */
 const takeTab = (state: BrowserState) =>
@@ -1214,13 +1272,153 @@ describe("BrowserState semantic capability", () => {
       const before = events.length;
       yield* annotate();
       yield* state.handleCommand({
-        type: "quick-annotate",
+        type: "annotate-at",
         ...identity,
         sessionId: "editor",
-        point: { x: 1, y: 1 },
+        point: { x: 0.5, y: 0.5 },
       });
       expect([mode(), refusals()]).toEqual(["browse", 3]);
       expect(events.slice(before).filter(({ kind }) => kind === "state")).toEqual([]);
+    }),
+  );
+
+  it.effect("ends annotating with its one note only where nothing else was being annotated", () =>
+    Effect.gen(function* () {
+      const { state } = yield* attachedBrowserFixture();
+      const annotateAt = () =>
+        state.handleCommand({
+          type: "annotate-at",
+          ...identity,
+          sessionId: "editor",
+          point: { x: 0.5, y: 0.5 },
+        });
+      const setMode = (mode: "browse" | "comment", once?: boolean) =>
+        state.handleCommand({ type: "set-interaction-mode", ...identity, mode, once });
+      const once = () => readTab(state).annotatingOnce;
+
+      yield* annotateAt();
+      expect(once()).toBe(true);
+      // Another one, before the first is done.
+      yield* annotateAt();
+      expect(once()).toBe(true);
+      yield* setMode("browse");
+      yield* setMode("comment");
+      expect(once()).toBe(false);
+      yield* annotateAt();
+      yield* setMode("comment", true);
+      expect(once()).toBe(false);
+      yield* setMode("browse");
+      yield* setMode("comment", true);
+      expect(once()).toBe(true);
+    }),
+  );
+
+  it.effect("offers in the page menu what can be done with what is under the pointer", () =>
+    Effect.gen(function* () {
+      const browser = yield* attachedBrowserFixture();
+      const items = (params: Partial<typeof pageMenuParams>) => openPageMenu(browser, params).ids;
+      const image = {
+        mediaType: "image",
+        hasImageContents: true,
+        srcURL: "https://example.com/photo.png",
+      };
+      const otherSite = { processId: 2, parent: { processId: 1, parent: null } };
+      expect(items({})).toBe("reload | annotate | inspect");
+      expect(items({ selectionText: "a".repeat(20_000) })).toBe("copy | annotate | inspect");
+      expect(items(image)).toBe(
+        "copy-image copy-media-link save-media | attach-image annotate | inspect",
+      );
+      expect(items({ ...image, linkURL: "https://example.com/more" })).toBe(
+        "open-in-tab open-in-window open-external | copy-link copy-image copy-media-link " +
+          "save-media | attach-image annotate | inspect",
+      );
+      // An image of the page's own making has no address for anyone else, and no session reads it.
+      expect(items({ ...image, srcURL: "blob:https://example.com/1" })).toBe(
+        "copy-image save-media | annotate | inspect",
+      );
+      expect(items({ ...image, hasImageContents: false })).toBe(
+        "copy-media-link | annotate | inspect",
+      );
+      expect(items({ mediaType: "canvas" })).toBe("copy-image | annotate | inspect");
+      expect(items({ mediaType: "canvas", frame: otherSite })).toBe("annotate | inspect");
+      const stream = { mediaType: "video", srcURL: "blob:https://example.com/2" };
+      expect(items(stream)).toBe("annotate | inspect");
+      const film = { mediaType: "video", srcURL: "https://example.com/film.mp4" };
+      expect(items({ ...film, mediaFlags: { canSave: true } })).toBe(
+        "copy-media-link save-media | annotate | inspect",
+      );
+      takeTab(browser.state);
+      expect(items(image)).toBe("copy-image copy-media-link save-media | attach-image | inspect");
+    }),
+  );
+
+  it.effect("copies an image out of another site's frame, which Chromium leaves undone", () =>
+    Effect.gen(function* () {
+      const browser = yield* attachedBrowserFixture();
+      const { contents, copied, events } = browser;
+      const image = {
+        mediaType: "image",
+        hasImageContents: true,
+        srcURL: "https://other.example/photo.webp",
+        frameURL: "https://other.example/",
+      };
+      const page = { processId: 1, parent: null };
+      const copy = (frame: object) => openPageMenu(browser, { ...image, frame }).pick("copy-image");
+
+      yield* copy({ processId: 1, parent: page });
+      expect([contents.copiedAt, copied]).toEqual([[[30, 60]], []]);
+
+      // One of the page's own site, but inside the other.
+      const inside = { processId: 1, parent: { processId: 2, parent: page } };
+      yield* copy(inside);
+      yield* Effect.promise(() => vi.waitFor(() => expect(copied).toEqual([decodedImage])));
+      expect(contents.copiedAt).toHaveLength(1);
+      // A site can refuse its images to whoever does not say which page they are for.
+      expect(contents.fetched).toEqual([[image.srcURL, { headers: { Referer: image.frameURL } }]]);
+
+      contents.session.fetch = async () => new Response("", { status: 404 });
+      yield* copy(inside);
+      yield* Effect.promise(() =>
+        vi.waitFor(() =>
+          expect(events.at(-1)).toMatchObject({
+            kind: "contextMenuAction",
+            value: { action: "error" },
+          }),
+        ),
+      );
+      expect(copied).toHaveLength(1);
+    }),
+  );
+
+  it.effect("saves a file as its page would have asked for it, once for each request", () =>
+    Effect.gen(function* () {
+      const browser = yield* attachedBrowserFixture();
+      const { contents, events, state } = browser;
+      const save = (srcURL: string, frameURL: string, referrerPolicy = "default") =>
+        Effect.gen(function* () {
+          const media = { mediaType: "image", hasImageContents: true };
+          const params = { ...media, srcURL, frameURL, referrerPolicy };
+          yield* openPageMenu(browser, params).pick("save-media");
+          const [url, options] = contents.saved.at(-1)!;
+          expect(url).toBe(srcURL);
+          return (options as { headers: { Referer?: string } }).headers.Referer;
+        });
+      const page = "https://example.com/album?id=1#top";
+      expect(yield* save("https://example.com/a.png", page)).toBe("https://example.com/album?id=1");
+      expect(yield* save("https://cdn.example/a.png", page)).toBe("https://example.com/");
+      expect(yield* save("https://cdn.example/a.png", page, "no-referrer")).toBeUndefined();
+      expect(yield* save("http://cdn.example/a.png", page)).toBeUndefined();
+      expect(yield* save("file:///tmp/a.png", "file:///tmp/a.html")).toBeUndefined();
+
+      const claim = () => state.claimSave(contents.id, "https://example.com/a.png");
+      expect([claim(), claim()]).toEqual([true, false]);
+
+      const outcomes = () =>
+        events.flatMap((event) => (event.kind === "contextMenuAction" ? [event.value.action] : []));
+      const file = { id: "download-1", fileName: "a.png" };
+      for (const status of ["completed", "cancelled", "interrupted"] as const)
+        state.handleSaveFinished(contents.id, file, status);
+      expect(outcomes()).toEqual(["media-saved", "error"]);
     }),
   );
 

@@ -252,15 +252,30 @@ function topRect(
     height: rect.height * scale.y,
   };
 }
-export function captureBrowserAnnotationAnchor(
+/** What is selected in the document of an element, or in the field that the element is. */
+function selectedTextAt(
   element: Element,
-  id: string,
-  page: Window,
-  region?: BrowserAnnotationAnchor["rect"],
-): BrowserAnnotationAnchor {
+): { locator: BrowserAnnotationTextLocator; range: Range | null } | null {
+  const control = element as HTMLInputElement | HTMLTextAreaElement;
+  if (
+    /^(input|textarea)$/.test(element.localName) &&
+    control.type !== "password" &&
+    control.selectionStart !== null &&
+    control.selectionEnd !== null &&
+    control.selectionStart !== control.selectionEnd
+  )
+    return {
+      range: null,
+      locator: {
+        kind: "form-control",
+        ...browserAnnotationElementAddress(element),
+        startOffset: control.selectionStart,
+        endOffset: control.selectionEnd,
+        direction: control.selectionDirection === "backward" ? "backward" : "forward",
+        rangeText: control.value.slice(control.selectionStart, control.selectionEnd).slice(0, 2048),
+      },
+    };
   const document = element.ownerDocument;
-  const view = document.defaultView!;
-  const context = frameContext(document);
   const selection = document.getSelection();
   const shadowRoots: ShadowRoot[] = [];
   let root = element.getRootNode();
@@ -268,39 +283,49 @@ export function captureBrowserAnnotationAnchor(
     shadowRoots.push(root as ShadowRoot);
     root = (root as ShadowRoot).host.getRootNode();
   }
-  let selectionRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  let range = selection?.rangeCount ? selection.getRangeAt(0) : null;
   if (selection && shadowRoots.length && "getComposedRanges" in selection) {
     const composed = selection.getComposedRanges({ shadowRoots })[0];
     if (composed && composed.startContainer.getRootNode() === composed.endContainer.getRootNode()) {
-      selectionRange = document.createRange();
-      selectionRange.setStart(composed.startContainer, composed.startOffset);
-      selectionRange.setEnd(composed.endContainer, composed.endOffset);
+      range = document.createRange();
+      range.setStart(composed.startContainer, composed.startOffset);
+      range.setEnd(composed.endContainer, composed.endOffset);
     }
   }
-  let locator =
-    !region && selection && selectionRange
-      ? captureBrowserAnnotationTextLocator(selection, selectionRange)
-      : null;
-  const control = element as HTMLInputElement | HTMLTextAreaElement;
-  if (
-    !region &&
-    /^(input|textarea)$/.test(element.localName) &&
-    control.type !== "password" &&
-    control.selectionStart !== null &&
-    control.selectionEnd !== null &&
-    control.selectionStart !== control.selectionEnd
-  ) {
-    locator = {
-      kind: "form-control",
-      ...browserAnnotationElementAddress(element),
-      startOffset: control.selectionStart,
-      endOffset: control.selectionEnd,
-      direction: control.selectionDirection === "backward" ? "backward" : "forward",
-      rangeText: control.value.slice(control.selectionStart, control.selectionEnd).slice(0, 2048),
-    };
-  }
-  const range = locator?.kind === "dom" ? selectionRange : null;
-  const rect = region ?? range?.getBoundingClientRect() ?? element.getBoundingClientRect();
+  const locator = selection && range ? captureBrowserAnnotationTextLocator(selection, range) : null;
+  return locator ? { locator, range } : null;
+}
+/**
+ * Whether what someone has selected is under a point, in the coordinates of the element's own
+ * document. Where in a field its selected text shows cannot be told, so all of the field counts.
+ */
+export function isBrowserAnnotationSelectionAt(element: Element, x: number, y: number): boolean {
+  const selected = selectedTextAt(element);
+  if (!selected?.range) return selected !== null;
+  return Array.from(selected.range.getClientRects()).some((rect) =>
+    isInBrowserAnnotationRect(rect, x, y),
+  );
+}
+export const isInBrowserAnnotationRect = (
+  rect: BrowserAnnotationAnchor["rect"],
+  x: number,
+  y: number,
+): boolean => x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+/** A part of the page for a note: a region, an element, or the text that is selected there. */
+export function captureBrowserAnnotationAnchor(
+  element: Element,
+  id: string,
+  page: Window,
+  part: BrowserAnnotationAnchor["rect"] | "element" | "selection" = "selection",
+): BrowserAnnotationAnchor {
+  const document = element.ownerDocument;
+  const view = document.defaultView!;
+  const context = frameContext(document);
+  const region = typeof part === "string" ? null : part;
+  const selected = part === "selection" ? selectedTextAt(element) : null;
+  const locator = selected?.locator;
+  const rect =
+    region ?? selected?.range?.getBoundingClientRect() ?? element.getBoundingClientRect();
   const styles = view.getComputedStyle(element);
   return {
     id,
