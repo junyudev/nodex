@@ -1733,6 +1733,28 @@ export const CODEX_THREAD_CONFIG = { "tools.update_plan.enabled": false } as con
  */
 const CODEX_WITHOUT_PROJECT_INSTRUCTIONS = { project_doc_max_bytes: 0 } as const;
 
+const PLUGIN_ENABLED_KEY = /^plugins\.(.+)\.enabled$/u;
+
+/**
+ * Turns plugins off for one thread, beside those the host turns on or off. Codex applies config
+ * keys in no fixed order, and a `plugins` key replaces what `plugins.<id>.enabled` set before it,
+ * so every plugin goes in the one `plugins` key, where an id can also contain a dot.
+ */
+function withDisabledPlugins(
+  hostConfig: Readonly<Record<string, Schema.Json>> | undefined,
+  disabled: readonly string[],
+): Readonly<Record<string, Schema.Json>> {
+  const config: Record<string, Schema.Json> = {};
+  const plugins: Record<string, Schema.Json> = {};
+  for (const [key, value] of Object.entries(hostConfig ?? {})) {
+    const pluginId = PLUGIN_ENABLED_KEY.exec(key)?.[1];
+    if (pluginId === undefined) config[key] = value;
+    else plugins[pluginId] = { enabled: value };
+  }
+  for (const pluginId of disabled) plugins[pluginId] = { enabled: false };
+  return { ...config, plugins };
+}
+
 /**
  * Params sent with every `thread/start`, `thread/resume` and `thread/fork`. Codex compares
  * `baseInstructions` with what the thread recorded and appends a replacement notice when they
@@ -2225,12 +2247,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ? hostConfig === undefined
               ? {}
               : { hostConfig }
-            : {
-                hostConfig: {
-                  ...hostConfig,
-                  plugins: Object.fromEntries(disabled.map((id) => [id, { enabled: false }])),
-                },
-              }),
+            : { hostConfig: withDisabledPlugins(hostConfig, disabled) }),
         }),
       ),
     );
