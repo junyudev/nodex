@@ -334,8 +334,8 @@ export interface AgentRuntimeApplicationOptions {
     action: "archive" | "delete",
   ) => Effect.Effect<void>;
   readonly releaseDesktopSession?: (sessionId: string) => Effect.Effect<void>;
-  /** Files and state a deleted chat's replies left in the Profile, such as the views it drew. */
-  readonly forgetReplies?: (chat: {
+  /** What a deleted chat left in the Profile: views its replies drew and what the person typed. */
+  readonly forgetChat?: (chat: {
     readonly sessionId: string;
     readonly threadId: string;
   }) => Effect.Effect<void>;
@@ -4759,7 +4759,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     if (settled?.deletedAt === null)
       return yield* failure("cleanup", "Execution deletion has not committed");
     yield* (
-      options.forgetReplies?.({
+      options.forgetChat?.({
         sessionId: cleanup.session_id,
         threadId: cleanup.runtime_thread_id,
       }) ?? Effect.void

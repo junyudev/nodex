@@ -26,6 +26,8 @@ import { CodexMainConversationManagers } from "./CodexMainConversationManagers";
 import { CodexThreadDirectory } from "./CodexThreadDirectory";
 import { ManagedWorktreeRuntime } from "./ManagedWorktreeRuntime";
 import { RemoteHostedPipRuntime } from "../host-runtime/RemoteHostedPipRuntime";
+import { forgetChatInput } from "../agent-runtime/chat-input";
+import { ProfilePersistedAtoms } from "../local-store/ProfilePersistedAtoms";
 import { CodexVisualizationState } from "./CodexVisualizationState";
 
 export class CodexConversationArchiveError extends Data.TaggedError(
@@ -75,6 +77,7 @@ export const make: Effect.Effect<
   | ProjectWorkspace
   | RemoteHostedPipRuntime
   | CodexVisualizationState
+  | ProfilePersistedAtoms
 > = Effect.gen(function* () {
   const events = yield* CodexApplicationEventHub;
   const capabilities = yield* CodexAppServerCapabilities;
@@ -86,6 +89,7 @@ export const make: Effect.Effect<
   const workspace = yield* ProjectWorkspace;
   const remoteHostedPip = yield* RemoteHostedPipRuntime;
   const visualizations = yield* CodexVisualizationState;
+  const persistedAtoms = yield* ProfilePersistedAtoms;
 
   const fail = (
     operation: ArchiveOperation,
@@ -412,6 +416,7 @@ export const make: Effect.Effect<
             ),
             Effect.ignore,
           );
+        forgetChatInput(persistedAtoms, [normalizedThreadId]);
         yield* project("delete", normalizedThreadId, workspace.deleteThread(normalizedThreadId));
         yield* retireRemoteHostedPip("delete", [normalizedThreadId]);
         yield* conversationLifecycle.close(

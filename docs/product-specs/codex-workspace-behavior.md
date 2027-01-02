@@ -160,9 +160,10 @@ Project-only Database and Pages capabilities require an explicit Project context
 
 Deleting a Chat for good removes what only that Chat holds from this computer: its
 messages and tool steps, its attached Side chats, the Chats its Agents delegated work to,
-the pictures and files it kept, and the history Nodex had an Agent start for it. Original
-files, the folder a Chat worked in, and a conversation it was imported from stay. Its
-generated folder goes when it is empty and no other Chat uses it.
+the pictures and files it kept, the history Nodex had an Agent start for it, and what the
+person typed there: an unsent draft and the messages `ArrowUp` brings back. Original files,
+the folder a Chat worked in, and a conversation it was imported from stay. Its generated
+folder goes when it is empty and no other Chat uses it.
 
 A fork reads the history it shares from the Chat it came from, so a Chat with forks cannot
 be deleted before them. The confirmation says so while there is still a choice: it names

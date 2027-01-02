@@ -12,6 +12,8 @@ import {
 import { preparedProvider } from "../main/agent-runtime/provider-preparation";
 import { replyViewsFolder } from "../main/agent-runtime/agent-runtime-folders";
 import { SessionFolders } from "../main/agent-backend/SessionFolders";
+import { forgetChatInput } from "../main/agent-runtime/chat-input";
+import { ProfilePersistedAtoms } from "../main/local-store/ProfilePersistedAtoms";
 import { makeLibraryUploads } from "../main/library-application/LibraryUploads";
 import { makeSessionReader } from "./RuntimeNotificationSessions";
 import { ReadbackRuntime } from "./ReadbackRuntime";
@@ -347,6 +349,9 @@ const supervisor = Layer.effectContext(
     const visualizationState = Option.getOrUndefined(
       yield* Effect.serviceOption(CodexVisualizationState),
     );
+    const persistedAtoms = Option.getOrUndefined(
+      yield* Effect.serviceOption(ProfilePersistedAtoms),
+    );
     const conversations = Option.getOrUndefined(yield* Effect.serviceOption(CodexConversations));
     const desktop = yield* HostDesktopTools;
     const broker = yield* PluginMcpBroker;
@@ -600,8 +605,9 @@ const supervisor = Layer.effectContext(
       pageWorkspaceThreads: pageWorkspaces.threadsAtPath,
       presentation,
       releaseDesktopSession: desktop.releaseSession,
-      forgetReplies: ({ sessionId, threadId }) =>
+      forgetChat: ({ sessionId, threadId }) =>
         Effect.gen(function* () {
+          if (persistedAtoms) forgetChatInput(persistedAtoms, [sessionId, threadId]);
           yield* fs.remove(replyViewsFolder(config.nodexHome, sessionId), {
             recursive: true,
             force: true,
@@ -610,7 +616,7 @@ const supervisor = Layer.effectContext(
         }).pipe(
           // What a deleted chat leaves behind never holds its deletion back.
           Effect.catchCause((cause) =>
-            Effect.logWarning("Could not remove what a deleted chat's replies left", cause),
+            Effect.logWarning("Could not remove what a deleted chat left", cause),
           ),
         ),
       ...(pip

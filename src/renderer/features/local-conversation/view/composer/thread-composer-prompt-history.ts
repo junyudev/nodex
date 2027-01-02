@@ -6,21 +6,19 @@ import {
   usePersistedAtomValue,
   useSetPersistedAtom,
 } from "@/lib/maitai";
+import {
+  GLOBAL_PROMPT_HISTORY_SCOPE,
+  PROMPT_HISTORY_STORAGE_KEY,
+  decodePromptHistory,
+  encodePromptHistory,
+  type PromptHistoryState,
+} from "../../../../../shared/prompt-history";
 import type {
   ComposerPromptEditorHandle,
   ComposerPromptEditorKeyboardEvent,
 } from "./composer-prompt-editor";
 
-export const PROMPT_HISTORY_ATOM_KEY = "prompt-history";
-export const GLOBAL_PROMPT_HISTORY_SCOPE = "global";
 export const MAX_PROMPT_HISTORY = 20;
-
-export type PromptHistoryState = string[] | Record<string, string[]>;
-
-interface PromptHistoryEnvelopeV1 {
-  readonly version: 1;
-  readonly histories: Record<string, string[]>;
-}
 
 interface UseThreadComposerPromptHistoryRecallInput {
   editorRef: RefObject<ComposerPromptEditorHandle | null>;
@@ -29,61 +27,21 @@ interface UseThreadComposerPromptHistoryRecallInput {
   selectLatestQueuedFollowUp?: () => boolean;
 }
 
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function resolveScopeKey(scopeKey: string | null): string {
   const trimmed = scopeKey?.trim();
   return trimmed ? trimmed : GLOBAL_PROMPT_HISTORY_SCOPE;
 }
 
-export function normalizePromptHistoryState(value: unknown): PromptHistoryState {
-  if (isRecord(value) && value.version === 1 && isRecord(value.histories)) {
-    return normalizePromptHistoryState(value.histories);
-  }
-
-  if (isStringArray(value)) {
-    return [...value];
-  }
-
-  if (!isRecord(value)) {
-    return [];
-  }
-
-  const next: Record<string, string[]> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (isStringArray(entry)) {
-      next[key] = [...entry];
-    }
-  }
-
-  return next;
-}
-
-function encodePromptHistoryState(value: PromptHistoryState): PromptHistoryEnvelopeV1 {
-  return {
-    version: 1,
-    histories: Array.isArray(value)
-      ? { [GLOBAL_PROMPT_HISTORY_SCOPE]: [...value] }
-      : Object.fromEntries(Object.entries(value).map(([scope, history]) => [scope, [...history]])),
-  };
-}
-
 export const promptHistoryAtom = persistedAtom<PromptHistoryState>({
   debugLabel: "thread-composer-prompt-history",
-  storageKey: PROMPT_HISTORY_ATOM_KEY,
+  storageKey: PROMPT_HISTORY_STORAGE_KEY,
   defaultValue: [],
   hydration: "eager",
   synchronization: "cross-window",
   optimistic: true,
   writeFailure: "retain-and-error",
-  decode: normalizePromptHistoryState,
-  encode: encodePromptHistoryState,
+  decode: decodePromptHistory,
+  encode: encodePromptHistory,
 });
 
 export function readScopedPromptHistory(
