@@ -21,6 +21,12 @@ const VERSION_SURFACES: readonly Surface[] = [
     "build the pinned node-pty release for the verified staged Node ABI",
   ],
   [
+    "packages/agent-runtime/src/external-history/ExternalHistorySchema.ts:SCHEMA_VERSION",
+    "durableFormat",
+    "External history store",
+    "create the current schema in a new store and refuse any other version",
+  ],
+  [
     "packages/agent-runtime/src/mcp/AcpMcpStdioBridge.ts:MCP_PROTOCOL_VERSION",
     "runtimeCompatibility",
     "Agent MCP stdio bridge",

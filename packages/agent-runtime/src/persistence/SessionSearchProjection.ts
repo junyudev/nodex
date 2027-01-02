@@ -1,5 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import { Worker } from "node:worker_threads";
 import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
 import { searchKernel } from "@nodex/search-kernel/node";
 import * as Effect from "effect/Effect";
@@ -12,10 +10,13 @@ import {
   searchThreadAdmission,
 } from "./SessionSearchIndexer.ts";
 import { searchableThread } from "./SessionSearchSources.ts";
+import { spawnRuntimeWorker } from "../platform/node/RuntimeWorker.ts";
 import type { SearchWorkerReply, SearchWorkerRequest } from "./SessionSearchWorkerEntry.ts";
 
 export { searchThreadAdmission } from "./SessionSearchIndexer.ts";
 const backgroundWriters = new WeakSet<SqlClient.SqlClient>();
+/** Searches through this client read the index as it is, because another thread keeps it current. */
+export const indexedInBackground = (sql: SqlClient.SqlClient) => backgroundWriters.add(sql);
 /** Indexing that kept a writer waiting leaves the database to writers for this many times as long. */
 const WRITERS_SHARE = 9;
 
@@ -73,15 +74,12 @@ class SearchWorkerError extends Schema.TaggedError<SearchWorkerError>()("SearchW
 }) {}
 
 const openSearchWorker = Effect.fn("SessionSearch.openIndexWorker")(function* (filename: string) {
-  const source = import.meta.url.endsWith(".ts");
-  // The packaged daemon is a split chunk under chunks/. Its entrypoint also dispatches worker jobs.
-  const entry = new URL(source ? "./SessionSearchWorkerEntry.ts" : "../entry.mjs", import.meta.url);
   const worker = yield* Effect.acquireRelease(
     Effect.try({
       try: () =>
-        new Worker(entry, {
-          workerData: { kind: "session-search-index", filename },
-          execArgv: source ? ["--import", import.meta.resolve("tsx")] : [],
+        spawnRuntimeWorker(new URL("./SessionSearchWorkerEntry.ts", import.meta.url), {
+          kind: "session-search-index",
+          filename,
         }),
       catch: (cause) => new SearchWorkerError({ message: String(cause) }),
     }),
@@ -128,7 +126,7 @@ export const startSessionSearchIndex = Effect.fn("SessionSearch.startIndex")(fun
   filename: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  backgroundWriters.add(sql);
+  indexedInBackground(sql);
   yield* Effect.gen(function* () {
     const command = yield* openSearchWorker(filename);
     let rest = 50;

@@ -648,6 +648,13 @@ fail when a statement is compiled again; see
 [ADR 0094](adr/0094-execution-outlives-the-window-and-stores-each-fact-once.md) for the direction
 beyond this.
 
+[Claude Code chats outside Nodex](product-specs/external-history-behavior.md) have a database and a
+thread of their own, so reading them never waits for the execution store's writer or makes it wait.
+A file's new messages commit together with the position after them, so a pass that stops anywhere
+resumes at the next file. A file is resumed only where its bytes before the saved position still
+match, and is otherwise read again from its start. A home that could not be listed completely marks
+no conversation as removed.
+
 Native connection replacement invalidates the old source. Calls retain their exact
 Session and, when proved by the Provider, Run and attempt; Session-only calls keep an
 unknown Run null. Cancellation and native retirement cannot transfer old calls to

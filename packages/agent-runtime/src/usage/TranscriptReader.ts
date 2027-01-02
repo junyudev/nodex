@@ -12,11 +12,13 @@ export interface TranscriptFile {
   readonly mtimeMs: number;
 }
 
-/** Resume only if the bytes before `resumeOffset` still match; a rewritten file would corrupt totals. */
-export interface TranscriptPosition {
+/** Resume only if the bytes before `resumeOffset` still match: the file may have been rewritten. */
+export interface ResumePoint {
   readonly resumeOffset: number;
   readonly guardLength: number;
   readonly guardHash: number;
+}
+export interface TranscriptPosition extends ResumePoint {
   readonly state: unknown;
 }
 
@@ -88,9 +90,20 @@ export async function listTranscriptFiles(root: string): Promise<{
   return { files: found.filter((file) => file !== undefined), failedPaths };
 }
 
-async function guardMatches(
+export async function resumePointAt(
   handle: NodeFSP.FileHandle,
-  position: TranscriptPosition,
+  resumeOffset: number,
+): Promise<ResumePoint> {
+  const guardLength = Math.min(GUARD_LENGTH, resumeOffset);
+  if (guardLength === 0) return { resumeOffset, guardLength, guardHash: 0 };
+  const window = Buffer.alloc(guardLength);
+  await handle.read(window, 0, guardLength, resumeOffset - guardLength);
+  return { resumeOffset, guardLength, guardHash: fnv1a(window) };
+}
+
+export async function canResumeAt(
+  handle: NodeFSP.FileHandle,
+  position: ResumePoint,
 ): Promise<boolean> {
   if (position.guardLength <= 0 || position.guardLength > GUARD_LENGTH) return false;
   try {
@@ -147,7 +160,7 @@ export async function readTranscript<State>(
       resumeFrom !== undefined &&
       resumeFrom.resumeOffset > 0 &&
       format.isState(resumeFrom.state) &&
-      (await guardMatches(handle, resumeFrom))
+      (await canResumeAt(handle, resumeFrom))
     ) {
       state = resumeFrom.state;
       start = resumeFrom.resumeOffset;
@@ -182,17 +195,9 @@ export async function readTranscript<State>(
       await readChunks(handle, { start, chunkBytes: READ_BYTES }, lines.push);
     }
 
-    const guardLength = compressed ? 0 : Math.min(GUARD_LENGTH, resumeOffset);
-    let guardHash = 0;
-    if (guardLength > 0) {
-      const window = Buffer.alloc(guardLength);
-      await handle.read(window, 0, guardLength, resumeOffset - guardLength);
-      guardHash = fnv1a(window);
-    }
-
     return {
       records,
-      position: { resumeOffset: compressed ? 0 : resumeOffset, guardLength, guardHash, state },
+      position: { ...(await resumePointAt(handle, compressed ? 0 : resumeOffset)), state },
       resumed,
       session: format.describeSession({ path: filePath, state }),
     };

@@ -74,6 +74,7 @@ import {
 import * as ModelRates from "../usage/ModelRates.ts";
 import { readThreadUsage } from "../usage/ThreadUsage.ts";
 import * as UsageLedger from "../usage/UsageLedger.ts";
+import * as ExternalHistory from "../external-history/ExternalHistory.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -241,6 +242,46 @@ const GitDraftEvidence = {
 const OverviewPageSize = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: SUBAGENT_OVERVIEW_MAX_PAGE_SIZE }),
 );
+/** Both history stores answer the same search. */
+const SessionSearchRequest = Schema.Struct({
+  query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(400)),
+  threadIds: Schema.optional(Schema.Array(ThreadId).check(Schema.isMaxLength(10_000))),
+  metadata: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        withoutTypos: Schema.Array(
+          Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 }))),
+        ).check(Schema.isMaxLength(200)),
+        withTypos: Schema.Array(
+          Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 }))),
+        ).check(Schema.isMaxLength(200)),
+      }),
+    ).check(Schema.isMaxLength(10_000)),
+  ),
+  strongWords: Schema.optional(Schema.Array(Schema.Boolean).check(Schema.isMaxLength(200))),
+  picker: Schema.optional(
+    Schema.Struct({
+      now: Schema.Number,
+      subjects: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          sessionId: Schema.String,
+          activityAt: Schema.Number,
+          opens: Schema.NullOr(Schema.Struct({ openedAt: Schema.Number, score: Schema.Number })),
+          archived: Schema.optional(Schema.Boolean),
+          preferred: Schema.optional(Schema.Boolean),
+        }),
+      ).check(Schema.isMaxLength(10_000)),
+    }),
+  ),
+  cursor: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+const ExternalHistoryHomes = Schema.Struct({
+  homes: Schema.Array(Schema.String).check(Schema.isMaxLength(64)),
+});
+
 const AgentRequest = Schema.Union([
   ...AcpManagement.Request.members,
   ...ProviderManagement.Request.members,
@@ -266,6 +307,25 @@ const AgentRequest = Schema.Union([
   ),
   request("usage.history.access.read", Schema.Struct({})),
   request("usage.history.access.set", Schema.Struct({ granted: Schema.Boolean })),
+  request("external-history.state", ExternalHistoryHomes),
+  request("external-history.access.set", Schema.Struct({ granted: Schema.Boolean })),
+  request("external-history.refresh", ExternalHistoryHomes),
+  request("external-history.catalog", Schema.Struct({})),
+  request(
+    "external-history.read",
+    Schema.Struct({
+      id: Schema.String.check(Schema.isMaxLength(64)),
+      messagesOnly: Schema.optional(Schema.Boolean),
+      from: Schema.optional(
+        Schema.Union([
+          Schema.Struct({ around: Schema.String.check(Schema.isMaxLength(256)) }),
+          Schema.Struct({ before: Schema.Int }),
+          Schema.Struct({ after: Schema.Int }),
+        ]),
+      ),
+      limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),
+    }),
+  ),
   request("store.coordinate.read", Schema.Struct({})),
   request("store.coordinate.record", Schema.Struct({ coordinate: Schema.String })),
   request("antigravity.history.list", AntigravityHistory.ListInput),
@@ -867,46 +927,8 @@ const AgentRequest = Schema.Union([
       }),
     ]),
   ),
-  request(
-    "sessions.search",
-    Schema.Struct({
-      query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(400)),
-      threadIds: Schema.optional(Schema.Array(ThreadId).check(Schema.isMaxLength(10_000))),
-      metadata: Schema.optional(
-        Schema.Array(
-          Schema.Struct({
-            threadId: ThreadId,
-            withoutTypos: Schema.Array(
-              Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 }))),
-            ).check(Schema.isMaxLength(200)),
-            withTypos: Schema.Array(
-              Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 }))),
-            ).check(Schema.isMaxLength(200)),
-          }),
-        ).check(Schema.isMaxLength(10_000)),
-      ),
-      strongWords: Schema.optional(Schema.Array(Schema.Boolean).check(Schema.isMaxLength(200))),
-      picker: Schema.optional(
-        Schema.Struct({
-          now: Schema.Number,
-          subjects: Schema.Array(
-            Schema.Struct({
-              threadId: ThreadId,
-              sessionId: Schema.String,
-              activityAt: Schema.Number,
-              opens: Schema.NullOr(
-                Schema.Struct({ openedAt: Schema.Number, score: Schema.Number }),
-              ),
-              archived: Schema.optional(Schema.Boolean),
-              preferred: Schema.optional(Schema.Boolean),
-            }),
-          ).check(Schema.isMaxLength(10_000)),
-        }),
-      ),
-      cursor: Schema.optional(Schema.String),
-      limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-    }),
-  ),
+  request("sessions.search", SessionSearchRequest),
+  request("external-history.search", SessionSearchRequest),
   request(
     "sessions.search-resolve",
     Schema.Struct({
@@ -1124,10 +1146,16 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const providerConfiguration = yield* ProviderConfiguration.make(yield* providerPolicy.current);
   const processScope = yield* Scope.make("parallel");
   yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
-  const modelRates = yield* ModelRates.make({
-    stateDir: (yield* Configuration.ServerConfig).stateDir,
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  const configuration = yield* Configuration.ServerConfig;
+  const path = yield* Path.Path;
+  const modelRates = yield* ModelRates.make({ stateDir: configuration.stateDir }).pipe(
+    Effect.provide(FetchHttpClient.layer),
+  );
   const usageLedger = yield* UsageLedger.make({ scope: processScope, rates: modelRates });
+  const externalHistory = yield* ExternalHistory.make({
+    scope: processScope,
+    filename: path.join(path.dirname(configuration.dbPath), "external-history.sqlite"),
+  });
   const acp = yield* AcpManagement.make(identity.runtimeGeneration);
   const providerManagement = yield* ProviderManagement.make();
   const providerUpdate = yield* ProviderUpdate.make();
@@ -1189,9 +1217,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const predictions = Option.getOrUndefined(yield* Effect.serviceOption(ClaudePredictions));
   const readAuthority = yield* Authority.make;
   const readNativeSessionAuthority = yield* Authority.makeNativeSession;
-  const configuration = yield* Configuration.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const readWorkflowReport = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
     const handles = task.workflow?.runHandles;
     if (
@@ -2518,6 +2544,20 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         return { access: yield* usageLedger.readAccess };
       case "usage.history.access.set":
         return yield* usageLedger.setAccess(input.input.granted);
+      case "external-history.state":
+        return yield* externalHistory.state(input.input);
+      case "external-history.access.set":
+        yield* externalHistory.setAccess(input.input.granted);
+        return null;
+      case "external-history.refresh":
+        yield* externalHistory.refresh(input.input);
+        return null;
+      case "external-history.catalog":
+        return yield* externalHistory.catalog();
+      case "external-history.search":
+        return yield* externalHistory.search(input.input);
+      case "external-history.read":
+        return yield* externalHistory.read(input.input);
       case "sessions.catalog":
         return yield* readSessionCatalog(input.input, sessionMetadataOptions).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),

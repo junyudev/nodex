@@ -1292,6 +1292,38 @@ export interface AgentRuntimeOperations
     readonly output: import("../../../../src/shared/usage-history.ts").AgentHistoryAccessState;
   };
   /**
+   * Claude Code conversations held outside Nodex. Granting access creates their store; withdrawing
+   * deletes it with everything that was read.
+   */
+  readonly "external-history.state": {
+    readonly input: { readonly homes: readonly string[] };
+    readonly output: import("../external-history/ExternalHistory.ts").ExternalHistoryState;
+  };
+  readonly "external-history.access.set": {
+    readonly input: { readonly granted: boolean };
+    readonly output: null;
+  };
+  /** Starts reading what changed in these homes, in the background, if access is granted. */
+  readonly "external-history.refresh": {
+    readonly input: { readonly homes: readonly string[] };
+    readonly output: null;
+  };
+  /** Conversations a search may return, newest first, without those Nodex shows as its own chats. */
+  readonly "external-history.catalog": {
+    readonly input: Record<string, never>;
+    readonly output: readonly import("../external-history/ExternalHistory.ts").ExternalConversation[];
+  };
+  readonly "external-history.search": {
+    readonly input: import("../orchestration-v2/SessionSearch.ts").SessionSearchInput;
+    readonly output: import("../orchestration-v2/SessionSearch.ts").SessionSearchPage;
+  };
+  readonly "external-history.read": {
+    readonly input: import("../external-history/ExternalHistory.ts").ExternalConversationReadInput;
+    readonly output:
+      | import("../external-history/ExternalHistory.ts").ExternalConversationPage
+      | null;
+  };
+  /**
    * Host only: lets one window read here. A reader presenting the token whose SHA-256 is
    * `tokenHash` (lowercase hex) from exactly `origin` is admitted at the returned `url`.
    */
