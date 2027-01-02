@@ -5641,6 +5641,46 @@ fn a_message_keeps_its_images_after_its_text() {
 }
 
 #[test]
+fn a_long_message_streams_with_its_picture_and_keeps_its_fold_closed() {
+    let workspace = seeded_workspace();
+    super::test_support::create_library_image(&workspace, "shot");
+    let module = &workspace.module;
+    let line = "A line of a window that holds far more text than a message shows.";
+    let text = vec![line; 400].join("\n");
+    send(
+        module,
+        "window",
+        &format!(
+            "![](nodex://files/shot)\n\nFrom a browser\n\n:::toggle[Window text]\n```text\n{text}\n```\n:::"
+        ),
+    );
+    let window = item(module, "page:window");
+    assert!(window.body_truncated);
+    assert!(window.body.starts_with(&format!(
+        "![](nodex://files/shot)\n\nFrom a browser\n\n:::toggle[Window text]\n  ```\n  {line}\n  {line}\n"
+    )));
+    assert!(window.body.ends_with("…\n  ```\n:::"));
+    assert!(window.body.len() <= 9 * 1024);
+
+    // Only the stream is short: the chat it goes to gets every line.
+    dispatch(
+        module,
+        "window",
+        &["page:window"],
+        ProjectWorkspaceInboxDispatchAction::NewChat {
+            skills: vec![],
+            additions: vec![],
+            project_id: None,
+            prompt: "Summarize it".into(),
+            agent: None,
+        },
+        Some("session:window"),
+    );
+    let handoff = outbox(module).remove(0).final_text.expect("handoff text");
+    assert_eq!(handoff.matches(line).count(), 400);
+}
+
+#[test]
 fn a_long_message_streams_its_opening_text_and_is_edited_whole() {
     let workspace = seeded_workspace();
     let module = &workspace.module;
@@ -5650,7 +5690,7 @@ fn a_long_message_streams_its_opening_text_and_is_edited_whole() {
     assert!(long.body_truncated);
     assert!(long.body_editable);
     // Past the budget the stream shows the opening of the message's text.
-    assert!(long.body.starts_with(&format!("{line} {line}")));
+    assert!(long.body.starts_with(&format!("{line}\n{line}")));
     assert!(long.body.len() <= 8 * 1024 + 64);
     let edit = |id: &str, original_body: String, body: String| {
         module.apply(

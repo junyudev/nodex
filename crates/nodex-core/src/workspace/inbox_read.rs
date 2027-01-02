@@ -666,15 +666,18 @@ fn editable_body(row: &EntryRow) -> Option<String> {
         .then(|| crate::domain::markdown::serialize_markdown(&blocks))
 }
 
-/// The message as the stream shows it, in Nodex Markdown: the Page body when it fits
-/// the stream budget, otherwise the opening of its text as plain paragraphs.
+/// The message as the stream shows it, in Nodex Markdown: the Page body when it fits the stream
+/// budget, its opening Blocks when it is no longer than a message can be, and otherwise the opening
+/// of its text as plain paragraphs.
 fn stream_body(row: &EntryRow) -> (String, bool) {
-    if let Some(markdown) = row
-        .markdown
-        .as_deref()
-        .filter(|_| !row.source_body_truncated)
-    {
-        return (markdown.to_owned(), false);
+    if let Some(markdown) = row.markdown.as_deref() {
+        if !row.source_body_truncated {
+            return (markdown.to_owned(), false);
+        }
+        if let Ok(blocks) = crate::domain::markdown::parse_markdown(markdown) {
+            let opening = nodex_markdown::text::opening(&blocks, MAX_STREAM_BODY_BYTES);
+            return (crate::domain::markdown::serialize_markdown(&opening), true);
+        }
     }
     let (text, _) = bounded_utf8(&row.plain_text, MAX_STREAM_BODY_BYTES);
     (super::inbox::text_paragraphs_markdown(&text), true)
