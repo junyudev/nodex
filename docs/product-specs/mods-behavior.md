@@ -166,8 +166,9 @@ Agents.
   - in the rail, after the built-in destinations for the current Project. It opens in the same
     frame as a built-in destination, beside the Home sidebar. The titlebar shows the Mod name, and
     the view title when they differ. The command palette offers **Go to <view>**;
-  - beside a chat, from the right panel's surface menu under **Apps**; follow-up messages and
-    model context belong to that chat;
+  - beside a chat, as one of the [tools in a New tab](workbench-shell.md#ui-contract);
+    follow-up messages and model context belong to that chat. A Mod's view has a tile there until
+    the person arranges their tools;
   - beside a Page, from the Page menu under **Apps**; the view receives the Page's id, title
     and saved Markdown. A native view follows the Page as it is edited, by anyone; other views keep
     what they received when they opened. Which Mods a Page offers follows the Project of the Page's

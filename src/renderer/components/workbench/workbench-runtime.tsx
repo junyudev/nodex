@@ -4589,6 +4589,7 @@ export function WorkbenchRuntime({
             sessionPanelOwner(activeSession, project ?? null),
           ),
           currentProjectId: activeSession.projectId,
+          offersApps: panelId === "right" && !isRemoteSpace(),
           canOpenBottomTerminal: canOpenBottomTerminal(
             resolveActivePanelCapabilities("bottom").actions.terminal.available,
           ),
@@ -4604,6 +4605,7 @@ export function WorkbenchRuntime({
           projectWorkspaceRoot,
         }),
         currentProjectId: activeProject.id,
+        offersApps: false,
         canOpenBottomTerminal: canOpenBottomTerminal(projectWorkspaceRoot !== null),
       };
     },
@@ -4636,6 +4638,37 @@ export function WorkbenchRuntime({
     if (action === "review") return await createSessionManualTab("review", panelId, leafId);
     return await dispatchPanelAction(action, { panelId, leafId });
   };
+  const openThreadApp = async (
+    binding: Extract<PluginAppBinding, { kind: "thread" }>,
+    leafId?: string,
+  ) => {
+    const existingChat =
+      sceneLocation.kind === "session" && sceneLocation.sessionId === binding.sessionId;
+    await presentPanelApp(
+      { kind: "session", sessionId: binding.sessionId },
+      binding,
+      { panelId: "right", leafId },
+      existingChat ? "background" : "select-owner",
+    );
+    if (existingChat) moveSessionConversationToSide("left");
+  };
+  const openThreadAppInPanel = async (
+    binding: Extract<PluginAppBinding, { kind: "thread" }>,
+    leafId: string,
+  ) => {
+    try {
+      await openThreadApp(binding, leafId);
+      return true;
+    } catch {
+      toast.danger(
+        getIntl().formatMessage({
+          id: "workbench.workbenchRuntime.openAppFailed",
+          defaultMessage: "The app could not be opened.",
+        }),
+      );
+      return false;
+    }
+  };
   const openNewTabLibraryTarget = useCallback(
     async (
       target: LibraryRouteTarget,
@@ -4658,6 +4691,20 @@ export function WorkbenchRuntime({
     commands: {
       resolveOwnerContext: resolveNewTabOwnerContext,
       runAction: runNewTabAction,
+      openApp: async ({ pluginId, entry, ...presentation }, { owner, leafId }) =>
+        owner.kind === "session" && activeSession?.id === owner.sessionId
+          ? await openThreadAppInPanel(
+              {
+                kind: "thread",
+                projectId: activeSession.projectId,
+                sessionId: owner.sessionId,
+                pluginId,
+                entryId: entry.id,
+                presentation,
+              },
+              leafId,
+            )
+          : false,
       openLibraryTarget: openNewTabLibraryTarget,
     },
   });
@@ -5494,20 +5541,6 @@ export function WorkbenchRuntime({
         ? sidebarHeaderActions
         : headerActions;
 
-  const openThreadApp = async (
-    binding: Extract<PluginAppBinding, { kind: "thread" }>,
-    leafId?: string,
-  ) => {
-    const existingChat =
-      sceneLocation.kind === "session" && sceneLocation.sessionId === binding.sessionId;
-    await presentPanelApp(
-      { kind: "session", sessionId: binding.sessionId },
-      binding,
-      { panelId: "right", leafId },
-      existingChat ? "background" : "select-owner",
-    );
-    if (existingChat) moveSessionConversationToSide("left");
-  };
   const showingScene = !destinationRouteShell && !settingsPath && !pendingWorktreeRouteShell;
   const modScene = showingScene ? activeOwnedScenePresentation?.scene : undefined;
   const modSourcePanel =
@@ -6926,15 +6959,9 @@ export function WorkbenchRuntime({
         onOpenPluginApp={
           isRemoteSpace()
             ? undefined
-            : (binding, leafId) =>
-                openThreadApp(binding, leafId).catch(() => {
-                  toast.danger(
-                    getIntl().formatMessage({
-                      id: "workbench.workbenchRuntime.openAppFailed",
-                      defaultMessage: "The app could not be opened.",
-                    }),
-                  );
-                })
+            : async (binding, leafId) => {
+                await openThreadAppInPanel(binding, leafId);
+              }
         }
         workspace={{
           presentation: sessionWorkspace,

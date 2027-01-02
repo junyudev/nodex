@@ -1,6 +1,6 @@
 import { GitHubThreadTabChrome } from "./workbench-github-thread-tab";
 import { gitHubThreadLabel } from "../../../shared/github-thread";
-import { useIntl, type IntlShape } from "@/lib/i18n";
+import { useAppLocale, useIntl, type IntlShape } from "@/lib/i18n";
 import { WORKBENCH_CUSTOMIZE_TAB_ICONS } from "@/lib/workbench-scene-tab-presentation";
 import {
   createContext,
@@ -48,11 +48,19 @@ import { useNewTabSearch } from "@/lib/workbench-tab-draft";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import {
   formatNewTabRecentTime,
+  isNewTabAppTool,
   isNewTabToolKind,
+  newTabAppTools,
   resolveNewTabRecentsHeight,
+  type NewTabTool,
 } from "@/lib/workbench-new-tab-model";
 import { useNewTabShortcutPreference } from "@/lib/workbench-new-tab-shortcuts";
-import { useWorkbenchNewTabPort, type WorkbenchNewTabIntent } from "@/lib/workbench-new-tab-port";
+import { usePluginAppEntries } from "@/lib/plugin-app-adapter";
+import {
+  useWorkbenchNewTabPort,
+  type WorkbenchNewTabIntent,
+  type WorkbenchNewTabOwnerContext,
+} from "@/lib/workbench-new-tab-port";
 import {
   PANEL_TOOL_KEYCAP_CLASS,
   TOOLBAR_BUTTON_BASE_CLASS,
@@ -67,7 +75,11 @@ import {
   isWorkbenchCustomizeItemKind,
   type WorkbenchSceneOwner,
 } from "../../../shared/workbench-scene";
-import { NEW_TAB_SECTION_HEADING_CLASS, NewTabOpenSection } from "./new-tab-open-section";
+import {
+  NEW_TAB_SECTION_HEADING_CLASS,
+  NewTabOpenSection,
+  NewTabToolIcon,
+} from "./new-tab-open-section";
 import {
   presentSpaceContentLocation,
   useSpaceContentResults,
@@ -484,6 +496,19 @@ const WORKBENCH_ADDRESS_SUGGESTIONS: BrowserAddressSuggestionsSource = {
 
 const subscribeToNothing = () => () => undefined;
 
+/** Everything this New tab can become: the owner's tools, then the views Mods offer there. */
+function useNewTabTools(context: WorkbenchNewTabOwnerContext | null): readonly NewTabTool[] {
+  const locale = useAppLocale();
+  const catalog = usePluginAppEntries(context?.currentProjectId ?? null);
+  if (!context) return [];
+  return context.offersApps
+    ? [...context.actions, ...newTabAppTools(catalog, locale)]
+    : context.actions;
+}
+
+const openingTool = (tool: NewTabTool): WorkbenchNewTabIntent =>
+  isNewTabAppTool(tool) ? { kind: "app", app: tool.app } : { kind: "action", action: tool.kind };
+
 /**
  * What a New tab's search lists. An empty field suggests recent Space content. A draft matches
  * tools, other tabs in the Scene, and Space content that is not already open, with the current
@@ -511,6 +536,7 @@ export function useWorkbenchNewTabAddressSuggestions(
     windowOwner.read,
   );
   const context = binding && port ? port.resolveOwnerContext(binding.owner, binding.panelId) : null;
+  const offered = useNewTabTools(context);
   const results = useSpaceContentResults({
     query: workspaceQuery ?? "",
     preferredProjectId: context?.currentProjectId ?? null,
@@ -536,16 +562,21 @@ export function useWorkbenchNewTabAddressSuggestions(
       surface?.kind === "db_view" && isProjectDefaultView(surface.config, context?.taskProject),
   );
   // Once open, the tab itself is the shortcut, including its search aliases.
-  const tools = (context?.actions ?? [])
-    .filter((action) => isNewTabToolKind(action.kind) && !(action.kind === "db_view" && tasksTab))
-    .map((action): BrowserAddressWorkspaceOption => {
-      const shortcut = resolvePanelActionShortcutLabel(action, port.isMac, port.commandKeymapState);
+  const tools = offered
+    .filter((tool) => isNewTabToolKind(tool.kind) && !(tool.kind === "db_view" && tasksTab))
+    .map((tool): BrowserAddressWorkspaceOption => {
+      const choice = {
+        id: `action:${tool.kind}`,
+        kind: "launch-action" as const,
+        title: tool.label,
+        icon: <NewTabToolIcon tool={tool} />,
+        onSelect: () => open(openingTool(tool)),
+      };
+      if (isNewTabAppTool(tool)) return { ...choice, aliases: [tool.source], detail: tool.source };
+      const shortcut = resolvePanelActionShortcutLabel(tool, port.isMac, port.commandKeymapState);
       return {
-        id: `action:${action.kind}`,
-        kind: "launch-action",
-        title: action.label,
-        aliases: action.aliases,
-        icon: <action.Icon className="icon-xs" />,
+        ...choice,
+        aliases: tool.aliases,
         detail: intl.formatMessage({
           id: "workbench.workbenchNewTabPage.tool",
           defaultMessage: "Tool",
@@ -553,7 +584,6 @@ export function useWorkbenchNewTabAddressSuggestions(
         trailing: shortcut ? (
           <ShortcutKeycaps aria-hidden keys={[shortcut]} className={PANEL_TOOL_KEYCAP_CLASS} />
         ) : undefined,
-        onSelect: () => open({ kind: "action", action: action.kind }),
       };
     });
   const tabs = (observation?.tabs ?? [])
@@ -659,6 +689,7 @@ export function WorkbenchNewTabSurface({
   const port = useWorkbenchNewTabPort();
   const shortcuts = useNewTabShortcutPreference(panelId);
   const context = port?.resolveOwnerContext(owner, panelId) ?? null;
+  const tools = useNewTabTools(context);
   const open = (intent: WorkbenchNewTabIntent) => {
     if (port) void port.open({ owner, surfaceId, intent });
   };
@@ -669,11 +700,11 @@ export function WorkbenchNewTabSurface({
       open={
         port && context ? (
           <NewTabOpenSection
-            tools={context.actions}
+            tools={tools}
             shortcuts={shortcuts}
             isMac={port.isMac}
             commandKeymapState={port.commandKeymapState}
-            onSelectAction={(action) => open({ kind: "action", action })}
+            onSelect={(tool) => open(openingTool(tool))}
             bottomTerminal={
               context.canOpenBottomTerminal
                 ? {

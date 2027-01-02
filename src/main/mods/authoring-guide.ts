@@ -97,10 +97,18 @@ Each contribution needs a title and an id of up to 63 lowercase letters,
 digits or hyphens, starting with a letter or digit. Ids must be unique within
 their kind. Titles are at most 80 characters. The manifest accepts up to 16
 \`views\`, 32 \`commands\` and 8 \`themes\`, and each array may be omitted. A
-view's \`in\` names at least one placement. Use \`rail\` for the Workbench rail,
-\`chat\` or \`page\` for an app beside that surface,
-\`{ "files": [".outline"] }\` for **Open with** on one to 32 file extensions, and
-\`sidebar\` for a section in Home, which only a \`ui\` view can have.
+view's \`in\` names at least one placement:
+
+- \`rail\`: an icon in the Workbench rail.
+- \`chat\`: beside a chat. It is one of the tools in a new tab there, which the
+  panel's **+** opens.
+- \`page\`: beside a Page, from the menu at the top left of the Page.
+- \`{ "files": [".outline"] }\`: **Open with** on a file with one of 1 to 32
+  extensions.
+- \`sidebar\`: a section in Home. Only a \`ui\` view can have it.
+
+When you finish, tell the person where to find each view.
+
 A view may have an \`icon\` path relative to the package, such as \`./icon.svg\`.
 Themes use six-digit hex accent colors. They show while the Mod applies to all Projects.
 \`accent.light\` is required and \`accent.dark\` is optional.

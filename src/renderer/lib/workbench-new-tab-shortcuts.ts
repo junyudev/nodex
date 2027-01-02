@@ -1,8 +1,12 @@
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
 import type { PanelId } from "@/lib/types";
 import { omitRecordKey } from "@/lib/utils";
-import { isNewTabToolKind, type NewTabShortcutPreference } from "./workbench-new-tab-model";
-import { PANEL_NEW_TAB_ACTIONS, type PanelNewTabActionKind } from "./workbench-panel-actions";
+import {
+  isNewTabToolKind,
+  type NewTabShortcutPreference,
+  type NewTabToolKind,
+} from "./workbench-new-tab-model";
+import { PANEL_NEW_TAB_ACTIONS } from "./workbench-panel-actions";
 
 /** Each panel's New tab arrangement. A missing panel uses the default. */
 export type NewTabShortcutPreferences = Readonly<
@@ -13,12 +17,17 @@ const toolKinds = new Set<string>(
   PANEL_NEW_TAB_ACTIONS.map(({ kind }) => kind).filter(isNewTabToolKind),
 );
 
-function decodeToolKinds(values: readonly unknown[]): PanelNewTabActionKind[] {
-  const kinds = new Set<PanelNewTabActionKind>();
+/** Views of Mods come and go; an arrangement remembers this many tools at most. */
+const MAX_ARRANGED_TOOLS = 100;
+
+const isStoredToolKind = (value: unknown): value is NewTabToolKind =>
+  typeof value === "string" && (toolKinds.has(value) || /^app:.{1,512}$/su.test(value));
+
+function decodeToolKinds(values: readonly unknown[]): NewTabToolKind[] {
+  const kinds = new Set<NewTabToolKind>();
   for (const value of values) {
-    if (typeof value !== "string" || !toolKinds.has(value)) continue;
-    kinds.add(value as PanelNewTabActionKind);
-    if (kinds.size === toolKinds.size) break;
+    if (isStoredToolKind(value)) kinds.add(value);
+    if (kinds.size === MAX_ARRANGED_TOOLS) break;
   }
   return [...kinds];
 }

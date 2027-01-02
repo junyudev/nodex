@@ -8,6 +8,7 @@ import {
   NEW_TAB_RECENT_MAX_ROWS,
   planNewTabReplacement,
   resolveNewTabRecentsHeight,
+  newTabAppTools,
   reorderNewTabShortcuts,
   resolveNewTabShortcutLayout,
   toggleNewTabShortcutPin,
@@ -110,6 +111,44 @@ describe("New tab shortcut layout", () => {
 
     expect(kinds(layout.tools)).toEqual(["files", "terminal"]);
     expect(layout.pinned).toEqual([]);
+  });
+
+  test("gives a Mod's view a tile until the person unpins it", () => {
+    const view = (pluginId: string, modViewId?: string) => ({
+      pluginId,
+      pluginName: pluginId,
+      entryTitle: "View",
+      logoUrl: null,
+      logoDarkUrl: null,
+      entry: {
+        id: "view",
+        kind: "thread" as const,
+        title: "View",
+        modViewId,
+        source: { kind: "resource" as const, path: "view.html" },
+        resourceUri: "ui://view",
+      },
+    });
+    const own = actions("files", "review", "terminal", "new_page", "side_chat");
+    const offered = [
+      ...own,
+      ...newTabAppTools([view("notes@nodex-mods", "notes"), view("drive@openai")], "en-US"),
+    ];
+    const mod = "app:notes@nodex-mods/notes";
+    const plugin = "app:drive@openai/view";
+    const tiles = ["new_page", "side_chat", "terminal", "files"];
+
+    const layout = resolveNewTabShortcutLayout(offered, null);
+    expect(kinds(layout.tools).slice(-2).sort()).toEqual([plugin, mod].sort());
+    expect(kinds(layout.pinned)).toEqual([...tiles, mod]);
+
+    // An arrangement made before the Mod arrived does not hide it.
+    const earlier = toggleNewTabShortcutPin(resolveNewTabShortcutLayout(own, null), null, "files");
+    const arrived = resolveNewTabShortcutLayout(offered, earlier);
+    expect(kinds(arrived.pinned)).toEqual([...tiles.slice(0, 3), mod]);
+
+    const unpinned = toggleNewTabShortcutPin(arrived, earlier, mod);
+    expect(kinds(resolveNewTabShortcutLayout(offered, unpinned).pinned)).toEqual(tiles.slice(0, 3));
   });
 });
 

@@ -1,8 +1,44 @@
 import { getIntl } from "@/lib/i18n";
+import {
+  selectPluginAppEntries,
+  type PluginAppCatalogEntry,
+} from "../../shared/agent-plugins/app-entrypoints";
 import type { WorkbenchRendererObservation } from "../../shared/nodex-app-tools/workbench";
+import { localizePluginApp } from "./mod-localization";
 import type { PanelNewTabAction, PanelNewTabActionKind } from "./workbench-panel-actions";
 
-/** How many tools a New tab pins until the person chooses their own. */
+/** A view that a Mod or plugin offers beside a chat. */
+export interface NewTabAppTool {
+  readonly kind: `app:${string}`;
+  readonly label: string;
+  /** The Mod or plugin it belongs to. */
+  readonly source: string;
+  readonly app: PluginAppCatalogEntry;
+}
+
+/** One thing a New tab can become. */
+export type NewTabTool = PanelNewTabAction | NewTabAppTool;
+export type NewTabToolKind = NewTabTool["kind"];
+
+export const isNewTabAppTool = (tool: NewTabTool): tool is NewTabAppTool => "app" in tool;
+
+/** The views beside a chat, as tools whose identity survives updates of their Mod. */
+export function newTabAppTools(
+  catalog: readonly PluginAppCatalogEntry[],
+  locale: string,
+): NewTabAppTool[] {
+  return selectPluginAppEntries(catalog, { kind: "thread" }).map((app) => {
+    const { entryTitle, pluginName } = localizePluginApp(app, locale);
+    return {
+      kind: `app:${app.pluginId}/${app.entry.modViewId ?? app.entry.id}`,
+      label: entryTitle ?? app.entry.title,
+      source: pluginName ?? app.pluginName,
+      app,
+    };
+  });
+}
+
+/** How many of its own tools a New tab pins until the person chooses. */
 export const NEW_TAB_DEFAULT_PIN_COUNT = 4;
 
 /** Project work comes first. Elsewhere Terminal follows the two creation actions. */
@@ -14,40 +50,52 @@ function defaultToolOrder(hasProjectView: boolean): readonly PanelNewTabActionKi
 }
 
 /** A New tab already is a Browser, and its search field opens Pages directly. */
-export function isNewTabToolKind(kind: PanelNewTabActionKind): boolean {
+export function isNewTabToolKind(kind: NewTabToolKind): boolean {
   return kind !== "browser" && kind !== "page_stage";
 }
+
+/** A person adds a Mod to have its view, so it has a tile until they arrange it themselves. */
+const startsPinned = (tool: NewTabTool) =>
+  isNewTabAppTool(tool) && tool.app.entry.modViewId !== undefined;
 
 /** A person's chosen order and pins for one panel's New tabs. */
 export interface NewTabShortcutPreference {
   /** Every tool kind the person has arranged, including tools unavailable in the current Scene. */
-  readonly order: readonly PanelNewTabActionKind[];
+  readonly order: readonly NewTabToolKind[];
   /** Pinned tool kinds. Display order comes from `order`. */
-  readonly pinned: readonly PanelNewTabActionKind[];
+  readonly pinned: readonly NewTabToolKind[];
 }
 
 export interface NewTabShortcutLayout {
   /** Every tool this New tab offers, in the person's order. Used by the menu and Customize. */
-  readonly tools: readonly PanelNewTabAction[];
+  readonly tools: readonly NewTabTool[];
   /** The tools shown in the Open grid, in `tools` order. */
-  readonly pinned: readonly PanelNewTabAction[];
+  readonly pinned: readonly NewTabTool[];
 }
 
 /** Resolves the New tab tools and pins available in this Scene. */
 export function resolveNewTabShortcutLayout(
-  actions: readonly PanelNewTabAction[],
+  offered: readonly NewTabTool[],
   preference: NewTabShortcutPreference | null,
 ): NewTabShortcutLayout {
-  const available = new Map<PanelNewTabActionKind, PanelNewTabAction>();
-  for (const action of actions) {
-    if (!isNewTabToolKind(action.kind) || available.has(action.kind)) continue;
-    available.set(action.kind, action);
+  const available = new Map<NewTabToolKind, NewTabTool>();
+  for (const tool of offered) {
+    if (!isNewTabToolKind(tool.kind) || available.has(tool.kind)) continue;
+    available.set(tool.kind, tool);
   }
 
-  const kinds = new Set([...defaultToolOrder(available.has("db_view")), ...available.keys()]);
+  const kinds = new Set<NewTabToolKind>([
+    ...defaultToolOrder(available.has("db_view")),
+    ...available.keys(),
+  ]);
   const ranked = [...kinds].flatMap((kind) => available.get(kind) ?? []);
   if (preference === null) {
-    return { tools: ranked, pinned: ranked.slice(0, NEW_TAB_DEFAULT_PIN_COUNT) };
+    return {
+      tools: ranked,
+      pinned: ranked.filter(
+        (tool, index) => index < NEW_TAB_DEFAULT_PIN_COUNT || startsPinned(tool),
+      ),
+    };
   }
 
   const order = new Set([...preference.order, ...ranked.map(({ kind }) => kind)]);
@@ -56,15 +104,21 @@ export function resolveNewTabShortcutLayout(
     return tool ? [tool] : [];
   });
   const pinnedKinds = new Set(preference.pinned);
-  return { tools, pinned: tools.filter(({ kind }) => pinnedKinds.has(kind)) };
+  const arranged = new Set(preference.order);
+  return {
+    tools,
+    pinned: tools.filter(
+      (tool) => pinnedKinds.has(tool.kind) || (!arranged.has(tool.kind) && startsPinned(tool)),
+    ),
+  };
 }
 
 /** Fills visible slots while preserving the order and pins of tools offered in other Scenes. */
 function mergeNewTabShortcutPreference(
   layout: NewTabShortcutLayout,
   preference: NewTabShortcutPreference | null,
-  nextKinds: readonly PanelNewTabActionKind[],
-  nextPins: Iterable<PanelNewTabActionKind>,
+  nextKinds: readonly NewTabToolKind[],
+  nextPins: Iterable<NewTabToolKind>,
 ): NewTabShortcutPreference {
   const visible = new Set(layout.tools.map(({ kind }) => kind));
   const order = new Set([...(preference?.order ?? []).filter(isNewTabToolKind), ...visible]);
@@ -87,7 +141,7 @@ function mergeNewTabShortcutPreference(
 export function toggleNewTabShortcutPin(
   layout: NewTabShortcutLayout,
   preference: NewTabShortcutPreference | null,
-  kind: PanelNewTabActionKind,
+  kind: NewTabToolKind,
 ): NewTabShortcutPreference {
   const pins = new Set(layout.pinned.map((action) => action.kind));
   if (!pins.delete(kind)) pins.add(kind);
@@ -103,7 +157,7 @@ export function toggleNewTabShortcutPin(
 export function reorderNewTabShortcuts(
   layout: NewTabShortcutLayout,
   preference: NewTabShortcutPreference | null,
-  nextKinds: readonly PanelNewTabActionKind[],
+  nextKinds: readonly NewTabToolKind[],
 ): NewTabShortcutPreference {
   return mergeNewTabShortcutPreference(
     layout,

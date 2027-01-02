@@ -37,20 +37,22 @@ import { NodexDropdownSeparator } from "@/components/ui/dropdown";
 import { NodexMenuRowContent, nodexMenuRowClassName } from "@/components/ui/menu-row";
 import { NodexPopover, NodexPopoverContent, NodexPopoverTrigger } from "@/components/ui/popover";
 import { ShortcutKeycaps } from "@/components/ui/shortcut-keycaps";
+import { PluginAppGlyph, PluginAppLogo } from "@/features/plugins/view/plugin-logo";
 import { NodexOverflowTooltip, NodexTooltip } from "@/components/ui/tooltip";
 import { useIntl } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
+  isNewTabAppTool,
   reorderNewTabShortcuts,
   resolveNewTabShortcutLayout,
   toggleNewTabShortcutPin,
   type NewTabShortcutPreference,
+  type NewTabTool,
+  type NewTabToolKind,
 } from "@/lib/workbench-new-tab-model";
 import {
   getPanelNewTabAction,
   resolvePanelActionShortcutLabel,
-  type PanelNewTabAction,
-  type PanelNewTabActionKind,
 } from "@/lib/workbench-panel-actions";
 import {
   PANEL_TOOL_KEYCAP_CLASS,
@@ -68,11 +70,11 @@ export interface NewTabShortcutBinding {
 
 export interface NewTabOpenSectionProps {
   /** The tools this New tab's Scene and panel offer, in capability order. */
-  readonly tools: readonly PanelNewTabAction[];
+  readonly tools: readonly NewTabTool[];
   readonly shortcuts: NewTabShortcutBinding;
   readonly isMac: boolean;
   readonly commandKeymapState?: CommandKeymapState | null;
-  readonly onSelectAction: (kind: PanelNewTabActionKind) => void;
+  readonly onSelect: (tool: NewTabTool) => void;
   /** Present when Terminal can also open in the bottom panel. */
   readonly bottomTerminal: { readonly shortcut: string | null; readonly onOpen: () => void } | null;
 }
@@ -87,6 +89,16 @@ const TILE_LABEL_CLASS = "max-w-full truncate text-sm text-token-text-primary";
 
 type SectionMode = "tiles" | "menu" | "customize";
 
+/** A Mod's view goes by its single-color glyph, as in the rail, and by its logo without one. */
+export function NewTabToolIcon({ tool }: { readonly tool: NewTabTool }) {
+  if (!isNewTabAppTool(tool)) return <tool.Icon className="icon-xs" />;
+  return tool.app.glyphUrl ? (
+    <PluginAppGlyph url={tool.app.glyphUrl} className="icon-xs" />
+  ) : (
+    <PluginAppLogo presentation={tool.app} className="icon-xs" />
+  );
+}
+
 /**
  * The New tab's `Open` section: the tools a person pinned, as tiles. Its menu lists every
  * tool with a pin toggle, and Customize lets them check and drag tiles into order.
@@ -96,13 +108,13 @@ export function NewTabOpenSection({
   shortcuts,
   isMac,
   commandKeymapState,
-  onSelectAction,
+  onSelect,
   bottomTerminal,
 }: NewTabOpenSectionProps) {
   const intl = useIntl();
   const headingId = useId();
   const [mode, setMode] = useState<SectionMode>("tiles");
-  const deferredSelectionRef = useRef<PanelNewTabActionKind | null>(null);
+  const deferredSelectionRef = useRef<NewTabTool | null>(null);
   // Switching between the menu button and Done swaps the focused control; focus follows it.
   const focusHeaderButtonRef = useRef(false);
   const takeFocusOnMount = (node: HTMLButtonElement | null) => {
@@ -117,9 +129,9 @@ export function NewTabOpenSection({
   if (layout.tools.length === 0 && !bottomTerminal) return null;
   const customizing = mode === "customize";
   const pinnedKinds = new Set(layout.pinned.map((tool) => tool.kind));
-  const shortcutFor = (tool: PanelNewTabAction) =>
-    resolvePanelActionShortcutLabel(tool, isMac, commandKeymapState);
-  const togglePin = (kind: PanelNewTabActionKind) =>
+  const shortcutFor = (tool: NewTabTool) =>
+    isNewTabAppTool(tool) ? null : resolvePanelActionShortcutLabel(tool, isMac, commandKeymapState);
+  const togglePin = (kind: NewTabToolKind) =>
     update(toggleNewTabShortcutPin(layout, preference, kind));
   const exitCustomize = () => {
     focusHeaderButtonRef.current = true;
@@ -173,7 +185,7 @@ export function NewTabOpenSection({
               const deferred = deferredSelectionRef.current;
               if (open || deferred === null) return;
               deferredSelectionRef.current = null;
-              onSelectAction(deferred);
+              onSelect(deferred);
             }}
           >
             <NodexPopoverTrigger>
@@ -195,9 +207,9 @@ export function NewTabOpenSection({
               shortcutFor={shortcutFor}
               bottomTerminal={bottomTerminal}
               canReset={preference !== null}
-              onSelect={(kind) => {
+              onSelect={(tool) => {
                 // Open the surface after the menu returns focus so the surface keeps it.
-                deferredSelectionRef.current = kind;
+                deferredSelectionRef.current = tool;
                 setMode("tiles");
               }}
               onTogglePin={togglePin}
@@ -225,7 +237,7 @@ export function NewTabOpenSection({
         <div className={GRID_CLASS}>
           {layout.pinned.map((tool) => (
             <NodexOverflowTooltip key={tool.kind} content={tool.label}>
-              <ToolTile tool={tool} onClick={() => onSelectAction(tool.kind)} />
+              <ToolTile tool={tool} onClick={() => onSelect(tool)} />
             </NodexOverflowTooltip>
           ))}
         </div>
@@ -256,7 +268,7 @@ function TileShell({
 function ToolTile({
   tool,
   ...buttonProps
-}: { readonly tool: PanelNewTabAction } & ComponentProps<"button">) {
+}: { readonly tool: NewTabTool } & ComponentProps<"button">) {
   return (
     <button
       type="button"
@@ -264,7 +276,7 @@ function ToolTile({
       className={cn("min-w-0", TILE_FOCUS_CLASS)}
       {...buttonProps}
     >
-      <TileShell leading={<tool.Icon className="icon-xs" />}>{tool.label}</TileShell>
+      <TileShell leading={<NewTabToolIcon tool={tool} />}>{tool.label}</TileShell>
     </button>
   );
 }
@@ -287,13 +299,13 @@ function ShortcutMenu({
   onReset,
   onClose,
 }: {
-  readonly tools: readonly PanelNewTabAction[];
-  readonly pinnedKinds: ReadonlySet<PanelNewTabActionKind>;
-  readonly shortcutFor: (tool: PanelNewTabAction) => string | null;
+  readonly tools: readonly NewTabTool[];
+  readonly pinnedKinds: ReadonlySet<NewTabToolKind>;
+  readonly shortcutFor: (tool: NewTabTool) => string | null;
   readonly bottomTerminal: NewTabOpenSectionProps["bottomTerminal"];
   readonly canReset: boolean;
-  readonly onSelect: (kind: PanelNewTabActionKind) => void;
-  readonly onTogglePin: (kind: PanelNewTabActionKind) => void;
+  readonly onSelect: (tool: NewTabTool) => void;
+  readonly onTogglePin: (kind: NewTabToolKind) => void;
   readonly onCustomize: () => void;
   readonly onReset: () => void;
   readonly onClose: () => void;
@@ -345,10 +357,10 @@ function ShortcutMenu({
                 type="button"
                 data-new-tab-menu-action=""
                 className={MENU_ROW_BUTTON_CLASS}
-                onClick={() => onSelect(tool.kind)}
+                onClick={() => onSelect(tool)}
               >
                 <NodexMenuRowContent
-                  leading={<tool.Icon className="icon-xs" />}
+                  leading={<NewTabToolIcon tool={tool} />}
                   trailing={
                     shortcut ? (
                       <ShortcutKeycaps
@@ -462,10 +474,10 @@ function CustomizeGrid({
   onToggle,
   onReorder,
 }: {
-  readonly tools: readonly PanelNewTabAction[];
-  readonly pinnedKinds: ReadonlySet<PanelNewTabActionKind>;
-  readonly onToggle: (kind: PanelNewTabActionKind) => void;
-  readonly onReorder: (kinds: readonly PanelNewTabActionKind[]) => void;
+  readonly tools: readonly NewTabTool[];
+  readonly pinnedKinds: ReadonlySet<NewTabToolKind>;
+  readonly onToggle: (kind: NewTabToolKind) => void;
+  readonly onReorder: (kinds: readonly NewTabToolKind[]) => void;
 }) {
   const kinds = tools.map((tool) => tool.kind);
   const sensors = useSensors(
@@ -474,8 +486,8 @@ function CustomizeGrid({
   );
   const reorder = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    const from = kinds.indexOf(active.id as PanelNewTabActionKind);
-    const to = kinds.indexOf(over.id as PanelNewTabActionKind);
+    const from = kinds.indexOf(active.id as NewTabToolKind);
+    const to = kinds.indexOf(over.id as NewTabToolKind);
     if (from >= 0 && to >= 0) onReorder(arrayMove(kinds, from, to));
   };
   return (
@@ -501,7 +513,7 @@ function CustomizeTile({
   checked,
   onToggle,
 }: {
-  readonly tool: PanelNewTabAction;
+  readonly tool: NewTabTool;
   readonly checked: boolean;
   readonly onToggle: () => void;
 }) {
