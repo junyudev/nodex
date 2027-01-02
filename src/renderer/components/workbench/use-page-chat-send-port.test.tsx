@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/use-workbench-window-state", () => ({ useWorkbenchWindowOwner: () => ({}) }));
 vi.mock("@/lib/use-agent-runtime-session-launch", () => ({
   useAgentRuntimeSessionLaunch: () => mocks.launch,
+  useModsLeftOut: () => async () => ({}),
 }));
 vi.mock("@/lib/agent-runtime-runtime", () => ({
   agentRuntimeRuntime: { message: mocks.message, queueMessage: mocks.queue },

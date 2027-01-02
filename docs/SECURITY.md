@@ -1597,10 +1597,55 @@ install review states this and lists every server command, hook and Nodex contri
   withdrawn takes its question with it. An execution whose mode Nodex cannot inspect has to ask.
 - A Claude-layout Mod's hooks run in Claude Code Sessions with that Session's permissions; the
   review lists them. Codex-layout hooks keep Codex's own trust review.
+- **A Mod's background module** runs in a JavaScript engine compiled to WebAssembly, on Host threads
+  that only Mods use. The engine is the boundary:
+  - it has the language and nothing else. There are no files, network, processes, timers or other
+    Mods in it, and each Mod has an instance and memory of its own;
+  - whatever more a module can do is a function Nodex passes in: its stored values in one Space, the
+    Nodex tools its manifest declares, and its own servers under the same lease as for its views. What
+    crosses is text that both sides read as JSON and check against a schema;
+  - nothing an instance sends is taken at its word, since a module can change everything in its
+    instance, also the part Nodex wrote. The engine reads each message field by field outside the
+    instance, accepts it only for a run that this instance was given and that has not returned, and puts
+    the instance's name on it. The Host checks that name again;
+  - an instance has 32 MB and a limit on its running time, which also covers what Nodex does for it. What
+    one run can ask for, store and log is bounded. A module that does not stop when the engine interrupts
+    it loses the thread, and with it every instance on it. Checks of messages have a thread of their own,
+    so nothing else can hold them up, and a Mod that took a thread down twice is not run again until it
+    changes or Nodex restarts;
+  - Nodex compiles the module from the installed generation with the same rules as a native view.
+    To show a review, it evaluates the module once without any function passed in, so an unapproved Mod
+    can name its handlers and do nothing else.
+- **Guards cannot pass on what they read.** The function that checks messages runs in an instance of its
+  own that gets the message, the labels, the display language and the Mod's stored values to read. It
+  cannot store, ask a model, call a server or reach the Mod's other functions. What it returns is
+  offsets, a label from the reviewed manifest and a reason for the person; Nodex does the cutting. An
+  Agent never sees the reason, only a fixed sentence with the Mod's name. What a check throws could
+  repeat the message, so the Mod's problems get a fixed sentence with the file and line instead.
+- **Guards fail closed.** They run before the Runtime or Core has any of the message, and again on
+  everything a rewrite wrote. A chat is named from words that were checked in full and cut afterwards,
+  because half a key is one no guard recognizes. Once a chat has a message, the file its pasted text
+  was written with and Core's copy of an Inbox reply go. A guard that fails, times out, returns
+  something invalid, or whose package or stored values cannot be read holds the message. The registry
+  remembers whose messages a Mod checks, so a damaged package or manifest does not switch the check
+  off. Only a person's own request can leave a guard out: Agents' tools do not offer it.
+- **Rewrites can read what the person writes** and can send it where the Mod can, such as to the small
+  model or its own server. The review says that the Mod changes messages, and both the person's words
+  and the Agent's stay with the message. Who sent a message comes from its admission and never from
+  its text, so a message cannot claim to be the person's.
+- What a guard does not cover is part of the [specification](product-specs/mods-behavior.md#hiding)
+  and the review. It is a help against slips, not a control on what Agents read.
+- **Trying** a Developing Mod's module keeps nothing: what it stores goes to a copy that is dropped, and it
+  hears no real event. Each try, and each preview of a message, runs in an instance of its own that ends
+  with it, so no variable carries a real message into what an Agent reads, or a sample into a real check.
+  Its declared Nodex tools and servers do run, as they would for the person.
+- **What went wrong in an installed Mod** stays on its page. Agents read the problems of Developing Mods
+  only, because an error can quote what the person was working on.
 - Tools that a Mod reserves for its commands are callable only through Nodex's own interface
   lease. Session leases neither list nor call them, so an Agent cannot invoke a Mod's commands.
   This also holds for a command Nodex left out because its declaration has a mistake.
-- A command receives only the context kinds it declares, only when the person runs it.
+- A command receives only the context kinds it declares, only when the person runs it. A Mod that
+  watches gets the identity, title and Project of a chat or Page, never what is in it.
 - **Views run in Nodex's own sandbox.** MCP Apps views, other than those written for the
   `window.openai` compatibility shell, load from a Nodex-owned local scheme:
   - the shell and the guest frame each get their own origin per sandbox;
@@ -1608,8 +1653,8 @@ install review states this and lists every server command, hook and Nodex contri
     allows no connections, and images, fonts and media come only from `data:` and `blob:`;
   - the existing attachment, navigation and permission gates apply.
 
-  Each Mod's storage lives in its own persistent partition, which is cleared when the Mod is
-  removed. WebRTC is outside the document CSP's guarantee.
+  The web storage of a Mod's HTML views lives in the Mod's own persistent partition, which is cleared
+  when the Mod is removed. WebRTC is outside the document CSP's guarantee.
 
 - **Previews reach nothing of the person's.** A preview runs a Developing Mod's view for the Agent
   that writes it, so what the view shows goes to that Agent's model. Its guest has an in-memory
@@ -1633,12 +1678,19 @@ install review states this and lists every server command, hook and Nodex contri
     chat Markdown does;
   - nothing they describe can cause a request. Images are `data:` only, and Markdown shows a remote
     image as its name;
+  - what they store goes to a private file that only the Host reads and writes, one for each Mod and
+    Space and at most 1 MB. The Mod's background module shares it. A view reaches only its own Mod's
+    values in the Space it is open in, and removing the Mod deletes them. A file Nodex cannot read counts
+    as damaged, not as empty, until something the person opens or runs stores again;
   - an address opens only when the person chooses it. A view's own request to open one, or to send a
     message to its chat, is refused unless the person did something in that view in the last five
     seconds.
-- **Nodex tools.** A view calls a Nodex tool only if the installed manifest declares it, and the
-  review showed it. Such a tool runs on the person's authority with read-only access to what it
-  names.
+- **Nodex tools.** A view or a background module calls a Nodex tool only if the installed manifest
+  declares it, and the review showed it. Such a tool runs on the person's authority and changes nothing
+  of theirs. `write_text` sends the Mod's prompt to the person's writing model and uses their plan; work
+  the person did not start is limited to 30 calls an hour for each Mod. A call from a native view is the
+  person's by the same rule as its request to open an address. In an HTML view Nodex cannot see what the
+  person did, so its calls always count.
 - **Host requests.**
   - Clipboard writes are bounded and validated as PNG or text.
   - Saving goes through the system dialog parented to the view's window, so the person chooses

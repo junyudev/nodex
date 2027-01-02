@@ -141,7 +141,11 @@ export function buildComposerQueuedFollowUpRows(
         imagePreviewSource: image,
         optimisticImagePreviewSource: image,
         ...(visible ? {} : { preloading: true as const }),
-        outgoing: { launchId: followUp.launchId, failure: followUp.failure?.message ?? null },
+        outgoing: {
+          launchId: followUp.launchId,
+          failure: followUp.failure?.message ?? null,
+          ...(followUp.failure?.held ? { held: followUp } : {}),
+        },
       },
     ];
   });
@@ -160,6 +164,7 @@ export function buildComposerQueuedFollowUpRows(
         collaborationMode: entry.collaborationMode ?? null,
         pausedReason: formatPausedReason(entry.pause?.reason ?? null, intl),
         pauseKind: entry.pause?.kind ?? null,
+        ...(entry.rewriting ? { rewriting: entry.rewriting } : {}),
         isInFlight: projection.inFlightFollowUpId === entry.followUpId,
         imagePreviewSource: previewSource(entry.promptInput),
         optimisticImagePreviewSource: previewSource(

@@ -11,3 +11,6 @@ export const AgentRuntimeModeSchema = z.enum([
   "full-access",
 ]) satisfies z.ZodType<RuntimeMode>;
 export const AgentRuntimeInteractionModeSchema = z.enum(["default", "plan"]);
+
+/** Ids of the Mods a person left out of a message. */
+export const WithoutModsSchema = z.array(z.string().min(1).max(512)).max(256).readonly();

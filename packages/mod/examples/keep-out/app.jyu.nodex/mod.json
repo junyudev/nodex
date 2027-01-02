@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "displayName": "Keep Out",
+  "icon": "./icon.svg",
+  "glyph": "./glyph.svg",
+  "main": "./main.ts",
+  "message": { "guard": ["API key", "email", "private word"] },
+  "localizations": {
+    "zh-CN": {
+      "displayName": "别外传",
+      "description": "在智能体读到之前，隐藏密钥、邮箱地址和你自己的私密词。",
+      "views": { "words": "私密词" }
+    }
+  },
+  "views": [{ "id": "words", "title": "Private words", "ui": "./ui/words.tsx", "in": ["rail"] }]
+}

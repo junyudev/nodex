@@ -50,6 +50,8 @@ export interface AgentRuntimeSessionActivityShape {
   /** Changes published after subscription; a `reset` requires a fresh snapshot. */
   readonly activityChanges: Stream.Stream<AgentRuntimeSessionActivityChange>;
   readonly connectionChanges: Stream.Stream<AgentRuntimeConnectionState>;
+  /** Each change of a Session's own execution as it happens, for owners that follow single chats. */
+  readonly transitions: Stream.Stream<AgentRuntimeActivityTransition>;
 }
 
 export class AgentRuntimeSessionActivity extends Context.Service<
@@ -75,6 +77,7 @@ export const inactive: AgentRuntimeSessionActivityShape = {
   connection: Effect.succeed({ status: "idle" }),
   activityChanges: Stream.never,
   connectionChanges: Stream.never,
+  transitions: Stream.never,
 };
 
 /** One observed change of a bound root within a single process generation. */

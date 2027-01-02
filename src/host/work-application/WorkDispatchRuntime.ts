@@ -152,6 +152,7 @@ export const make = Effect.gen(function* () {
         : {}),
       workPage: { pageId: launch.page_id },
       messageOrigin: "host",
+      requestedBy: launch.automation_decision_id ? "automation" : "person",
       messageFingerprint: createHash("sha256")
         .update(
           JSON.stringify([

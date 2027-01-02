@@ -1,5 +1,6 @@
 import type { ModeKind, ReasoningSummary } from "@nodex/codex-app-server-protocol";
 import type { ThreadSettings } from "@nodex/codex-app-server-protocol/v2";
+import type { AgentMessageMods } from "./agent-runtime-api";
 import type { CodexPromptInput } from "./types";
 import { normalizeCodexServiceTier } from "./codex-service-tier";
 
@@ -33,6 +34,8 @@ export interface CodexQueuedFollowUp {
   readonly serviceTier: ThreadSettings["serviceTier"];
   readonly summary: ReasoningSummary | null;
   readonly pause: CodexQueuedFollowUpPause | null;
+  /** The Mods that rewrite it once it leaves the queue. */
+  readonly rewriting?: AgentMessageMods["rewriting"];
 }
 
 export type CreateCodexQueuedFollowUpInput = Pick<

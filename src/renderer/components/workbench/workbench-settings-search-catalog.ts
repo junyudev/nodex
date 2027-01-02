@@ -718,7 +718,8 @@ export const settingsMessages = defineMessages({
   writingModelLabel: { id: "settings.writingModel.label", defaultMessage: "Writing model" },
   writingModelDescription: {
     id: "settings.writingModel.description",
-    defaultMessage: "Writes chat titles, commit messages and pull request descriptions.",
+    defaultMessage:
+      "Writes chat titles, commit messages, pull request descriptions and what Mods ask for.",
   },
   generalWriting: { id: "settings.general.writing.title", defaultMessage: "Writing" },
   generalSpellcheck: { id: "settings.general.spellcheck.label", defaultMessage: "Spellcheck" },

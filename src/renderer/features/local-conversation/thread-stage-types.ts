@@ -1,5 +1,10 @@
 import type { ChatSnooze, ChatSnoozeRequest } from "../../../shared/chat-snooze";
-import type { AgentRuntimeSessionTarget } from "../../../shared/agent-runtime-api";
+import type {
+  AgentMessageMods,
+  AgentRuntimeSessionTarget,
+} from "../../../shared/agent-runtime-api";
+import type { MessageModEntry } from "../../../shared/mods/messages";
+import type { OutgoingMessage } from "../conversation-launch/outgoing-message-owner";
 import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import type { SidebarRowLiveStatus } from "@/lib/sidebar-status";
 import type { HookStats } from "./projection/hook-stats";
@@ -375,10 +380,23 @@ export interface SystemPromptChoice {
   readonly create: () => string;
 }
 
+/** The Mods that take part in the chat's messages, which the person can leave out of them. */
+export interface MessageModsChoice {
+  readonly projectId: string | null;
+  readonly mods: readonly MessageModEntry[];
+  /** Ids of the ones switched off for this chat. */
+  readonly without: readonly string[];
+  readonly setOn: (modId: string, on: boolean) => void;
+}
+
 /** Capabilities vary by provider; the stage, timeline, editor and request UI are shared. */
 export interface ConversationProviderPresentation {
   /** Present once it is known, while the chat has not started. */
   readonly systemPromptChoice?: SystemPromptChoice | null;
+  /** Null when no Mod takes part in the chat's messages. */
+  readonly messageMods?: MessageModsChoice | null;
+  /** What may be kept of a sent prompt outside its chat, or null when Mods would hold it back. */
+  readonly wordsToKeep?: (text: string) => Promise<string | null>;
   /** The person's system prompt a started chat keeps, as it was when the chat started. */
   readonly systemPrompt?: ChatSystemPrompt | null;
   readonly admissionQueue?: {
@@ -1397,7 +1415,14 @@ export interface ThreadComposerShellQueuedFollowUpRowModel {
   readonly optimisticImagePreviewSource?: string | null;
   readonly canSendNow?: boolean;
   readonly clientUserMessageId?: string;
-  readonly outgoing?: { readonly launchId: string; readonly failure: string | null };
+  readonly outgoing?: {
+    readonly launchId: string;
+    readonly failure: string | null;
+    /** The message, when a Mod held it and the person decides what becomes of it. */
+    readonly held?: OutgoingMessage;
+  };
+  /** The Mods that rewrite it once it leaves the queue. */
+  readonly rewriting?: AgentMessageMods["rewriting"];
   followUpId: string;
   threadId: string;
   prompt: string;

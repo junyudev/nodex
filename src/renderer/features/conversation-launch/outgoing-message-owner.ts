@@ -9,7 +9,9 @@ import type {
   AgentRuntimeOutgoingSettlement,
   AgentRuntimeSessionTarget,
 } from "../../../shared/agent-runtime-api";
+import type { HeldMessage } from "../../../shared/mods/messages";
 import { createUuidV7 } from "../../../shared/uuid-v7";
+import { errorMessage } from "../../lib/error-message";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
 import { markOutgoingMessageEntrance } from "./outgoing-message-entrance";
 import { outgoingMessageOutbox, type OutgoingMessageOutbox } from "./outgoing-message-outbox";
@@ -43,6 +45,8 @@ export interface OutgoingMessageHandle extends OutgoingMessageIdentity {
 export interface OutgoingMessageFailure {
   readonly message: string;
   readonly stage: "materializingTarget" | "startingThread" | "adoptingOwner" | "startingTurn";
+  /** The Mods that held it. Its send waits here for the person to decide. */
+  readonly held?: HeldMessage;
 }
 
 /**
@@ -77,7 +81,14 @@ export interface OutgoingMessage extends OutgoingMessageIdentity {
 
 /** The person took the message back before its chat received it. */
 export class OutgoingMessageWithdrawnError extends Error {
-  constructor() {
+  constructor(
+    /**
+     * - `cancelled`: they no longer want it sent.
+     * - `editing`: its words go to the chat's composer, beside any draft already there.
+     * - `replaced`: they sent something else or dismissed it, so nothing returns.
+     */
+    readonly outcome: "cancelled" | "editing" | "replaced" = "cancelled",
+  ) {
     super("This message was taken back before it was sent");
     this.name = "OutgoingMessageWithdrawnError";
   }
@@ -97,7 +108,12 @@ interface OutgoingDelivery {
   recipient: AgentRuntimeSessionTarget | null;
   withdrawn: boolean;
   /** Ends the wait of the send in this window; null for a message this window did not send. */
-  readonly abandon: (() => void) | null;
+  readonly abandon: ((outcome?: OutgoingMessageWithdrawnError["outcome"]) => void) | null;
+  /** Settles a send that waits for the person because a Mod held its message. */
+  resume: {
+    readonly resolve: (answer: unknown) => void;
+    readonly reject: (error: unknown) => void;
+  } | null;
   /** Settles with the send, whatever became of it. */
   readonly settled: Promise<void>;
   /** The outbox keeps a refused message until the person resends, edits or dismisses it. */
@@ -108,6 +124,7 @@ const IDLE_DELIVERY: OutgoingDelivery = {
   recipient: null,
   withdrawn: false,
   abandon: null,
+  resume: null,
   settled: Promise.resolve(),
   refused: false,
 };
@@ -575,15 +592,21 @@ export interface OutgoingMessageOwner {
   ) => Promise<T>;
   /**
    * Takes a message back. One its chat never received ends its send; one the chat already holds
-   * stops what it started there.
+   * stops what it started there. One a Mod held returns to the composer.
    */
   readonly withdraw: (messageId: string) => Promise<void>;
+  /** Sends a held message again without the Mods that held it, for this message only. */
+  readonly sendWithout: (messageId: string, modIds: readonly string[]) => Promise<void>;
   /**
    * Offers a message taken back in this window whose own send is gone, such as one kept across a
    * reload, to the composers. The one that gives its words back answers true; without any, the
-   * message stays where it stood, marked Not sent.
+   * message stays where it stood, marked Not sent. With `merge`, its words join a newer draft.
    */
-  readonly onReturned: (listener: (message: OutgoingMessage) => boolean) => () => void;
+  readonly onReturned: (
+    listener: (message: OutgoingMessage, merge: boolean) => boolean,
+  ) => () => void;
+  /** Gives the words of a message taken back to edit to its chat's composer, if one is open. */
+  readonly returnToComposer: (launchId: string) => boolean;
   readonly projectTurns: (
     target: OutgoingMessagePresentationTarget,
     canonicalTurns: readonly CodexConversationTurn[],
@@ -597,7 +620,7 @@ export function createOutgoingMessageOwner(
   const createId = dependencies.createId ?? createUuidV7;
   const now = dependencies.now ?? submissionNow;
   const listeners = new Set<() => void>();
-  const returnListeners = new Set<(message: OutgoingMessage) => boolean>();
+  const returnListeners = new Set<(message: OutgoingMessage, merge: boolean) => boolean>();
   const deliveryTails = new Map<string, Promise<void>>();
   const { outbox } = dependencies;
   const deliveries = new Map<string, OutgoingDelivery>();
@@ -617,8 +640,12 @@ export function createOutgoingMessageOwner(
   const publish = (submissions: readonly OutgoingMessage[]): void => {
     for (const { clientUserMessageId: messageId } of snapshot.submissions) {
       if (submissions.some((submission) => submission.clientUserMessageId === messageId)) continue;
-      if (deliveries.get(messageId)?.refused) discard(messageId);
+      const entry = deliveries.get(messageId);
+      if (!entry) continue;
       deliveries.delete(messageId);
+      if (!entry.refused || entry.withdrawn) continue;
+      discard(messageId);
+      if (entry.resume) entry.abandon?.("replaced");
     }
     snapshot = Object.freeze({
       submissions: Object.freeze([...submissions]),
@@ -628,11 +655,10 @@ export function createOutgoingMessageOwner(
     for (const listener of listeners) listener();
   };
 
-  const update = (launchId: string, patch: OutgoingMessagePatch): void => {
+  const change = (launchId: string, patch: OutgoingMessagePatch): void => {
     let changed = false;
     const submissions = snapshot.submissions.map((submission) => {
       if (submission.launchId !== launchId) return submission;
-      if (isStalePhase(submission.phase, patch.phase)) return submission;
       const candidate = Object.freeze({
         ...submission,
         ...patch,
@@ -645,7 +671,16 @@ export function createOutgoingMessageOwner(
     });
     if (changed) publish(submissions);
   };
+  const update = (launchId: string, patch: OutgoingMessagePatch): void => {
+    const row = snapshot.submissions.find((submission) => submission.launchId === launchId);
+    if (row && !isStalePhase(row.phase, patch.phase)) change(launchId, patch);
+  };
 
+  const failWithdrawn = (launchId: string) =>
+    fail(launchId, {
+      message: new OutgoingMessageWithdrawnError().message,
+      stage: "startingTurn",
+    });
   const fail = (launchId: string, failure: OutgoingMessageFailure) =>
     update(launchId, { phase: "failed", failure });
   const rowOf = (messageId: string) =>
@@ -667,6 +702,21 @@ export function createOutgoingMessageOwner(
     if (!row) return;
     dismissed = new Set([...dismissed, row.clientUserMessageId].slice(-REMEMBERED_DISMISSALS));
     complete(launchId);
+  };
+  const giveBack = (launchId: string, merge: boolean): boolean => {
+    const row = snapshot.submissions.find((submission) => submission.launchId === launchId);
+    if (!row || ![...returnListeners].some((listener) => listener(row, merge))) return false;
+    dismiss(launchId);
+    return true;
+  };
+  /** Why the outbox keeps a refused message, when a Mod held it. */
+  const readHeld = async (messageId: string): Promise<HeldMessage | undefined> => {
+    const kept = await outbox?.read().catch(() => []);
+    return kept?.find((message) => message.messageId === messageId)?.held;
+  };
+  const failHeld = (messageId: string, held: HeldMessage) => {
+    const row = rowOf(messageId);
+    if (row) fail(row.launchId, { message: held.message, stage: "startingTurn", held });
   };
   const deliver: OutgoingMessageOwner["deliver"] = (threadId, delivery) => {
     const delivered = (deliveryTails.get(threadId) ?? Promise.resolve()).then(delivery);
@@ -693,10 +743,11 @@ export function createOutgoingMessageOwner(
     const entry: OutgoingDelivery = {
       recipient: null,
       withdrawn: false,
-      abandon: () => {
+      abandon: (outcome) => {
         leaveLane();
-        reject(new OutgoingMessageWithdrawnError());
+        reject(new OutgoingMessageWithdrawnError(outcome));
       },
+      resume: null,
       settled: new Promise((resolve) => {
         settle = resolve;
       }),
@@ -719,6 +770,17 @@ export function createOutgoingMessageOwner(
         } catch (error) {
           if (entry.withdrawn) throw new OutgoingMessageWithdrawnError();
           entry.refused = true;
+          const held = rowOf(messageId) ? await readHeld(messageId) : undefined;
+          if (held && rowOf(messageId)) {
+            // What the person decides ends this send, so what follows it still follows it. The
+            // kept message is the one `submit` sent, and its answer is the same.
+            const sentAgain = new Promise<unknown>((resolve, rejected) => {
+              entry.resume = { resolve, reject: rejected };
+            });
+            release();
+            failHeld(messageId, held);
+            return (await sentAgain) as Awaited<typeof answer>;
+          }
           if (!rowOf(messageId)) discard(messageId);
           throw error;
         }
@@ -743,12 +805,23 @@ export function createOutgoingMessageOwner(
       if (rowOf(messageId)) deliveries.set(messageId, { ...IDLE_DELIVERY, withdrawn: true });
       return;
     }
-    if (entry.withdrawn || entry.refused) return;
+    if (entry.withdrawn || (entry.refused && !rowOf(messageId)?.failure?.held)) return;
     entry.withdrawn = true;
     const { recipient } = entry;
     const row = rowOf(messageId);
     if (!recipient || !outbox) {
       entry.abandon?.();
+      return;
+    }
+    if (entry.refused) {
+      try {
+        await outbox.withdraw({ ...recipient, messageId });
+      } catch (error) {
+        entry.withdrawn = false;
+        throw error;
+      }
+      if (entry.abandon) entry.abandon("editing");
+      else if (row && !giveBack(row.launchId, true)) failWithdrawn(row.launchId);
       return;
     }
     updateMessage(messageId, { withdrawal: "requested" });
@@ -758,16 +831,34 @@ export function createOutgoingMessageOwner(
       const { withdrawn } = await outbox.withdraw({ ...recipient, messageId });
       if (!withdrawn) return;
       if (entry.abandon) return entry.abandon();
-      if (!row) return;
-      if ([...returnListeners].some((listener) => listener(row))) dismiss(row.launchId);
-      else {
-        const { message } = new OutgoingMessageWithdrawnError();
-        fail(row.launchId, { message, stage: "startingTurn" });
-      }
+      if (row && !giveBack(row.launchId, false)) failWithdrawn(row.launchId);
     } catch (error) {
       entry.withdrawn = false;
       updateMessage(messageId, { withdrawal: "available" });
       throw error;
+    }
+  };
+
+  const sendWithout: OutgoingMessageOwner["sendWithout"] = async (messageId, withoutMods) => {
+    const entry = deliveries.get(messageId);
+    const row = rowOf(messageId);
+    if (!outbox || !entry?.refused || entry.withdrawn || !row) return;
+    entry.refused = false;
+    change(row.launchId, {
+      phase: row.launch ? "startingThread" : "startingTurn",
+      failure: null,
+      withdrawal: "available",
+    });
+    try {
+      const answer = await outbox.resend({ messageId, withoutMods });
+      if (!entry.withdrawn) entry.resume?.resolve(answer);
+    } catch (error) {
+      if (entry.withdrawn) return;
+      entry.refused = true;
+      const held = await readHeld(messageId);
+      if (held) return failHeld(messageId, held);
+      fail(row.launchId, { message: errorMessage(error), stage: "startingTurn" });
+      entry.resume?.reject(error);
     }
   };
 
@@ -819,7 +910,13 @@ export function createOutgoingMessageOwner(
         acceptedAt: message.acceptedAt,
         updatedAt: message.acceptedAt,
         failure:
-          message.refusal === null ? null : { message: message.refusal, stage: "startingTurn" },
+          message.refusal === null
+            ? null
+            : {
+                message: message.refusal,
+                stage: "startingTurn",
+                ...(message.held ? { held: message.held } : {}),
+              },
       }),
     ]);
   };
@@ -828,15 +925,21 @@ export function createOutgoingMessageOwner(
     const entry = deliveries.get(settlement.messageId);
     // A send in this window answers for itself.
     if (!row || !entry || entry.abandon) return;
+    // Another window may have sent a message again that this one shows as refused.
     if (settlement.outcome === "delivered")
-      update(row.launchId, {
+      change(row.launchId, {
         phase: "startingTurn",
+        failure: null,
         withdrawal: undefined,
         ...(settlement.threadId === null ? {} : { threadId: settlement.threadId }),
       });
     else if (settlement.outcome === "refused") {
       entry.refused = true;
-      fail(row.launchId, { message: settlement.reason, stage: "startingTurn" });
+      fail(row.launchId, {
+        message: settlement.reason,
+        stage: "startingTurn",
+        ...(settlement.held ? { held: settlement.held } : {}),
+      });
     } else if (!entry.withdrawn) dismiss(row.launchId);
   };
   let detachOutbox: (() => void) | null = null;
@@ -868,6 +971,8 @@ export function createOutgoingMessageOwner(
     },
     send,
     withdraw,
+    sendWithout,
+    returnToComposer: (launchId) => giveBack(launchId, true),
     onReturned: (listener) => {
       returnListeners.add(listener);
       return () => returnListeners.delete(listener);

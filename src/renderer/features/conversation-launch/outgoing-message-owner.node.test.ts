@@ -417,6 +417,7 @@ describe("OutgoingMessageOwner", () => {
         return () => {};
       }),
       withdraw: vi.fn(async () => ({ withdrawn: true })),
+      resend: vi.fn(async (): Promise<unknown> => ({ sequence: 1 })),
       discard: vi.fn(async () => {}),
       ...overrides,
     } satisfies OutgoingMessageOutbox;
@@ -597,5 +598,112 @@ describe("OutgoingMessageOwner", () => {
     expect(owner.getSnapshot().submissions).toEqual([
       expect.objectContaining({ clientUserMessageId: "second", phase: "failed", prompt: "second" }),
     ]);
+  });
+
+  describe("a message a Mod held", () => {
+    const keepOut = { modId: "keep-out", name: "Keep Out" };
+    const held = (messageId: string, by = keepOut) =>
+      kept(messageId, {
+        refusal: "It names a customer",
+        held: { message: "It names a customer", heldBy: [by] },
+      });
+    const sendHeld = (overrides: Partial<OutgoingMessageOutbox> = {}) => {
+      const messages: AgentRuntimeOutgoingMessage[] = [];
+      const { outbox, settle } = keptOutbox({ read: async () => messages, ...overrides });
+      const owner = createOutgoingMessageOwner({ outbox });
+      const { clientUserMessageId: messageId, launchId } = owner.begin(inChat("Ask Acme"));
+      messages.push(held(messageId));
+      const sent = owner.send({ messageId, threadId: "thread_1" }, (handOver) =>
+        handOver(recipient, () => Promise.reject(new Error("It names a customer"))),
+      );
+      sent.catch(() => {});
+      const row = () =>
+        owner.getSnapshot().submissions.find((entry) => entry.launchId === launchId);
+      return { owner, outbox, settle, messages, messageId, launchId, sent, row };
+    };
+
+    test("waits for the person, and sent without the Mod it answers its own send", async () => {
+      const resend = vi
+        .fn(async (): Promise<unknown> => ({ sequence: 7 }))
+        .mockRejectedValueOnce(new Error("Says too much"));
+      const { owner, messages, messageId, sent, row } = sendHeld({ resend });
+      await vi.waitFor(() => expect(row()?.failure?.held?.heldBy).toEqual([keepOut]));
+      // The chat's next message does not wait for the decision.
+      await owner.send({ messageId: "next", threadId: "thread_1" }, (handOver) =>
+        handOver(recipient, async () => {}),
+      );
+
+      const second = { modId: "tone", name: "Tone" };
+      messages.splice(0, 1, held(messageId, second));
+      await owner.sendWithout(messageId, ["keep-out"]);
+      expect(row()?.failure?.held?.heldBy).toEqual([second]);
+
+      await owner.sendWithout(messageId, ["tone"]);
+      expect(resend).toHaveBeenLastCalledWith({ messageId, withoutMods: ["tone"] });
+      await expect(sent).resolves.toEqual({ sequence: 7 });
+      expect(row()).toMatchObject({ phase: "startingTurn", failure: null });
+    });
+
+    test("ends its send when sending it again fails for another reason", async () => {
+      const { owner, messages, messageId, sent, row } = sendHeld({
+        resend: () => Promise.reject(new Error("This chat is archived")),
+      });
+      await vi.waitFor(() => expect(row()?.failure?.held).toBeDefined());
+      messages.splice(0, 1, kept(messageId, { refusal: "This chat is archived" }));
+      await owner.sendWithout(messageId, ["keep-out"]);
+      await expect(sent).rejects.toThrow("This chat is archived");
+      expect(row()?.failure).toEqual({ message: "This chat is archived", stage: "startingTurn" });
+    });
+
+    test("goes back to edit, whichever window sent it", async () => {
+      const { owner, outbox, messageId, launchId, sent, row } = sendHeld();
+      await vi.waitFor(() => expect(row()?.failure?.held).toBeDefined());
+      await owner.withdraw(messageId);
+      await expect(sent).rejects.toMatchObject({ outcome: "editing" });
+      expect(outbox.withdraw).toHaveBeenCalledWith({ ...recipient, messageId });
+      const returned: [string, boolean][] = [];
+      owner.onReturned((message, merge) => {
+        returned.push([message.prompt, merge]);
+        return true;
+      });
+      expect(owner.returnToComposer(launchId)).toBe(true);
+      expect(row()).toBeUndefined();
+      expect(outbox.discard).not.toHaveBeenCalled();
+
+      const reopened = createOutgoingMessageOwner({
+        outbox: keptOutbox({ read: async () => [held("kept")] }).outbox,
+      });
+      reopened.subscribe(() => {});
+      await vi.waitFor(() => expect(reopened.getSnapshot().submissions).toHaveLength(1));
+      reopened.onReturned((message, merge) => {
+        returned.push([message.prompt, merge]);
+        return true;
+      });
+      await reopened.withdraw("kept");
+      expect(returned).toEqual([
+        ["Ask Acme", true],
+        ["kept", true],
+      ]);
+    });
+
+    test("is forgotten once the person sends something else", async () => {
+      const { owner, outbox, messageId, sent, row } = sendHeld();
+      await vi.waitFor(() => expect(row()?.failure?.held).toBeDefined());
+      owner.begin(inChat("Ask a customer"));
+      await expect(sent).rejects.toMatchObject({ outcome: "replaced" });
+      expect(outbox.discard).toHaveBeenCalledWith(messageId);
+    });
+
+    test("another window shows it sent again", async () => {
+      const { outbox, settle } = keptOutbox({ read: async () => [held("kept")] });
+      const owner = createOutgoingMessageOwner({ outbox });
+      owner.subscribe(() => {});
+      await vi.waitFor(() => expect(owner.getSnapshot().submissions).toHaveLength(1));
+      settle({ messageId: "kept", outcome: "delivered", threadId: "thread_1" });
+      expect(owner.getSnapshot().submissions[0]).toMatchObject({
+        phase: "startingTurn",
+        failure: null,
+      });
+    });
   });
 });

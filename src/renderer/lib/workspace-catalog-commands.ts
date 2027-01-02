@@ -356,11 +356,11 @@ export const workspaceSessionCommands = {
     proposedSessions.set(candidateSessionId, confirmation);
     return confirmation;
   },
-  claimDraft: async (sessionId: string, title: string) =>
+  claimDraft: async (sessionId: string, words: string, withoutMods?: readonly string[]) =>
     (
       await invokeLocalCommitCommand(sessionClaimDraftCommand, {
         operationId: operation("session.claim-draft"),
-        payload: { sessionId, title },
+        payload: { sessionId, words, ...(withoutMods?.length ? { withoutMods } : {}) },
       })
     ).value,
   update: async (sessionId: string, input: ProjectSessionUpdateInput) =>

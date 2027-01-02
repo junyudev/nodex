@@ -7,6 +7,7 @@ import type {
   ProjectSessionSettledCommandInput,
   ProjectSessionWaitResolveCommandInput,
 } from "../workspace-catalog-commands";
+import { WithoutModsSchema } from "./agent-runtime-mode";
 import {
   ProjectSessionRenameInputSchema,
   ProjectSessionSettledInputSchema,
@@ -20,7 +21,8 @@ const sessionCommand = <Payload extends z.ZodRawShape>(payload: Payload) =>
   });
 
 export const ProjectSessionClaimDraftCommandSchema = sessionCommand({
-  title: z.string(),
+  words: z.string(),
+  withoutMods: WithoutModsSchema.optional(),
 }) satisfies z.ZodType<ProjectSessionClaimDraftCommandInput>;
 
 /** Chat commands a Member's Device sends to the Space host, validated where they arrive. */

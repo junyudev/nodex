@@ -109,6 +109,9 @@ const healthSchema = z.object({
   active: z.number().int().nonnegative(),
   waiting: z.number().int().nonnegative(),
 });
+/** Whose words Mods are shown, which the Runtime decided at admission. */
+const messageSenderSchema = z.enum(["person", "automation", "agent"]);
+const modRefsSchema = z.array(z.object({ modId: z.string().min(1), name: z.string().min(1) }));
 const replySchema = z.discriminatedUnion("success", [
   z.object({ id: z.string(), success: z.literal(true), output: z.unknown() }),
   z.object({
@@ -120,6 +123,7 @@ const replySchema = z.discriminatedUnion("success", [
       code: z.string().optional(),
       retryable: z.boolean().optional(),
       reason: z.string().optional(),
+      heldBy: modRefsSchema.optional(),
       acp: z
         .unknown()
         .transform((value, context) => {
@@ -187,6 +191,34 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
         z.object({ kind: z.literal("continuation"), runId: z.string().min(1) }),
         z.object({ kind: z.literal("automation") }),
       ]),
+    }),
+  }),
+  z.object({
+    type: z.literal("host.request"),
+    id: z.string().min(1),
+    operation: z.literal("message.check"),
+    identity: hostIdentitySchema,
+    message: z.object({
+      rootThreadId: z.string().min(1),
+      from: messageSenderSchema,
+      text: z.string(),
+      parts: z.array(z.string()),
+      without: z.array(z.string().min(1)),
+      rewritable: z.boolean(),
+    }),
+  }),
+  z.object({
+    type: z.literal("host.request"),
+    id: z.string().min(1),
+    operation: z.literal("message.rewrite"),
+    identity: hostIdentitySchema,
+    message: z.object({
+      rootThreadId: z.string().min(1),
+      messageId: z.string().min(1),
+      from: messageSenderSchema,
+      without: z.array(z.string().min(1)),
+      text: z.string(),
+      rewriting: modRefsSchema,
     }),
   }),
   z.object({
@@ -415,6 +447,10 @@ export class AgentRuntimeProcessError extends Schema.TaggedError<AgentRuntimePro
     code: Schema.optional(Schema.String),
     retryable: Schema.optional(Schema.Boolean),
     engineReason: Schema.optional(Schema.String),
+    /** The Mods whose guards stopped the request's message; `message` is their reason. */
+    heldBy: Schema.optional(
+      Schema.Array(Schema.Struct({ modId: Schema.String, name: Schema.String })),
+    ),
     acp: Schema.optional(
       Schema.declare<AgentAcpFailure>(
         (value): value is AgentAcpFailure => decodeAgentAcpFailure(value) !== null,
@@ -794,6 +830,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           ...(frame.error.retryable === undefined ? {} : { retryable: frame.error.retryable }),
           ...(frame.error.tag === undefined ? {} : { engineTag: frame.error.tag }),
           ...(frame.error.reason === undefined ? {} : { engineReason: frame.error.reason }),
+          ...(frame.error.heldBy === undefined ? {} : { heldBy: frame.error.heldBy }),
           ...(frame.error.acp === undefined ? {} : { acp: frame.error.acp }),
         }),
       );
@@ -921,11 +958,15 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
                 message: error.message,
                 ...("code" in error &&
                 (error.code === NODEX_FAILURE_CODES.claudeCodeUnavailable ||
-                  error.code === NODEX_FAILURE_CODES.messageAdmissionMissing)
+                  error.code === NODEX_FAILURE_CODES.messageAdmissionMissing ||
+                  error.code === NODEX_FAILURE_CODES.messageHeld)
                   ? { code: error.code }
                   : {}),
                 ...("retryable" in error && typeof error.retryable === "boolean"
                   ? { retryable: error.retryable }
+                  : {}),
+                ...("heldBy" in error && Array.isArray(error.heldBy)
+                  ? { heldBy: error.heldBy }
                   : {}),
               },
             } satisfies AgentHostResult),

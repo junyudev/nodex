@@ -1,9 +1,14 @@
 import { ProjectSessionPlacementSchema } from "./session-order";
+import type { ChatNaming } from "../session-title";
 import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../chat-reply-preview";
 import { PROMPT_TURN_READ_LIMIT } from "../prompt-turn";
 import { MAX_IMAGE_DATA_URL_LENGTH } from "../managed-assets";
 import { AGENT_RUNTIME_ATTACHMENT_VARIANTS } from "../agent-runtime-attachments";
-import { AgentRuntimeInteractionModeSchema, AgentRuntimeModeSchema } from "./agent-runtime-mode";
+import {
+  AgentRuntimeInteractionModeSchema,
+  AgentRuntimeModeSchema,
+  WithoutModsSchema,
+} from "./agent-runtime-mode";
 import { AudioInputSchema } from "./audio-input";
 import { PastedTextInfoSchema } from "./pasted-text";
 import { SystemPromptIdSchema } from "../system-prompt-limits";
@@ -86,11 +91,16 @@ const AgentConfigsSchema = z
       .strict(),
   )
   .max(100);
+const messageText = z.string().max(120_000);
+const ChatNamingSchema = z.union([
+  z.string().trim().min(1).max(2_000),
+  z.strictObject({ words: messageText }),
+]) satisfies z.ZodType<ChatNaming>;
 // Native attachment/context codecs stay authoritative in the execution process.
 export const AgentRuntimeMessageSchema = z
   .object({
     messageId: id,
-    text: z.string().max(120_000),
+    text: messageText,
     attachments: z.array(z.unknown()).max(100).optional(),
     images: z
       .array(
@@ -119,6 +129,7 @@ export const AgentRuntimeMessageSchema = z
     modelSelection: AgentRuntimeModelSelectionSchema.optional(),
     interactionMode: AgentRuntimeInteractionModeSchema.optional(),
     agentConfigs: AgentConfigsSchema.optional(),
+    withoutMods: WithoutModsSchema.optional(),
     skillInvocations: z
       .array(
         z.strictObject({
@@ -139,7 +150,7 @@ export const AgentRuntimeLaunchSchema = z
     acceptedAt: z.number().int().nonnegative(),
     sessionId: id,
     projectId: id.nullable(),
-    title: z.string().trim().min(1).max(2_000),
+    title: ChatNamingSchema,
     initialPageIds: z.array(id).max(16).optional(),
     workPage: z.object({ pageId: id, onlyIfAgentWork: z.boolean().optional() }).strict().optional(),
     presentationTicket: CodexTurnPresentationTicketSchema.optional(),
@@ -188,6 +199,14 @@ export const AgentRuntimeMessageInputSchema = AgentRuntimeTargetSchema.extend({
   submittedAt: z.number().int().nonnegative().optional(),
 });
 export const AgentRuntimeWithdrawSchema = AgentRuntimeTargetSchema.extend({ messageId: id });
+export const AgentRuntimeResendSchema = z.strictObject({
+  messageId: id,
+  withoutMods: WithoutModsSchema,
+});
+export const HeldMessageSchema = z.object({
+  message: z.string(),
+  heldBy: z.array(z.object({ modId: z.string(), name: z.string() })),
+});
 export const AgentRuntimeDiscardSchema = z.object({ messageId: id }).strict();
 export const AgentRuntimeGoalSchema = AgentRuntimeTargetSchema.extend({
   action: z.enum(["pause", "clear"]),
@@ -207,6 +226,7 @@ export const AgentRuntimeResponseSchema = AgentRuntimeTargetSchema.extend({
   feedback: z.string().trim().min(1).max(10_000).optional(),
   answers: z.record(z.string(), z.unknown()).optional(),
   attachmentsByQuestionId: z.record(z.string(), z.unknown()).optional(),
+  withoutMods: WithoutModsSchema.optional(),
 });
 export const AgentRuntimeModesSchema = AgentRuntimeTargetSchema.extend({
   requestId: id,
@@ -323,7 +343,7 @@ export const HOSTED_CHAT_MAX_FILES = 12;
 export const HostedChatMessageSchema = z
   .object({
     messageId: id,
-    text: z.string().max(120_000),
+    text: messageText,
     fileRefs: z.array(z.string().min(1).max(512)).max(HOSTED_CHAT_MAX_FILES).optional(),
     /** Which of those files hold text the Member pasted. */
     pastedTexts: z
@@ -347,7 +367,7 @@ export const HostedChatStartSchema = z
     launchId: id,
     acceptedAt: z.number().int().nonnegative(),
     projectId: id.nullable(),
-    title: z.string().trim().min(1).max(2_000),
+    title: ChatNamingSchema,
     initialPageIds: z.array(id).max(16).optional(),
     modelSelection: AgentRuntimeModelSelectionSchema,
     interactionMode: AgentRuntimeInteractionModeSchema,

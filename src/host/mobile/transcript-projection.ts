@@ -21,6 +21,7 @@ import {
 } from "../../shared/agent-runtime-tool";
 import { getDisplayCommand } from "../../shared/codex-command-execution";
 import { projectCodexMcpToolCall } from "../../shared/codex-mcp-tool-call";
+import { writtenWords } from "../../shared/mods/messages";
 import type { CodexDynamicToolCallView, ProtocolMcpToolCallItem } from "../../shared/types";
 import type { ThreadItem } from "@nodex/codex-app-server-protocol/v2";
 import type {
@@ -449,7 +450,7 @@ export const runtimeItemProjector =
           ...base,
           kind: "user",
           messageId: item.messageId,
-          text: item.text,
+          text: writtenWords(item),
           files: files(item.attachments),
           unavailableImages: missingCopies(item),
           queued: queued || item.status === "pending",

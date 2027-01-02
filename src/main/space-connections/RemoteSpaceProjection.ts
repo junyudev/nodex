@@ -93,8 +93,8 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
               );
             if (projected.value.inboxChanged || planned.sessions) inbox = true;
           }),
-        publishDocument: (documentId) =>
-          notifier.notifyPageContentChanged({ kind: "document", documentId }),
+        publishDocument: (documentId, pageId) =>
+          notifier.notifyPageContentChanged({ kind: "document", documentId, pageId }),
         publishResync: ({ commitSeq }) =>
           notifier.notifyProjectsChanged("update").pipe(
             Effect.andThen(notifier.notifyPageContentChanged({ kind: "all" })),

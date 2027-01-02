@@ -50,7 +50,10 @@ import * as SessionActivity from "./AgentRuntimeSessionActivity";
 import { AgentRuntimeSessionActivity } from "./AgentRuntimeSessionActivity";
 import { AgentRuntimeSupervisor } from "./AgentRuntimeSupervisor";
 import { AgentRuntimeWorkLedger, windowRuntimeWorkId } from "./AgentRuntimeWork";
-import { agentRuntimeSourceLaunch } from "../platform/node/agent-runtime-source.test-support";
+import {
+  agentRuntimeSourceLaunch,
+  hostWithoutMods,
+} from "../platform/node/agent-runtime-source.test-support";
 
 /**
  * One Runtime conversation materialized from a corpus, read the way windows read it: the real
@@ -169,7 +172,7 @@ export const conversationWorkHarness = Effect.fn("test.conversationWorkHarness")
         },
       },
     },
-    host: () => Effect.succeed({}),
+    host: hostWithoutMods(() => Effect.succeed({})),
   }).pipe(Effect.provideService(AgentRuntimeWorkLedger, mainWork));
   const core = {
     workspace: {

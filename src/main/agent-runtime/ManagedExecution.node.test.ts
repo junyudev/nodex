@@ -43,7 +43,10 @@ import { CodexNativeThreadLookup } from "../codex-application/CodexNativeThreadL
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { make as makeFacts } from "../../host/work-observation/ManagedChatFacts";
 import { observeManagedChat } from "../../host/work-observation/managed-chat-observation";
-import { agentRuntimeSourceLaunch } from "../platform/node/agent-runtime-source.test-support";
+import {
+  agentRuntimeSourceLaunch,
+  hostWithoutMods,
+} from "../platform/node/agent-runtime-source.test-support";
 
 // Fresh Runtime startup has a 45s bound before the independently bounded workflows begin.
 const RUNTIME_SCENARIO_TIMEOUT_MS = 120_000;
@@ -93,10 +96,11 @@ void import(${JSON.stringify(new URL("../../../tests/e2e/fixtures/codex-queue-ap
         ]),
       ),
     },
-    host: (request) =>
+    host: hostWithoutMods((request) =>
       hostRequest(request).pipe(
         Effect.mapError((cause) => (cause instanceof Error ? cause : new Error(String(cause)))),
       ),
+    ),
   });
   const sessions = new Map<string, string>();
   const core = {

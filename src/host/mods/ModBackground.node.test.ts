@@ -169,6 +169,42 @@ it.live("hides what a guard names in every part, by what its view stored", () =>
   ),
 );
 
+it.live("shows every guard the same words, whatever another one hides in them", () =>
+  nodex(
+    Effect.gen(function* () {
+      const { develop, messages } = yield* openNodex();
+      const mod = (name: string) => ({ modId: modId(name), name });
+      // By name, the first cuts into what the second recognizes only as a whole.
+      yield* develop(
+        "first",
+        { guard: ["prefix"] },
+        `guard(part) { part.hide("pre", "prefix"); },`,
+      );
+      yield* develop(
+        "second",
+        { guard: ["token"] },
+        `guard(part) {
+           part.hide(/token=pre-\\S+/, "token");
+           if (part.text.includes("pre-stop")) part.stop("Not this one.");
+         },`,
+      );
+      expect(yield* messages.check(message("pre: use token=pre-rest now"))).toEqual({
+        text: "[prefix hidden]: use [token hidden] now",
+        parts: [],
+        mods: {
+          changes: [
+            { ...mod("first"), kind: "hid", hidden: [{ label: "prefix", count: 1 }] },
+            { ...mod("second"), kind: "hid", hidden: [{ label: "token", count: 1 }] },
+          ],
+        },
+      });
+      expect(yield* messages.check(message("pre-stop")).pipe(Effect.flip)).toMatchObject({
+        heldBy: [mod("second")],
+      });
+    }),
+  ),
+);
+
 it.live("keeps a message when a guard stops it, breaks or cannot be read", () =>
   nodex(
     Effect.gen(function* () {

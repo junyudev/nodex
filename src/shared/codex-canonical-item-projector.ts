@@ -612,6 +612,7 @@ function projectTurnParamsUserView(input: {
       ? { startedAtMs: input.opening.startedAtMs }
       : {}),
     ...(input.opening?.inputIntent ? { userInputIntent: input.opening.inputIntent } : {}),
+    ...(input.opening?.mods ? { messageMods: input.opening.mods } : {}),
     ...(deliveryStatus ? { deliveryStatus } : {}),
     ...(commentAttachments.length === 0 ? {} : { commentAttachments: [...commentAttachments] }),
     ...(hasThreadTextSelections(textSelections) ? { textSelections } : {}),
@@ -1479,6 +1480,7 @@ function projectCanonicalItemViews(
             : {}),
           ...(item.respondedBy ? { respondedBy: item.respondedBy } : {}),
           ...(item.inputIntent ? { userInputIntent: item.inputIntent } : {}),
+          ...(item.mods ? { messageMods: item.mods } : {}),
         },
       ];
     }

@@ -1,6 +1,6 @@
 import { approximateJsonPayloadBytes, logDevRuntimeMetric } from "../dev-runtime-metrics";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
-import { NEW_CHAT_TITLE } from "../../shared/session-title";
+import { chatTitleFromWords, NEW_CHAT_TITLE } from "../../shared/session-title";
 import { HostWorkspace } from "../../host/HostWorkspace";
 import {
   CreatePageForCommandSchema,
@@ -1695,7 +1695,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
         const applied = yield* applyWithId("session.draft.claim", operationId, {
           kind: "claim_draft_session",
           session_id: payload.sessionId,
-          title: payload.title,
+          title: chatTitleFromWords(payload.words),
         });
         return { value: yield* requireSession(payload.sessionId), apply: applied };
       },

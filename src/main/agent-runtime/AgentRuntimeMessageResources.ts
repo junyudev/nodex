@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { lookup as lookupMimeType } from "mime-types";
 import type {
   AgentRuntimeMessage,
@@ -20,8 +19,7 @@ import {
   audioInputMimeType,
   storedAudioInput,
 } from "../../shared/audio-input";
-import { CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS } from "../../shared/codex-thread-title";
-import { storedPastedText } from "../../shared/pasted-text-attachments";
+import { describePastedText, storedPastedText } from "../../shared/pasted-text-attachments";
 import {
   AGENT_IMAGE_LIMITS,
   imageCountRefusal,
@@ -259,25 +257,50 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* (op
       }
       return resources;
     }),
-    /** How each text pasted into a message begins, for naming the chat it opens. */
-    pastedTextExcerpts: Effect.fn("AgentRuntimeMessageResources.pastedTextExcerpts")(function* (
-      message: Pick<AgentRuntimeMessage, "uploads">,
-      resources: MessageResources = [],
+    /** Each text pasted into a message, in the order of its files. */
+    pastedTexts: Effect.fn("AgentRuntimeMessageResources.pastedTexts")(function* (
+      resources: MessageResources,
     ) {
-      const files = [
-        ...(message.uploads ?? []).flatMap((file) => (file.pastedText ? [file.path] : [])),
-        ...resources.flatMap((file) => (file.pastedText ? [file.source] : [])),
-      ];
-      const excerpts = yield* Effect.forEach(files, (file) =>
-        // Enough bytes for that many characters of any script.
-        fs.stream(file, { bytesToRead: 4 * CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS }).pipe(
-          Stream.decodeText(),
-          Stream.mkString,
-          Effect.map((text) => text.trim().slice(0, CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS)),
-          Effect.orElseSucceed(() => ""),
-        ),
+      return yield* Effect.forEach(
+        resources.filter(({ pastedText }) => pastedText !== undefined),
+        ({ name, source }) =>
+          fs.readFileString(source).pipe(
+            Effect.mapError(
+              (cause) =>
+                new MessageResourceError({
+                  message: `Couldn’t read ${name}. Attach it again.`,
+                  cause,
+                }),
+            ),
+          ),
       );
-      return excerpts.filter(Boolean);
+    }),
+    /** Puts other words in the place of each pasted text. A text without words is left out. */
+    replacePastedTexts: Effect.fn("AgentRuntimeMessageResources.replacePastedTexts")(function* (
+      resources: MessageResources,
+      texts: readonly string[],
+    ) {
+      if (texts.length === 0) return resources;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-message-texts-" });
+      const replaced: MessageResources[number][] = [];
+      let next = 0;
+      for (const resource of resources) {
+        if (resource.pastedText === undefined) {
+          replaced.push(resource);
+          continue;
+        }
+        const source = path.join(directory, String(next));
+        const text = texts[next++] ?? "";
+        if (text === "") continue;
+        yield* fs.writeFileString(source, text, { flag: "wx", mode: 0o400 });
+        replaced.push({
+          ...resource,
+          source,
+          sizeBytes: Buffer.byteLength(text),
+          pastedText: describePastedText(text),
+        });
+      }
+      return replaced;
     }),
     materializeFiles: Effect.fn("AgentRuntimeMessageResources.materializeFiles")(function* (
       resources: MessageResources,

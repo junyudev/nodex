@@ -160,6 +160,7 @@ import { ComposerModeChip } from "./composer-mode-chip";
 import { ComposerNoticeRail } from "./composer-notice-rail";
 import { ComposerRestLine, readChatRest } from "./composer-rest-line";
 import { ComposerReviewRail, useChatReview } from "./composer-review-rail";
+import { ComposerMessageMods } from "./composer-message-mods";
 import { ComposerSystemPromptChip, composerSystemPromptChoice } from "./composer-system-prompt";
 import { ComposerTipLine } from "./composer-tip-line";
 import {
@@ -1676,6 +1677,7 @@ function HydratedThreadComposer({
   const composerMountedRef = useRef(true);
   /** Whether the person has written a newer draft since their last message left the composer. */
   const hasDraftContentRef = useRef(false);
+  const draftPromptRef = useRef("");
   const [resumeAttemptGate] = useState(createInterruptedTurnResumeGate);
   const commandKeymapQuery = useCommandKeymapState();
   const dictationShortcutPresentation = resolveCommandShortcutPresentation(
@@ -2090,16 +2092,19 @@ function HydratedThreadComposer({
   const { composerChatKey, threadId: composerModelThreadId } = model;
   useEffect(() => {
     if (!composerChatKey) return;
-    return outgoingMessageOwner.onReturned((message) => {
+    return outgoingMessageOwner.onReturned((message, merge) => {
       const isThisChat = message.launch
         ? composerChatKey.kind === "session" &&
           composerChatKey.sessionId === message.targetSessionId
         : message.threadId === composerModelThreadId;
-      // A newer draft keeps its place, as it does for a message this composer sent.
-      if (!isThisChat || hasDraftContentRef.current) return false;
+      // A newer draft keeps its place, as it does for a message this composer sent. Only words
+      // taken back to edit join it.
+      if (!isThisChat || (hasDraftContentRef.current && !merge)) return false;
       hasDraftContentRef.current = true;
       composerDraftIntents.set(composerChatKey, {
-        prompt: message.prompt,
+        prompt: [draftPromptRef.current, message.prompt]
+          .filter((words) => words.trim())
+          .join("\n\n"),
         promptInput: message.promptInput,
         attachmentMode: "append",
         focusNonce: Date.now(),
@@ -2107,10 +2112,19 @@ function HydratedThreadComposer({
       return true;
     });
   }, [composerChatKey, composerModelThreadId]);
-  const recordSuccessfulPromptSubmit = useCallback((text: string) => {
-    appendPromptToHistoryRef.current(text);
-    resetPromptHistorySelectionRef.current();
-  }, []);
+  const wordsToKeep = model.provider?.wordsToKeep;
+  const recordSuccessfulPromptSubmit = useCallback(
+    (text: string) => {
+      resetPromptHistorySelectionRef.current();
+      void (wordsToKeep?.(text) ?? Promise.resolve(text))
+        .then((words) => {
+          if (words !== null) appendPromptToHistoryRef.current(words);
+        })
+        // Without the check, the prompt cannot be recalled, and nothing is kept that should not be.
+        .catch(() => undefined);
+    },
+    [wordsToKeep],
+  );
   const { forgetDetached: forgetDetachedPastedTexts } = pastedTexts;
   const clearAdmittedSubmission = useCallback(() => {
     incrementAttachmentGeneration();
@@ -2820,6 +2834,7 @@ function HydratedThreadComposer({
         (error: unknown) => {
           if (error instanceof CodexTurnDeliveryError && error.delivery.stage === "outcome-unknown")
             return;
+          const takenBack = error instanceof OutgoingMessageWithdrawnError ? error.outcome : null;
           const openingFailure = {
             message: intl.formatMessage({
               id: "conversation.localConversationThreadComposer.steerOpeningNotSent",
@@ -2832,8 +2847,10 @@ function HydratedThreadComposer({
               outgoing.clientUserMessageId,
               openingFailure,
             );
+          if (takenBack === "replaced") return;
           if (
             instantFollowUp === "steer" &&
+            takenBack !== "editing" &&
             outgoingMessageOwner
               .getSnapshot()
               .submissions.some(
@@ -2860,7 +2877,10 @@ function HydratedThreadComposer({
             restoreAdmittedSubmission(handedBack);
             for (const reference of handedBack.pageReferences)
               pageContext.include(reference.pageId);
-          } else {
+          } else if (
+            takenBack !== "editing" ||
+            !outgoingMessageOwner.returnToComposer(outgoing.launchId)
+          ) {
             outgoingMessageOwner.fail(outgoing.launchId, {
               message: errorMessage(
                 error,
@@ -2873,7 +2893,7 @@ function HydratedThreadComposer({
             });
           }
           // The person took it back themselves; there is no failure to report.
-          if (error instanceof OutgoingMessageWithdrawnError) return;
+          if (takenBack) return;
           toastUnsentMessage(
             error,
             reopenWhenLeft(referenceRouter, { sessionId: chatSessionId }, isSourceCurrent),
@@ -3133,7 +3153,9 @@ function HydratedThreadComposer({
           if (focusChat && firstSendFocusIntent) {
             composerDraftIntents.acknowledge(focusChat, firstSendFocusIntent);
           }
-          if (!preserveDraft && completedFirstSubmission) {
+          const replaced =
+            error instanceof OutgoingMessageWithdrawnError && error.outcome === "replaced";
+          if (!preserveDraft && completedFirstSubmission && !replaced) {
             // Submission admission clears the draft immediately so its presentation can move to the
             // transcript. A terminal launch failure restores the exact local payload, making the
             // ordinary Send action the explicit retry path (and therefore a new launch identity).
@@ -4041,7 +4063,8 @@ function HydratedThreadComposer({
     hasPromptText || hasSubmittableComposerAttachmentState(attachmentState) || goalModeActive;
   useLayoutEffect(() => {
     hasDraftContentRef.current = hasDraftToProtect;
-  }, [hasDraftToProtect]);
+    draftPromptRef.current = prompt;
+  }, [hasDraftToProtect, prompt]);
   // Writing to an idle chat starts its Agent, so the message finds it ready.
   const prewarm = actions.onPrewarm;
   const canPrewarm =
@@ -4622,10 +4645,14 @@ function HydratedThreadComposer({
         onSelect={actions.onRuntimeModeChange}
       />
     ) : null;
+  const messageModsControl = model.provider?.messageMods ? (
+    <ComposerMessageMods choice={model.provider.messageMods} draft={prompt} />
+  ) : null;
   const floatingLeadingControls = (
     <div className="flex min-w-0 items-center gap-[5px]">
       {addContextControl}
       {permissionControl}
+      {messageModsControl}
     </div>
   );
   const planModeActive = model.selectedCollaborationMode === "plan";
@@ -4663,6 +4690,7 @@ function HydratedThreadComposer({
     <div className="flex min-w-0 items-center gap-[5px]">
       {addContextControl}
       {permissionControl}
+      {messageModsControl}
       {modeChips}
     </div>
   );

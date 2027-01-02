@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "displayName": "In English",
+  "icon": "./icon.svg",
+  "glyph": "./glyph.svg",
+  "main": "./main.ts",
+  "nodex": ["write_text"],
+  "message": { "rewrite": true },
+  "localizations": {
+    "zh-CN": {
+      "displayName": "译成英文",
+      "description": "无论你用什么语言写，智能体读到的都是英文。"
+    }
+  }
+}

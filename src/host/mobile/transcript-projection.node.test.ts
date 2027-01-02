@@ -139,14 +139,21 @@ describe("Mobile transcript", () => {
         creationSource: "mobile",
         inputIntent: "queued_turn",
         messageId: "message",
-        text: "Read this",
+        text: "Read this file first, then answer.",
+        mods: { written: "Read this", changes: [] },
         attachments: [],
       },
       "ancestor",
       "source-item",
       { queued: true },
     );
-    expect(item).toMatchObject({ kind: "user", messageId: "message", queued: true, files: [] });
+    expect(item).toMatchObject({
+      kind: "user",
+      messageId: "message",
+      text: "Read this",
+      queued: true,
+      files: [],
+    });
     if (!item) throw new Error("A user message is always shown");
     expect(parseChatItemId(item.id)).toEqual(["ancestor", "source-item", null]);
     expect(parseChatItemId(item.id + "=")).toBeNull();

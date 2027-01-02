@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { parseBase64DataUrl } from "@nodex/agent-runtime/image-mime";
 import type { components } from "@nodex/core-protocol";
+import { writtenWords } from "../../shared/mods/messages";
 import { handBackMessageSchema } from "../../shared/nodex-app-tools/work-schema";
 import { readLocalFile } from "../ipc/handlers/file-local-import";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
@@ -132,7 +133,8 @@ export const makeWithCapture = (
               prepared_blob_receipt_id: blob.receipt_id,
             });
           }
-          message = { text: original.text, files };
+          // The Inbox gets back what was sent, not what a Mod made of it for this Agent.
+          message = { text: writtenWords(original), files };
         }
         if (!input.caller.isActive()) return toolFailure("call_withdrawn");
         const stillCurrent = yield* capture(input.caller);

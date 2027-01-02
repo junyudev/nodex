@@ -524,6 +524,8 @@ export type CodexCanonicalUserMessageItem = Extract<ThreadItem, { type: "userMes
   readonly recordings?: readonly CodexUserRecordingAttachment[];
   /** Text pasted into it, which its Agent reads from files. */
   readonly pastedTexts?: readonly CodexUserPastedTextAttachment[];
+  /** What Mods did to it on its way to the Agent. Its content is what the person wrote. */
+  readonly mods?: import("../mods/messages").SentMessageMods;
 };
 
 /** Imported replies render owned copies in place of their original Markdown image files. */

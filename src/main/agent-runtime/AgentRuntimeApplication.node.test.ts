@@ -31,6 +31,7 @@ import {
   type AgentRuntimeOperations,
   type AgentSnapshot,
 } from "@nodex/agent-runtime/contracts";
+import { describePastedText } from "@nodex/agent-runtime/pasted-text";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
@@ -92,6 +93,8 @@ import {
 } from "./AgentRuntimeApplication";
 import { make as makeProviderCatalog } from "./AgentRuntimeProviderCatalog";
 import { inboundTextHash } from "./ChatMessageDelivery";
+import { MessageHeld } from "../../host/mods/ModMessages";
+import { chatTitleFromWords } from "../../shared/session-title";
 import {
   DEFAULT_MODEL_POLICY,
   projectModelPolicyCatalog,
@@ -395,6 +398,8 @@ const setup = (
     failEnginePromotionAfterCommit: false,
     failEngineArchive: false,
     generatedTitle: null as string | null,
+    /** Receives what the title model was asked. */
+    titleAsked: null as Deferred.Deferred<unknown> | null,
     supersededTitle: false,
     supersededArchive: false,
     rejectAttachmentImport: false,
@@ -847,12 +852,14 @@ const setup = (
           admitted ? { status: "accepted", sequence: commands.size, error: null } : null
         ) as AgentRuntimeOperations[M]["output"];
       }
-      if (method === "text.generate-structured")
+      if (method === "text.generate-structured") {
+        if (state.titleAsked) yield* Deferred.succeed(state.titleAsked, input);
         return (
           state.generatedTitle === null
             ? yield* Effect.fail(new Error("No title model"))
             : { title: state.generatedTitle }
         ) as AgentRuntimeOperations[M]["output"];
+      }
       if (method === "command.dispatch") {
         const { command, sideChatPromotion } =
           input as AgentRuntimeOperations["command.dispatch"]["input"];
@@ -2892,7 +2899,7 @@ it.effect(
         kind: "create_agent_runtime_session",
         session_id: launch.sessionId,
         project_id: launch.projectId,
-        title: launch.title,
+        title: "Task",
         initial_page_ids: launch.initialPageIds ?? [],
         agent_selection: { instanceId: "claude", model: "claude-sonnet", effort: null },
         runtime_id: "engine",
@@ -3410,6 +3417,217 @@ it.effect("a person's first prompt is titled once, replacing only the provisiona
       options: [{ id: "reasoningEffort", value: "low" }],
     });
   }),
+);
+
+it.effect("a held first message creates nothing, and a chat is named only by checked words", () =>
+  Effect.gen(function* () {
+    const secret = "sk-live-0123456789abcdef";
+    const guard = { modId: "guard", name: "Key guard" };
+    const hide = (text: string) => text.replaceAll(secret, "[key hidden]");
+    const hid = (count: number) => ({
+      changes: [{ ...guard, kind: "hid" as const, hidden: [{ label: "key", count }] }],
+    });
+    const fixture = setup({
+      messageMods: {
+        check: ({ text, parts, without }) =>
+          without.includes(guard.modId)
+            ? Effect.succeed({ text, parts })
+            : text.includes("hold this")
+              ? Effect.fail(new MessageHeld({ message: "It names Acme.", heldBy: [guard] }))
+              : Effect.succeed({
+                  text: hide(text),
+                  parts: parts.map(hide),
+                  mods: hid([text, ...parts].join().split(secret).length - 1),
+                }),
+      },
+    });
+    fixture.state.generatedTitle = "Deploy the site";
+    const titleAsked = yield* Deferred.make<unknown>();
+    fixture.state.titleAsked = titleAsked;
+    const owner = yield* fixture.owner;
+    const held = {
+      ...launch,
+      modelSelection: { instanceId: "codex", model: "model-b" },
+      title: "Please hold this",
+      message: { ...launch.message, text: "Please hold this" },
+    };
+    const refused = yield* owner.launch(held).pipe(Effect.flip);
+    assert.deepInclude(refused, {
+      message: "It names Acme.",
+      held: { message: "It names Acme.", heldBy: [guard] },
+      admissionRejected: true,
+    });
+    assert.isEmpty(fixture.applied);
+    assert.isEmpty(fixture.commands);
+    assert.isFalse(fixture.calls.some(({ method }) => method === "thread.message-stage"));
+
+    // The cut that makes a title leaves half the key, which no Mod would recognize.
+    const text = `${"Deploy the site. ".repeat(6)}Use ${secret} and then tell me`;
+    const fs = yield* FileSystem.FileSystem;
+    const source = join(yield* fs.makeTempDirectoryScoped(), "pasted.txt");
+    const pasted = `token=${secret}`;
+    yield* fs.writeFileString(source, pasted);
+    yield* owner.launch({
+      ...held,
+      title: { words: text },
+      // What the Runtime keeps to finish this launch after a restart.
+      messageFingerprint: "a".repeat(64),
+      message: { ...launch.message, text },
+      resources: [
+        {
+          name: "pasted.txt",
+          mimeType: "text/plain",
+          sizeBytes: Buffer.byteLength(pasted),
+          source,
+          pastedText: describePastedText(pasted),
+        },
+      ],
+    });
+    assert.include(JSON.stringify(yield* Deferred.await(titleAsked)), "[key hidden]");
+    for (const given of [...fixture.calls, ...fixture.commands.values(), ...fixture.applied])
+      assert.notInclude(JSON.stringify(given), "sk-live");
+    const staged = fixture.calls.find(({ method }) => method === "thread.message-stage");
+    assert.deepInclude((staged?.input as { message: object }).message, {
+      text: hide(text),
+      // In the message and in the pasted text. The title repeats the message and counts for nothing.
+      guarded: { mods: hid(2) },
+    });
+    const created = [...fixture.commands.values()].find(({ type }) => type === "thread.create");
+    assert.deepInclude(created, { title: chatTitleFromWords(hide(text)) });
+    // The words are checked once, so the Runtime is told not to ask again.
+    const sent = [...fixture.commands.values()].find(({ type }) => type === "message.dispatch");
+    assert.deepInclude(sent, { text: hide(text), guarded: { mods: hid(2) } });
+    assert.deepInclude(sent?.type === "message.dispatch" ? sent.attachments[0] : undefined, {
+      sizeBytes: Buffer.byteLength(hide(pasted)),
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("the Runtime and Core get only checked words, whichever way a message is sent", () =>
+  Effect.gen(function* () {
+    const secret = "sk-live-0123456789abcdef";
+    const guard = { modId: "guard", name: "Key guard" };
+    const hide = (text: string) => text.replaceAll(secret, "[key hidden]");
+    const fixture = setup({
+      subscribeExecutionChanges: Effect.succeed(Stream.succeed(undefined)),
+      messageMods: {
+        check: ({ text, parts, from }) =>
+          from !== "person"
+            ? Effect.succeed({ text, parts })
+            : text.includes("hold this")
+              ? Effect.fail(new MessageHeld({ message: "It names Acme.", heldBy: [guard] }))
+              : Effect.succeed({
+                  text: hide(text),
+                  parts: parts.map(hide),
+                  mods: { changes: [{ ...guard, kind: "hid" as const }], rewriting: [guard] },
+                }),
+      },
+    });
+    const owner = yield* fixture.owner;
+    const opened = yield* owner.launch(launch);
+    const target = { sessionId: opened.sessionId, threadId: opened.threadId };
+    const current = fixture.snapshots.get(opened.threadId)!;
+    fixture.snapshots.set(opened.threadId, {
+      ...current,
+      projection: {
+        ...current.projection,
+        runs: [
+          {
+            id: "run:edit",
+            threadId: opened.threadId,
+            userMessageId: "original-message",
+            ordinal: 1,
+            status: "completed",
+          } as never,
+        ],
+      },
+    });
+    const fs = yield* FileSystem.FileSystem;
+    const source = join(yield* fs.makeTempDirectoryScoped(), "pasted.txt");
+    const pasted = `token=${secret}`;
+    yield* fs.writeFileString(source, pasted);
+    const resources = [
+      {
+        name: "pasted.txt",
+        mimeType: "text/plain",
+        sizeBytes: Buffer.byteLength(pasted),
+        source,
+        pastedText: describePastedText(pasted),
+      },
+    ];
+    const say = (messageId: string, text = `Use ${secret}`) => ({ messageId, text });
+    const edit = { ...target, runId: "run:edit" };
+    const ways = {
+      message: (message: { messageId: string; text: string }) =>
+        owner.message({ ...target, message, resources }),
+      managed: (message: { messageId: string; text: string }) =>
+        owner.sendMessage({ ...target, mode: "queue", message, resources }),
+      queued: (message: { messageId: string; text: string }) =>
+        owner.queue({
+          ...edit,
+          action: "edit",
+          requestId: `queue:${message.messageId}`,
+          message,
+          resources,
+        }),
+      resent: (message: { messageId: string; text: string }) =>
+        owner.rewriteMessage({
+          ...edit,
+          requestId: `rewrite:${message.messageId}`,
+          message,
+          resources,
+        }),
+    };
+    for (const [way, send] of Object.entries(ways)) {
+      const before = fixture.calls.length;
+      const refused = yield* send(say(`${way}:held`, "Please hold this")).pipe(Effect.flip);
+      assert.deepInclude(refused, { held: { message: "It names Acme.", heldBy: [guard] } });
+      // Nothing was stored, and an edited message's chat was not rewound.
+      assert.notIncludeMembers(
+        fixture.calls.slice(before).map(({ method }) => method),
+        ["attachments.import", "command.dispatch", "thread.send", "thread.rollback"],
+      );
+      const calls = fixture.calls.length;
+      const commands = fixture.commands.size;
+      yield* send(say(way));
+      const given = [
+        ...fixture.calls.slice(calls).map(({ input }) => input),
+        ...[...fixture.commands.values()].slice(commands),
+      ];
+      assert.notInclude(JSON.stringify([...given, ...fixture.applied]), secret);
+      assert.deepInclude(
+        given.find((input) => (input as { text?: string }).text !== undefined),
+        {
+          text: "Use [key hidden]",
+          guarded: {
+            mods: {
+              changes: [{ ...guard, kind: "hid" }],
+              rewriting: [guard],
+              checkedFrom: "person",
+            },
+          },
+        },
+        way,
+      );
+    }
+
+    // Nodex puts a Page's work request together, so its words can be held but not rewritten.
+    const asked: unknown[] = [];
+    const work = setup({
+      messageMods: {
+        check: ({ text, parts, from, rewritable }) => {
+          asked.push({ from, rewritable });
+          return Effect.succeed({ text, parts });
+        },
+      },
+    });
+    yield* (yield* work.owner).launch({
+      ...launch,
+      messageOrigin: "host",
+      requestedBy: "automation",
+    });
+    assert.deepEqual(asked[0], { from: "automation", rewritable: false });
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect.each(["snapshot", "live update", "timeout"] as const)(

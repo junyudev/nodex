@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "keep-out",
+  "version": "1.0.0",
+  "description": "Hides keys, email addresses and your own private words before an Agent reads them."
+}

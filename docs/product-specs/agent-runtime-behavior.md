@@ -520,9 +520,12 @@ Unchanged contents do not generate periodic settings-change notifications.
 Page Chat and Workbench use one Session interface for Agent launch, follow-up messages,
 steering, selected-Run stop, information answers, model selection and planning.
 App-supplied data — interactive response changes or an app's model context — travels beside
-the user's words as a context record rather than inside them. A message's text is only what the
-user wrote, so the transcript, queue, editing, Session search and Session reads never see
-machine syntax; the Agent receives each record as data in a `<nodex_context>` block after those
+the user's words as a context record rather than inside them. A message's text is only the
+words for the Agent, so the transcript, queue, editing, Session search and Session reads never see
+machine syntax. Those words are what the person wrote, unless a Mod
+[hid a part or rewrote them](mods-behavior.md#mods-in-your-messages): then titles, hand-offs,
+summaries and Session reads by Agents use what the Agent read, and the transcript, queue, editing,
+copying and Session search use the person's own. The Agent receives each record as data in a `<nodex_context>` block after those
 words, marked untrusted. A message may carry records and no words. A slash command with a record
 attached is an ordinary prompt rather than a native command.
 Editing a queued message rewrites only those words: the record it carried stays with it.
@@ -552,7 +555,9 @@ input, independently of who most recently spoke in the chat. Live responses that
 requester. If skipping a question submits other answers or clears an existing answer, the
 resulting answer batch follows the same admission rule.
 
-Sending never waits on the computer. A message the person sends leaves the composer at once,
+Sending never waits on the computer. The one thing that can refuse a message is a Mod that
+[checks it](mods-behavior.md#a-message-that-is-held), and a Mod that rewrites one works when the
+message's turn comes, before its workspace and Agent start. A message the person sends leaves the composer at once,
 with its focus kept, and stands where it will live, in the person's own words, until the chat's own
 row for the same message appears. That includes a chat whose history is still loading, such as
 one just opened after a restart: the message shows below the loading indicator, and earlier

@@ -8,6 +8,7 @@ import type {
   AgentTurnItem,
 } from "@nodex/agent-runtime/contracts";
 import type { AgentRuntimeSessionEvent } from "../../../shared/agent-runtime-api";
+import type { PersistedAtomMutation } from "../../../shared/ipc-api";
 import { agentRuntimeRuntime } from "../../lib/agent-runtime-runtime";
 import {
   agentRuntimeRow,
@@ -1536,6 +1537,92 @@ describe("Agent Runtime Codex controls", () => {
       ],
     });
     expect(result.current.provider.controls?.goals).toBe(false);
+    await act(async () => unmount());
+  });
+});
+
+describe("Mods in a chat's messages", () => {
+  const originalApi = window.api;
+  afterEach(() => {
+    window.api = originalApi;
+  });
+
+  it("leaves a Mod switched off in a chat out of its first message and the ones after it", async () => {
+    let revision = 0;
+    const mods = ["translate", "keep-out"].map((id) => ({
+      id,
+      name: id,
+      glyphUrl: null,
+      logoUrl: null,
+      hides: [],
+      rewrites: true,
+    }));
+    window.api = {
+      on: () => () => {},
+      invoke: async (channel, input) => {
+        if (channel === "agent-plugins:message-mods") return { ok: true, value: mods };
+        if (channel === "persisted-atom:sync-request") return { revision, values: {} };
+        if (channel === "persisted-atom:update")
+          return {
+            ...(input as PersistedAtomMutation),
+            revision: ++revision,
+            originRendererId: "a",
+          };
+        return null;
+      },
+    };
+    const conversation = {
+      sessionId: "mods-chat",
+      projectId: "project",
+      threadId: "engine-thread",
+      snapshot: agentRuntimeSnapshotFixture({
+        thread: { modelSelection: { instanceId: "codex", model: "gpt" } },
+      }),
+    };
+    vi.spyOn(agentRuntimeRuntime, "catalog").mockResolvedValue([codexProvider]);
+    vi.spyOn(agentRuntimeRuntime, "control").mockResolvedValue(conversation);
+    vi.spyOn(agentRuntimeRuntime, "subscribe").mockResolvedValue(() => {});
+    const launch = vi.spyOn(agentRuntimeRuntime, "launch").mockResolvedValue(conversation);
+    const message = vi.spyOn(agentRuntimeRuntime, "message").mockResolvedValue({ sequence: 1 });
+    const { result, rerender, unmount } = renderHook(
+      ({ started }) =>
+        useAgentRuntimeConversationAdapter({
+          sessionId: "mods-chat",
+          sessionUnread: false,
+          ...(started ? { executionRef: { runtimeId: "engine", threadId: "engine-thread" } } : {}),
+          projectId: "project",
+          modelProjectId: "project",
+          instances,
+          onRefresh: async () => {},
+          onOpenThread: () => {},
+        }),
+      { wrapper: SavedSettingsWorkbench, initialProps: { started: false } },
+    );
+    await waitFor(() => expect(result.current.provider.messageMods?.mods).toHaveLength(2));
+    await waitFor(() => expect(result.current.selectedModel).toBe("gpt"));
+    await act(async () => result.current.provider.messageMods!.setOn("translate", false));
+    expect(result.current.provider.messageMods!.without).toEqual(["translate"]);
+    await act(async () => {
+      await result.current.actions.onStartThreadForSession!({
+        projectId: "project",
+        sessionId: "mods-chat",
+        prompt: "Go",
+      });
+    });
+    expect(launch.mock.calls[0]![0].message.withoutMods).toEqual(["translate"]);
+
+    rerender({ started: true });
+    await waitFor(() => expect(result.current.state.connection).toBe("ready"));
+    await act(async () => {
+      await result.current.actions.onSendPrompt!("Continue");
+    });
+    expect(message.mock.calls[0]![0].message.withoutMods).toEqual(["translate"]);
+
+    await act(async () => result.current.provider.messageMods!.setOn("translate", true));
+    await act(async () => {
+      await result.current.actions.onSendPrompt!("And again");
+    });
+    expect(message.mock.calls[1]![0].message).not.toHaveProperty("withoutMods");
     await act(async () => unmount());
   });
 });

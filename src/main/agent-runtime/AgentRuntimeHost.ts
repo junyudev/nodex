@@ -43,7 +43,9 @@ import type {
   AgentNativeSessionAuthority,
   AgentRuntimeConfiguration,
   AgentThreadAuthority,
+  CheckedMessage,
   HostTurnPreparation,
+  RewrittenMessage,
 } from "@nodex/agent-runtime/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -63,6 +65,8 @@ import {
   nodexCliShellBinding,
   previewNodexCliBootstrap,
 } from "../platform/node/NodexCliBootstrap";
+import type { ModMessages } from "../../host/mods/ModMessages";
+import { heldMessageForAgent, writtenWords } from "../../shared/mods/messages";
 import type { AgentRuntimeProcessConnection } from "../platform/node/AgentRuntimeProcess";
 import { make as makeRuntimeAuthority } from "./AgentRuntimeAuthority";
 import type { AgentRuntimeDesktopTools } from "./AgentRuntimeDesktopTools";
@@ -79,7 +83,12 @@ export class AgentRuntimeHostError extends Schema.TaggedError<AgentRuntimeHostEr
       Schema.Literals([
         NODEX_FAILURE_CODES.claudeCodeUnavailable,
         NODEX_FAILURE_CODES.messageAdmissionMissing,
+        NODEX_FAILURE_CODES.messageHeld,
       ]),
+    ),
+    /** The Mods that held a message, with `messageHeld`. */
+    heldBy: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ modId: Schema.String, name: Schema.String })),
     ),
     /** False when the same request will be refused again, however often it is repeated. */
     retryable: Schema.optionalKey(Schema.Boolean),
@@ -188,6 +197,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       "observeRuntimeMessage" | "finishRuntimeSource" | "finishRuntimeLease" | "finish"
     >;
     readonly withdrawals?: Pick<MessageWithdrawals["Service"], "withdrawn" | "admit">;
+    /** The Mods that take part in messages. Without them, messages pass unchanged. */
+    readonly messageMods?: Pick<ModMessages["Service"], "check" | "rewrite">;
   },
 ) {
   const coreAuthority = yield* CoreAuthority;
@@ -322,7 +333,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
             session_id: sessionId,
             run_id: proof.runId,
             delivery_id: proof.userMessageId,
-            body_hash: inboundTextHash(message.text),
+            // The delivery was recorded before any Mod rewrote the message.
+            body_hash: inboundTextHash(writtenWords(message)),
             attachment_count: message.attachments.filter(
               (attachment) => attachment.type === "image" || attachment.type === "file",
             ).length,
@@ -389,6 +401,46 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       memberProof === undefined ? undefined : { hostInvocation: memberProof },
     );
     return {};
+  });
+
+  /** The Project whose Mods take part in a chat's messages. */
+  const messageProject = Effect.fn("AgentRuntimeHost.messageProject")(function* (
+    request: Extract<AgentHostRequest, { operation: "message.check" | "message.rewrite" }>,
+  ) {
+    const binding = yield* runtimeBinding(request.message.rootThreadId);
+    return binding ? (binding.project_id ?? null) : yield* unavailable(request.operation);
+  });
+  const checkMessage = Effect.fn("AgentRuntimeHost.checkMessage")(function* (
+    request: Extract<AgentHostRequest, { operation: "message.check" }>,
+  ): Effect.fn.Return<CheckedMessage, AgentRuntimeHostError | CoreRuntimeError> {
+    if (!isCurrentLease(request.identity)) return yield* unavailable(request.operation);
+    const { rootThreadId: _thread, ...words } = request.message;
+    if (!options.messageMods) return { text: words.text, parts: words.parts };
+    return yield* options.messageMods
+      .check({ ...words, projectId: yield* messageProject(request) })
+      .pipe(
+        Effect.mapError(
+          ({ heldBy, message }) =>
+            new AgentRuntimeHostError({
+              operation: request.operation,
+              message: words.from === "agent" ? heldMessageForAgent(heldBy) : message,
+              code: NODEX_FAILURE_CODES.messageHeld,
+              retryable: false,
+              heldBy,
+            }),
+        ),
+      );
+  });
+  const rewriteMessage = Effect.fn("AgentRuntimeHost.rewriteMessage")(function* (
+    request: Extract<AgentHostRequest, { operation: "message.rewrite" }>,
+  ): Effect.fn.Return<RewrittenMessage, AgentRuntimeHostError | CoreRuntimeError> {
+    if (!isCurrentLease(request.identity)) return yield* unavailable(request.operation);
+    const { rootThreadId: _thread, ...message } = request.message;
+    if (!options.messageMods) return { text: message.text, notes: [], changes: [] };
+    return yield* options.messageMods.rewrite({
+      ...message,
+      projectId: yield* messageProject(request),
+    });
   });
 
   const admitMessage = Effect.fn("AgentRuntimeHost.admitMessage")(function* (
@@ -796,6 +848,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       }
       if (request.operation === "session.promote-side-chat") return yield* promoteSideChat(request);
       if (request.operation === "message.admit") return yield* admitMessage(request);
+      if (request.operation === "message.check") return yield* checkMessage(request);
+      if (request.operation === "message.rewrite") return yield* rewriteMessage(request);
       if (request.operation === "turn.prepare") return yield* prepare(request.identity);
       if (request.operation === "turn.confirm")
         return yield* authorize(request.identity, true).pipe(Effect.as({}));
@@ -1008,14 +1062,20 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
                   message: "Nodex could not record who sent this message. Retry the send.",
                   retryable: isTransientCoreFailure(error),
                 })
-              : request.operation === "session.promote-side-chat"
+              : request.operation === "message.check"
                 ? new AgentRuntimeHostError({
                     operation: request.operation,
-                    message:
-                      evidence?.message ??
-                      "Nodex could not open this side chat as a chat. Retry to finish opening it.",
+                    message: "Nodex could not check this message with your Mods. Retry the send.",
+                    retryable: isTransientCoreFailure(error),
                   })
-                : failed(request.operation);
+                : request.operation === "session.promote-side-chat"
+                  ? new AgentRuntimeHostError({
+                      operation: request.operation,
+                      message:
+                        evidence?.message ??
+                        "Nodex could not open this side chat as a chat. Retry to finish opening it.",
+                    })
+                  : failed(request.operation);
           return Effect.logWarning("Agent Runtime host request failed", Cause.fail(error)).pipe(
             Effect.annotateLogs({
               ...(evidence === undefined

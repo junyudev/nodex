@@ -42,6 +42,7 @@ import {
   ConversationMarkdownSourceProvider,
 } from "./conversation-markdown-source";
 import { ContentImageViewerProvider } from "./shared/content-image-viewer";
+import { MessageModsProjectContext } from "./shared/message-mods";
 import { ComposerAppModelContextProvider } from "./composer/composer-app-model-context";
 import {
   InlineVisualizationFollowUpProvider,
@@ -297,26 +298,30 @@ function LocalConversationThreadBodyScopedRoot(props: LocalConversationThreadBod
                     onContinueRecoveryNow={props.actions.onContinueRecoveryNow}
                     onManageFailedProvider={props.actions.onManageFailedProvider}
                   >
-                    <LocalConversationThreadBodyPresentation
-                      presentation={props.presentation}
-                      model={model}
-                    >
-                      {props.presentation !== "floating" && model.threadId ? (
-                        <AttachedLocalConversationThreadBody
-                          key={model.threadId}
-                          {...props}
-                          conversationId={model.threadId}
-                          resolveHistoryImage={props.resolveHistoryImage}
-                        />
-                      ) : (
-                        <LocalConversationThreadBodyLayout
-                          {...props}
-                          initialRestoreSnapshot={EMPTY_LOCAL_CONVERSATION_THREAD_RESTORE_SNAPSHOT}
-                          readRestoreSnapshot={readEmptyRestoreSnapshot}
-                          onRestoreSnapshotChange={ignoreRestoreSnapshotUpdate}
-                        />
-                      )}
-                    </LocalConversationThreadBodyPresentation>
+                    <MessageModsProjectContext value={model.projectId ?? null}>
+                      <LocalConversationThreadBodyPresentation
+                        presentation={props.presentation}
+                        model={model}
+                      >
+                        {props.presentation !== "floating" && model.threadId ? (
+                          <AttachedLocalConversationThreadBody
+                            key={model.threadId}
+                            {...props}
+                            conversationId={model.threadId}
+                            resolveHistoryImage={props.resolveHistoryImage}
+                          />
+                        ) : (
+                          <LocalConversationThreadBodyLayout
+                            {...props}
+                            initialRestoreSnapshot={
+                              EMPTY_LOCAL_CONVERSATION_THREAD_RESTORE_SNAPSHOT
+                            }
+                            readRestoreSnapshot={readEmptyRestoreSnapshot}
+                            onRestoreSnapshotChange={ignoreRestoreSnapshotUpdate}
+                          />
+                        )}
+                      </LocalConversationThreadBodyPresentation>
+                    </MessageModsProjectContext>
                   </ConversationRecoveryActionsProvider>
                 </ConversationToolOutputProvider>
               </ContentImageViewerProvider>

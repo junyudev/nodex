@@ -1,4 +1,4 @@
-import { firstMessageChatTitle } from "../../shared/session-title";
+import { firstMessageNamingWords } from "../../shared/session-title";
 import type {
   AgentRuntimeLaunchRequest,
   AgentRuntimeLaunchResult,
@@ -21,8 +21,12 @@ import {
  * while its Agent is still being prepared. Launch admission does the same, so a claim that fails
  * changes nothing.
  */
-export function claimFirstMessageDraft(sessionId: string, title: string): void {
-  void workspaceSessionCommands.claimDraft(sessionId, title).catch(() => undefined);
+export function claimFirstMessageDraft(
+  sessionId: string,
+  words: string,
+  withoutMods?: readonly string[],
+): void {
+  void workspaceSessionCommands.claimDraft(sessionId, words, withoutMods).catch(() => undefined);
 }
 
 /** Programmatic launches use the same Session operation as the shared composer. */
@@ -32,6 +36,8 @@ export async function launchAgentRuntimeSession(
     readonly projectId: string | null;
     readonly prompt: string;
     readonly promptInput?: CodexPromptInput;
+    /** The Mods the person switched off in the chat's composer. */
+    readonly withoutMods?: readonly string[];
     readonly initialPageIds?: readonly string[];
     readonly workPage?: AgentRuntimeLaunchRequest["workPage"];
     readonly title?: string;
@@ -52,8 +58,8 @@ export async function launchAgentRuntimeSession(
   },
   transport: AgentRuntimeRendererTransport = agentRuntimeRuntime,
 ): Promise<AgentRuntimeLaunchResult> {
-  const title = input.title?.trim() || firstMessageChatTitle(input.prompt, input.promptInput);
-  claimFirstMessageDraft(input.sessionId, title);
+  const words = input.title?.trim() || firstMessageNamingWords(input.prompt, input.promptInput);
+  claimFirstMessageDraft(input.sessionId, words, input.withoutMods);
   const providers = await transport.catalog();
   const { provider, model, selection } = requireAgentRuntimeModelSelection(
     providers,
@@ -84,7 +90,7 @@ export async function launchAgentRuntimeSession(
     projectId: input.projectId,
     launchId: identity.launchId,
     acceptedAt: identity.acceptedAt,
-    title,
+    title: input.title?.trim() || { words },
     initialPageIds: input.initialPageIds,
     workPage: input.workPage,
     presentationTicket: input.presentationTicket,
@@ -99,6 +105,7 @@ export async function launchAgentRuntimeSession(
       ...prepared,
       images: agentRuntimePromptImages(input.promptInput),
       ...(input.promptInput?.agentConfigs ? { agentConfigs: input.promptInput.agentConfigs } : {}),
+      ...(input.withoutMods ? { withoutMods: input.withoutMods } : {}),
     },
   };
   const submit = () => transport.launch(launch);

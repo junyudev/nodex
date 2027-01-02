@@ -251,7 +251,7 @@ export interface WorkbenchSessionCatalog {
   /** Shows a known draft or the proposed Session immediately, outside the durable lists. */
   readonly openDefaultDraft: (projectId: string | null) => OpeningDraft;
   readonly ensureDefaultDraft: (projectId: string | null) => Promise<WorkbenchSessionPresentation>;
-  readonly claimDraft: (sessionId: string, title: string) => Promise<WorkbenchSessionPresentation>;
+  readonly claimDraft: (sessionId: string, words: string) => Promise<WorkbenchSessionPresentation>;
   readonly createOrdinarySession: (
     projectId: string | null,
     noThreadFallbackTitle?: string,
@@ -900,8 +900,8 @@ export function useWorkbenchSessionCatalog({
     [confirmDraft, known, setOpeningDrafts],
   );
   const claimDraft = useCallback(
-    async (sessionId: string, title: string): Promise<WorkbenchSessionPresentation> => {
-      const domain = await workspaceSessionCommands.claimDraft(sessionId, title);
+    async (sessionId: string, words: string): Promise<WorkbenchSessionPresentation> => {
+      const domain = await workspaceSessionCommands.claimDraft(sessionId, words);
       if (defaultDrafts.current.get(domain.projectId)?.id === sessionId) {
         defaultDrafts.current.delete(domain.projectId);
       }

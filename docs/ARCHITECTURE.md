@@ -54,8 +54,20 @@ and [ADR 0064](adr/0064-native-application-mcp.md).
 
 The Host's Mod registry owns installing, updating, enabling and removing Mods, Project scope
 and brokered MCP leases; Codex consumes the registry as a marketplace and stays the authority for
-Codex-native plugins. The Agent Runtime resolves both through the Session plugin contract. A
-Mod's commands run on its own brokered MCP server, and its views render through the MCP App host.
+Codex-native plugins. The Agent Runtime resolves both through the Session plugin contract. A Mod's
+commands run in its background module or on its own brokered MCP server, and its views render through
+the MCP App host. Background modules run in an engine on a Host thread without Electron; one table
+defines the places where they take part and what each may return. The Host stores what a Mod keeps for
+its module and views alike.
+
+Mods take part in a message at two points. A guard runs before anything of the message is stored: Main
+checks what is sent through it ahead of its files, its chat's name and Core, and says so to the Runtime,
+which asks the Host about every other message. A rewrite runs when the Runtime is about to hand the
+message over, and its result is stored before an Agent is told. A message's text is always what the
+Agent reads; the person's own words stand beside it under their own name and only the readers that show
+a message to its author ask for them. See
+[ADR 0103](adr/0103-mods-run-in-the-background-and-take-part-in-messages.md).
+
 A native view runs in the same guest without being shown: it sends a description that Main compiled
 the source for and the renderer checks and draws. Main owns the system prompts a chat can start with,
 the person's and the ones Mods bring; a launch names one and is recorded with its words. See
@@ -1681,10 +1693,12 @@ This map names stable regions and responsibilities rather than enumerating indiv
 | [`crates/nodex-platform`](../crates/nodex-platform)                                             | Native private filesystem, process identity and local endpoint primitives                                                                              |
 | [`packages/codex-app-server-protocol`](../packages/codex-app-server-protocol)                   | Generated Codex app-server TypeScript and runtime schema authority                                                                                     |
 | [`packages/insights-cards`](../packages/insights-cards)                                         | Insights share cards, their numbers, copy and fonts; one drawing for the App and the CLI                                                               |
+| [`packages/mod`](../packages/mod)                                                               | What a Mod's background module imports, the protocol it speaks with the Host, and example Mods                                                         |
 | [`packages/mod-ui`](../packages/mod-ui)                                                         | What a Mod's native view imports: elements, hooks and the reconciler that turns its component into a description                                       |
 | [`packages/insights`](../packages/insights)                                                     | The Insights page and its bundled Mod package; one document for the Nodex Mod view and the nodex-card preview                                          |
 | [`packages/nodex-card`](../packages/nodex-card)                                                 | Published `npx` CLI that draws the share cards from local agent history                                                                                |
 | [`src/shared`](../src/shared)                                                                   | Transport-neutral contracts, schemas, pure domain and projection helpers                                                                               |
+| [`src/host/mods`](../src/host/mods) and [`src/host/mod-worker`](../src/host/mod-worker)         | Mod registry, storage and background modules, and the threads with the engine that runs them                                                           |
 | [`src/main/core-client`](../src/main/core-client)                                               | Core selection, supervision, authenticated clients, Desktop Module Adapters                                                                            |
 | [`src/main/app`](../src/main/app)                                                               | Main kernel, immutable configuration, composition root, shutdown and callback Scope                                                                    |
 | [`src/main/codex-application`](../src/main/codex-application)                                   | Native account and host Modules, per-thread observation, tools and dynamic execution-host resources                                                    |

@@ -1643,7 +1643,7 @@ it.effect.each([
                   runtime_id: "runtime",
                   runtime_thread_id: `thread:${launch.sessionId}`,
                   launch_request_id: launch.launchId,
-                  title: launch.title,
+                  title: String(launch.title),
                   initial_page_ids: [...(launch.initialPageIds ?? [])],
                 },
               });

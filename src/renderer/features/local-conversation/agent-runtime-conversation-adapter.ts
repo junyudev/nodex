@@ -3,7 +3,7 @@ import { LruCache } from "@/lib/lru-cache";
 import { componentReadinessLabel } from "../app-components/provider-component-setup";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
 import { agentDefinition } from "../../../shared/agents/registry";
-import { firstMessageChatTitle } from "../../../shared/session-title";
+import { firstMessageNamingWords } from "../../../shared/session-title";
 import { activeRuntimeGoalThread } from "../../../shared/conversation-goal";
 import { formatComposerSkillDisplayName } from "../../../shared/composer-skill-display";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
@@ -62,10 +62,12 @@ import {
   agentRuntimeNewChatChoiceAtom,
   rememberAgentModelOptions,
   rememberedAgentModelOptions,
+  modsLeftOut,
   withAgentRuntimeComposerChoice,
   type AgentRuntimeComposerChoice,
 } from "./agent-runtime-composer-choices";
 import { usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
+import { keepableWords, useMessageMods } from "@/lib/plugin-app-adapter";
 import { toast } from "@/components/ui/toast";
 import { nativeIntelligenceIntentOwner } from "../../lib/native-intelligence-intent-owner";
 import { isClaudeEffortLevel, type ClaudeModelSelection } from "../../../shared/claude-models";
@@ -574,6 +576,8 @@ export function createAgentRuntimeStageActions(input: {
   readonly manage?: boolean;
   /** The mode a hosted chat's next message asks for; a local chat applies its mode at once. */
   readonly nextInteractionMode?: () => AgentRuntimeMessage["interactionMode"] | null;
+  /** The Mods the person switched off in the chat, as its messages carry them. */
+  readonly modsLeftOut?: () => Pick<AgentRuntimeMessage, "withoutMods">;
   readonly manageProvider?: (instanceId: string) => void;
   readonly onSideChatTitle?: (title: string) => void;
 }): Partial<ThreadStageActions> {
@@ -673,6 +677,7 @@ export function createAgentRuntimeStageActions(input: {
               ? { agentConfigs: promptInput.agentConfigs }
               : {}),
             ...chosenSelection(),
+            ...input.modsLeftOut?.(),
           },
           ...submissionTime(row),
           ...(intent ? { intent } : {}),
@@ -875,6 +880,7 @@ export function createAgentRuntimeStageActions(input: {
                 ? { agentConfigs: promptInput.agentConfigs }
                 : {}),
               ...chosenSelection(),
+              ...input.modsLeftOut?.(),
             },
             ...submissionTime(outgoingMessage(messageId)),
           }),
@@ -939,6 +945,7 @@ export function createAgentRuntimeStageActions(input: {
         }))),
         images: agentRuntimePromptImages(promptInput),
         ...(input.hosted && unseen.length ? {} : { attachments: unseen }),
+        ...input.modsLeftOut?.(),
         ...(promptInput?.agentConfigs !== undefined
           ? { agentConfigs: promptInput.agentConfigs }
           : {}),
@@ -1065,6 +1072,7 @@ export function createAgentRuntimeStageActions(input: {
           ...prepared,
           images: agentRuntimePromptImages(promptInput),
           ...chosenSelection(),
+          ...input.modsLeftOut?.(),
         },
       });
       await owner.whenObserved?.(accepted.sequence);
@@ -1214,7 +1222,11 @@ export function createAgentRuntimeStageActions(input: {
                 sessionId: result.sessionId,
                 threadId: result.threadId,
                 presentationTicket,
-                message: { messageId: createUuidV7(), text: request.message },
+                message: {
+                  messageId: createUuidV7(),
+                  text: request.message,
+                  ...input.modsLeftOut?.(),
+                },
               });
             }
             await openFork(result);
@@ -1521,6 +1533,8 @@ export function useAgentRuntimeConversationAdapter(input: {
       ? { sessionId: targetSessionId, threadId: targetThreadId }
       : null;
   const unstartedKey = agentRuntimeChoiceKey.unstarted(input.sessionId);
+  const messageModsProjectId = target === null ? input.modelProjectId : input.projectId;
+  const messageMods = useMessageMods(messageModsProjectId);
   const systemPrompts = useSystemPrompts();
   const systemPromptOptions = useSystemPromptOptions(input.modelProjectId, target === null);
   const startingPrompt =
@@ -2245,6 +2259,7 @@ export function useAgentRuntimeConversationAdapter(input: {
           ? modelOf(selection)
           : nextSelection,
       nextInteractionMode: () => (showInteractionMode ? (nextMode ?? null) : null),
+      modsLeftOut: () => modsLeftOut(choices, input.sessionId),
       manageProvider,
       onSideChatTitle: input.onSideChatTitle,
     }),
@@ -2306,8 +2321,12 @@ export function useAgentRuntimeConversationAdapter(input: {
                 targetProjectId: request.projectId,
                 phase: "startingThread",
               });
-              const title = firstMessageChatTitle(request.prompt, request.promptInput);
-              claimFirstMessageDraft(sessionId, title);
+              // A Project draft becomes its own Session, which keeps what its composer chose.
+              const leftOut = modsLeftOut(choices, input.sessionId);
+              if (sessionId !== input.sessionId && leftOut.withoutMods)
+                void writeChoice(agentRuntimeChoiceKey.messages(sessionId), leftOut);
+              const words = firstMessageNamingWords(request.prompt, request.promptInput);
+              claimFirstMessageDraft(sessionId, words, leftOut.withoutMods);
               const launchSelection = pendingSelection ? await pendingSelection : selection;
               const modelSelection = modelOf(launchSelection);
               if (!modelSelection)
@@ -2349,7 +2368,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                   launchId: submission.launchId,
                   acceptedAt: Math.floor(submission.acceptedAt),
                   presentationTicket,
-                  title,
+                  title: { words },
                   modelSelection,
                   interactionMode:
                     resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,
@@ -2366,6 +2385,7 @@ export function useAgentRuntimeConversationAdapter(input: {
                     ...(request.promptInput?.agentConfigs !== undefined
                       ? { agentConfigs: request.promptInput.agentConfigs }
                       : {}),
+                    ...leftOut,
                   },
                 }),
               );
@@ -3125,6 +3145,32 @@ export function useAgentRuntimeConversationAdapter(input: {
       else refreshCatalog();
     },
     notice: composerNotice,
+    wordsToKeep: (text) =>
+      keepableWords({
+        projectId: messageModsProjectId,
+        text,
+        withoutMods: modsLeftOut(choices, input.sessionId).withoutMods ?? [],
+      }),
+    messageMods:
+      messageMods.length > 0
+        ? {
+            projectId: messageModsProjectId,
+            mods: messageMods,
+            without: modsLeftOut(choices, input.sessionId).withoutMods ?? [],
+            setOn: (modId, on) =>
+              void setChoices((current) => {
+                const others = (modsLeftOut(current, input.sessionId).withoutMods ?? []).filter(
+                  (id) => id !== modId,
+                );
+                const withoutMods = on ? others : [...others, modId];
+                return withAgentRuntimeComposerChoice(
+                  current,
+                  agentRuntimeChoiceKey.messages(input.sessionId),
+                  { withoutMods: withoutMods.length ? withoutMods : undefined },
+                );
+              }),
+          }
+        : null,
     systemPrompt: observed?.systemPrompt ?? null,
     systemPromptChoice:
       target === null && systemPromptOptions.ready

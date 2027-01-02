@@ -1,10 +1,12 @@
 import { readItemClientId } from "../../../conversation-launch/outgoing-message-owner";
+import { HeldMessageNotice, useHeldMessage } from "../../../conversation-launch/held-message";
 import {
   OutgoingMessageStatus,
   useSlowOutgoingMessage,
 } from "../../../conversation-launch/outgoing-message-status";
 import { FormattedMessage, defineMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { UserMessagePageReferences } from "../shared/user-message-page-references";
+import { MessageModsStatus, settledMessageMods, showsMessageMods } from "../shared/message-mods";
 import { ThreadTextSelectionAttachments } from "../thread-text-selection-attachments";
 import { ResponseAnnotationContext } from "../response-annotation-context";
 import { AssistantMessageActionsRow } from "../shared/assistant-message-actions";
@@ -1155,6 +1157,7 @@ function UserMessageDeliveryMarkers({
 
 export function UserMessageBubble({
   block,
+  isStreamingTurn,
   isSearchMatch = false,
   isActiveSearchMatch = false,
   onEditUserTurn,
@@ -1203,8 +1206,15 @@ export function UserMessageBubble({
       ? clientUserMessageId
       : null,
   );
+  const heldMessage = useHeldMessage(isNotSent ? clientUserMessageId : null);
+  const held = heldMessage?.failure?.held;
+  const sentMods = block.entry.messageMods;
+  // Stop leaves a message with the rewrites it was waiting for.
+  const messageMods = sentMods && !isStreamingTurn ? settledMessageMods(sentMods) : sentMods;
+  const showsMods = showsMessageMods(messageMods);
   const shouldRenderFooter =
     deliveryLabel !== null ||
+    showsMods ||
     slowOutgoing !== null ||
     isNotSent ||
     isGoalMessage ||
@@ -1336,7 +1346,8 @@ export function UserMessageBubble({
               messageBubble
             )}
             {shouldRenderFooter ? (
-              <div className="flex flex-row-reverse items-center gap-1">
+              <div className="flex max-w-full min-w-0 flex-row-reverse items-center gap-1">
+                {showsMods ? <MessageModsStatus mods={messageMods} /> : null}
                 {slowOutgoing ? (
                   <OutgoingMessageStatus message={slowOutgoing} className="mr-1" />
                 ) : null}
@@ -1346,7 +1357,9 @@ export function UserMessageBubble({
                   </span>
                 ) : null}
                 {!isNotSent && isGoalMessage ? <UserMessageGoalStatus /> : null}
-                {isNotSent && !isHookBlocked ? (
+                {heldMessage && held ? (
+                  <HeldMessageNotice message={heldMessage} held={held} />
+                ) : isNotSent && !isHookBlocked ? (
                   <span className="mr-1 text-xs text-danger" role="status">
                     {intl.formatMessage({
                       id: "conversation.blockLeaves.notSent",

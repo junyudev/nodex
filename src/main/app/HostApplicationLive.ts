@@ -16,7 +16,15 @@ import { live as workspaceRuntimeLive } from "../../host/WorkspaceRuntimeLive";
 import { live as standaloneSkillsLive } from "../platform/node/StandaloneSkillsNode";
 import { PluginService, live as pluginServiceLive } from "../codex-application/PluginService";
 import { ModDevelopReviews } from "../../host/mods/ModDevelopReviews";
+import { ModBackground } from "../../host/mods/ModBackground";
+import { ModEngine, modWorkerThread } from "../../host/mods/ModEngine";
+import { inspectModMain } from "../../host/mods/ModMainInspection";
+import type { ModMessages } from "../../host/mods/ModMessages";
+import { live as modMessagesLive } from "../../host/mods/ModMessagesLive";
 import { makeModRegistry, ModRegistry } from "../../host/mods/ModRegistry";
+import { CoreAuthority } from "../core-runtime/CoreAuthority";
+import { getMainLocale } from "../i18n/main-intl";
+import { ModStorage } from "../../host/mods/ModStorage";
 import { MainApplicationError } from "./MainExit";
 import { live as modAuthoringLive } from "../mods/ModAuthoringLive";
 import type { ModAuthoring } from "../mods/ModAuthoring";
@@ -159,23 +167,30 @@ const plugins = Layer.unwrap(
       Layer.provideMerge(
         modAuthoringLive.pipe(
           Layer.provideMerge(ModDevelopReviews.live),
+          Layer.provideMerge(ModStorage.live),
           Layer.provideMerge(
             Layer.effect(
               ModRegistry,
-              makeModRegistry(
-                config.nodexHome,
-                makeModRegistryNode(
-                  config.environment,
-                  config.platform,
-                  resolveBundledModRoots(config),
-                ),
-              ).pipe(
+              Effect.gen(function* () {
+                const engine = yield* ModEngine;
+                return yield* makeModRegistry(config.nodexHome, {
+                  ...makeModRegistryNode(
+                    config.environment,
+                    config.platform,
+                    resolveBundledModRoots(config),
+                  ),
+                  inspectMain: inspectModMain(engine),
+                });
+              }).pipe(
                 Effect.mapError(
                   (cause) =>
                     new MainApplicationError({ phase: "startup", operation: "mods.open", cause }),
                 ),
               ),
             ),
+          ),
+          Layer.provideMerge(
+            ModEngine.live({ startThread: modWorkerThread(`${__dirname}/mod-worker.js`) }),
           ),
         ),
       ),
@@ -412,6 +427,26 @@ const workspaceRuntime = Layer.unwrap(
 ).pipe(Layer.provide(WebContentsDestructionSubscriptions.live));
 const attachments = codexAttachmentsLive.pipe(Layer.provideMerge(workspaceRuntime));
 
+/** What installed Mods do by themselves, and to the messages a person sends. */
+const modBackground = modMessagesLive.pipe(
+  Layer.provideMerge(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const registry = yield* ModRegistry;
+        const settings = yield* ApplicationSettings;
+        const { identity } = yield* CoreAuthority;
+        return ModBackground.live({
+          registry,
+          scopes: settings.pluginScopes ?? Effect.succeed({}),
+          spaceId: identity.libraryId,
+          language: getMainLocale,
+        });
+      }),
+    ),
+  ),
+  Layer.provideMerge(plugins),
+);
+
 /** Agent Sessions receive installed Mods and Codex-native plugins. */
 const pluginCatalog = Layer.effect(
   PluginCatalogSource,
@@ -422,7 +457,7 @@ const pluginCatalog = Layer.effect(
       invalidations: manager.catalogInvalidations,
     });
   }),
-).pipe(Layer.provideMerge(plugins));
+).pipe(Layer.provideMerge(modBackground));
 
 /** Browser, execution-host, worktree and Git resource families owned by the Main Scope. */
 export const live: Layer.Layer<
@@ -430,6 +465,9 @@ export const live: Layer.Layer<
   | ChatGptDesktop
   | PluginManager
   | ModRegistry
+  | ModBackground
+  | ModMessages
+  | ModStorage
   | ModDevelopReviews
   | ModAuthoring
   | PluginCatalogSource
@@ -460,6 +498,7 @@ export const live: Layer.Layer<
   | MainApplicationError,
   | CodexGateway
   | CodexRequestScheduler
+  | CoreAuthority
   | PluginNativeOperations
   | DatabaseNotifierRuntime
   | ProjectWorkspace

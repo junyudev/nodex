@@ -60,6 +60,7 @@ const chat = Effect.gen(function* () {
   const taken = new Set<string>();
   const stopped: unknown[] = [];
   const began = new Set<string>();
+  const removed: string[] = [];
   const withdrawals = makeMessageWithdrawals();
   const deliver = <A extends AgentRuntimeMessageInput | AgentRuntimeLaunch>(input: A) =>
     Effect.gen(function* () {
@@ -72,7 +73,10 @@ const chat = Effect.gen(function* () {
     taken,
     stopped,
     began,
+    removed,
     withdrawals,
+    removePastedText: ({ path }: { readonly path: string }) =>
+      Effect.sync(() => void removed.push(path)),
     application: {
       message: deliver,
       queueMessage: deliver,
@@ -99,8 +103,8 @@ describe("AgentMessageOutbox", () => {
   it.effect("repeats what a busy computer failed and never delivers a message twice", () =>
     Effect.gen(function* () {
       const path = yield* directory;
-      const { application, attempts, taken, withdrawals } = yield* chat;
-      const outbox = yield* make({ directory: path, application, withdrawals });
+      const { application, attempts, taken, withdrawals, removePastedText } = yield* chat;
+      const outbox = yield* make({ directory: path, application, withdrawals, removePastedText });
       const first = yield* Effect.forkChild(outbox.message(message("first")));
       const second = yield* Effect.forkChild(outbox.message(message("second")));
 
@@ -129,8 +133,8 @@ describe("AgentMessageOutbox", () => {
   it.effect("takes a message back before its chat has it, and stops one that was faster", () =>
     Effect.gen(function* () {
       const path = yield* directory;
-      const { application, attempts, stopped, withdrawals } = yield* chat;
-      const outbox = yield* make({ directory: path, application, withdrawals });
+      const { application, attempts, stopped, withdrawals, removePastedText } = yield* chat;
+      const outbox = yield* make({ directory: path, application, withdrawals, removePastedText });
 
       const early = yield* Effect.forkChild(Effect.result(outbox.message(message("early"))));
       yield* Queue.take(attempts);
@@ -160,8 +164,8 @@ describe("AgentMessageOutbox", () => {
   it.effect("keeps a chat's order when a message waiting in it is taken back", () =>
     Effect.gen(function* () {
       const path = yield* directory;
-      const { application, attempts, withdrawals } = yield* chat;
-      const outbox = yield* make({ directory: path, application, withdrawals });
+      const { application, attempts, withdrawals, removePastedText } = yield* chat;
+      const outbox = yield* make({ directory: path, application, withdrawals, removePastedText });
       yield* Effect.forkChild(outbox.message(message("first")));
       const second = yield* Effect.forkChild(Effect.result(outbox.message(message("second"))));
       yield* Effect.forkChild(outbox.message(message("third")));
@@ -184,8 +188,8 @@ describe("AgentMessageOutbox", () => {
   it.effect("finishes a chat that already began before it stops the message that opened it", () =>
     Effect.gen(function* () {
       const path = yield* directory;
-      const { application, attempts, began, stopped, withdrawals } = yield* chat;
-      const outbox = yield* make({ directory: path, application, withdrawals });
+      const { application, attempts, began, stopped, withdrawals, removePastedText } = yield* chat;
+      const outbox = yield* make({ directory: path, application, withdrawals, removePastedText });
       const opened = yield* Effect.forkChild(outbox.launch(launch));
       const attempt = yield* Queue.take(attempts);
       assert.isTrue(withdrawals.admit("opening"));
@@ -248,6 +252,62 @@ describe("AgentMessageOutbox", () => {
     }),
   );
 
+  it.effect("keeps why Mods held a message, and sends it again without them", () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const words = {
+        ...message("held").message,
+        uploads: [
+          {
+            name: "pasted.txt",
+            path: "/pasted.txt",
+            pastedText: { preview: "Acme", characterCount: 4 },
+          },
+          { name: "notes.md", path: "/notes.md" },
+        ],
+      };
+      const held = { message: "It names a customer", heldBy: [{ modId: "a", name: "Keep Out" }] };
+      const before = yield* chat;
+      const running = yield* Scope.make();
+      const outbox = yield* make({ directory: path, ...before }).pipe(Scope.provide(running));
+      const sent = yield* Effect.forkChild(
+        Effect.result(outbox.message(message("held", { message: words }))),
+      );
+      yield* Deferred.fail(
+        (yield* Queue.take(before.attempts)).answer,
+        new AgentRuntimeApplicationError({ operation: "message", message: held.message, held }),
+      );
+      assert.isTrue(Result.isFailure(yield* Fiber.join(sent)));
+      yield* holdsFiles(path, 1);
+      yield* Scope.close(running, Exit.void);
+
+      const after = yield* chat;
+      const reopened = yield* make({ directory: path, ...after });
+      assert.deepStrictEqual((yield* reopened.read)[0]?.held, held);
+      const first = yield* Effect.forkChild(
+        Effect.result(reopened.resend({ messageId: "held", withoutMods: ["a"] })),
+      );
+      yield* Deferred.fail((yield* Queue.take(after.attempts)).answer, refused);
+      assert.isTrue(Result.isFailure(yield* Fiber.join(first)));
+      assert.isUndefined((yield* reopened.read)[0]?.held);
+
+      const second = yield* Effect.forkChild(
+        reopened.resend({ messageId: "held", withoutMods: ["b"] }),
+      );
+      const attempt = yield* Queue.take(after.attempts);
+      assert.deepStrictEqual(attempt.input.message, {
+        ...words,
+        withoutMods: ["a", "b"],
+      });
+      // A message that waits still needs the file its pasted text was written with.
+      assert.deepStrictEqual([...before.removed, ...after.removed], []);
+      yield* Deferred.succeed(attempt.answer, { sequence: 1 });
+      assert.deepStrictEqual(yield* Fiber.join(second), { sequence: 1 });
+      yield* holdsFiles(path, 0);
+      assert.deepStrictEqual(after.removed, ["/pasted.txt"]);
+    }),
+  );
+
   it.live("keeps messages once the disk takes them, and their order through a restart", () =>
     Effect.gen(function* () {
       const path = join(yield* directory, "kept");
@@ -296,6 +356,7 @@ describe("AgentMessageOutbox", () => {
       const reopened = yield* make({
         directory: path,
         withdrawals: after.withdrawals,
+        removePastedText: after.removePastedText,
         application: {
           ...after.application,
           messageAdmission: (input) =>

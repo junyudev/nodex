@@ -28,6 +28,7 @@ vi.mock("@/lib/use-agent-runtime-session-launch", () => ({
   useAgentRuntimeSessionLaunch: () => async () => {
     throw new Error("A draft must not start a Run");
   },
+  useModsLeftOut: () => async () => ({}),
 }));
 
 type CommandInput = Parameters<typeof useWorkbenchSessionCommands>[0];

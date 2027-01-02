@@ -94,7 +94,9 @@ instruction or instruction file opened from a chat opens beside that chat instea
   GitHub** (a repository URL with an optional branch or tag and folder inside it). Nodex copies
   the folder or checks out the repository, then shows what the copy contains before anything is
   installed: its name, version and developer; what it adds to Nodex (views and where they open,
-  commands, system prompts with their full text, themes); what it gives Agents (skills, the command or address each MCP server runs,
+  commands, system prompts with their full text, themes); what it does to
+  [messages](#mods-in-your-messages) and [in the background](#the-background-module); which Nodex
+  tools it uses; what it gives Agents (skills, the command or address each MCP server runs,
   hooks) and which Agents can use it; and that its servers run as code on this computer.
   Install installs exactly the reviewed copy; closing the dialog discards it. A folder that is
   not a Mod lists why. Installing a Mod whose name is already installed replaces it.
@@ -138,7 +140,7 @@ instruction or instruction file opened from a chat opens beside that chat instea
 - **Codex-native plugins.** With Codex available, Customize also lists the plugins Codex
   installed itself and the Codex marketplaces and ChatGPT directory to install more. Their
   actions go to Codex. Without Codex, these sections say Codex is needed and offer to install it.
-- **Mods never hold up a reply.** Nodex keeps the Mods it last read for each Project and
+- **Skills and servers never hold up a reply.** Nodex keeps the Mods it last read for each Project and
   rereads them in the background whenever they may have changed. A Claude Code, Antigravity or
   ACP reply waits at most five seconds for a reread in progress, then starts with the Mods Nodex
   last read, or without Mods before Nodex has read any. A reply can also start without Mods if a
@@ -155,8 +157,9 @@ A Mod declares what it adds to Nodex in `app.jyu.nodex/mod.json` inside its pack
 it part by part. A contribution with a mistake, or with an id an earlier one of its kind uses, is
 left out, and the others work. Kinds, fields, placements and Nodex tools this Nodex does not know are ignored.
 The Mod's page lists both, separately. A file that is not valid JSON, or that declares another
-manifest version, adds nothing; for a newer version, Nodex says it needs to be updated. The Mod's
-skills and servers work in every case, and the tool of a command Nodex left out stays hidden from
+manifest version, adds nothing; for a newer version, Nodex says it needs to be updated. The one
+exception is a Mod that [checks messages](#mods-in-your-messages): it keeps holding them until Nodex can
+read it again. The Mod's skills and servers work in every case, and the tool of a command Nodex left out stays hidden from
 Agents.
 
 - **Views** have one of three sources. A [native view](#native-views) (`ui`) is a component Nodex
@@ -185,9 +188,14 @@ Agents.
   - **Its own sandbox.** Views using the MCP Apps profile render in Nodex's own sandbox: they
     work offline and load no third-party code. A view reaches the network only through the
     domains its resource declares; a page in the package declares none.
-  - **Storage.** Each Mod keeps its own storage, which lasts across restarts and is cleared
-    when the Mod is removed. A Mod's native views in one Space share theirs, and follow each
-    other's changes at once.
+  - **Storage.** What a Mod stores stays on this computer across restarts and updates, and is
+    removed with the Mod. Its native views and its [background module](#the-background-module) share
+    up to 1 MB in each Space and follow each other's changes at once. A change Nodex cannot store is
+    undone in the view and appears among the Mod's problems. HTML views keep web storage of their own.
+  - **Damaged storage.** When Nodex cannot read what a Mod stored, it does not pretend that nothing was
+    stored: the Mod's check of messages, its rewrites and what it watches fail and say so, also after a
+    restart. Its views and commands start without values. What the Mod stores there next starts its
+    storage over, and the damaged file stays beside the new one.
   - **Updates.** An open view starts again by itself when its Mod updates or, while it is being
     developed, changes. One that keeps failing stops and offers **Retry**.
   - **Appearance and language.** Views follow Nodex's appearance, fonts and display language,
@@ -195,21 +203,36 @@ Agents.
   - **Icon.** A Mod's `glyph`, a one-color SVG, draws its rail entry and palette commands the way
     Nodex draws its own icons; its `icon` stays the colored logo.
 
-- **Nodex tools.** A Mod lists the Nodex tools its views may call under `nodex`, for example
-  `get_usage_history`. Its page and review show them under **Reads from Nodex**, and Nodex
-  refuses any tool the installed version did not declare. A view can also ask Nodex to:
+- **Nodex tools.** A Mod lists the Nodex tools its views and its background module may call under
+  `nodex`. Its page and review show them under **Gets from Nodex**, and Nodex refuses any tool the
+  installed version did not declare.
+  - `get_usage_history` reads counts of what the person's Agents did.
+  - `write_text` asks a small model to write a text. It uses the person's plan through the Agent
+    chosen under Settings › Agents › Writing model, the one that writes titles. Without one that can
+    write, the call says so. What the person did not start may ask 30 times an hour: an event the Mod
+    watches, a native view unless the person just did something in it, and an HTML view, where Nodex
+    cannot tell.
+
+  A view can also ask Nodex to:
   - copy an image or text;
   - save a file through the system save dialog;
   - show a short notification, which carries the Mod's icon;
   - open a new chat with one of the Mod's own system prompts chosen, a message written, or both;
   - allow Agent history access, which Nodex confirms with the person in its own dialog
     ([usage history](usage-history-behavior.md#agent-history-access)).
-- **Commands** appear in the command palette under **Mods** as "<Command> · <Mod>", with the Mod's icon. Running one calls its
-  tool with the context it declares, and only that: the current Page (id, title and
-  Markdown), the current chat, or the current Project. The result's text appears as a
+
+- **Commands** appear in the command palette under **Mods** as "<Command> · <Mod>", with the Mod's
+  icon. A command runs a function of the Mod's [background module](#the-background-module), or a tool
+  on one of its servers. It receives the context it declares, and only that: the current Page (id,
+  title and Markdown), the current chat, or the current Project. The result's text appears as a
   notification, and a command can open one of its Mod's views: beside the current Page or file
   when that view has such a placement, else beside the chat, else in the rail. Failures and
   timeouts name the Mod. A command's tool is for Nodex only; Agents never see it.
+- **Messages.** A Mod can hide parts of what the person sends to Agents, and rewrite it
+  ([Mods in your messages](#mods-in-your-messages)).
+- **Watching.** A Mod can be told when a chat starts to work, waits for the person, finishes or
+  fails, and when a Page is created, changes or is removed
+  ([The background module](#the-background-module)).
 - **New chats.** In place of a view, a command can open a new chat with one of the Mod's own system
   prompts chosen, a message written, or both; a view can ask for the same. The chat is a draft in the
   Project the command or view belongs to. The message follows anything the person already typed
@@ -248,7 +271,7 @@ screen and has no network.
   the person did something in it. Opening a view or a timer in it never does.
 - When a view cannot start, it says so with the file, line and message, and offers **Retry** and
   **Open in Mods**. Something Nodex cannot use, such as an unknown icon, is left out and the rest
-  of the view works. For a Developing Mod both appear on the Mod's page and reach the Agent.
+  of the view works. Both appear among the [Mod's problems](#problems-while-a-mod-runs).
 
 ### Sections in Home
 
@@ -260,6 +283,123 @@ view when the Mod has several. It follows the Project scope of its Mod.
 - The heading's menu offers **Open in Mods** and **Hide section**, whose notification has **Undo**.
   The view's row on the Mod's page has the same switch, **Show in Home**.
 
+## The background module
+
+`"main"` in `mod.json` names one TypeScript or JavaScript file that runs inside Nodex without a
+window. It holds a Mod's commands, what it does to messages, and what it does when something happens.
+
+- **What it can reach.** Nothing but what Nodex gives it: what the Mod stored, the Nodex tools the Mod
+  declares, and the Mod's own servers. It has no files, no network, no programs and no timers. The
+  review says **Runs in the background inside Nodex** and **No access to your files or the network**;
+  for a Mod with servers it lists those as before.
+- **When it runs.** When the person runs one of its commands, when a message passes through it, and
+  when something it watches happens. In between it does not run. Work that should start at a time, or
+  start a chat after an event, belongs to [Automations](automations-behavior.md); a module can only
+  prepare a new chat for the person to send.
+- **Watching chats and Pages.** A Mod that watches is told afterwards and changes nothing by it. The
+  review says **Is told when chats start, wait or finish** and **Is told when Pages change**. An event
+  names the chat or Page with its title and Project, and never carries what is in it. One event covers
+  a while of typing. Events arrive one at a time and in order; when more than 100 wait, the oldest are
+  dropped. What happened while Nodex was closed is not told later. Only the
+  personal Space is watched, and only the Projects the Mod applies to. A change to a Page's Properties
+  alone is not an event.
+- **Limits.** A Mod may use 32 MB and run for one second at a time, not counting what it waits for.
+  Nodex answers four requests of one function at a time; further ones wait for their turn. A Mod that
+  exceeds a limit stops, and its page says why. Other Mods go on. Only code that Nodex cannot interrupt
+  takes more with it: what other Mods were doing at that moment fails and says so, and a check of a
+  message runs again by itself. Nodex does not run a Mod that did this twice until it changes or Nodex
+  restarts. Checks of messages run apart from everything else, so no command, view or event holds them
+  up.
+- **Trying.** An Agent can try a function of a Developing Mod, and the person can preview a message. A
+  try has memory of its own, so it neither sees nor changes what the module holds while it works. It
+  keeps nothing and returns what the function logged, up to 200 lines. Nobody reads logs otherwise.
+
+### Problems while a Mod runs
+
+What goes wrong in a Mod's views or its background module appears on the Mod's page under **Problems
+since Nodex started**, with the file and line: up to 20 different ones, until the Mod changes or Nodex
+closes. Those of a Developing Mod also reach the Agent that writes it; those of an installed one do not,
+because they can quote what the person was working on. A check of messages that throws an error says
+only where, never what the error said, which could repeat the message. Trying it with a sample message
+shows all of it.
+
+## Mods in your messages
+
+A Mod can take part in the messages a person sends to Agents, in two ways. The review says each in
+words.
+
+- **Hide** (`message.guard`). **Hides from Agents: API key, email.** The Mod finds parts of a message
+  and names each with one of the labels its manifest lists. Nodex cuts them out, and the Agent reads
+  `[API key hidden]` there. The Mod can also hold the message back, with a reason.
+- **Rewrite** (`message.rewrite`). **Changes the messages you send to Agents.** The Mod writes other
+  words for the Agent, or adds a note beside them.
+
+Messages from the person count from every Device and every place they write one: a chat, a Page, a
+Canvas, the Inbox and the quick composer. Mods take part in messages from Automations and from other
+Agents only when the manifest asks for it, and the review then adds **Also Automations' messages** or
+**Also other Agents' messages**. Nodex's own notices are left alone.
+
+### What the person sees
+
+- **Under the message.** The chat shows the person's own words. A line below says what reached the
+  Agent instead, such as **API key hidden by Keep Out · Rewritten by In English**. It opens **What the
+  Agent reads**: the exact words, and each Mod's note under its name. Editing, copying and search use
+  the person's own words; titles, hand-offs, summaries and other Agents use what the Agent read.
+- **In the composer.** When Mods take part in a chat, the composer shows a Mods control. It lists each
+  with what it does and a switch for this chat, and **Preview** shows what the Agent would read
+  without sending or keeping anything.
+- **While a Mod rewrites.** Sending is instant. A rewrite happens when the message's turn comes, so a
+  queued message can still be edited. The line then says **In English is rewriting…** and offers
+  **Send without it**. Only later messages of the same chat wait for it: Stop, approvals and other chats
+  go on.
+
+### Hiding
+
+- Nodex checks a message before it stores any of it. What was hidden is kept nowhere, also not in the
+  chat's title, the prompts the composer recalls or a reply sent from the Inbox, and nobody can show it
+  again, also not the person. Until a message is sent, its words and the file of a long pasted text
+  stay in the person's own draft on this computer. What was written on a Page stays on that Page.
+- The check covers the words, long pasted text that travels as a file, answers to an Agent's
+  questions, feedback on a permission request, and context such as a selection. Editing a queued
+  message checks it again.
+- It checks again after every rewrite. If the rewrite brought back something to hide, Nodex leaves out
+  that rewrite.
+- It does not cover what Agents read by themselves, attached files and images, words typed in an
+  Agent's own terminal, speech, answers an Agent asked for as a secret, and chats that run in Codex
+  itself. The review says **Does not cover files Agents read themselves**.
+
+### A message that is held
+
+A held message was not sent. It stays where a failed send stays, with the reason, such as **Not sent ·
+Keep Out: There is a private key file in it**, **Edit** and **Send without Keep Out**. Nothing of it is
+in the chat.
+
+- A Mod holds a message when it says so, and also when it cannot check it: it failed, took too long, or
+  its package cannot be read. For Nodex it is better that a message waits than that a key slips by.
+- When several Mods hold a message, all are named, and **Send without them** leaves out all of them.
+- An answer to an Agent's question, or an edit of a queued or sent message, that a Mod objects to is not
+  saved. It stays where it was written, with the reason.
+- When a Mod holds the request that starts a Page's work, the work does not start and the Page shows the
+  reason.
+- **Send without** counts for that one message. Editing it later checks it again with every Mod that is
+  on in the chat.
+- Turning the Mod off, in this chat or in Customize, lets messages pass.
+- An Agent whose message is held learns which Mod held it and not why. Only a person can send without
+  a Mod.
+
+### When a rewrite does not work
+
+The message goes as the person wrote it, still without the parts that were hidden. The line says
+**Sent without In English** and why. This happens when the Mod fails or takes longer than 90 seconds,
+when a check objects to what it wrote, and when it lost a mention, a Page link or a skill. Slash
+commands, answers to an Agent's questions and the request that starts a Page's work are checked and not
+rewritten. A message sent again, or a chat that resumes after a restart, uses the words that were
+stored the first time.
+
+Several Mods take part. Every check reads the same words, so what one hides cannot keep another from
+recognizing a longer part around it. Parts that overlap become one. The rewrites follow in the order of
+the Mods' names, each receiving what the one before it wrote.
+
 ## Mods that ship with Nodex
 
 Some Mods are part of Nodex, starting with [Insights](insights-behavior.md).
@@ -268,7 +408,7 @@ Some Mods are part of Nodex, starting with [Insights](insights-behavior.md).
   by default, update with Nodex, and need no review.
 - **Turn off or uninstall.** They offer **Turn off** and **Turn on**, and **Uninstall** in More
   actions.
-  - Uninstalling removes the Mod and its view storage, and Nodex remembers the choice: restarts and
+  - Uninstalling removes the Mod and what it stored, and Nodex remembers the choice: restarts and
     updates do not bring it back.
   - The confirmation offers **Undo**.
 - **Adding it back.** The Mods page lists removed ones under **From Nodex**, where **Add** brings
@@ -299,6 +439,10 @@ screen:
   view. Messages, new chats, toasts, copies, saved files and links are listed instead of done, the person's
   Nodex data is refused, and a request for more access is answered as declined.
 - An installed or bundled Mod cannot be previewed.
+
+**Try** runs a Developing Mod's background module once for the Agent: one command, one message or one
+event, with sample context and stored values. It returns what the module answered, what a message would
+become, what it stored and logged, and its problems. Nothing is sent or kept.
 
 ## Context and capabilities
 
@@ -625,10 +769,13 @@ session before reusing it. A new view starts with empty storage even while the
 old session is being cleaned. A session whose cleanup failed is excluded from reuse.
 Every new lease installs the full sandbox policy.
 
-Mod views use persistent storage isolated per installed Mod. Standard Mod views
-load through Nodex's local shell, and a Mod view that selects Skybridge keeps the
-same per-Mod storage boundary. Storage survives closing all views and restarting
-Nodex. Removing the Mod clears its view storage.
+HTML views of Mods use persistent web storage isolated per installed Mod. Standard
+Mod views load through Nodex's local shell, and a Mod view that selects Skybridge
+keeps the same per-Mod storage boundary. Storage survives closing all views and
+restarting Nodex. Removing the Mod clears it.
+
+What native views store is not web storage. Nodex keeps it in the Profile, apart for
+each Mod and Space, so clearing MCP App data leaves it in place.
 
 Clearing MCP App data covers active sandbox sessions and all stored Mod partitions,
 including Mods whose views have yet to open after a restart. It waits for sessions

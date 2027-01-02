@@ -10,7 +10,7 @@ import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../../shared/chat-reply-preview"
 import { antigravityAgent } from "../../shared/agents/antigravity";
 import { claudeAgent } from "../../shared/agents/claude";
 import { dirname, isAbsolute, relative, sep } from "node:path";
-import { NEW_CHAT_TITLE } from "../../shared/session-title";
+import { isChatNamed, NEW_CHAT_TITLE, type ChatNaming } from "../../shared/session-title";
 import { CODEX_APP_LOCAL_HOST_ID } from "../codex/codex-app-meta-thread-tools";
 import { INBOX_FORK_LAUNCH_PREFIX } from "../../shared/inbox";
 import { probeWorkspaceFolder } from "../platform/node/GitRepositoryProbe";
@@ -88,6 +88,7 @@ import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import type { PlatformError } from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import { stableStringifyBlockPropertyJson } from "../../shared/block-property-mutations";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
@@ -108,6 +109,11 @@ import {
   isRetryableCoreTransportError,
 } from "../core-client/local-http";
 import { CoreRuntimeError, isTransientCoreFailure } from "../core-runtime/CoreRuntimeError";
+import type { ModMessages } from "../../host/mods/ModMessages";
+import { CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS } from "../../shared/codex-thread-title";
+import { heldMessageForAgent, type HeldMessage } from "../../shared/mods/messages";
+import { storedPastedText } from "../../shared/pasted-text-attachments";
+import { checkOutgoingWords } from "./OutgoingMessageCheck";
 import { MESSAGE_WITHDRAWN, type MessageWithdrawals } from "./MessageWithdrawals";
 import { readActionableErrorMessage } from "../actionable-error-message";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
@@ -249,6 +255,8 @@ export interface AgentRuntimeApplicationOptions {
   readonly defaultRuntimeMode?: Effect.Effect<RuntimeMode, unknown>;
   readonly notifyExecutionHoldTarget?: (sessionId: string) => Effect.Effect<void>;
   readonly withdrawals?: Pick<MessageWithdrawals["Service"], "admit">;
+  /** Checks words that are used before the Runtime has them, such as a new chat's title. */
+  readonly messageMods?: Pick<ModMessages["Service"], "check">;
   /** Current history identity for the source on this physical Runtime lease. */
   readonly nativeImportSourceHome?: (
     connection: AgentRuntimeApplicationConnection,
@@ -359,6 +367,13 @@ export class AgentRuntimeApplicationError extends Schema.TaggedError<AgentRuntim
     code: Schema.optionalKey(Schema.Literals(["model_off", "credit_requires_person"])),
     /** True when only something busy or restarting failed this attempt, so it can be repeated. */
     retryable: Schema.optionalKey(Schema.Boolean),
+    /** The Mods that held a message, with the reason the person reads. Nothing was stored. */
+    held: Schema.optionalKey(
+      Schema.Struct({
+        message: Schema.String,
+        heldBy: Schema.Array(Schema.Struct({ modId: Schema.String, name: Schema.String })),
+      }),
+    ),
     /** Actionable source-owned search continuation failure; transport outages omit this field. */
     cursorReason: Schema.optionalKey(Schema.Literals(["invalid_cursor", "cursor_stale"])),
     adoptionReason: Schema.optionalKey(Schema.Literal("active_source_busy")),
@@ -420,6 +435,25 @@ const searchFailure = (cause: unknown) => {
     cursorReason: cause.engineReason,
   });
 };
+/** A message as Mods left it, before the Runtime has any of it. */
+interface CheckedMessage {
+  /** What the message names its chat, when it opens one. */
+  readonly title: string;
+  readonly message: AgentRuntimeMessage;
+  readonly resources: MessageResources;
+  readonly pastedTexts: readonly string[];
+  /** Tells the Runtime that the words were checked. Absent when no guard was asked. */
+  readonly guarded?: DispatchMessage["guarded"];
+}
+/** A Mod held the message, so nothing of it was stored and the sender can change it. */
+const heldRefusal = (operation: string, held: HeldMessage, cause: unknown) =>
+  new AgentRuntimeApplicationError({
+    operation,
+    message: held.message,
+    held,
+    admissionRejected: true,
+    cause,
+  });
 const questionResponseFailure = (cause: unknown) => {
   if (
     !Schema.is(AgentRuntimeProcessError)(cause) ||
@@ -723,6 +757,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         ) {
           return failure(operation, cause.engineReason, cause);
         }
+        if (Schema.is(AgentRuntimeProcessError)(cause) && cause.engineReason === "message_held")
+          return heldRefusal(
+            operation,
+            { message: cause.message, heldBy: cause.heldBy ?? [] },
+            cause,
+          );
         if (
           Schema.is(AgentRuntimeProcessError)(cause) &&
           (cause.engineReason === "member_admission_unavailable" ||
@@ -1452,7 +1492,9 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
   ) =>
     Effect.gen(function* () {
       const invocation =
-        command.type === "message.dispatch" || command.type === "runtime-request.respond"
+        command.type === "message.dispatch" ||
+        command.type === "queued-run.edit" ||
+        command.type === "runtime-request.respond"
           ? yield* messageInvocation
           : {};
       return yield* connection.request("command.dispatch", {
@@ -1533,7 +1575,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       message: AgentRuntimeMessage,
       resources: MessageResources,
       resourceMessageId = message.messageId,
-    ) {
+    ): Effect.fn.Return<AgentRuntimeMessage, unknown> {
       const { uploads: _uploads, images: _images, ...prepared } = message;
       if (!resources.length) return prepared;
       const { attachments } = yield* connection.request("attachments.import", {
@@ -1547,22 +1589,111 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       };
     },
   );
-  const prepareMessage = Effect.fn("AgentRuntimeApplication.prepareMessage")(function* (
+  /**
+   * Shows a message to Mods ahead of the Runtime and returns what they left of it. Its replaced
+   * pasted texts live as long as the caller's scope.
+   */
+  const checkMessage = Effect.fn("AgentRuntimeApplication.checkMessage")(function* (
+    operation: string,
+    input: {
+      readonly projectId: string | null;
+      /** Null for what Nodex itself sends, which no Mod takes part in. */
+      readonly from: "person" | "automation" | "agent" | null;
+      /** Nodex put these words together, so no Mod rewrites them. */
+      readonly composed?: boolean;
+      /** Absent when the chat already has its name. */
+      readonly title?: ChatNaming;
+      readonly message: AgentRuntimeMessage;
+      readonly resources: MessageResources;
+    },
+  ): Effect.fn.Return<CheckedMessage, AgentRuntimeApplicationError | PlatformError, Scope.Scope> {
+    const { projectId, from, message, resources } = input;
+    const mods = from === null ? undefined : options.messageMods;
+    const pastedTexts = yield* messageResources
+      .pastedTexts(resources)
+      .pipe(Effect.mapError((error) => resourceRefusal("files", error.message)));
+    const checked = yield* checkOutgoingWords(mods, {
+      projectId,
+      from: from ?? "person",
+      without: from === "person" ? (message.withoutMods ?? []) : [],
+      rewritable: !input.composed,
+      ...(input.title === undefined ? {} : { title: input.title }),
+      message,
+      pastedTexts,
+    }).pipe(
+      Effect.mapError((cause) =>
+        heldRefusal(
+          operation,
+          {
+            message: from === "agent" ? heldMessageForAgent(cause.heldBy) : cause.message,
+            heldBy: cause.heldBy,
+          },
+          cause,
+        ),
+      ),
+    );
+    return {
+      title: checked.title,
+      message: {
+        ...message,
+        text: checked.text,
+        ...(checked.context ? { context: checked.context } : {}),
+      },
+      resources: mods
+        ? yield* messageResources.replacePastedTexts(resources, checked.pastedTexts)
+        : resources,
+      pastedTexts: checked.pastedTexts,
+      // The Runtime checks a message itself when it holds a pasted text that only it can read.
+      ...(mods && !message.attachments?.some((attachment) => storedPastedText(attachment))
+        ? { guarded: { mods: checked.mods } }
+        : {}),
+    };
+  });
+  /**
+   * Hands a message's files to the Runtime once Mods have checked everything in it, so that words
+   * a Mod hides or holds are kept nowhere.
+   */
+  const admitMessage = Effect.fn("AgentRuntimeApplication.admitMessage")(function* (
     connection: AgentRuntimeApplicationConnection,
-    threadId: string,
+    loaded: { readonly binding: Binding; readonly threadId: string },
+    from: Parameters<typeof checkMessage>[1]["from"],
     message: AgentRuntimeMessage,
     resources: MessageResources = [],
     resourceMessageId = message.messageId,
   ) {
-    const prepared = yield* prepareMessageResources(message, resources);
-    return yield* importMessageAttachments(
-      connection,
-      threadId,
+    const checked = yield* checkMessage("message", {
+      projectId: loaded.binding.project_id ?? null,
+      from,
       message,
-      prepared,
-      resourceMessageId,
-    );
+      resources: yield* prepareMessageResources(message, resources),
+    });
+    yield* assertMessage(checked.message, checked.resources);
+    const { guarded } = checked;
+    return {
+      message: yield* importMessageAttachments(
+        connection,
+        loaded.threadId,
+        checked.message,
+        checked.resources,
+        resourceMessageId,
+      ),
+      ...(guarded ? { guarded } : {}),
+    };
   }, Effect.scoped);
+  /** Whose words Mods take a message to be, or null for a notice of Nodex's own. */
+  const messageSender = (input: {
+    readonly automationExecution?: unknown;
+    readonly agent: boolean;
+    readonly host?: boolean;
+    readonly requestedBy?: AgentRuntimeLaunch["requestedBy"];
+  }) =>
+    input.automationExecution
+      ? "automation"
+      : input.agent
+        ? "agent"
+        : input.host
+          ? (input.requestedBy ?? null)
+          : "person";
   const messageCommand = (
     threadId: string,
     message: AgentRuntimeMessage,
@@ -1583,6 +1714,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     ...(message.context === undefined ? {} : { context: message.context }),
     ...(message.modelSelection === undefined ? {} : { modelSelection: message.modelSelection }),
     ...(message.interactionMode === undefined ? {} : { interactionMode: message.interactionMode }),
+    ...(message.withoutMods?.length ? { withoutMods: message.withoutMods } : {}),
     createdBy: agent ? "agent" : "user",
     creationSource: agent ? "mcp" : "web",
     ...(sender ? { senderThreadId: sender.threadId } : {}),
@@ -1915,7 +2047,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       !validId(input.sessionId) ||
       !Number.isSafeInteger(input.acceptedAt) ||
       input.acceptedAt < 0 ||
-      !input.title.trim()
+      !isChatNamed(input.title)
     )
       return yield* failure("launch", "Launch identity and title are required");
     yield* assertWritableChat(input.sessionId, "launch");
@@ -2002,48 +2134,70 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       (preparation.message.interactionMode ?? input.interactionMode) !== "plan"
     )
       return yield* failure("launch", "interaction_mode_escalation_denied");
+    // The chat, its branch and its folder are named before the Runtime has the message, so Mods
+    // check it here, and everything from here on has only the words they left.
+    const opening: CheckedMessage = retained
+      ? {
+          title: retained.title,
+          message: retained.message,
+          resources: [],
+          pastedTexts: retained.message.attachments.flatMap(
+            (attachment) => storedPastedText(attachment)?.preview ?? [],
+          ),
+          ...(retained.message.guarded ? { guarded: retained.message.guarded } : {}),
+        }
+      : yield* checkMessage("launch", {
+          projectId,
+          from: messageSender({
+            automationExecution: input.automationExecution,
+            agent: Boolean(provenance || sender),
+            host: input.messageOrigin !== undefined,
+            requestedBy: input.requestedBy,
+          }),
+          composed: input.messageOrigin === "host",
+          title: input.title,
+          message: preparation.message,
+          // The launch scope keeps the sources alive through their import.
+          resources: yield* prepareMessageResources(preparation.message, input.resources ?? []),
+        });
+    const { title } = opening;
     const fingerprint = input.messageFingerprint;
-    const prepareResources = prepareMessageResources(preparation.message, input.resources ?? []);
     const staged =
       retained ??
       (fingerprint
-        ? yield* prepareResources.pipe(
-            Effect.flatMap((resources) =>
-              connection.request("thread.message-stage", {
-                threadId,
-                messageId: input.message.messageId,
-                commandId: commandId("message", { threadId, messageId: input.message.messageId }),
-                fingerprint,
-                sessionId: input.sessionId,
-                launchId: input.launchId,
-                acceptedAt: input.acceptedAt,
-                title: input.title,
-                runtimeMode,
-                modelSelection: preparation.message.modelSelection ?? input.modelSelection,
-                interactionMode: preparation.message.interactionMode ?? input.interactionMode,
-                message: {
-                  messageId: preparation.message.messageId,
-                  text: preparation.message.text,
-                  ...(preparation.message.skillInvocations
-                    ? { skillInvocations: preparation.message.skillInvocations }
-                    : {}),
-                  attachments: preparation.message.attachments ?? [],
-                  ...(preparation.message.context ? { context: preparation.message.context } : {}),
-                  modelSelection: preparation.message.modelSelection ?? input.modelSelection,
-                  interactionMode: preparation.message.interactionMode ?? input.interactionMode,
-                },
-                resources,
-              }),
-            ),
-            Effect.scoped,
-          )
+        ? yield* connection.request("thread.message-stage", {
+            threadId,
+            messageId: input.message.messageId,
+            commandId: commandId("message", { threadId, messageId: input.message.messageId }),
+            fingerprint,
+            sessionId: input.sessionId,
+            launchId: input.launchId,
+            acceptedAt: input.acceptedAt,
+            title,
+            runtimeMode,
+            modelSelection: opening.message.modelSelection ?? input.modelSelection,
+            interactionMode: opening.message.interactionMode ?? input.interactionMode,
+            message: {
+              messageId: opening.message.messageId,
+              text: opening.message.text,
+              ...(opening.message.skillInvocations
+                ? { skillInvocations: opening.message.skillInvocations }
+                : {}),
+              attachments: opening.message.attachments ?? [],
+              ...(opening.message.context ? { context: opening.message.context } : {}),
+              ...(opening.guarded ? { guarded: opening.guarded } : {}),
+              modelSelection: opening.message.modelSelection ?? input.modelSelection,
+              interactionMode: opening.message.interactionMode ?? input.interactionMode,
+            },
+            resources: opening.resources,
+          })
         : null);
-    // Without a staged receipt, the launch scope keeps the sources alive through import.
-    const resources = staged ? [] : yield* prepareResources;
-    const prepared = staged
-      ? { message: staged.message, hasConfig: preparation.hasConfig }
-      : preparation;
-    yield* assertMessage(prepared.message, staged ? undefined : input.resources);
+    const prepared: { readonly message: AgentRuntimeMessage; readonly hasConfig: boolean } = {
+      message: staged?.message ?? opening.message,
+      hasConfig: preparation.hasConfig,
+    };
+    const guarded = staged ? staged.message.guarded : opening.guarded;
+    yield* assertMessage(prepared.message, staged ? undefined : opening.resources);
     // The launch owns its Session's root Thread from Core admission until the Thread exists.
     const admitted = yield* creatingRootThread(
       input.sessionId,
@@ -2074,7 +2228,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
                 intent: {
                   kind: "create_agent_runtime_session",
                   ...binding,
-                  title: input.title.trim(),
+                  title,
                   initial_page_ids: [...new Set(input.initialPageIds ?? [])],
                   agent_selection: agentRuntimeWorkSelection(
                     prepared.message.modelSelection ?? input.modelSelection,
@@ -2200,7 +2354,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
                   .prepareWorkspace({
                     projectId,
                     targetId: input.sessionId,
-                    title: input.title.trim(),
+                    title,
                     prompt: prepared.message.text,
                     sourceCwd,
                     sourceRoots: scope.sourceRoots,
@@ -2237,7 +2391,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               }),
               threadId,
               projectId: scope.id,
-              title: input.title.trim(),
+              title,
               modelSelection: prepared.message.modelSelection ?? input.modelSelection,
               runtimeMode,
               interactionMode: prepared.message.interactionMode ?? input.interactionMode,
@@ -2300,7 +2454,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       ) ?? Effect.void
     );
     const message = !staged
-      ? yield* importMessageAttachments(connection, threadId, prepared.message, resources)
+      ? yield* importMessageAttachments(connection, threadId, prepared.message, opening.resources)
       : prepared.message;
     yield* recordDelivery(input.sessionId, message, {
       host: input.messageOrigin === "host" || input.messageOrigin === "automation",
@@ -2309,6 +2463,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     });
     const command = {
       ...messageCommand(threadId, message, undefined, provenance !== null, false, sender),
+      ...(guarded ? { guarded } : {}),
       ...(input.messageOrigin === "host" || input.messageOrigin === "automation"
         ? { createdBy: "system" as const, creationSource: "server" as const }
         : {}),
@@ -2367,8 +2522,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         preparations.set(preparationKey(threadId, outcome.runId), {
           sessionId: input.sessionId,
           projectId,
-          title: input.title.trim(),
-          prompt: prepared.message.text.trim() || input.title.trim(),
+          title,
+          prompt: prepared.message.text.trim() || title,
           sourceCwd,
           sourceRoots: scope.sourceRoots,
           ...(workPage ? { workPage } : {}),
@@ -2382,17 +2537,16 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     }
     // An Agent names the chats it starts; a person's opening prompt is titled once.
     if (unopened && !provenance) {
-      const pastedTexts = yield* messageResources.pastedTextExcerpts(
-        input.message,
-        input.resources,
+      const excerpts = opening.pastedTexts.map((text) =>
+        text.trim().slice(0, CODEX_PASTED_TEXT_EXCERPT_MAX_CHARS),
       );
       yield* titleSession(connection, {
         sessionId: input.sessionId,
         projectId: current.binding.project_id ?? null,
         threadId,
         messageId: message.messageId,
-        provisionalTitle: input.title.trim(),
-        prompt: [prepared.message.text, ...pastedTexts].join("\n\n"),
+        provisionalTitle: title,
+        prompt: [prepared.message.text, ...excerpts.filter(Boolean)].join("\n\n"),
         cwd: sourceCwd,
         modelSelection: prepared.message.modelSelection ?? input.modelSelection,
       });
@@ -3917,14 +4071,14 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     function* (
       input: Parameters<typeof prepareMessageDispatch>[0],
       preparedDispatch: Effect.Success<ReturnType<typeof prepareMessageDispatch>>,
-      outgoing: AgentRuntimeMessage,
+      { message: outgoing, guarded }: Effect.Success<ReturnType<typeof admitMessage>>,
       queueAfterActive = false,
     ) {
       const { connection, loaded, prepared, interactive, agent } = preparedDispatch;
       yield* recordDelivery(
         input.sessionId,
         outgoing,
-        loaded.sessionManaged === undefined ? undefined : { sessionManaged: loaded.sessionManaged },
+        loaded.sessionManaged === undefined ? {} : { sessionManaged: loaded.sessionManaged },
       );
       yield* requireAutomationExecution(input.automationExecution);
       const result = yield* dispatch(
@@ -3940,6 +4094,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               ? undefined
               : { threadId: input.senderThreadId, runId: input.senderRunId ?? null },
           ),
+          ...(guarded ? { guarded } : {}),
           ...(input.steerTarget && input.intent === "steer"
             ? { steerTarget: input.steerTarget, steerSubmittedAtMs: input.steerSubmittedAtMs }
             : {}),
@@ -3984,13 +4139,14 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     queueAfterActive = false,
   ) {
     const prepared = yield* prepareMessageDispatch(input, queueAfterActive);
-    const outgoing = yield* prepareMessage(
+    const admitted = yield* admitMessage(
       prepared.connection,
-      prepared.loaded.threadId,
+      prepared.loaded,
+      messageSender({ ...input, agent: prepared.agent || input.senderThreadId !== undefined }),
       prepared.outgoing,
       input.resources,
     );
-    return yield* dispatchPreparedMessage(input, prepared, outgoing, queueAfterActive);
+    return yield* dispatchPreparedMessage(input, prepared, admitted, queueAfterActive);
   });
 
   /** The same intake preparation as interactive messages, with canonical delivery receipts. */
@@ -4146,7 +4302,17 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       input.mode === "queue",
       true,
     );
-    const prepared = yield* prepareMessage(connection, loaded.threadId, outgoing, input.resources);
+    const { message: prepared, guarded } = yield* admitMessage(
+      connection,
+      loaded,
+      messageSender({
+        ...input,
+        agent: agent || input.senderThreadId !== undefined,
+        host: input.origin === "host",
+      }),
+      outgoing,
+      input.resources,
+    );
     yield* recordDelivery(input.sessionId, prepared, {
       host: input.origin === "host",
       senderThreadId: input.senderThreadId,
@@ -4174,6 +4340,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       commandId: commandId("message", { threadId: loaded.threadId, messageId: prepared.messageId }),
       messageId: prepared.messageId,
       text: prepared.text,
+      ...(guarded ? { guarded } : {}),
       attachments: prepared.attachments ?? [],
       ...(prepared.skillInvocations === undefined
         ? {}
@@ -4447,6 +4614,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           : { responseFingerprint: input.responseFingerprint }),
         ...(answers === undefined ? {} : { answers }),
         ...(attachmentsByQuestionId === undefined ? {} : { attachmentsByQuestionId }),
+        ...(input.withoutMods?.length ? { withoutMods: input.withoutMods } : {}),
       },
       input.modeLimit,
     );
@@ -4616,9 +4784,10 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           additionalImages,
         );
         yield* assertMessage(prepared.message, input.resources);
-        const message = yield* prepareMessage(
+        const { message, guarded } = yield* admitMessage(
           connection,
-          loaded.threadId,
+          loaded,
+          messageSender({ agent: (yield* CoreApplicationAgent) !== null }),
           prepared.message,
           input.resources,
           input.requestId,
@@ -4633,6 +4802,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           ...(message.context ? { context: message.context } : {}),
           ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
           ...(message.interactionMode ? { interactionMode: message.interactionMode } : {}),
+          ...(message.withoutMods ? { withoutMods: message.withoutMods } : {}),
+          ...(guarded ? { guarded } : {}),
         });
         if (input.presentationTicket && options.presentation) {
           const outcome = yield* connection.request("run.outcome", {
@@ -4714,14 +4885,15 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
   ) {
     // Admission, model support, byte loading and persistence all precede the destructive rewind.
     const prepared = yield* prepareMessageDispatch(input);
-    const outgoing = yield* prepareMessage(
+    const admitted = yield* admitMessage(
       prepared.connection,
-      prepared.loaded.threadId,
+      prepared.loaded,
+      messageSender(prepared),
       prepared.outgoing,
       input.resources,
     );
     yield* rollback(input);
-    return yield* dispatchPreparedMessage(input, prepared, outgoing);
+    return yield* dispatchPreparedMessage(input, prepared, admitted);
   });
   const settleCleanup = Effect.fn("AgentRuntimeApplication.settleCleanup")(function* (
     connection: AgentRuntimeApplicationConnection,

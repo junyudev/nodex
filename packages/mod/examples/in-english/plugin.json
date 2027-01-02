@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "in-english",
+  "version": "1.0.0",
+  "description": "Gives Agents your messages in English, whatever language you write in."
+}

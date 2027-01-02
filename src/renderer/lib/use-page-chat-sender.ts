@@ -24,7 +24,10 @@ import { materializePromptFileImages } from "@/lib/prompt-file-images";
 import { useScopedAtomValue } from "@/lib/maitai";
 import { threadQueueFollowUpsEnabledAtom } from "@/lib/thread-queue-follow-ups-atom";
 import type { CodexPromptInput } from "./types";
-import { useAgentRuntimeSessionLaunch } from "@/lib/use-agent-runtime-session-launch";
+import {
+  useAgentRuntimeSessionLaunch,
+  useModsLeftOut,
+} from "@/lib/use-agent-runtime-session-launch";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import type { WorkbenchSessionRenderProjection } from "@/lib/workbench-session-presentation";
 import type {
@@ -65,8 +68,11 @@ const tracked = (
   deliver: (handOver: HandOverOutgoingMessage) => Promise<void>,
 ): Promise<void> => {
   const delivered = outgoingMessageOwner.send({ messageId, threadId }, deliver).catch((cause) => {
-    if (cause instanceof OutgoingMessageWithdrawnError) outgoingMessageOwner.dismiss(launchId);
-    else outgoingMessageOwner.fail(launchId, { stage, message: errorMessage(cause) });
+    if (cause instanceof OutgoingMessageWithdrawnError) {
+      // Taken back to edit, it goes on in the chat's composer.
+      if (cause.outcome !== "editing" || !outgoingMessageOwner.returnToComposer(launchId))
+        outgoingMessageOwner.dismiss(launchId);
+    } else outgoingMessageOwner.fail(launchId, { stage, message: errorMessage(cause) });
     throw cause;
   });
   delivered.catch(() => {});
@@ -111,6 +117,7 @@ export function usePageChatSender({
 }: PageChatSenderCommands) {
   const workbenchOwner = useWorkbenchWindowOwner();
   const launchAgentRuntimeSession = useAgentRuntimeSessionLaunch();
+  const readModsLeftOut = useModsLeftOut();
   const queueFollowUps = useScopedAtomValue(threadQueueFollowUpsEnabledAtom);
 
   const startChat = useCallback(
@@ -249,6 +256,7 @@ export function usePageChatSender({
             ...(promptInput.agentConfigs !== undefined
               ? { agentConfigs: promptInput.agentConfigs }
               : {}),
+            ...(await readModsLeftOut(target.id)),
           },
           submittedAt: Math.floor(outgoing.acceptedAt),
         };
@@ -269,7 +277,13 @@ export function usePageChatSender({
         delivered: tracked(outgoing, known.threadId, "startingTurn", deliver),
       };
     },
-    [onHandOffPageToChat, onResolveChatSessionForThread, queueFollowUps, workbenchOwner],
+    [
+      onHandOffPageToChat,
+      onResolveChatSessionForThread,
+      queueFollowUps,
+      readModsLeftOut,
+      workbenchOwner,
+    ],
   );
 
   return { startChat, sendToThread };

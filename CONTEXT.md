@@ -463,9 +463,43 @@ could not read for its author, without another review.
 ### Nodex contribution
 
 A Nodex contribution is something a Mod adds to Nodex itself, declared in its
-`app.jyu.nodex/mod.json`: a view, a command or a theme. A view is a Native view,
-an HTML file in the package, or an MCP App on the Mod's own MCP server, which
-also runs its commands. A contribution never adds a persisted Block type.
+`app.jyu.nodex/mod.json`: a view, a command, a system prompt, a theme, a part in
+messages or something it watches. A view is a Native view, an HTML file in the
+package, or an MCP App on the Mod's own MCP server. Its Background module or that
+server runs its commands. A contribution never adds a persisted Block type.
+
+### Background module
+
+A Background module is the one file of a Mod that runs inside Nodex without a
+window, in an engine of its own. It has no files, network or timers; it can only
+call what Nodex passes in. It acts when a person runs a command, when a message
+passes through it, or when something it watches happens. See
+[ADR 0103](docs/adr/0103-mods-run-in-the-background-and-take-part-in-messages.md).
+
+### Guard
+
+A Guard is the function of a Background module that checks a message before
+Nodex stores it. It can hide parts under labels the person reviewed, or hold the
+message back. It never adds words and never allows anything. A Guard that fails
+holds the message.
+
+### Rewrite
+
+A Rewrite is the function of a Background module that proposes other words for
+the Agent, or a note beside them, when a message's turn comes. The person's own
+words stay with the message and the chat shows both. A Rewrite that fails is
+left out.
+
+### Held message
+
+A Held message is a message a Guard did not let through. It was not sent and is
+not in the chat; only the person can send it without that Mod.
+
+### Written words
+
+Written words are what the person typed, kept beside a message's text when a
+Rewrite changed it. The text is always what the Agent read. What a Guard hid is
+in neither.
 
 ### Native view
 
@@ -477,9 +511,9 @@ a section of Home. See [ADR 0100](docs/adr/0100-mods-describe-views-nodex-draws-
 ### Mod Nodex tool
 
 A Mod Nodex tool is a Nodex tool a Mod declares in its `mod.json` so its views
-can call it, approved when the person reviews the Mod. It runs on the person's
-authority, not an Agent turn, so only tools with such an executor qualify; the
-first is `get_usage_history`.
+and its Background module can call it, approved when the person reviews the Mod.
+It runs on the person's authority, not an Agent turn, so only tools with such an
+executor qualify: `get_usage_history` and `write_text`.
 
 ### Codex-native plugin
 
