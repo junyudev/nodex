@@ -34,7 +34,10 @@ From the top, the page shows:
    messages and longest streak.
 3. Three plain-language findings.
 4. An activity calendar, switchable between tokens, messages, tasks and Pages.
-5. Tokens over time by model family, with the model table beside it.
+5. Tokens over time by model family, with the model table beside it: each model's tokens, share,
+   cost and, where Nodex timed it, [speed](usage-history-behavior.md#what-is-counted). The speed is
+   the service tier used most. Hovering it shows every tier, how long replies take to begin and how
+   many requests the numbers rest on.
 6. Rhythm by hour.
 7. Agent totals.
 8. Library totals. These describe the Library now, whatever the period.

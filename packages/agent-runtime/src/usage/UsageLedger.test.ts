@@ -12,6 +12,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { UsageSource } from "../../../../src/shared/usage-history.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ModelRates from "./ModelRates.ts";
+import { readThreadUsage } from "./ThreadUsage.ts";
 import { parseRateTable } from "./UsagePricing.ts";
 import {
   make,
@@ -82,7 +84,11 @@ const withLedger = <A, E>(
       NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "nodex-usage-ledger-")),
     );
     const scope = yield* Scope.make();
-    const ledger = yield* make({ stateDir: home, scope, background: false, rates });
+    const ledger = yield* make({
+      scope,
+      background: false,
+      rates: yield* ModelRates.make({ stateDir: home, rates }),
+    });
     yield* ledger.setAccess(true);
     const sources: readonly UsageSource[] = [
       { provider: "claude", home: NodePath.join(home, "claude"), origin: "external" },
@@ -139,6 +145,80 @@ describe("usage ledger", () => {
           ["2026-10-31", 10, 2010],
           ["2026-11-01", 10, 2010],
         ]);
+      }),
+    ),
+  );
+
+  it.effect("times models only on whole replies long enough to measure", () =>
+    withLedger(({ ledger, read }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const sentAt = Date.parse("2026-10-31T10:00:00.000Z");
+        const reply = (
+          key: string,
+          change: {
+            readonly speed?: string;
+            readonly subagent?: number;
+            readonly complete?: number;
+            readonly first_output_ms?: number | null;
+            readonly completed_ms?: number;
+          } = {},
+        ) =>
+          sql`INSERT INTO orchestration_v2_model_requests ${sql.insert({
+            provider_turn_id: "turn",
+            request_key: key,
+            thread_id: "thread",
+            root_provider_turn_id: "turn",
+            driver: "claudeAgent",
+            kind: "request",
+            subagent: 0,
+            model: "claude-opus-5-5",
+            speed: "standard",
+            complete: 1,
+            uncached_input_tokens: 10,
+            cached_input_tokens: 0,
+            cache_creation_tokens: 0,
+            output_tokens: 300,
+            reasoning_tokens: 0,
+            started_ms: sentAt,
+            first_output_ms: sentAt + 2_000,
+            completed_ms: sentAt + 7_000,
+            ...change,
+          })}`;
+        yield* reply("one");
+        yield* reply("two", { completed_ms: sentAt + 12_000 });
+        yield* reply("fast", { speed: "fast", completed_ms: sentAt + 4_000 });
+        yield* reply("burst", { completed_ms: sentAt + 2_050 });
+        yield* reply("cut short", { complete: 0 });
+        yield* reply("untimed", { first_output_ms: null });
+        yield* ledger.scanOnce;
+        const day = { day: "2026-10-31", model: "claude-opus-5-5" };
+        assert.deepEqual((yield* read()).speeds, [
+          {
+            ...day,
+            tier: "fast",
+            requests: 1,
+            outputTokens: 300,
+            writingMs: 2_000,
+            waitingMs: 2_000,
+          },
+          {
+            ...day,
+            tier: "standard",
+            requests: 2,
+            outputTokens: 600,
+            writingMs: 15_000,
+            waitingMs: 4_000,
+          },
+        ]);
+
+        // A chat times its own Agent by the same rule, however fast its subagents are.
+        yield* reply("subagent", { subagent: 1 });
+        const chat = yield* readThreadUsage({ threadId: "thread", rates: new Map() });
+        assert.deepEqual(chat.tokens?.speed, {
+          tokensPerSecond: 900 / 17,
+          firstOutputMs: 2_000,
+        });
       }),
     ),
   );

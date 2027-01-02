@@ -36,6 +36,7 @@ const usage = (overrides: Partial<UsageHistory> = {}): UsageHistory => ({
   scan: { state: "idle", filesDone: 0, filesTotal: 0, failedFiles: 0, finishedAtMs: 1 },
   pricing: "fresh",
   models: [],
+  speeds: [],
   messages: [],
   conversations: [],
   hours: [],
@@ -115,6 +116,52 @@ describe("projectInsights", () => {
       ["claude-opus-5-5", 0.25],
     ]);
     expect(view.days.find((day) => day.day === "2026-11-01")?.gpt).toBe(750);
+  });
+
+  it("weighs each model's speed by how long it wrote, one tier at a time", () => {
+    const speed = { day: "2026-11-01", model: "claude-opus-5-5", tier: "standard" } as const;
+    const view = project(
+      usage({
+        models: [modelDay("2026-11-01", "claude-opus-5-5"), modelDay("2026-11-01", "gpt-6.1-sol")],
+        speeds: [
+          { ...speed, requests: 1, outputTokens: 100, writingMs: 1_000, waitingMs: 3_000 },
+          {
+            ...speed,
+            day: "2026-11-02",
+            requests: 3,
+            outputTokens: 500,
+            writingMs: 9_000,
+            waitingMs: 1_000,
+          },
+          {
+            ...speed,
+            tier: "fast",
+            requests: 2,
+            outputTokens: 400,
+            writingMs: 2_000,
+            waitingMs: 800,
+          },
+          {
+            ...speed,
+            day: "2026-01-01",
+            requests: 9,
+            outputTokens: 9_000,
+            writingMs: 1_000,
+            waitingMs: 0,
+          },
+        ],
+      }),
+    );
+    expect(view.models.map((model) => [model.model, model.speeds])).toEqual([
+      [
+        "claude-opus-5-5",
+        [
+          { tier: "standard", requests: 4, tokensPerSecond: 60, firstOutputMs: 1_000 },
+          { tier: "fast", requests: 2, tokensPerSecond: 200, firstOutputMs: 400 },
+        ],
+      ],
+      ["gpt-6.1-sol", []],
+    ]);
   });
 
   it("reports the cache share and models without a price", () => {
@@ -283,6 +330,7 @@ describe("a source that cannot tell", () => {
       },
     ],
     sources: [{ day: "2026-11-01", source: "OpenCode", tokens: 1000 }],
+    speeds: null,
     messages: null,
     conversations: null,
     hours: null,

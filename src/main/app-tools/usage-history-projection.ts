@@ -1,4 +1,4 @@
-import type { UsageHistoryResult } from "../../shared/usage-history";
+import { modelSpeeds, type UsageHistoryResult } from "../../shared/usage-history";
 
 interface DayRange {
   readonly since?: string;
@@ -16,6 +16,7 @@ export function usageHistoryInRange(
   return {
     ...snapshot,
     models: snapshot.models.filter(({ day }) => includes(day)),
+    speeds: snapshot.speeds.filter(({ day }) => includes(day)),
     messages: snapshot.messages.filter(([day]) => includes(day)),
     conversations: snapshot.conversations.filter(([day]) => includes(day)),
     hours: snapshot.hours.filter(([day]) => includes(day)),
@@ -39,7 +40,7 @@ const sumCounts = (rows: UsageHistoryResult["messages"]) =>
   rows.reduce((total, [, value]) => total + value, 0);
 
 export function summarizeUsageHistory(
-  { access, models, messages, agents, library, scan }: UsageHistoryResult,
+  { access, models, speeds, messages, agents, library, scan }: UsageHistoryResult,
   { since, until }: DayRange,
 ): string {
   if (access !== "granted")
@@ -82,6 +83,14 @@ export function summarizeUsageHistory(
       `Pricing unavailable for ${count(unpricedModels.size)} ${unpricedModels.size === 1 ? "model" : "models"}.`,
     );
   if (topModels.length > 0) lines.push(`${topModels.join(", ")} led by tokens processed.`);
+  const speedOf = modelSpeeds(speeds);
+  const measured = topModels.flatMap((model) => {
+    const usual = speedOf.get(model)?.[0];
+    if (usual === undefined) return [];
+    const tier = usual.tier === "standard" ? "" : ` on the ${usual.tier} tier`;
+    return [`${model} ${count(Math.round(usual.tokensPerSecond))} tokens/s${tier}`];
+  });
+  if (measured.length > 0) lines.push(`Output speed in Nodex: ${measured.join(", ")}.`);
   lines.push(
     library
       ? `${count(sumCounts(library.tasksDone))} tasks done, ${count(sumCounts(library.pagesCreated))} Pages created.`

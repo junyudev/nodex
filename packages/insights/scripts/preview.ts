@@ -1,6 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 
-import type { InsightsAgentDay, InsightsData, InsightsModelDay } from "../src/data";
+import type {
+  InsightsAgentDay,
+  InsightsData,
+  InsightsModelDay,
+  InsightsSpeedDay,
+} from "../src/data";
 import type { InsightsPageData } from "../src/hosts/page";
 
 /**
@@ -15,14 +20,15 @@ const day = (offset: number) =>
   new Date(Date.now() - offset * 86_400_000).toISOString().slice(0, 10);
 const models: InsightsModelDay[] = [];
 const sources: InsightsData["sources"][number][] = [];
+const speeds: InsightsSpeedDay[] = [];
 const messages: [string, number][] = [];
 const hours: [string, number, number][] = [];
 const agents: InsightsAgentDay[] = [];
 const families = [
-  ["claude-opus-4-5", "Claude Code", 1],
-  ["claude-sonnet-4-5", "Claude Code", 0.7],
-  ["gpt-5.1-codex", "Codex", 0.55],
-  ["gpt-5-mini", "Codex", 0.12],
+  ["claude-opus-4-5", "Claude Code", 1, 58],
+  ["claude-sonnet-4-5", "Claude Code", 0.7, 79],
+  ["gpt-5.1-codex", "Codex", 0.55, 66],
+  ["gpt-5-mini", "Codex", 0.12, 142],
 ] as const;
 for (let offset = 300; offset >= 0; offset -= 1) {
   const date = day(offset);
@@ -30,7 +36,7 @@ for (let offset = 300; offset >= 0; offset -= 1) {
   if (random() < (weekday === 0 || weekday === 6 ? 0.45 : 0.12)) continue;
   const growth = 0.35 + (300 - offset) / 300;
   let dayTokens = 0;
-  for (const [model, source, weight] of families) {
+  for (const [model, source, weight, tokensPerSecond] of families) {
     if (random() > 0.85) continue;
     const scale = weight * growth * (0.4 + random()) * 2_400_000;
     const cached = Math.round(scale * 0.86);
@@ -53,6 +59,25 @@ for (let offset = 300; offset >= 0; offset -= 1) {
       priced: true,
     });
     sources.push({ day: date, source, tokens });
+    // Nodex ran about a third of the requests, a few of them on a faster tier.
+    const timed = Math.round(tokens / 160_000);
+    for (const [tier, share, pace] of [
+      ["standard", 0.9, 1],
+      ["fast", 0.1, 2.4],
+    ] as const) {
+      const requests = Math.round(timed * share);
+      if (requests === 0) continue;
+      const outputTokens = requests * 480;
+      speeds.push({
+        day: date,
+        model,
+        tier,
+        requests,
+        outputTokens,
+        writingMs: Math.round((outputTokens / (tokensPerSecond * pace)) * 1_000),
+        waitingMs: Math.round(requests * (1_200 + random() * 1_400)),
+      });
+    }
   }
   messages.push([date, Math.round(dayTokens / 1_400_000) + 2]);
   for (let hour = 8; hour < 25; hour += 1) {
@@ -70,6 +95,7 @@ for (let offset = 300; offset >= 0; offset -= 1) {
 const data: InsightsData = {
   models,
   sources,
+  speeds: full ? speeds : null,
   messages: full ? messages : null,
   conversations: full
     ? messages.map(([date, count]) => [date, Math.ceil(count / 6)] as const)

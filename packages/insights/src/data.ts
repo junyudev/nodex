@@ -27,6 +27,9 @@ export interface InsightsModelDay {
   readonly priced: boolean;
 }
 
+/** How a day's timed requests ran on one model at one service tier. */
+export type InsightsSpeedDay = UsageHistoryResult["speeds"][number];
+
 /** Tokens an agent processed on one day, so a card can name whose history it counted. */
 export interface InsightsSourceDay {
   readonly day: Day;
@@ -55,6 +58,8 @@ export interface InsightsLibrary {
 export interface InsightsData {
   readonly models: readonly InsightsModelDay[];
   readonly sources: readonly InsightsSourceDay[];
+  /** Requests Nodex timed itself. */
+  readonly speeds: readonly InsightsSpeedDay[] | null;
   /** Messages a person sent. */
   readonly messages: readonly DayCount[] | null;
   readonly conversations: readonly DayCount[] | null;
@@ -68,6 +73,7 @@ export interface InsightsData {
 export const EMPTY_INSIGHTS_DATA: InsightsData = {
   models: [],
   sources: [],
+  speeds: null,
   messages: null,
   conversations: null,
   hours: null,
@@ -101,6 +107,7 @@ export function fromUsageHistory(history: UsageHistory): InsightsData {
   return {
     models: history.models.map(({ provider: _provider, ...row }) => row),
     sources: [...sources.values()],
+    speeds: history.speeds,
     messages: history.messages,
     conversations: history.conversations,
     hours: history.hours,

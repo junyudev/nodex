@@ -48,6 +48,17 @@ are usually most of it, so the total is always shown with their share.
 - A model without a known price adds nothing to the cost, and the count of such models is
   reported. Without any price table there is no cost.
 
+**Speed** compares models by how fast they write: output tokens over the time from a reply's first
+output to its last, added up over the period, so long replies weigh more than short ones.
+
+- Only requests Nodex ran can be timed. A transcript says what a request used, never how long it
+  took.
+- A reply shorter than a second, one cut short, and one whose first output was not seen say
+  nothing about speed and are left out.
+- Standard and faster service tiers are never added together.
+- A chat's own [usage card](agent-runtime-behavior.md#chat-and-turn-usage) times its replies by the
+  same rule, over that chat alone.
+
 **Agents at once** and **agent hours** come from Nodex's own runs, so they only cover work Nodex
 ran.
 
@@ -75,12 +86,14 @@ A read-only Nodex tool for Agents, and for Mods that declare it.
   - `since` and `until` are inclusive `YYYY-MM-DD` days.
 - **Result:** structured daily series:
   - per-model tokens, cost and requests;
+  - per-model time to first output and time spent writing, for requests Nodex timed;
   - messages and conversations;
   - tokens by hour;
   - agent turns, active time and peak concurrency;
   - `library`: Library activity and totals, or null when Core cannot answer in time;
   - the grant state, read progress and price-table status.
 - **Text summary:** for Agents, covering the range: tokens processed with cache share, cost at
-  API list price, messages, top models, agents at once, tasks done and Pages created.
+  API list price, messages, top models and how fast they write, agents at once, tasks done and
+  Pages created.
 - Without Agent history access, it says so and how the person can allow it. Library activity
   still answers.

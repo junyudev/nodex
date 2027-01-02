@@ -552,6 +552,29 @@ h1 {
   padding-right: 0;
 }
 
+.model-speed {
+  position: relative;
+  white-space: nowrap;
+}
+
+.model-speed .chart-tooltip {
+  top: -2px;
+  right: 0;
+  display: none;
+  color: var(--text-2);
+  text-align: left;
+  transform: translateY(-100%);
+}
+
+.model-speed:hover .chart-tooltip {
+  display: block;
+}
+
+.model-speed .chart-tooltip strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
 .footnote {
   margin: 0;
   font-size: var(--text-xs);

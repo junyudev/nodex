@@ -8,6 +8,7 @@ import {
 } from "@nodex/insights-cards";
 import { useEffect, useState, type ReactNode } from "react";
 
+import type { ModelSpeed } from "../../../../src/shared/usage-history";
 import { shareLabel } from "../format";
 import type { InsightsHost, InsightsOrigin, InsightsSnapshot } from "../host";
 import { defineMessage, setLocale, useIntl, type IntlShape, type MessageDescriptor } from "../i18n";
@@ -118,6 +119,63 @@ function Rows({ rows }: { readonly rows: readonly (readonly [string, string])[] 
   );
 }
 
+const TIER_NAMES: Readonly<Record<ModelSpeed["tier"], MessageDescriptor>> = {
+  standard: defineMessage({
+    id: "insights.insightsRoute.standardTier",
+    defaultMessage: "Standard",
+  }),
+  fast: defineMessage({ id: "insights.insightsRoute.fastTier", defaultMessage: "Fast" }),
+  ultrafast: defineMessage({
+    id: "insights.insightsRoute.ultrafastTier",
+    defaultMessage: "Ultrafast",
+  }),
+};
+
+/** The tier used most. Hovering says what the number rests on and how the other tiers ran. */
+function SpeedCell({ speeds }: { readonly speeds: readonly ModelSpeed[] }) {
+  const intl = useIntl();
+  const usual = speeds[0];
+  if (usual === undefined) return "—";
+  const rate = ({ tokensPerSecond }: ModelSpeed) =>
+    intl.formatMessage(
+      { id: "insights.insightsRoute.tokensPerSecond", defaultMessage: "{count} tok/s" },
+      { count: wholeNumber(tokensPerSecond, intl) },
+    );
+  return (
+    <>
+      {rate(usual)}
+      <div className="chart-tooltip">
+        {speeds.map((speed) => (
+          <div key={speed.tier}>
+            {speeds.length > 1 || speed.tier !== "standard" ? (
+              <>
+                <strong>
+                  {intl.formatMessage(TIER_NAMES[speed.tier])} {rate(speed)}
+                </strong>
+                {" · "}
+              </>
+            ) : null}
+            {intl.formatMessage(
+              {
+                id: "insights.insightsRoute.speedBasis",
+                defaultMessage:
+                  "starts after {wait} s on average, {count, plural, one {# request} other {# requests}} in Nodex",
+              },
+              {
+                wait: intl.formatNumber(speed.firstOutputMs / 1000, {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                }),
+                count: speed.requests,
+              },
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 const countOrDash = (value: number | null, intl: IntlShape) =>
   value === null ? "—" : wholeNumber(value, intl);
 
@@ -133,6 +191,8 @@ function Overview({
   const intl = useIntl();
   const [metric, setMetric] = useState<InsightsMetric>("tokens");
   const { known } = view;
+  const topModels = view.models.slice(0, 6);
+  const speedsKnown = topModels.some((model) => model.speeds.length > 0);
   const cachePart = intl.formatMessage(
     { id: "insights.insightsRoute.cacheReads", defaultMessage: "{share} cache reads" },
     { share: intl.formatNumber(view.cachedShare, { style: "percent" }) },
@@ -400,7 +460,7 @@ function Overview({
         >
           <table className="models">
             <tbody>
-              {view.models.slice(0, 6).map((model) => (
+              {topModels.map((model) => (
                 <tr key={model.model}>
                   <td>
                     <span className="model-name">
@@ -414,6 +474,11 @@ function Overview({
                   <td>{compactNumber(model.tokens, intl)}</td>
                   <td>{shareLabel(model.share, intl)}</td>
                   <td>{model.priced ? wholeDollars(model.costUsd, intl) : "—"}</td>
+                  {speedsKnown ? (
+                    <td className="model-speed">
+                      <SpeedCell speeds={model.speeds} />
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>

@@ -28,6 +28,15 @@ const snapshot: UsageHistoryResult = {
   scan: { state: "idle", filesDone: 1, filesTotal: 1, failedFiles: 0, finishedAtMs: 1 },
   pricing: "fresh",
   models: days.map(model),
+  speeds: days.map((day) => ({
+    day,
+    model: "example-model",
+    tier: "standard",
+    requests: 1,
+    outputTokens: 10,
+    writingMs: 1_000,
+    waitingMs: 500,
+  })),
   messages: dailyCounts,
   conversations: dailyCounts,
   hours: days.map((day) => [day, 5, 100]),
@@ -88,6 +97,7 @@ describe("get_usage_history", () => {
         expect(result.structuredContent).toEqual({
           ...snapshot,
           models: snapshot.models.slice(1, 3),
+          speeds: snapshot.speeds.slice(1, 3),
           messages: dailyCounts.slice(1, 3),
           conversations: dailyCounts.slice(1, 3),
           hours: snapshot.hours.slice(1, 3),
@@ -102,7 +112,7 @@ describe("get_usage_history", () => {
           {
             type: "text",
             text: expect.stringMatching(
-              /200 tokens processed \(75% cache reads\), 5 messages, 3 peak concurrent agents.*\$0\.50 at API list price.*example-model.*5 tasks done, 5 Pages created/,
+              /200 tokens processed \(75% cache reads\), 5 messages, 3 peak concurrent agents.*\$0\.50 at API list price.*example-model.*Output speed in Nodex: example-model 10 tokens\/s.*5 tasks done, 5 Pages created/,
             ),
           },
         ]);
