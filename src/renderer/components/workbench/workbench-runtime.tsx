@@ -182,6 +182,7 @@ import {
 import { createWorkbenchNodexReferenceRouter } from "@/lib/workbench-nodex-reference-router";
 import { openSpaceLink } from "@/features/spaces/spaces-runtime";
 import type { WorkbenchIncomingNodexLink } from "@/lib/use-workbench-command-ingress";
+import { requestSidebarReveal } from "./use-sidebar-scroll-chrome";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import { openModal } from "@/lib/modal-registry";
 import { libraryContentRoute, projectContentRoute } from "../../../shared/content-routing-context";
@@ -334,8 +335,6 @@ import {
   type SidebarOptionalShelf,
   type SidebarOrganize,
 } from "@/lib/sidebar-chat-lifecycle";
-import { useReviewDecisions } from "@/lib/page-accept-undo";
-import { settledByReviewDecision } from "@/lib/review-decision";
 import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
 import type { SidebarChatLifecycle } from "./workbench-session-sidebar";
 import {
@@ -2798,29 +2797,30 @@ export function WorkbenchRuntime({
   } = sidebarController;
   const changeSidebarOrganize = setSidebarOrganize ?? ignoreSidebarOrganizeChange;
   const [homeScopePickerOpen, setHomeScopePickerOpen] = useState(false);
+  /** Returns to Home as it was left, or with the chat to keep on screen. */
+  const showHomeSidebar = (chat: typeof activeSession = null) => {
+    const destination = getWorkbenchPrimaryDestination(workbenchWindow.location);
+    if (destination !== "home") {
+      if (chat) workbenchWindow.selectSession({ id: chat.id, projectId: chat.projectId });
+      else workbenchWindow.selectHome();
+    }
+    if (sidebarLogicalCollapsed) setSidebarCollapsedWithCodexState(false);
+  };
   // The scope list lives in Home's sidebar, so asking for it brings that sidebar into view.
   const chooseHomeScope = () => {
-    const destination = getWorkbenchPrimaryDestination(workbenchWindow.location);
-    if (destination !== "home") workbenchWindow.selectHome();
-    if (sidebarLogicalCollapsed) setSidebarCollapsedWithCodexState(false);
+    showHomeSidebar();
     setHomeScopePickerOpen(true);
   };
+  const showChatInSidebar = () => {
+    showHomeSidebar(activeSession);
+    requestSidebarReveal(appHandle, "home", { mark: true });
+  };
   const homeScopeNarrowed = !homeScopeShowsAll(homeScope);
-  const reviewDecisions = useReviewDecisions();
   const toggleHomeScope = () => {
     if (homeScopeNarrowed) workbenchWindow.setHomeScope(ALL_HOME_SCOPE);
     else if (workbenchWindow.lastHomeScope)
       workbenchWindow.setHomeScope(workbenchWindow.lastHomeScope);
   };
-  // The chat on screen keeps a row while the scope leaves its place out, until it settles.
-  const visitingSession =
-    activeSession &&
-    !activeSession.archived &&
-    activeSession.settledAt == null &&
-    !settledByReviewDecision(reviewDecisions, activeSession) &&
-    !homeScopeIncludes(homeScope, activeSession.projectId)
-      ? activeSession
-      : null;
   // React Compiler keeps these stable; a manual memo here would name a dependency it cannot hold.
   const chatLifecycleCommands = {
     toggleSessionSettled,
@@ -2828,6 +2828,7 @@ export function WorkbenchRuntime({
     openNextChatNeedingReader,
     toggleAttentionView: () =>
       changeSidebarOrganize(sidebarOrganize === "attention" ? "project" : "attention"),
+    showChatInSidebar,
     chooseHomeScope,
     toggleHomeScope,
   };
@@ -2850,7 +2851,9 @@ export function WorkbenchRuntime({
       "toggleHomeScope",
       "CmdOrCtrl+Alt+0",
     ),
-    visitingSession,
+    // A draft being opened gets its row once it is saved, in the place its list gives it.
+    shownSession:
+      activeSession?.archived || activeSession?.draftConfirmation ? null : activeSession,
     hiddenShelves: sidebar?.hiddenShelves ?? NO_HIDDEN_SHELVES,
     onHiddenShelvesChange: setSidebarHiddenShelves ?? ignoreSidebarHiddenShelvesChange,
     previewLines: sidebar?.previewLines ?? DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
@@ -5448,6 +5451,7 @@ export function WorkbenchRuntime({
       newChatProjectId={newChatProjectId}
       homeScopeNarrowed={homeScopeNarrowed}
       canReturnToHomeScope={workbenchWindow.lastHomeScope !== null}
+      showThreadInSidebar={showChatInSidebar}
       chooseHomeScope={chooseHomeScope}
       toggleHomeScope={toggleHomeScope}
       openProjectFolder={() =>
@@ -6829,6 +6833,7 @@ export function WorkbenchRuntime({
           onReopenThread: async () => {
             await toggleSessionSettled(activeRenderSession);
           },
+          onShowThreadInSidebar: showChatInSidebar,
           commandKeymapState,
           isMac: isMacPlatform,
         }}

@@ -52,6 +52,7 @@ export const SESSION_CONTEXT_MENU_ACTION_IDS = {
   copyDeeplink: "session.copyDeeplink",
   copyConversationMarkdown: "session.copyConversationMarkdown",
   openInNewWindow: "session.openInNewWindow",
+  showInSidebar: "session.showInSidebar",
   newSection: "session.newSection",
   removeFromSection: "session.removeFromSection",
 } as const;
@@ -401,6 +402,8 @@ interface ChatActionGroupsInput {
   readonly canCopyLink: boolean;
   readonly canCopyMarkdown: boolean;
   readonly windowItems?: readonly NativeContextMenuItem[];
+  /** For the chat on screen, whose row may be out of sight. */
+  readonly canShowInSidebar?: boolean;
   readonly canOpenInNewWindow?: boolean;
   readonly canArchive: boolean;
 }
@@ -542,6 +545,16 @@ export function buildChatActionGroups(input: ChatActionGroupsInput) {
         ]
       : [];
   const windows = [...(input.windowItems ?? [])];
+  if (input.canShowInSidebar) {
+    windows.push({
+      id: SESSION_CONTEXT_MENU_ACTION_IDS.showInSidebar,
+      label: intl.formatMessage({
+        id: "workbench.sessionContextMenuModel.showInSidebar",
+        defaultMessage: "Show in sidebar",
+      }),
+      commandId: "showThreadInSidebar",
+    });
+  }
   if (input.canOpenInNewWindow) {
     windows.push({
       id: SESSION_CONTEXT_MENU_ACTION_IDS.openInNewWindow,

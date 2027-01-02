@@ -656,6 +656,8 @@ export interface ThreadStageActions {
   onSetThreadSnooze?: (snooze: ChatSnoozeRequest | null) => void | Promise<void>;
   /** Brings a settled chat back to its reader's list. */
   onReopenThread?: () => void | Promise<void>;
+  /** Brings the chat's row into view in Home's sidebar. Present for the chat on screen. */
+  onShowThreadInSidebar?: () => void;
   onCopyConversationMarkdown?: () => Promise<void>;
   onSteerPrompt: (
     input: Omit<CodexSteerTurnInput, "threadId"> & {
@@ -794,6 +796,7 @@ export type ThreadStageHostActions = Pick<
   | "onToggleThreadPin"
   | "onSetThreadSnooze"
   | "onReopenThread"
+  | "onShowThreadInSidebar"
   | "onOpenThread"
   | "onOpenTurnDiffReview"
   | "onOpenTurnDiffFileInSidePanel"

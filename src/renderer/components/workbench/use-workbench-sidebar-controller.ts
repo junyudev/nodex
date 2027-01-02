@@ -129,6 +129,7 @@ import {
 import { isCodexAgentBackendBinding } from "../../../shared/agent-backend";
 import { resolveSidebarThreadMutationAuthority } from "./sidebar-thread-backend-routing";
 import { moveSidebarSession, resolveSidebarDropSession } from "./sidebar-session-drop";
+import { requestSidebarReveal } from "./use-sidebar-scroll-chrome";
 import { chooseSession, readChosenSessionId } from "./session-choice";
 
 import { beginWorkbenchFocus, type WorkbenchFocusAttempt } from "@/lib/workbench-focus-landing";
@@ -327,21 +328,6 @@ export function useWorkbenchSidebarController({
   } = sidebarState;
   const { refresh: refreshSidebarThreadSnapshot, setPinned: setSidebarThreadPinned } = sidebarSync;
   const { threadItemsByKey } = sidebarThreadModel;
-  // A shown chat that moves into a Project opens that Project, as selecting it there would.
-  const shownChatId = catalog.active?.domain.id ?? null;
-  const shownChatProjectId = catalog.active?.domain.projectId ?? null;
-  const shownChatPlace = useRef({ sessionId: shownChatId, projectId: shownChatProjectId });
-  useEffect(() => {
-    const previous = shownChatPlace.current;
-    shownChatPlace.current = { sessionId: shownChatId, projectId: shownChatProjectId };
-    if (
-      shownChatProjectId !== null &&
-      previous.sessionId === shownChatId &&
-      previous.projectId !== shownChatProjectId
-    )
-      ensureProjectExpanded(shownChatProjectId);
-  }, [ensureProjectExpanded, shownChatId, shownChatProjectId]);
-
   const refreshProjectSessions = useCallback(
     async (projectId: string | null) => {
       const [presentations] = await Promise.all([
@@ -566,13 +552,13 @@ export function useWorkbenchSidebarController({
       warmProjectSessionDbViewBoards(targetSession);
 
       catalog.select(domainSession, placement);
-      if (targetSession.projectId !== null) {
-        ensureProjectExpanded(targetSession.projectId);
-      }
+      // Choosing the chat already on screen asks where it is.
+      if (targetSession.id === catalog.active?.domain.id)
+        requestSidebarReveal(appHandle, "home", { mark: false });
 
       if (targetSession.unread) void setSessionUnread(targetSession, false).catch(() => undefined);
     },
-    [catalog, ensureProjectExpanded, setSessionUnread, warmProjectSessionDbViewBoards],
+    [appHandle, catalog, setSessionUnread, warmProjectSessionDbViewBoards],
   );
 
   const toggleSessionPin = useCallback(

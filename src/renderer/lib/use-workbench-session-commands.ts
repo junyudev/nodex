@@ -268,6 +268,8 @@ interface WorkbenchSessionCommandsInput {
     readonly stepChat: (direction: "next" | "previous") => Promise<void>;
     readonly openNextChatNeedingReader: () => Promise<void>;
     readonly toggleAttentionView: () => void;
+    /** Brings the row of the chat on screen into view, opening Home's sidebar for it. */
+    readonly showChatInSidebar: () => void;
     /** Opens the list of places Home can show. */
     readonly chooseHomeScope: () => void;
     /** Shows every Project, or returns to the places the window showed last. */
@@ -1198,6 +1200,9 @@ export function useWorkbenchSessionCommands({
       } else if (matches("openThreadInNewWindow") && onOpenProjectSessionInNewWindow) {
         event.preventDefault();
         void onOpenProjectSessionInNewWindow(activeSession);
+      } else if (matches("showThreadInSidebar")) {
+        event.preventDefault();
+        chatLifecycle.showChatInSidebar();
       } else if (matches("toggleThreadPin")) {
         event.preventDefault();
         void toggleSessionPin(activeSession);

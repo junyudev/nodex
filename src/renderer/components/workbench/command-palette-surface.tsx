@@ -292,7 +292,8 @@ function CommandGlyph({ id, className }: { id: string; className: string }) {
   if (isSpaceSwitchCommandId(id)) return <WorkbenchSpaceIcon className={className} />;
   if (id === "newPage") return <NewPageIcon className={className} />;
   if (id === "importNotes") return <SettingsImportIcon className={className} />;
-  if (id === TOGGLE_SIDEBAR_COMMAND_ID) return <SidebarVisibleIcon className={className} />;
+  if (id === TOGGLE_SIDEBAR_COMMAND_ID || id === "showThreadInSidebar")
+    return <SidebarVisibleIcon className={className} />;
   if (id === "wakeThread" || isSnoozeCommandId(id)) return <SnoozeIcon className={className} />;
   if (id === OPEN_DB_VIEW_TAB_COMMAND_ID) return <BoardIcon className={className} />;
   if (id === "openAgentsTab") return <AerialViewIcon className={className} />;

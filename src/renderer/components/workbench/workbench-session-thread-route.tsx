@@ -130,6 +130,7 @@ function SharedConnectedSessionThread({
   onToggleThreadPin,
   onSetThreadSnooze,
   onReopenThread,
+  onShowThreadInSidebar,
   commandKeymapState,
   isMac,
   presentation = "primary",
@@ -221,6 +222,7 @@ function SharedConnectedSessionThread({
   onToggleThreadPin: NonNullable<ThreadStageActions["onToggleThreadPin"]>;
   onSetThreadSnooze?: ThreadStageActions["onSetThreadSnooze"];
   onReopenThread?: ThreadStageActions["onReopenThread"];
+  onShowThreadInSidebar?: ThreadStageActions["onShowThreadInSidebar"];
   commandKeymapState?: CommandKeymapState | null;
   isMac: boolean;
   presentation?: "primary" | "panel";
@@ -488,7 +490,9 @@ function SharedConnectedSessionThread({
       // Pins and snoozes are each Member's own; only the chat's owner or a Space Owner
       // renames or archives a chat every Member shares. A decision run is Nodex's record of one
       // decision, so it is neither organized nor managed like a chat.
-      ...(session.decisionRun ? {} : { onToggleThreadPin, onSetThreadSnooze, onReopenThread }),
+      ...(session.decisionRun
+        ? {}
+        : { onToggleThreadPin, onSetThreadSnooze, onReopenThread, onShowThreadInSidebar }),
       ...(manageable ? { onRequestRenameThread, onArchiveThread } : {}),
       onOpenThread,
       onOpenTurnDiffReview,
@@ -780,6 +784,7 @@ function NativeHistoryStage(
       onRequestRenameThread: props.onRequestRenameThread,
       onArchiveThread: props.onArchiveThread,
       onToggleThreadPin: props.onToggleThreadPin,
+      onShowThreadInSidebar: props.onShowThreadInSidebar,
       onOpenThread: props.onOpenThread,
       onStartNewChatWithPrompt: props.onStartNewChatWithPrompt,
     },
@@ -860,6 +865,7 @@ function ConnectedRemoteSessionThread(
     control,
     host: {
       onQueueingEnabledChange: props.onQueueingEnabledChange,
+      onShowThreadInSidebar: props.onShowThreadInSidebar,
       onOpenThread: props.onOpenThread,
       onStartNewChatWithPrompt: props.onStartNewChatWithPrompt,
     },

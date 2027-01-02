@@ -160,6 +160,7 @@ interface WorkbenchCommandPaletteHostProps {
   readonly newChatProjectId: string | null;
   readonly homeScopeNarrowed: boolean;
   readonly canReturnToHomeScope: boolean;
+  readonly showThreadInSidebar: () => void;
   readonly chooseHomeScope: () => void;
   readonly toggleHomeScope: () => void;
 }
@@ -215,6 +216,7 @@ export function WorkbenchCommandPaletteHost({
   newChatProjectId,
   homeScopeNarrowed,
   canReturnToHomeScope,
+  showThreadInSidebar,
   chooseHomeScope,
   toggleHomeScope,
 }: WorkbenchCommandPaletteHostProps) {
@@ -383,6 +385,7 @@ export function WorkbenchCommandPaletteHost({
     newThreadInProject: () => {
       void sessionCommands.startNewChatInProject(newChatProjectId);
     },
+    showThreadInSidebar,
     chooseHomeScope,
     toggleHomeScope,
     captureToInbox: () => {

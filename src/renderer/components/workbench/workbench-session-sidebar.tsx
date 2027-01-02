@@ -108,6 +108,7 @@ import {
   countChatsAskingReader,
   resolveChatAfterLeaving,
   resolveSettleableReadChats,
+  SIDEBAR_CHAT_LANES,
   sidebarChatNeedsReader,
   type SidebarAutoSettleDays,
   type SidebarChatPreviewLines,
@@ -167,8 +168,13 @@ import {
 } from "./use-sidebar-chat-lanes";
 import { pageTurnPhrase, type PageTurnHolder } from "@/lib/page-turn-phrase";
 import { useReviewDecisions } from "@/lib/page-accept-undo";
-import { decisionOnTurn } from "@/lib/review-decision";
-import { sidebarSectionChatIds } from "@/lib/sidebar-section-navigation";
+import { decisionOnTurn, settledByReviewDecision } from "@/lib/review-decision";
+import {
+  listWithShownChat,
+  shownSidebarThreadKeys,
+  sidebarSectionLists,
+  type SidebarChatList,
+} from "@/lib/sidebar-chat-lists";
 import { SidebarChatsSectionMenu } from "./sidebar-chats-section-menu";
 import { SidebarAttentionViewToggle, SidebarLaneViewMenu } from "./sidebar-view-menu";
 import { useChoiceOutsideSession, useChosenSessionId, useSessionSelected } from "./session-choice";
@@ -338,10 +344,10 @@ export interface SidebarChatLifecycle {
   readonly homeScopeShortcutLabel?: string;
   readonly homeScopeAllShortcutLabel?: string;
   /**
-   * The open chat on screen when the scope leaves its place out. It keeps a row until another
-   * chat opens, so the sidebar always shows where the person is.
+   * The chat on screen. The sidebar always gives it one row in the list it belongs to, whether or
+   * not that list has read it, is collapsed, or is left out of view, until another chat opens.
    */
-  readonly visitingSession: ProjectSessionDomain | null;
+  readonly shownSession: ProjectSession | null;
   /** The lists Attention view leaves out. */
   readonly hiddenShelves: readonly SidebarOptionalShelf[];
   readonly onHiddenShelvesChange: (shelves: readonly SidebarOptionalShelf[]) => void;
@@ -1082,6 +1088,10 @@ const SessionRowContent = memo(
   (previous, next) => replaceEqualDeep(previous, next) === previous,
 );
 
+const chatActivityAt = (session: ProjectSession) => session.activityAt;
+/** A chat its reader has just settled leads the shelf before Core has dated it. */
+const chatSettledAt = (session: ProjectSession) => session.settledAt ?? Number.POSITIVE_INFINITY;
+
 function SidebarThreadOrganizerSections({
   laneHolding,
   onProjectsHeadingChange,
@@ -1137,6 +1147,7 @@ function SidebarThreadOrganizerSections({
   chatOrder,
   onChatOrderChange,
   lifecycle,
+  onShownChatListChange,
   onChatsAskingReaderChange,
   onPlaceSession,
   sidebarArchivePendingKeys,
@@ -1219,6 +1230,8 @@ function SidebarThreadOrganizerSections({
   chatOrder: SidebarChatOrder;
   onChatOrderChange: (chatOrder: SidebarChatOrder) => void;
   lifecycle: SidebarChatLifecycle;
+  /** Told which list holds the chat on screen, once that list has rendered its row. */
+  onShownChatListChange: (threadKey: string | null, listId: string | null) => void;
   /** How many open chats ask for their reader, told while Attention view's tip waits. */
   onChatsAskingReaderChange: (count: number) => void;
   onPlaceSession: (sessionId: string, placement: ProjectSessionPlacement) => Promise<void>;
@@ -1241,7 +1254,19 @@ function SidebarThreadOrganizerSections({
   const arrangedByAttention = lifecycle.organize === "attention";
   const hiddenShelves = lifecycle.hiddenShelves;
   const homeScope = lifecycle.homeScope;
-  const visitingSession = lifecycle.visitingSession;
+  // A review the reader accepted asks nothing more, even while its Undo window is open.
+  const reviewDecisions = useReviewDecisions();
+  // The record of a decision Nodex made is no chat of anyone's list.
+  const shownSession =
+    lifecycle.shownSession &&
+    !lifecycle.shownSession.decisionRun &&
+    isCodexSidebarRootThread(lifecycle.shownSession.thread)
+      ? lifecycle.shownSession
+      : null;
+  const shownChatSettled =
+    shownSession !== null &&
+    (shownSession.settledAt != null || settledByReviewDecision(reviewDecisions, shownSession));
+  const shownChatOpen = shownSession !== null && !shownChatSettled;
   // The Project whose own Scene is on screen; its row shows selected.
   const sceneProjectId = activeSessionId === null ? activeProjectId : null;
   // Where the person is keeps its place when the scope leaves it out: the chat on screen, or the
@@ -1251,21 +1276,20 @@ function SidebarThreadOrganizerSections({
       ? sceneProjectId
       : null;
   // Where the person is also keeps its place past Show more. The tree lists the Project holding the
-  // chat on screen; Attention view lists that chat in its lane, so only an open Scene's Project.
-  const forcedVisibleProjectId = arrangedByAttention ? sceneProjectId : activeProjectId;
-  // Undefined while no chat visits; null when the visiting chat has no Project.
-  const visitingChatMember: HomeScopeMember | undefined = visitingSession
-    ? visitingSession.projectId
-    : undefined;
+  // open chat on screen. Attention view lists that chat in its lane and a settled one sits in the
+  // Settled shelf, so there only an open Scene's Project does.
+  const forcedVisibleProjectId =
+    arrangedByAttention || shownChatSettled ? sceneProjectId : activeProjectId;
+  // Undefined while no open chat is on screen; null when it has no Project.
+  const shownChatMember: HomeScopeMember | undefined =
+    shownSession && shownChatOpen ? shownSession.projectId : undefined;
   const listsPlace = useCallback(
     (member: HomeScopeMember, unit: "lane" | "tree") =>
       homeScopeIncludes(homeScope, member) ||
       (member !== null && member === visitingSceneProjectId) ||
-      (unit === "tree" && visitingChatMember === member),
-    [homeScope, visitingChatMember, visitingSceneProjectId],
+      (unit === "tree" && shownChatMember === member),
+    [homeScope, shownChatMember, visitingSceneProjectId],
   );
-  // A review the reader accepted asks nothing more, even while its Undo window is open.
-  const reviewDecisions = useReviewDecisions();
   const readerTurn = useCallback(
     (session: ProjectSessionDomain | null | undefined) => {
       const turn = session?.pageTurn ?? null;
@@ -1279,36 +1303,48 @@ function SidebarThreadOrganizerSections({
   const snoozeShortcutLabel = lifecycle.snoozeShortcutLabel;
   const settleShortcutLabel = lifecycle.settleShortcutLabel;
   const onVisibleChatsChange = lifecycle.onVisibleChatsChange;
-  const openLaneSessions = useMemo(() => {
-    const sessions = lifecycle.openLane.collection.projections.filter((session) =>
-      isCodexSidebarRootThread(session.thread),
-    );
-    // The chat on screen keeps a row in its lane while the scope leaves its place out.
-    return visitingSession &&
-      isCodexSidebarRootThread(visitingSession.thread) &&
-      !sessions.some((session) => session.id === visitingSession.id)
-      ? [...sessions, visitingSession]
-      : sessions;
-  }, [lifecycle.openLane.collection.projections, visitingSession]);
+  const openLaneSessions = useMemo(
+    () =>
+      listWithShownChat(
+        lifecycle.openLane.collection.projections.filter((session) =>
+          isCodexSidebarRootThread(session.thread),
+        ),
+        shownSession,
+        shownChatOpen,
+        chatActivityAt,
+      ),
+    [lifecycle.openLane.collection.projections, shownChatOpen, shownSession],
+  );
   const settledLaneSessions = useMemo(
     () =>
-      lifecycle.settledLane.collection.projections.filter((session) =>
-        isCodexSidebarRootThread(session.thread),
-      ),
-    [lifecycle.settledLane.collection.projections],
-  );
-  const sectionSessionsByProject = useMemo<Record<string, ProjectSession[]>>(
-    () =>
-      Object.fromEntries(
-        Object.entries(projectSessionProjectionsByProject(sessionCollectionsByProject)).map(
-          ([projectId, sessions]) => [
-            projectId,
-            sessions.filter((session) => isCodexSidebarRootThread(session.thread)),
-          ],
+      listWithShownChat(
+        lifecycle.settledLane.collection.projections.filter((session) =>
+          isCodexSidebarRootThread(session.thread),
         ),
+        shownSession,
+        shownChatSettled,
+        chatSettledAt,
       ),
-    [sessionCollectionsByProject],
+    [lifecycle.settledLane.collection.projections, shownChatSettled, shownSession],
   );
+  const sectionSessionsByProject = useMemo<Record<string, readonly ProjectSession[]>>(() => {
+    const byProject = projectSessionProjectionsByProject(sessionCollectionsByProject);
+    return Object.fromEntries(
+      [...new Set([...Object.keys(byProject), ...(shownChatMember ? [shownChatMember] : [])])].map(
+        (projectId) => [
+          projectId,
+          listWithShownChat(
+            (byProject[projectId] ?? []).filter((session) =>
+              isCodexSidebarRootThread(session.thread),
+            ),
+            shownSession,
+            shownChatMember === projectId,
+            chatActivityAt,
+          ),
+        ],
+      ),
+    );
+  }, [sessionCollectionsByProject, shownChatMember, shownSession]);
   const sessionsByProject = useMemo<Record<string, ProjectSession[]>>(
     () =>
       Object.fromEntries(
@@ -1321,10 +1357,15 @@ function SidebarThreadOrganizerSections({
   );
   const rootProjectlessSessions = useMemo(
     () =>
-      projectlessSessionCollection.projections.filter((session) =>
-        isCodexSidebarRootThread(session.thread),
+      listWithShownChat(
+        projectlessSessionCollection.projections.filter((session) =>
+          isCodexSidebarRootThread(session.thread),
+        ),
+        shownSession,
+        shownChatMember === null,
+        chatActivityAt,
       ),
-    [projectlessSessionCollection.projections],
+    [projectlessSessionCollection.projections, shownChatMember, shownSession],
   );
   const projectlessSessions = useMemo(
     () =>
@@ -1467,6 +1508,18 @@ function SidebarThreadOrganizerSections({
     }
     return new Map(entries);
   }, [sessionsByThreadId, sidebarThreadItemsByKey]);
+  const shelvedSessionId = shownChatSettled ? (shownSession?.id ?? null) : null;
+  /**
+   * The row a Section lists for a chat. A settled one has left for the Settled shelf, where the
+   * chat on screen sits from the moment its review is accepted.
+   */
+  const sectionThreadKey = useCallback(
+    (session: { readonly id: string; readonly settledAt?: number | null }) =>
+      session.settledAt != null || session.id === shelvedSessionId
+        ? undefined
+        : sidebarThreadKeyBySessionId.get(session.id),
+    [shelvedSessionId, sidebarThreadKeyBySessionId],
+  );
   const allPinnedThreadKeys = useMemo(
     () =>
       orderSidebarPinnedSessionKeys({
@@ -2011,108 +2064,105 @@ function SidebarThreadOrganizerSections({
       }),
     [settledLaneSessions, sidebarArchivePendingKeys, sidebarThreadKeyBySessionId],
   );
-  const displayedLane = (lane: "active" | "working") =>
-    sidebarCollapsibleSections[lane]
-      ? chatLanes[lane].filter((chat) => chat.threadKey === activeThreadKey)
-      : chatLanes[lane];
-  const activeRows = displayedLane("active");
-  const workingRows = displayedLane("working");
-  const visibleChats = useMemo<readonly SidebarVisibleChat[]>(() => {
-    const visible = (chat: SidebarLifecycleChat): SidebarVisibleChat => ({
-      sessionId: chat.id,
-      needsReader: sidebarChatNeedsReader(chat.status),
-      waitsOnReader: chat.status === "attention",
-      open: true,
-    });
-    const chatForThreadKey = (threadKey: string) => {
-      const item = sidebarThreadItemsByKey.get(threadKey);
-      const session = item ? resolveSessionForItem(item) : null;
-      return session ? describeLifecycleChat(session) : null;
-    };
-    const expandedProjectThreadKeys = (projectId: string) => {
-      const group = projectGroupById.get(projectId);
-      return group && expandedProjectIds.has(projectId)
-        ? [...group.pinnedThreadKeys, ...group.threadKeys]
-        : [];
-    };
+  // Every list of chats in the order the sidebar shows them. What a folded list still shows, where
+  // moving from chat to chat goes, and where the chat on screen sits all follow from these.
+  const chatLists = useMemo<readonly SidebarChatList[]>(() => {
     if (arrangedByAttention)
-      return [
-        ...(pinnedThreadsSectionCollapsed || hiddenShelves.includes("pinned")
-          ? []
-          : chatLanes.pinned),
-        ...activeRows,
-        ...(hiddenShelves.includes("working") ? [] : workingRows),
-        ...(sidebarCollapsibleSections.snoozed || hiddenShelves.includes("snoozed")
-          ? []
-          : chatLanes.snoozed),
-      ].map(visible);
-    // The tree's Sections sit between Pinned and the Projects; moving from chat to chat reaches
-    // their chats where they sit.
-    const sectionChats = sidebarSectionChatIds({
-      sectionIds: sectionCatalog.sections.map((section) => section.sectionId),
-      itemsBySectionId: scopedSectionItemsBySectionId,
-      collapsed: (sectionId) => sidebarCollapsibleSections[`custom:${sectionId}`] ?? false,
-      projectChatIds: (projectId) =>
-        expandedProjectThreadKeys(projectId).flatMap((threadKey) => {
-          const chat = chatForThreadKey(threadKey);
-          return chat ? [chat.id] : [];
-        }),
-    }).flatMap((sessionId) => {
-      const threadKey = sidebarThreadKeyBySessionId.get(sessionId);
-      const chat = threadKey ? chatForThreadKey(threadKey) : null;
-      return chat ? [chat] : [];
+      return SIDEBAR_CHAT_LANES.map((lane) => ({
+        id: lane,
+        folded:
+          (lane === "pinned" ? pinnedThreadsSectionCollapsed : sidebarCollapsibleSections[lane]) ||
+          (lane !== "active" && hiddenShelves.includes(lane)),
+        threadKeys: chatLanes[lane].map((chat) => chat.threadKey),
+      }));
+    const projectList = (group: CodexSidebarProjectGroup, folded: boolean): SidebarChatList => ({
+      id: `project:${group.project.id}`,
+      folded: folded || !expandedProjectIds.has(group.project.id),
+      threadKeys: [...group.pinnedThreadKeys, ...group.threadKeys],
     });
     // The tree lists Pinned, then the reader's Sections, then the Projects and their chats.
-    const chatsFor = (threadKeys: readonly string[]) =>
-      threadKeys.flatMap((threadKey) => {
-        const chat = chatForThreadKey(threadKey);
-        return chat ? [chat] : [];
-      });
-    const ordered = [
-      ...chatsFor(pinnedThreadsSectionCollapsed ? [] : visiblePinnedStandaloneThreadKeys),
-      ...sectionChats,
-      ...chatsFor(
-        projectsSectionCollapsed
-          ? []
-          : [...listedPinnedProjectGroups, ...unpinnedProjectGroups].flatMap((group) =>
-              expandedProjectThreadKeys(group.project.id),
-            ),
+    return [
+      {
+        id: "pinned",
+        folded: pinnedThreadsSectionCollapsed,
+        threadKeys: visiblePinnedStandaloneThreadKeys,
+      },
+      ...listedPinnedProjectGroups.map((group) =>
+        projectList(group, pinnedThreadsSectionCollapsed),
       ),
-      ...chatsFor(chatsSectionCollapsed || !listsTreePlace(null) ? [] : projectlessThreadKeys),
+      ...sidebarSectionLists({
+        sectionIds: sectionCatalog.sections.map((section) => section.sectionId),
+        itemsBySectionId: scopedSectionItemsBySectionId,
+        collapsed: (sectionId) => sidebarCollapsibleSections[`custom:${sectionId}`] ?? false,
+        threadKey: sectionThreadKey,
+        projectList: (projectId) => {
+          const group = projectGroupById.get(projectId);
+          return group ? projectList(group, false) : null;
+        },
+      }),
+      ...unpinnedProjectGroups.map((group) => projectList(group, projectsSectionCollapsed)),
+      {
+        id: "chats",
+        folded: chatsSectionCollapsed,
+        threadKeys: listsTreePlace(null) ? projectlessThreadKeys : [],
+      },
     ];
-    const seen = new Set<string>();
-    return ordered.flatMap((chat) => {
-      if (seen.has(chat.id)) return [];
-      seen.add(chat.id);
-      return [visible(chat)];
-    });
   }, [
     arrangedByAttention,
     chatLanes,
-    activeRows,
-    workingRows,
     chatsSectionCollapsed,
-    hiddenShelves,
-    describeLifecycleChat,
     expandedProjectIds,
-    projectGroupById,
-    scopedSectionItemsBySectionId,
-    sectionCatalog.sections,
-    sidebarCollapsibleSections,
-    sidebarThreadKeyBySessionId,
+    hiddenShelves,
     listedPinnedProjectGroups,
     listsTreePlace,
     pinnedThreadsSectionCollapsed,
+    projectGroupById,
     projectlessThreadKeys,
     projectsSectionCollapsed,
-    resolveSessionForItem,
-    sidebarThreadItemsByKey,
+    scopedSectionItemsBySectionId,
+    sectionCatalog.sections,
+    sectionThreadKey,
+    sidebarCollapsibleSections,
     unpinnedProjectGroups,
     visiblePinnedStandaloneThreadKeys,
   ]);
+  const visibleChats = useMemo<readonly SidebarVisibleChat[]>(
+    () =>
+      shownSidebarThreadKeys(chatLists, activeThreadKey).flatMap((threadKey) => {
+        const item = sidebarThreadItemsByKey.get(threadKey);
+        const session = item ? resolveSessionForItem(item) : null;
+        const chat = session ? describeLifecycleChat(session) : null;
+        return chat
+          ? [
+              {
+                sessionId: chat.id,
+                needsReader: sidebarChatNeedsReader(chat.status),
+                waitsOnReader: chat.status === "attention",
+                open: true,
+              },
+            ]
+          : [];
+      }),
+    [
+      activeThreadKey,
+      chatLists,
+      describeLifecycleChat,
+      resolveSessionForItem,
+      sidebarThreadItemsByKey,
+    ],
+  );
   useEffect(() => {
     onVisibleChatsChange(visibleChats);
   }, [onVisibleChatsChange, visibleChats]);
+  const shownChatListId =
+    activeThreadKey === null
+      ? null
+      : (chatLists.find((list) => list.threadKeys.includes(activeThreadKey))?.id ??
+        (settledThreadKeys.includes(activeThreadKey) ? "settled" : null));
+  useLayoutEffect(
+    () => onShownChatListChange(activeThreadKey, shownChatListId),
+    [activeThreadKey, onShownChatListChange, shownChatListId],
+  );
 
   // The card goes on to the chat the app opens next, so one gesture sets several chats aside.
   const [cardRelay] = useState(createSidebarCardRelay);
@@ -2195,6 +2245,27 @@ function SidebarThreadOrganizerSections({
     );
   };
 
+  // Showing one Project, every row is that Project's; the name would only repeat. A chat visiting
+  // from outside the scope still names its own.
+  const laneRowNamesProject = (threadKey: string) => {
+    const item = sidebarThreadItemsByKey.get(threadKey);
+    const session = item ? resolveSessionForItem(item) : null;
+    return homeScopeRowNamesProject(homeScope, session?.projectId ?? item?.projectId ?? null);
+  };
+  // Snoozed and settled chats ask nothing now; their rows keep to the title line.
+  const renderRestingThread = (threadKey: string) =>
+    renderThreadRow(threadKey, { showProject: laneRowNamesProject(threadKey) });
+  /** The chat on screen, as the one row a collapsed list holding it still shows. */
+  const renderShownChat = (
+    threadKeys: readonly string[],
+    renderThread: (threadKey: string) => ReactNode = renderRestingThread,
+  ) =>
+    activeThreadKey !== null && threadKeys.includes(activeThreadKey)
+      ? renderThread(activeThreadKey)
+      : null;
+  const groupThreadKeys = (groups: readonly CodexSidebarProjectGroup[]) =>
+    groups.flatMap((group) => [...group.pinnedThreadKeys, ...group.threadKeys]);
+
   const renderProjectGroup = (
     { project, pinnedThreadKeys, threadKeys }: CodexSidebarProjectGroup,
     dnd?: CodexProjectRowDndCapability,
@@ -2204,12 +2275,15 @@ function SidebarThreadOrganizerSections({
   ) => {
     // In Attention view, a Project is its Inbox; its chats sit in their lanes unless Home's scope
     // leaves them out.
-    const expanded = !hidden && !arrangedByAttention && expandedProjectIds.has(project.id);
+    const listsChats = !hidden && !arrangedByAttention;
+    const expanded = listsChats && expandedProjectIds.has(project.id);
     const chatsListed = arrangedByAttention ? homeScopeIncludes(homeScope, project.id) : expanded;
     const threadListId = `project:${project.id}` as const;
     const projectThreadItems = Array.from(new Set([...pinnedThreadKeys, ...threadKeys]))
       .map((threadKey) => sidebarThreadItemsByKey.get(threadKey))
       .filter((item): item is CodexSidebarThreadItem => item != null);
+    const renderProjectThread = (threadKey: string) =>
+      renderThreadRow(threadKey, { hoverCardProjectLabel: project.name, grouped: true });
 
     return (
       <CodexProjectRow
@@ -2259,8 +2333,13 @@ function SidebarThreadOrganizerSections({
             pinned={project.pinned}
           />
         }
+        collapsedContent={
+          listsChats
+            ? renderShownChat([...pinnedThreadKeys, ...threadKeys], renderProjectThread)
+            : null
+        }
       >
-        {arrangedByAttention || hidden ? null : (
+        {listsChats ? (
           <SidebarProjectThreadRowsContent
             project={project}
             pinnedThreadKeys={pinnedThreadKeys}
@@ -2282,14 +2361,9 @@ function SidebarThreadOrganizerSections({
             getSessionId={getSidebarSessionId}
             getThreadId={getSidebarRealThreadId}
             itemsByKey={sidebarThreadItemsByKey}
-            renderThread={(threadKey) =>
-              renderThreadRow(threadKey, {
-                hoverCardProjectLabel: project.name,
-                grouped: true,
-              })
-            }
+            renderThread={renderProjectThread}
           />
-        )}
+        ) : null}
       </CodexProjectRow>
     );
   };
@@ -2436,6 +2510,10 @@ function SidebarThreadOrganizerSections({
             defaultMessage: "Pinned",
           })}
           collapsed={pinnedThreadsSectionCollapsed}
+          collapsedContent={renderShownChat([
+            ...visiblePinnedStandaloneThreadKeys,
+            ...groupThreadKeys(listedPinnedProjectGroups),
+          ])}
           onToggle={onTogglePinnedThreadsSectionCollapsed}
         >
           {visiblePinnedStandaloneThreadKeys.length > 0 ? (
@@ -2473,13 +2551,6 @@ function SidebarThreadOrganizerSections({
     );
   };
 
-  // Showing one Project, every row is that Project's; the name would only repeat. A chat visiting
-  // from outside the scope still names its own.
-  const laneRowNamesProject = (threadKey: string) => {
-    const item = sidebarThreadItemsByKey.get(threadKey);
-    const session = item ? resolveSessionForItem(item) : null;
-    return homeScopeRowNamesProject(homeScope, session?.projectId ?? item?.projectId ?? null);
-  };
   // In Attention view, a row whose chat may need the reader says what it is about.
   const previewLines =
     arrangedByAttention && lifecycle.previewLines > 0
@@ -2487,9 +2558,6 @@ function SidebarThreadOrganizerSections({
       : undefined;
   const renderLaneThread = (threadKey: string) =>
     renderThreadRow(threadKey, { showProject: laneRowNamesProject(threadKey), previewLines });
-  // Snoozed and settled chats ask nothing now; their rows keep to the title line.
-  const renderRestingThread = (threadKey: string) =>
-    renderThreadRow(threadKey, { showProject: laneRowNamesProject(threadKey) });
   const renderSnoozedThread = (threadKey: string) =>
     renderThreadRow(threadKey, {
       showProject: laneRowNamesProject(threadKey),
@@ -2507,9 +2575,10 @@ function SidebarThreadOrganizerSections({
     });
 
   // Settled chats share one shelf however the open ones are arranged.
-  const renderSettledShelf = () => (
+  const renderSettledShelf = (hidden = false) => (
     <SidebarChatLaneSection
       shelf="settled"
+      hidden={hidden}
       threadKeys={settledThreadKeys}
       collapsed={sidebarCollapsibleSections.settled}
       onToggle={toggleShelf("settled")}
@@ -2550,6 +2619,7 @@ function SidebarThreadOrganizerSections({
     // The view options lead the chat lanes they arrange: Pinned when it shows, otherwise Active,
     // which always does. The Projects above them keep their own tools.
     const pinnedLeads = shows("pinned") && chatLanes.pinned.length > 0;
+    const pinnedThreadKeys = chatLanes.pinned.map((chat) => chat.threadKey);
     return (
       <>
         {/* Each Project here is its Inbox, so the Projects follow the Inbox entry above them. */}
@@ -2594,10 +2664,11 @@ function SidebarThreadOrganizerSections({
             </HomeScopeContext>
           </CodexSidebarSection>
         ) : null}
-        {pinnedLeads ? (
+        {pinnedThreadKeys.length > 0 ? (
           <SidebarChatLaneSection
             {...laneProps}
             shelf="pinned"
+            hidden={!shows("pinned")}
             tool={laneViewMenu}
             renderThread={renderLaneThread}
             renderRows={(visibleThreadKeys) => (
@@ -2612,7 +2683,7 @@ function SidebarThreadOrganizerSections({
                 renderThread={renderLaneThread}
               />
             )}
-            threadKeys={chatLanes.pinned.map((chat) => chat.threadKey)}
+            threadKeys={pinnedThreadKeys}
             collapsed={pinnedThreadsSectionCollapsed}
             onToggle={onTogglePinnedThreadsSectionCollapsed}
             attention={laneAttention(chatLanes.pinned)}
@@ -2623,7 +2694,6 @@ function SidebarThreadOrganizerSections({
         <SidebarChatLaneSection
           {...laneProps}
           shelf="active"
-          collapsedThreadKey={activeRows[0]?.threadKey}
           renderThread={renderLaneThread}
           actions={
             settleableReadSessions.length > 0 ? (
@@ -2647,37 +2717,30 @@ function SidebarThreadOrganizerSections({
           extraPages={sidebarListExtraPages.active ?? 0}
           onExtraPagesChange={(extraPages) => onSidebarListExtraPagesChange("active", extraPages)}
         />
-        {shows("working") ? (
-          <SidebarChatLaneSection
-            {...laneProps}
-            shelf="working"
-            collapsedThreadKey={workingRows[0]?.threadKey}
-            renderThread={renderLaneThread}
-            threadKeys={chatLanes.working.map((chat) => chat.threadKey)}
-            collapsed={sidebarCollapsibleSections.working}
-            onToggle={toggleShelf("working")}
-            extraPages={sidebarListExtraPages.working ?? 0}
-            onExtraPagesChange={(extraPages) =>
-              onSidebarListExtraPagesChange("working", extraPages)
-            }
-          />
-        ) : null}
-        {shows("snoozed") ? (
-          <SidebarChatLaneSection
-            {...laneProps}
-            shelf="snoozed"
-            renderThread={renderSnoozedThread}
-            fold={snoozedLane.fold}
-            threadKeys={chatLanes.snoozed.map((chat) => chat.threadKey)}
-            collapsed={sidebarCollapsibleSections.snoozed}
-            onToggle={toggleShelf("snoozed")}
-            extraPages={sidebarListExtraPages.snoozed ?? 0}
-            onExtraPagesChange={(extraPages) =>
-              onSidebarListExtraPagesChange("snoozed", extraPages)
-            }
-          />
-        ) : null}
-        {shows("settled") ? renderSettledShelf() : null}
+        <SidebarChatLaneSection
+          {...laneProps}
+          shelf="working"
+          hidden={!shows("working")}
+          renderThread={renderLaneThread}
+          threadKeys={chatLanes.working.map((chat) => chat.threadKey)}
+          collapsed={sidebarCollapsibleSections.working}
+          onToggle={toggleShelf("working")}
+          extraPages={sidebarListExtraPages.working ?? 0}
+          onExtraPagesChange={(extraPages) => onSidebarListExtraPagesChange("working", extraPages)}
+        />
+        <SidebarChatLaneSection
+          {...laneProps}
+          shelf="snoozed"
+          hidden={!shows("snoozed")}
+          renderThread={renderSnoozedThread}
+          fold={snoozedLane.fold}
+          threadKeys={chatLanes.snoozed.map((chat) => chat.threadKey)}
+          collapsed={sidebarCollapsibleSections.snoozed}
+          onToggle={toggleShelf("snoozed")}
+          extraPages={sidebarListExtraPages.snoozed ?? 0}
+          onExtraPagesChange={(extraPages) => onSidebarListExtraPagesChange("snoozed", extraPages)}
+        />
+        {renderSettledShelf(!shows("settled"))}
       </>
     );
   };
@@ -2687,6 +2750,13 @@ function SidebarThreadOrganizerSections({
       {renderPinnedSection()}
       <SidebarCustomSections
         listsPlace={homeScopeShowsAll(homeScope) ? undefined : listsTreePlace}
+        holdsShownChat={(item) => {
+          if (!shownChatOpen || activeThreadKey === null) return false;
+          if (item.kind === "session") return item.session.id === activeSessionId;
+          const group = projectGroupById.get(item.project.projectId);
+          return group ? groupThreadKeys([group]).includes(activeThreadKey) : false;
+        }}
+        renderShownChat={() => renderShownChat(activeThreadKey === null ? [] : [activeThreadKey])}
         runtimeActivities={runtimeGroupActivity.sections}
         catalog={sectionCatalog}
         sessionsByProject={sectionSessionsByProject}
@@ -2709,9 +2779,7 @@ function SidebarThreadOrganizerSections({
         renderSession={(session) => {
           // A Section owns placement only. Chat presentation and behavior must stay on the
           // same shared row used by Projects, Pinned, and Chats.
-          // A chat its reader settled leaves the Section's list for the Settled shelf.
-          if (session.settledAt != null) return null;
-          const threadKey = sidebarThreadKeyBySessionId.get(session.id);
+          const threadKey = sectionThreadKey(session);
           return threadKey ? renderThreadRow(threadKey) : null;
         }}
         onSelectSession={onSelectSession}
@@ -2731,6 +2799,7 @@ function SidebarThreadOrganizerSections({
             defaultMessage: "Projects",
           })}
           collapsed={projectsSectionCollapsed}
+          collapsedContent={renderShownChat(groupThreadKeys(unpinnedProjectGroups))}
           onToggle={onToggleProjectsSectionCollapsed}
           headingButtonRef={onProjectsHeadingChange}
           status={projectsHeadingStatus}
@@ -2777,6 +2846,7 @@ function SidebarThreadOrganizerSections({
               defaultMessage: "Chats",
             })}
             collapsed={chatsSectionCollapsed}
+            collapsedContent={renderShownChat(projectlessThreadKeys)}
             onToggle={onToggleChatsSectionCollapsed}
             actions={
               <>
@@ -3008,10 +3078,8 @@ export function ProjectSessionSidebar({
   ]);
   const moveLibraryRoot = useMoveLibraryRoot();
   const currentRow = activeSessionId ?? activePendingClientThreadId ?? activeProjectId;
-  const { scrollAreaRef, showCurrent, ...sidebarScrollChrome } = useSidebarScrollChrome(
-    "home",
-    currentRow,
-  );
+  const { scrollAreaRef, showCurrent, followCurrent, ...sidebarScrollChrome } =
+    useSidebarScrollChrome("home", currentRow);
   const handleProjectDrop = useCallback(
     (drop: SidebarProjectDropRequest) => {
       const sectionId = readSidebarSectionContainerId(drop.targetContainerId);
@@ -3307,6 +3375,7 @@ export function ProjectSessionSidebar({
                   chatOrder={chatOrder}
                   onChatOrderChange={onChatOrderChange}
                   lifecycle={lifecycle}
+                  onShownChatListChange={followCurrent}
                   onChatsAskingReaderChange={setChatsAskingReader}
                   onPlaceSession={onPlaceSession}
                   sidebarArchivePendingKeys={sidebarArchivePendingKeys}

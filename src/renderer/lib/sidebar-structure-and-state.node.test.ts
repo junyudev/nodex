@@ -31,7 +31,13 @@ import {
   mergeRuntimeProjectActivity,
 } from "./sidebar-runtime-group-activity";
 import type { ProjectSessionSummary, CodexSidebarThreadItem } from "../../shared/types";
-import { sidebarSectionChatIds } from "./sidebar-section-navigation";
+import { resolvePaginatedDropTarget } from "./codex-sidebar-pagination";
+import {
+  listWithShownChat,
+  shownSidebarThreadKeys,
+  sidebarSectionLists,
+  type SidebarChatList,
+} from "./sidebar-chat-lists";
 import {
   makeDefaultSidebarCollapsibleSectionsState,
   normalizeSidebarCollapsibleSectionsState,
@@ -649,27 +655,78 @@ describe("sidebar section navigation", () => {
     };
   }
 
-  describe("sidebarSectionChatIds", () => {
-    const itemsBySectionId = new Map<string, readonly SidebarSectionItem[]>([
+  describe("sidebar chat lists", () => {
+    const sections = new Map<string, readonly SidebarSectionItem[]>([
       ["release", [chat("rollback", "core"), chat("shipped", "nodex", 5), project("web")]],
       ["later", [chat("notes", null)]],
     ]);
-    const base = {
-      sectionIds: ["release", "later"],
-      itemsBySectionId,
-      collapsed: () => false,
-      projectChatIds: (projectId: string) => (projectId === "web" ? ["web-a", "web-b"] : []),
+    const web: SidebarChatList = {
+      id: "project:web",
+      folded: false,
+      threadKeys: ["web-a", "web-b"],
     };
+    const lists = (input: { collapsed?: readonly string[]; web?: SidebarChatList } = {}) =>
+      sidebarSectionLists({
+        sectionIds: ["release", "later"],
+        itemsBySectionId: sections,
+        collapsed: (sectionId) => input.collapsed?.includes(sectionId) ?? false,
+        threadKey: (session) => (session.settledAt == null ? session.id : undefined),
+        projectList: (projectId) => (projectId === "web" ? (input.web ?? web) : null),
+      });
 
     it("walks each Section's open chats in order, with a placed Project's chats beneath it", () => {
       // A chat waiting on the reader inside a Section is reachable where it sits.
-      expect(sidebarSectionChatIds(base)).toEqual(["rollback", "web-a", "web-b", "notes"]);
+      expect(shownSidebarThreadKeys(lists(), null)).toEqual([
+        "rollback",
+        "web-a",
+        "web-b",
+        "notes",
+      ]);
     });
 
-    it("skips a folded Section", () => {
+    it("leaves a folded list only the chat on screen", () => {
+      const folded = lists({ collapsed: ["later"], web: { ...web, folded: true } });
+      expect(shownSidebarThreadKeys(folded, null)).toEqual(["rollback"]);
+      expect(shownSidebarThreadKeys(folded, "web-b")).toEqual(["rollback", "web-b"]);
+      // A Section folds the Projects inside it, whether or not they are open themselves.
+      expect(shownSidebarThreadKeys(lists({ collapsed: ["release"] }), "web-a")).toEqual([
+        "web-a",
+        "notes",
+      ]);
+    });
+
+    it("gives the chat on screen one row: in the list it belongs to and in no other", () => {
+      const entry = (id: string, at: number) => ({ id, at });
+      const list = (
+        ids: readonly ReturnType<typeof entry>[],
+        shown: (typeof ids)[number],
+        belongs: boolean,
+      ) => listWithShownChat(ids, shown, belongs, (chat) => chat.at);
+      const read = [entry("a", 30), entry("b", 20)];
+      const ancient = entry("ancient", 1);
+      // Not read yet: an old chat follows the rows, and one that has just arrived leads them.
+      expect(list(read, ancient, true)).toEqual([...read, ancient]);
+      expect(list(read, entry("fresh", 40), true)[0]?.id).toBe("fresh");
+      expect(list(read, ancient, false)).toBe(read);
+      // It has just left, and the list has yet to be read again.
+      expect(list([...read, ancient], ancient, false)).toEqual(read);
+      expect(list(read, entry("a", 30), true)).toBe(read);
+    });
+
+    it("drops a row where it lands around a chat shown past Show more", () => {
+      // Two rows of the page, then the chat on screen from farther down.
+      const drop = (...visibleKeys: readonly string[]) =>
+        resolvePaginatedDropTarget({
+          keys: ["a", "b", "c", "d", "shown", "e"],
+          visibleKeys,
+          activeKey: "a",
+        });
+      expect(drop("a", "b", "shown")).toBe("b");
+      expect(drop("b", "a", "shown")).toBe("c");
+      expect(drop("b", "shown", "a")).toBe("e");
       expect(
-        sidebarSectionChatIds({ ...base, collapsed: (sectionId) => sectionId === "later" }),
-      ).toEqual(["rollback", "web-a", "web-b"]);
+        resolvePaginatedDropTarget({ keys: ["a", "b"], visibleKeys: ["b", "a"], activeKey: "a" }),
+      ).toBeNull();
     });
   });
 });

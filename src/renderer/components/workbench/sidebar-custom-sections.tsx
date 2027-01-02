@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/dropdown";
 import { toast } from "@/components/ui/toast";
 import { toastFailure } from "@/lib/failure-toast";
+import { resolvePaginatedDropTarget } from "@/lib/codex-sidebar-pagination";
 import { serializeSortableTranslation } from "@/lib/sortable-transform";
 import { subscribeProjectChanges, subscribeProjectSessionChanges } from "@/lib/api";
 import {
@@ -311,6 +312,8 @@ const untitledSectionMessage = defineMessage({
 const SECTION_FIRST_PAGE_ITEMS = 50;
 
 interface SectionDirectItemsProps {
+  /** The item holding the chat on screen, which shows past Show more. */
+  readonly forcedVisibleKey: string | null;
   readonly extraPages: number;
   readonly onExtraPagesChange: (extraPages: number) => void;
   readonly getThreadKey: (sessionId: string) => string;
@@ -321,7 +324,12 @@ interface SectionDirectItemsProps {
   readonly section: SidebarSectionSummary;
 }
 
-function SectionDirectItems({ extraPages, onExtraPagesChange, ...props }: SectionDirectItemsProps) {
+function SectionDirectItems({
+  forcedVisibleKey,
+  extraPages,
+  onExtraPagesChange,
+  ...props
+}: SectionDirectItemsProps) {
   return (
     <SidebarPaginatedItems
       items={props.items}
@@ -329,6 +337,7 @@ function SectionDirectItems({ extraPages, onExtraPagesChange, ...props }: Sectio
       maxItems={SECTION_FIRST_PAGE_ITEMS}
       extraPages={extraPages}
       onExtraPagesChange={onExtraPagesChange}
+      forcedVisibleKey={forcedVisibleKey}
     >
       {(pagination, pager) => (
         <SectionDirectItemRows {...props} visibleItems={pagination.visibleItems} pager={pager} />
@@ -348,7 +357,7 @@ function SectionDirectItemRows({
   renderSession,
   section,
   visibleItems,
-}: Omit<SectionDirectItemsProps, "extraPages" | "onExtraPagesChange"> & {
+}: Omit<SectionDirectItemsProps, "forcedVisibleKey" | "extraPages" | "onExtraPagesChange"> & {
   readonly visibleItems: readonly SidebarSectionItem[];
   readonly pager: ReactNode;
 }) {
@@ -362,10 +371,12 @@ function SectionDirectItemRows({
     onVisibleThreadOrderChange: async ({ activeThreadKey, nextVisibleThreadKeys }) => {
       const activeItem = itemById.get(activeThreadKey);
       if (!activeItem) return;
-      const activeIndex = nextVisibleThreadKeys.indexOf(activeThreadKey);
-      if (activeIndex < 0) return;
-      const firstHiddenItemId = items[visibleItems.length]?.placementId ?? null;
-      const beforeItemId = nextVisibleThreadKeys[activeIndex + 1] ?? firstHiddenItemId;
+      if (!nextVisibleThreadKeys.includes(activeThreadKey)) return;
+      const beforeItemId = resolvePaginatedDropTarget({
+        keys: allItemIds,
+        visibleKeys: nextVisibleThreadKeys,
+        activeKey: activeThreadKey,
+      });
       await moveToSection(
         queryClient,
         sidebarSectionItemRef(activeItem),
@@ -538,12 +549,18 @@ export function SidebarCustomSections({
   onListExtraPagesChange,
   onSelectSession,
   listsPlace,
+  holdsShownChat,
+  renderShownChat,
 }: {
   /**
    * Whether Home shows a place, when it shows only some. A Section lists only its Projects and
    * chats in those places, and a Section with none of them steps aside.
    */
   readonly listsPlace?: (projectId: string | null) => boolean;
+  /** Whether the item is the chat on screen, or the Project listing it. */
+  readonly holdsShownChat: (item: SidebarSectionItem) => boolean;
+  /** The chat on screen as a row, for the collapsed Section holding it. */
+  readonly renderShownChat: () => ReactNode;
   readonly runtimeActivities: ReadonlyMap<string, SidebarRuntimeGroupActivity>;
   readonly sessionsByProject: Readonly<Record<string, readonly ProjectSession[]>>;
   readonly renderProject: (input: SidebarSectionProjectRowRenderInput) => ReactNode;
@@ -641,6 +658,7 @@ export function SidebarCustomSections({
           const loading = catalog.loadingSectionIds.has(section.sectionId);
           const disclosureId = `custom:${section.sectionId}` as const;
           const collapsed = collapsedSections[disclosureId] ?? false;
+          const shownItem = items.find(holdsShownChat);
           return (
             <Fragment key={section.sectionId}>
               {rootReorder.dropIndicatorIndex === index ? <SidebarDropIndicator /> : null}
@@ -657,6 +675,7 @@ export function SidebarCustomSections({
                     <CodexSidebarSection
                       heading={section.name ?? intl.formatMessage(untitledSectionMessage)}
                       collapsed={collapsed}
+                      collapsedContent={shownItem ? renderShownChat() : null}
                       onToggle={() => onSetCollapsed(disclosureId, !collapsed)}
                       onMove={(direction) => reorder(index, direction)}
                       headingButtonRef={headingButtonRef}
@@ -714,6 +733,7 @@ export function SidebarCustomSections({
                       }
                     >
                       <SectionDirectItems
+                        forcedVisibleKey={shownItem?.placementId ?? null}
                         extraPages={listExtraPages[disclosureId] ?? 0}
                         onExtraPagesChange={(extraPages) =>
                           onListExtraPagesChange(disclosureId, extraPages)

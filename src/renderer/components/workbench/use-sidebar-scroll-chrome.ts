@@ -1,5 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { appScope, scopedAtom, scopedAtomFamily, useScopeHandle } from "@/lib/maitai";
+import {
+  appScope,
+  scopedAtom,
+  scopedAtomFamily,
+  useScopedAtomValue,
+  useScopeHandle,
+  type ScopeHandle,
+} from "@/lib/maitai";
 import { createScrollSettler } from "@/lib/scroll-settler";
 import type { WorkbenchPrimaryDestination } from "../../../shared/workbench-layout";
 
@@ -24,6 +31,44 @@ const sidebarScrollPositionFamily = scopedAtomFamily({
       { debugLabel: "scroll-position" },
     ),
 });
+
+interface SidebarRevealRequest {
+  /** Flashes the row, so the eye finds it even when the list has no need to move. */
+  readonly mark: boolean;
+}
+
+/** An ask to bring the current row back into view, held until that sidebar is on screen. */
+const sidebarRevealRequestFamily = scopedAtomFamily({
+  scope: appScope,
+  debugLabel: "sidebar-reveal-request",
+  key: (destination: WorkbenchPrimaryDestination) => destination,
+  create: () =>
+    scopedAtom<SidebarRevealRequest | null>(appScope, null, { debugLabel: "reveal-request" }),
+});
+
+/** Brings the current row of a sidebar into view again, wherever the reader has scrolled to. */
+export function requestSidebarReveal(
+  app: ScopeHandle,
+  destination: WorkbenchPrimaryDestination,
+  request: SidebarRevealRequest,
+): void {
+  app.set(sidebarRevealRequestFamily(destination), request);
+}
+
+const MARK_MS = 1_100;
+
+/** A ring inside the row's own corners. It fades in place, so it is no motion to reduce. */
+function markRow(row: HTMLElement): void {
+  const ring = "inset 0 0 0 1.5px var(--color-token-focus-border)";
+  row.animate(
+    [
+      { boxShadow: ring, offset: 0 },
+      { boxShadow: ring, offset: 0.55 },
+      { boxShadow: "inset 0 0 0 1.5px transparent", offset: 1 },
+    ],
+    { duration: MARK_MS, easing: "ease-out" },
+  );
+}
 
 interface SidebarScrollChromeState {
   scrolledContentUnderHeader: boolean;
@@ -106,6 +151,9 @@ function trackPressInside(scrollArea: HTMLElement): {
  * `current` identifies what the sidebar marks with `aria-current`. When that changes, by the
  * keyboard, a palette or anything else outside the list, its row comes into view once. After
  * that the reader's own position wins. `showCurrent` does the same ahead of a render.
+ *
+ * `followCurrent` names the list that holds the row. A row the reader still has in view stays in
+ * view when it moves to another list, unless the pointer is over the sidebar.
  */
 export function useSidebarScrollChrome(
   destination: WorkbenchPrimaryDestination,
@@ -117,7 +165,16 @@ export function useSidebarScrollChrome(
     /** Whether the list still rests short of the position it is returning to. */
     readonly isShort: () => boolean;
     readonly showCurrent: (current: string | null) => void;
+    /** The lists have rendered, with the current row in another of them when it `moved`. */
+    readonly followCurrent: (moved: boolean) => void;
+    readonly reveal: (request: SidebarRevealRequest) => void;
+    /** Notes whether the reader left the current row in view. */
+    readonly noteScroll: () => void;
   } | null>(null);
+  // Kept out of the motion: the lists first report from inside, before the motion is set up.
+  const placeRef = useRef<{ readonly current: string | null; readonly list: string | null } | null>(
+    null,
+  );
   const [state, setState] = useState(INITIAL_SIDEBAR_SCROLL_CHROME_STATE);
 
   const syncScrollChrome = useCallback(() => {
@@ -144,6 +201,7 @@ export function useSidebarScrollChrome(
         ...position,
         top: scrollTop,
       }));
+      motionRef.current?.noteScroll();
     }
     syncScrollChrome();
   }, [app, destination, syncScrollChrome]);
@@ -157,30 +215,60 @@ export function useSidebarScrollChrome(
     const press = trackPressInside(scrollArea);
     const { top, shown } = app.get(position);
     let requested = shown;
+    // Until the reader scrolls it away. A row that has yet to mount is still awaited.
+    let inReadersView = true;
+    // Customize marks a section and the item open in it; the item comes last. A list folding away
+    // is inert and still holds its old row.
+    const findCurrentRow = () =>
+      [
+        ...scrollArea.querySelectorAll<HTMLElement>('[aria-current="page"]:not(:scope [inert] *)'),
+      ].at(-1) ?? null;
+    const noteScroll = () => {
+      const row = findCurrentRow()?.getBoundingClientRect();
+      if (!row) return;
+      const area = scrollArea.getBoundingClientRect();
+      inReadersView = row.bottom > area.top && row.top < area.bottom;
+    };
+    const revealCurrent = (mark: boolean) => {
+      inReadersView = true;
+      settler.reveal(findCurrentRow, (inView) => {
+        app.set(position, (last) => ({
+          top: inView ? scrollArea.scrollTop : last.top,
+          shown: requested,
+        }));
+        const row = inView && mark ? findCurrentRow() : null;
+        if (row) markRow(row);
+      });
+      syncScrollChrome();
+    };
     motionRef.current = {
       isShort: settler.isShort,
+      noteScroll,
       showCurrent: (next) => {
-        if (next === requested) return;
+        if (next === requested) {
+          // The row may have only now rendered, in the place of one the same height.
+          settler.advance();
+          return;
+        }
         requested = next;
         if (next === null || press.isPressing()) {
+          inReadersView = true;
           settler.stopRevealing();
           app.set(position, (last) => ({ ...last, shown: next }));
           return;
         }
-        settler.reveal(
-          // Customize marks a section and the item open in it; the item comes last.
-          () =>
-            [...scrollArea.querySelectorAll<HTMLElement>('[aria-current="page"]')].at(-1) ?? null,
-          (inView) =>
-            app.set(position, (last) => ({
-              top: inView ? scrollArea.scrollTop : last.top,
-              shown: next,
-            })),
-        );
-        syncScrollChrome();
+        revealCurrent(false);
+      },
+      followCurrent: (moved) => {
+        settler.advance();
+        if (moved && inReadersView && !scrollArea.matches(":hover")) revealCurrent(false);
+      },
+      reveal: ({ mark }) => {
+        if (mark || !press.isPressing()) revealCurrent(mark);
       },
     };
     settler.restore(top);
+    noteScroll();
     syncScrollChrome();
     const stopObserving = observeScrollContent(scrollArea, () => {
       settler.advance();
@@ -199,6 +287,21 @@ export function useSidebarScrollChrome(
     [],
   );
   useLayoutEffect(() => showCurrent(current), [current, showCurrent]);
+  const followCurrent = useCallback((next: string | null, list: string | null) => {
+    const last = placeRef.current;
+    placeRef.current = { current: next, list };
+    motionRef.current?.followCurrent(
+      list !== null && last !== null && last.current === next && last.list !== list,
+    );
+  }, []);
+
+  const revealRequestAtom = sidebarRevealRequestFamily(destination);
+  const revealRequest = useScopedAtomValue(revealRequestAtom);
+  useLayoutEffect(() => {
+    if (!revealRequest) return;
+    app.set(revealRequestAtom, null);
+    motionRef.current?.reveal(revealRequest);
+  }, [app, revealRequest, revealRequestAtom]);
 
   return {
     scrollAreaRef,
@@ -207,5 +310,6 @@ export function useSidebarScrollChrome(
     hasContentBelow: state.hasContentBelow,
     onScroll,
     showCurrent,
+    followCurrent,
   };
 }
