@@ -220,6 +220,9 @@ export async function launchNodexElectronApplication(
     cwd: input.cwd ?? repositoryRoot,
     env: {
       ...inheritedEnvironment,
+      // A scenario's folders are in a repository only where its fixture made one, never because
+      // the computer's temporary directory happens to be inside one.
+      GIT_CEILING_DIRECTORIES: path.dirname(path.dirname(input.nodexHome)),
       // Specs assert English copy; Auto detect must not follow the host's system language.
       NODEX_INTERNAL_SYSTEM_LANGUAGES: "en-US",
       ...(input.claudeConfigHome ? { CLAUDE_CONFIG_DIR: input.claudeConfigHome } : {}),
