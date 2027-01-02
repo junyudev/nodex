@@ -102,6 +102,7 @@ const touchesSource = (files: readonly string[]) => files.some((file) => file.st
 /** Contracts over the whole source tree that only read it, in a few seconds each. */
 const SOURCE_CONTRACTS: ReadonlySet<string> = new Set([
   "class-utilities",
+  "effect-boundaries",
   "icon-boundaries",
   "renderer-command-boundaries",
   "renderer-ui-boundaries",
