@@ -13,6 +13,8 @@ import {
   RemoteHostedPipRuntime,
   type RemoteHostedPipTaskRetirement,
 } from "../host-runtime/RemoteHostedPipRuntime";
+import { PersistedAtomStore } from "../local-store/persisted-atoms";
+import { ProfilePersistedAtoms } from "../local-store/ProfilePersistedAtoms";
 import { codexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import {
   ProjectWorkspace,
@@ -180,6 +182,10 @@ const makeArchive = (input: {
   });
   const current = input.currentThread ?? thread();
   return make.pipe(
+    Effect.provideService(
+      ProfilePersistedAtoms,
+      new PersistedAtomStore("/missing/persisted-atoms-v1.json"),
+    ),
     Effect.provideService(
       CodexVisualizationState,
       CodexVisualizationState.of({

@@ -22,6 +22,10 @@ export function personalStateKeySpace(key: string): string | null {
   }
 }
 
+/** The setting a key names, whichever Space it belongs to. */
+export const personalStateKeyName = (key: string): string =>
+  personalStateKeySpace(key) ? (JSON.parse(key) as string[])[3]! : key;
+
 export function personalStateKeyMatches(
   key: string,
   spaceId: string,

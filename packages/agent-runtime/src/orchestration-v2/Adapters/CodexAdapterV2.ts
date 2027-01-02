@@ -2275,6 +2275,48 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     driver: CODEX_PROVIDER,
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+    discardThread: Effect.fn("CodexAdapterV2.discardThread")(
+      function* ({ providerThread, runtimePolicy }) {
+        const threadId = providerThread.appThreadId;
+        const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+        if (!threadId || !nativeThreadId)
+          return yield* Effect.fail(new Error("The chat names no Codex thread"));
+        const resolvedRuntime =
+          adapterOptions.resolveRuntime === undefined
+            ? undefined
+            : yield* adapterOptions.resolveRuntime;
+        const client = yield* clientFactory.open({
+          instanceId: adapterOptions.instanceId,
+          threadId,
+          providerSessionId: idAllocator.derive.providerSession({
+            providerInstanceId: adapterOptions.instanceId,
+          }),
+          runtimePolicy,
+          settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+        });
+        yield* client.request("initialize", {
+          clientInfo: buildCodexInitializeParams().clientInfo,
+          capabilities: CODEX_CLIENT_CAPABILITIES,
+        });
+        yield* client.notify("initialized", undefined);
+        yield* client.raw.request("thread/delete", { threadId: nativeThreadId }).pipe(
+          Effect.catchTag("CodexAppServerRequestError", (error) =>
+            // Codex reports a thread that never ran, or is already gone, the same way.
+            error.errorMessage.startsWith("no rollout found") ? Effect.void : Effect.fail(error),
+          ),
+        );
+      },
+      Effect.scoped,
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: CODEX_PROVIDER,
+            detail: "Failed to delete the Codex conversation",
+            cause: normalizeCodexCause(cause),
+          }),
+      ),
+    ),
     openSession: (input) =>
       Effect.gen(function* () {
         const scope = yield* Scope.Scope;

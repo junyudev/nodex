@@ -2306,6 +2306,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     planSelectionTransition: Effect.fn("AcpAdapter.planSelectionTransition")(function (input) {
       return Effect.succeed(acpSelectionTransition(input));
     }),
+    discardMayBeUnsupported: true,
     discardThread: Effect.fn("AcpAdapterV2.discardThread")(
       function* (discardInput) {
         const sessionId = yield* nativeThreadId(driver, discardInput.providerThread);
@@ -2358,7 +2359,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (cause) =>
               new ProviderAdapter.ProviderAdapterProtocolError({
                 driver,
-                detail: "Failed to discard the temporary ACP conversation.",
+                detail: "Failed to delete the ACP conversation.",
                 payload: cause,
               }),
           ),

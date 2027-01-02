@@ -390,6 +390,7 @@ const setup = (
     gateDepth: 0,
     denyAgent: false,
     failDeleteAcknowledgment: false,
+    sentFiles: [] as AgentRuntimeOperations["thread.deletion-impact"]["output"]["files"],
     failCleanupAcknowledgment: false,
     failEngineDelete: false,
     failEnginePromotionAfterCommit: false,
@@ -1232,6 +1233,23 @@ const setup = (
       if (method === "store.coordinate.record") {
         state.storeCoordinate = (input as { coordinate: string }).coordinate;
         return { recorded: true } as AgentRuntimeOperations[M]["output"];
+      }
+      if (method === "thread.deletion-impact") {
+        const { threadId } = input as { threadId: string };
+        return {
+          forks: [...snapshots.values()]
+            .map(({ projection: { thread } }) => thread)
+            .filter(
+              (thread) =>
+                thread.forkedFrom?.type === "run" &&
+                thread.forkedFrom.threadId === threadId &&
+                thread.deletedAt === null &&
+                !thread.sideChat,
+            )
+            .map(({ id, title }) => ({ threadId: id, title })),
+          files: state.sentFiles,
+          historyKeptBy: [],
+        } as AgentRuntimeOperations[M]["output"];
       }
       if (method === "execution.workspace-in-use") {
         const { path } = input as AgentRuntimeOperations["execution.workspace-in-use"]["input"];
@@ -2611,7 +2629,10 @@ it.effect(
           },
         },
       });
-      const command = { operationId: "delete-import", payload: { sessionId: opened.sessionId } };
+      const command = {
+        operationId: "delete-import",
+        payload: { sessionId: opened.sessionId, keepFiles: false },
+      };
       assert.equal((yield* owner.archiveSession(command).pipe(Effect.result))._tag, "Failure");
       yield* owner.deleteSession(command);
       assert.equal(fixture.bindings.size, 0);
@@ -3607,7 +3628,7 @@ it.effect(
     Effect.gen(function* () {
       const fixture = setup({ runtimeExists: Effect.succeed(false) });
       const owner = yield* fixture.owner;
-      const target = { operationId: "delete", payload: { sessionId: "draft" } };
+      const target = { operationId: "delete", payload: { sessionId: "draft", keepFiles: false } };
       fixture.state.failCore = true;
       assert.equal((yield* owner.deleteSession(target).pipe(Effect.result))._tag, "Failure");
       fixture.state.failCore = false;
@@ -3618,8 +3639,8 @@ it.effect(
 );
 
 it.effect.each([true, false])(
-  "deletion cleans an empty folder only when Runtime execution released it (fork: %s)",
-  (forked) =>
+  "deletion cleans an empty folder only when Runtime execution released it (shared: %s)",
+  (shared) =>
     Effect.gen(function* () {
       const directory = "/tasks/shared";
       const cleaned: string[] = [];
@@ -3630,35 +3651,92 @@ it.effect.each([true, false])(
           }),
       });
       const owner = yield* f.owner;
-      const source = yield* owner.launch({ ...launch, projectId: null, worktreePath: directory });
-      if (forked) {
-        const snapshot = f.snapshots.get(source.threadId)!;
-        f.snapshots.set(source.threadId, {
-          ...snapshot,
-          projection: {
-            ...snapshot.projection,
-            runs: [{ id: "run:source", ordinal: 1, status: "completed" } as never],
-          },
+      const inDirectory = { ...launch, projectId: null, worktreePath: directory };
+      const opened = yield* owner.launch(inDirectory);
+      if (shared)
+        yield* owner.launch({
+          ...inDirectory,
+          launchId: "launch:neighbour",
+          sessionId: "session:neighbour",
+          message: { ...launch.message, messageId: "message:neighbour" },
         });
-        yield* owner.fork({
-          source: { sessionId: source.sessionId },
-          sessionId: "session:fork",
-          requestId: "fork:request",
-          acceptedAt: launch.acceptedAt,
-          environment: "same-directory",
-        });
-      }
-      f.deletedChatFolders.set(source.sessionId, {
+      f.deletedChatFolders.set(opened.sessionId, {
         execution_host_id: "local",
         path: directory,
         origin: "generated",
       });
       yield* owner.deleteSession({
         operationId: "delete",
-        payload: { sessionId: source.sessionId },
+        payload: { sessionId: opened.sessionId, keepFiles: false },
       });
-      assert.deepEqual(cleaned, forked ? [] : [directory]);
+      assert.deepEqual(cleaned, shared ? [] : [directory]);
     }),
+);
+
+it.effect("keeps a chat its fork still shows, and its files before it goes", () =>
+  Effect.gen(function* () {
+    const kept: string[] = [];
+    let libraryReady = false;
+    const f = setup({
+      keepChatFile: (file) =>
+        Effect.suspend(() => {
+          if (!libraryReady) return Effect.fail(new Error("The Library is busy"));
+          assert.isTrue(f.bindings.has(launch.sessionId));
+          kept.push(file.name);
+          return Effect.void;
+        }),
+    });
+    const owner = yield* f.owner;
+    const source = yield* owner.launch(launch);
+    f.state.sentFiles = [
+      {
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4,
+        path: "/attachments/attachment.pdf",
+      },
+    ];
+    const snapshot = f.snapshots.get(source.threadId)!;
+    f.snapshots.set(source.threadId, {
+      ...snapshot,
+      projection: {
+        ...snapshot.projection,
+        runs: [{ id: "run:source", ordinal: 1, status: "completed" } as never],
+      },
+    });
+    const fork = yield* owner.fork({
+      source: { sessionId: source.sessionId },
+      sessionId: "session:fork",
+      requestId: "fork:request",
+      acceptedAt: launch.acceptedAt,
+      environment: "same-directory",
+    });
+    const remove = (sessionId: string, keepFiles: boolean) =>
+      owner.deleteSession({
+        operationId: `delete:${sessionId}`,
+        payload: { sessionId, keepFiles },
+      });
+
+    const [impact] = yield* owner.deletionImpact({ sessionIds: [source.sessionId] });
+    assert.deepEqual(
+      impact?.forks.map(({ sessionId, threadId }) => ({ sessionId, threadId })),
+      [{ sessionId: fork.sessionId, threadId: fork.threadId }],
+    );
+    assert.deepEqual(impact?.files, [{ name: "report.pdf", sizeBytes: 4 }]);
+    const refused = yield* remove(source.sessionId, true).pipe(Effect.flip);
+    assert.isTrue(refused.admissionRejected);
+    assert.isTrue(f.bindings.has(source.sessionId));
+
+    yield* remove(fork.sessionId, false);
+    assert.deepEqual(kept, []);
+    // Nothing goes while a file that should stay has nowhere to go.
+    yield* remove(source.sessionId, true).pipe(Effect.flip);
+    assert.isTrue(f.bindings.has(source.sessionId));
+    libraryReady = true;
+    yield* remove(source.sessionId, true);
+    assert.deepEqual(kept, ["report.pdf"]);
+    assert.isFalse(f.bindings.has(source.sessionId));
+  }),
 );
 
 it.effect("listing models while execution is stopped never starts it; refresh always does", () =>
@@ -3759,7 +3837,10 @@ it.effect(
       const opened = yield* owner.launch(launch);
       fixture.state.failEngineDelete = true;
       const failed = yield* owner
-        .deleteSession({ operationId: "delete", payload: { sessionId: opened.sessionId } })
+        .deleteSession({
+          operationId: "delete",
+          payload: { sessionId: opened.sessionId, keepFiles: false },
+        })
         .pipe(Effect.result);
       assert.equal(failed._tag, "Failure");
       if (failed._tag === "Failure") assert.equal(failed.failure.committedOperationId, "delete");
@@ -3794,7 +3875,10 @@ it.effect(
       fixture.state.failDeleteAcknowledgment = true;
       const before = fixture.commands.size;
       const failed = yield* owner
-        .deleteSession({ operationId: "delete", payload: { sessionId: opened.sessionId } })
+        .deleteSession({
+          operationId: "delete",
+          payload: { sessionId: opened.sessionId, keepFiles: false },
+        })
         .pipe(Effect.result);
       assert.equal(failed._tag, "Failure");
       if (failed._tag === "Failure") assert.isUndefined(failed.failure.committedOperationId);
@@ -5740,7 +5824,10 @@ it.effect("Session lifecycle waits for the handoff lane while stop remains avail
               .pipe(Effect.asVoid)
           : kind === "delete"
             ? owner
-                .deleteSession({ operationId: kind, payload: { sessionId: started.sessionId } })
+                .deleteSession({
+                  operationId: kind,
+                  payload: { sessionId: started.sessionId, keepFiles: false },
+                })
                 .pipe(Effect.asVoid)
             : owner
                 .moveSession({
@@ -5794,7 +5881,10 @@ it.effect(
                 .pipe(Effect.asVoid)
             : kind === "delete"
               ? owner
-                  .deleteSession({ operationId: kind, payload: { sessionId: started.sessionId } })
+                  .deleteSession({
+                    operationId: kind,
+                    payload: { sessionId: started.sessionId, keepFiles: false },
+                  })
                   .pipe(Effect.asVoid)
               : owner
                   .moveSession({

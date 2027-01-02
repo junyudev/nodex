@@ -153,12 +153,37 @@ changing where it works. A persistent fork
 or Side chat inherits its source workspace. An explicit Environment or pending
 workspace still supplies its own execution location.
 
-When a Chat is permanently deleted, Nodex removes its generated folder if it is
-empty and no other Chat uses it. Folders with files and folders the person chose
-stay on disk.
-
 Projectless Chats also support conversation, Browser, and exact-file previews.
 Project-only Database and Pages capabilities require an explicit Project context.
+
+## Deleting Chats
+
+Deleting a Chat for good removes what only that Chat holds from this computer: its
+messages and tool steps, its attached Side chats, the Chats its Agents delegated work to,
+the pictures and files it kept, the history Nodex had an Agent start for it, and what the
+person typed there: an unsent draft and the messages `ArrowUp` brings back. Original files,
+the folder a Chat worked in, and a conversation it was imported from stay. Its generated
+folder goes when it is empty and no other Chat uses it.
+
+A fork reads the history it shares from the Chat it came from, so a Chat with forks cannot
+be deleted before them. The confirmation says so while there is still a choice: it names
+each fork, including forks of forks, can open them, and offers to delete all of them
+together. When several Chats are deleted at once, those that can go do, and the
+confirmation names the ones a fork outside the selection holds. Forks are checked again as
+the deletion starts, and nothing is removed when one has appeared.
+
+Files the person sent in the Chat can be the only copy left. When there are any, the
+confirmation asks whether to delete them too. That is the default, and the last choice is
+remembered. Left unchecked, each is saved to [Library files](library-files-behavior.md)
+before the Chat goes, and a file that cannot be saved stops the deletion. The notice that
+the Chat is gone then says how many files stayed and opens them. Pasted text and dictation
+recordings are part of their message and go with it; an Agent's copy of an image it looked
+at is part of its work.
+
+The confirmation names the Agents that may keep a history Nodex cannot delete, either
+because the Agent offers no way to or because it is no longer set up. A team Space's Chats
+are deleted on its host, which does not report forks or files, so a Side chat there asks
+for plain confirmation.
 
 ## Forks, Side chats, and child agents
 

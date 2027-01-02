@@ -186,9 +186,7 @@ describe("thread goal attachment materialization", () => {
 
     expect(errorMessage).toBe("original pasted source failure");
     const entries = await readdir(attachmentsRoot, { withFileTypes: true });
-    const ownedDirectory = entries.find((entry) => entry.isDirectory());
-    expect(ownedDirectory !== undefined).toBe(true);
-    expect((await readdir(join(attachmentsRoot, ownedDirectory?.name ?? ""))).length).toBe(0);
+    expect(entries.filter((entry) => entry.isDirectory())).toEqual([]);
     expect(JSON.stringify(await readPastedTextAttachmentRegistry(attachmentsRoot))).toBe(
       JSON.stringify({
         attachmentPaths: [],
@@ -386,7 +384,7 @@ describe("thread goal attachment materialization", () => {
 });
 
 describe("managed pasted text attachment lifecycle", () => {
-  test("persists raw source ownership and reloads excerpts before removing only the file", async () => {
+  test("persists raw source ownership and reloads excerpts before removing the file and its folder", async () => {
     const attachmentsRoot = await createTempGoalRoot();
     const manager = new PastedTextAttachmentManager({ attachmentsRoot });
     const rawText = `  first line\n${"x".repeat(2100)}  `;
@@ -413,8 +411,7 @@ describe("managed pasted text attachment lifecycle", () => {
     );
     await reloaded.remove(attachment.file.path);
 
-    expect((await stat(attachment.file.path).catch(() => null)) === null).toBe(true);
-    expect((await stat(dirname(attachment.file.path))).isDirectory()).toBe(true);
+    expect(await stat(dirname(attachment.file.path)).catch(() => null)).toBeNull();
     expect(JSON.stringify(await readPastedTextAttachmentRegistry(attachmentsRoot))).toBe(
       JSON.stringify({
         attachmentPaths: [],

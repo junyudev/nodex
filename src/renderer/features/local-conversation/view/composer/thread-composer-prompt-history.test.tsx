@@ -10,11 +10,13 @@ import type {
   ComposerPromptEditorKeyboardEvent,
 } from "./composer-prompt-editor";
 import {
-  appendPromptToHistoryState,
   GLOBAL_PROMPT_HISTORY_SCOPE,
+  PROMPT_HISTORY_STORAGE_KEY,
+  decodePromptHistory,
+} from "../../../../../shared/prompt-history";
+import {
+  appendPromptToHistoryState,
   MAX_PROMPT_HISTORY,
-  normalizePromptHistoryState,
-  PROMPT_HISTORY_ATOM_KEY,
   readScopedPromptHistory,
   useThreadComposerPromptHistoryRecall,
 } from "./thread-composer-prompt-history";
@@ -195,7 +197,7 @@ describe("composer prompt history helpers", () => {
   });
 
   test("decodes the versioned persisted envelope", () => {
-    const state = normalizePromptHistoryState({
+    const state = decodePromptHistory({
       version: 1,
       histories: {
         global: ["global prompt"],
@@ -248,7 +250,9 @@ describe("useThreadComposerPromptHistoryRecall", () => {
   });
 
   test("recalls newest prompt from an empty composer and walks history with ArrowUp and ArrowDown", async () => {
-    await writeAtom(spaceStorageKey(PROMPT_HISTORY_ATOM_KEY), { "thread-1": ["older", "newer"] });
+    await writeAtom(spaceStorageKey(PROMPT_HISTORY_STORAGE_KEY), {
+      "thread-1": ["older", "newer"],
+    });
     const controllerRef: { current: FakeComposerController | null } = { current: null };
 
     renderWithMaitai(<PromptHistoryHarness controllerRef={controllerRef} />);
@@ -283,7 +287,7 @@ describe("useThreadComposerPromptHistoryRecall", () => {
   });
 
   test("does not recall when composer is non-empty, cursor is not at end, or a modifier is pressed", async () => {
-    await writeAtom(spaceStorageKey(PROMPT_HISTORY_ATOM_KEY), { "thread-1": ["history"] });
+    await writeAtom(spaceStorageKey(PROMPT_HISTORY_STORAGE_KEY), { "thread-1": ["history"] });
     const controllerRef: { current: FakeComposerController | null } = { current: null };
 
     renderWithMaitai(<PromptHistoryHarness controllerRef={controllerRef} initialText="draft" />);
@@ -314,7 +318,9 @@ describe("useThreadComposerPromptHistoryRecall", () => {
   });
 
   test("resets traversal after manual edits diverge from the recalled entry", async () => {
-    await writeAtom(spaceStorageKey(PROMPT_HISTORY_ATOM_KEY), { "thread-1": ["older", "newer"] });
+    await writeAtom(spaceStorageKey(PROMPT_HISTORY_STORAGE_KEY), {
+      "thread-1": ["older", "newer"],
+    });
     const controllerRef: { current: FakeComposerController | null } = { current: null };
 
     renderWithMaitai(<PromptHistoryHarness controllerRef={controllerRef} />);
@@ -340,7 +346,7 @@ describe("useThreadComposerPromptHistoryRecall", () => {
   });
 
   test("lets the latest queued follow-up consume ArrowUp before history recall", async () => {
-    await writeAtom(spaceStorageKey(PROMPT_HISTORY_ATOM_KEY), { "thread-1": ["history"] });
+    await writeAtom(spaceStorageKey(PROMPT_HISTORY_STORAGE_KEY), { "thread-1": ["history"] });
     const controllerRef: { current: FakeComposerController | null } = { current: null };
     let queueSelections = 0;
 

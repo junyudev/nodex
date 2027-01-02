@@ -159,6 +159,63 @@ const RECOMPUTE_INTERVAL_MULTIPLE = 20;
 export const mayRecompute = (sinceComputedMs: number, computeMs: number) =>
   sinceComputedMs >= Math.max(MIN_RECOMPUTE_INTERVAL_MS, computeMs * RECOMPUTE_INTERVAL_MULTIPLE);
 
+/** Reads and writes that hold for every pass over the ledger. */
+const makeLedgerWrites = (sql: SqlClient.SqlClient) => {
+  const readMeta = (key: string) =>
+    sql<{ readonly value: string }>`SELECT value FROM usage_ledger_meta WHERE key = ${key}`.pipe(
+      Effect.map((rows) => rows[0]?.value ?? null),
+    );
+  const readAccess = readMeta(HISTORY_ACCESS_KEY).pipe(
+    Effect.map((value): AgentHistoryAccess => (value === "granted" ? "granted" : "unset")),
+  );
+  /** Whatever reaches the ledger commits only while access is still granted. */
+  const whileGranted = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        if ((yield* readAccess) !== "granted") return yield* new HistoryAccessWithdrawn();
+        return yield* write;
+      }),
+    );
+  /** Keeps its own copy of finished turns, so deleting a conversation never lowers a record. */
+  const mirrorTurns = Effect.gen(function* () {
+    const rows = yield* sql<{
+      readonly id: string;
+      readonly started: string | null;
+      readonly completed: string | null;
+    }>`
+      SELECT t.provider_turn_id AS id,
+        json_extract(t.payload_json, '$.startedAt') AS started,
+        json_extract(t.payload_json, '$.completedAt') AS completed
+      FROM orchestration_v2_projection_provider_turns t
+      LEFT JOIN usage_ledger_turns known ON known.provider_turn_id = t.provider_turn_id
+      WHERE known.provider_turn_id IS NULL
+        AND json_extract(t.payload_json, '$.completedAt') IS NOT NULL
+    `;
+    if (rows.length === 0) return false;
+    yield* whileGranted(
+      Effect.gen(function* () {
+        for (const row of rows) {
+          const startedMs = row.started === null ? Number.NaN : Date.parse(row.started);
+          const completedMs = row.completed === null ? Number.NaN : Date.parse(row.completed);
+          if (!Number.isFinite(startedMs) || !Number.isFinite(completedMs)) continue;
+          yield* sql`
+            INSERT OR IGNORE INTO usage_ledger_turns (provider_turn_id, started_ms, completed_ms)
+            VALUES (${row.id}, ${startedMs}, ${completedMs})
+          `;
+        }
+      }),
+    );
+    return true;
+  });
+
+  return { readMeta, readAccess, whileGranted, mirrorTurns };
+};
+
+/** Records what is about to be erased, once the person let Nodex read their history. */
+export const recordFinishedTurns = Effect.gen(function* () {
+  yield* makeLedgerWrites(yield* SqlClient.SqlClient).mirrorTurns;
+}).pipe(Effect.catchTag("HistoryAccessWithdrawn", () => Effect.void));
+
 export interface UsageLedgerOptions {
   readonly scope: Scope.Scope;
   readonly rates: ModelRates;
@@ -191,25 +248,10 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     rates.revision,
     (usage, prices) => usage + prices,
   );
-  const readMeta = (key: string) =>
-    sql<{ readonly value: string }>`SELECT value FROM usage_ledger_meta WHERE key = ${key}`.pipe(
-      Effect.map((rows) => rows[0]?.value ?? null),
-    );
+  const { readMeta, readAccess, whileGranted, mirrorTurns } = makeLedgerWrites(sql);
   const writeMeta = (key: string, value: string) =>
     sql`INSERT INTO usage_ledger_meta (key, value) VALUES (${key}, ${value})
         ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
-
-  const readAccess = readMeta(HISTORY_ACCESS_KEY).pipe(
-    Effect.map((value): AgentHistoryAccess => (value === "granted" ? "granted" : "unset")),
-  );
-  /** Whatever reaches the ledger commits only while access is still granted. */
-  const whileGranted = <A, E, R>(write: Effect.Effect<A, E, R>) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        if ((yield* readAccess) !== "granted") return yield* new HistoryAccessWithdrawn();
-        return yield* write;
-      }),
-    );
 
   const readSources = readMeta(SOURCES_KEY).pipe(
     Effect.map((value): readonly UsageSource[] =>
@@ -393,40 +435,6 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     );
   });
 
-  /** Keeps its own copy of finished turns, so deleting a conversation never lowers a record. */
-  const mirrorTurns = Effect.gen(function* () {
-    const rows = yield* sql<{
-      readonly id: string;
-      readonly started: string | null;
-      readonly completed: string | null;
-    }>`
-      SELECT t.provider_turn_id AS id,
-        json_extract(t.payload_json, '$.startedAt') AS started,
-        json_extract(t.payload_json, '$.completedAt') AS completed
-      FROM orchestration_v2_projection_provider_turns t
-      LEFT JOIN usage_ledger_turns known ON known.provider_turn_id = t.provider_turn_id
-      WHERE known.provider_turn_id IS NULL
-        AND json_extract(t.payload_json, '$.completedAt') IS NOT NULL
-    `;
-    if (rows.length === 0) return;
-    yield* whileGranted(
-      Effect.forEach(
-        rows,
-        (row) => {
-          const startedMs = row.started === null ? Number.NaN : Date.parse(row.started);
-          const completedMs = row.completed === null ? Number.NaN : Date.parse(row.completed);
-          if (!Number.isFinite(startedMs) || !Number.isFinite(completedMs)) return Effect.void;
-          return sql`
-            INSERT OR IGNORE INTO usage_ledger_turns (provider_turn_id, started_ms, completed_ms)
-            VALUES (${row.id}, ${startedMs}, ${completedMs})
-          `;
-        },
-        { discard: true },
-      ),
-    );
-    yield* bump;
-  });
-
   const scanOnce = Effect.gen(function* () {
     const sources = yield* readSources;
     const { candidates, failed } = yield* listCandidates(sources);
@@ -491,7 +499,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
       const spentMs = (yield* Clock.currentTimeMillis) - startedMs;
       yield* Effect.sleep(Math.min(spentMs * SCAN_REST_RATIO, MAX_SCAN_REST_MS));
     }
-    yield* mirrorTurns;
+    if (yield* mirrorTurns) yield* bump;
     const finishedAtMs = yield* Clock.currentTimeMillis;
     yield* Ref.update(progress, (value) => ({ ...value, state: "idle" as const, finishedAtMs }));
     yield* bump;

@@ -86,6 +86,8 @@ export class ServerConfig extends Context.Service<
     readonly port: number;
     readonly host: string | undefined;
     readonly cwd: string;
+    /** Where the Host saves a file attached without a path of its own. */
+    readonly hostFilesDir?: string | undefined;
     readonly baseDir: string;
     readonly staticDir: string | undefined;
     readonly devUrl: URL | undefined;

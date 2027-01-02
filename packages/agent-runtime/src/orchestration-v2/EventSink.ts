@@ -332,6 +332,11 @@ export interface EventSinkV2Shape {
      */
     readonly capturedCursor?: boolean;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
+  /**
+   * Records nothing but deletion for these Threads from here on, so a late provider event cannot
+   * bring back what erasing them removes. No process of theirs outlives this one.
+   */
+  readonly sealThreads: (threadIds: ReadonlyArray<ThreadId>) => Effect.Effect<void>;
   readonly latestSequence: (input?: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<number, EventSinkV2Error>;
@@ -370,6 +375,24 @@ const layerBase: Layer.Layer<
       OrchestrationV2DomainEvent["type"],
       PubSub.PubSub<OrchestrationV2StoredEvent>
     >();
+    const sealedThreads = new Set<ThreadId>();
+    const append: EventStore.EventStoreV2Shape["append"] = (input) =>
+      eventStore.append(
+        sealedThreads.size === 0
+          ? input
+          : {
+              ...input,
+              events: input.events.filter(
+                (event) => event.type === "thread.deleted" || !sealedThreads.has(event.threadId),
+              ),
+            },
+      );
+    const enqueue: EffectOutbox.EffectOutboxV2Shape["enqueue"] = (effects) =>
+      effectOutbox.enqueue(
+        sealedThreads.size === 0
+          ? effects
+          : effects.filter((effect) => !sealedThreads.has(effect.threadId)),
+      );
     const publishLiveEvents = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
       Effect.gen(function* () {
         yield* PubSub.publishAll(liveEvents, events);
@@ -958,7 +981,7 @@ const layerBase: Layer.Layer<
             sameGoal(current.goal ?? null, offered.goal ?? null)
           )
             return [];
-          const committed = yield* eventStore.append({
+          const committed = yield* append({
             commandId,
             events: [
               {
@@ -1005,7 +1028,7 @@ const layerBase: Layer.Layer<
             JSON.stringify(pendingBackgroundTasks)
           )
             return { bound: true, events: [] };
-          const committed = yield* eventStore.append({
+          const committed = yield* append({
             events: [
               {
                 ...event,
@@ -1094,12 +1117,12 @@ const layerBase: Layer.Layer<
               ? yield* guardProviderRequests(events)
               : events,
           );
-          const committed = yield* eventStore.append({
+          const committed = yield* append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: yield* clearRetiredSessionRosters(normalized),
           });
           yield* applyStoredEvents(committed);
-          yield* effectOutbox.enqueue(input.effects);
+          yield* enqueue(input.effects);
           return committed;
         }),
         (storedEvents) =>
@@ -1179,12 +1202,12 @@ const layerBase: Layer.Layer<
                 ? yield* guardProviderRequests(input.events)
                 : input.events,
             );
-            const storedEvents = yield* eventStore.append({
+            const storedEvents = yield* append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
               events: normalized,
             });
             yield* applyStoredEvents(storedEvents);
-            yield* effectOutbox.enqueue(input.effects ?? []);
+            yield* enqueue(input.effects ?? []);
             return { committed: true as const, storedEvents };
           }),
           (result) =>
@@ -1245,7 +1268,7 @@ const layerBase: Layer.Layer<
               ? yield* guardProviderRequests(input.events)
               : input.events,
           );
-          const storedEvents = yield* eventStore.append({
+          const storedEvents = yield* append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
@@ -1331,7 +1354,7 @@ const layerBase: Layer.Layer<
               input.updateDelegatedCompletionOnlyRunId,
             ),
           );
-          const storedEvents = yield* eventStore.append({
+          const storedEvents = yield* append({
             commandId: input.commandId,
             events: normalized,
           });
@@ -1347,7 +1370,7 @@ const layerBase: Layer.Layer<
             yield* RunAdmission.activate(input.threadId, "person").pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
             );
-          yield* effectOutbox.enqueue(input.effects);
+          yield* enqueue(input.effects);
           const advancedEffectCount = yield* effectOutbox.advance(input.advanceEffectIds ?? []);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -1710,6 +1733,10 @@ const layerBase: Layer.Layer<
               : commit.basis.textHead(threadId, itemId),
         ).pipe(Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause }))),
       withProviderBatch,
+      sealThreads: (threadIds) =>
+        Effect.sync(() => {
+          for (const threadId of threadIds) sealedThreads.add(threadId);
+        }),
       writeProviderBackgroundTasks,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(

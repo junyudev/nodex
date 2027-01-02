@@ -1,3 +1,5 @@
+import * as NodePath from "node:path";
+
 import { ModelPolicySchema, type ModelPolicy } from "../../../../src/shared/model-policy.ts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -12,6 +14,7 @@ export interface AgentRuntimeBootstrap {
   readonly type: "bootstrap";
   readonly composerPredictions?: boolean;
   readonly automaticWorkAtOnce?: number;
+  readonly hostFilesDir?: string;
   readonly pausedThreadIds?: ReadonlyArray<string>;
   readonly modelPolicy?: ModelPolicy;
   readonly subagentsMayDelegate?: boolean;
@@ -33,6 +36,7 @@ export async function readAgentRuntimeBootstrap(
     | "host"
     | "composerPredictions"
     | "automaticWorkAtOnce"
+    | "hostFilesDir"
     | "pausedThreadIds"
     | "modelPolicy"
     | "subagentsMayDelegate"
@@ -50,6 +54,11 @@ export async function readAgentRuntimeBootstrap(
     throw new Error("Agent Runtime expected a bootstrap frame first.");
   if (frame.hostTools !== undefined && !Array.isArray(frame.hostTools))
     throw new Error("Agent Runtime bootstrap host tools must be a list.");
+  if (
+    frame.hostFilesDir !== undefined &&
+    (typeof frame.hostFilesDir !== "string" || !NodePath.isAbsolute(frame.hostFilesDir))
+  )
+    throw new Error("Agent Runtime bootstrap host files directory must be an absolute path.");
   if (frame.subagentsMayDelegate !== undefined && typeof frame.subagentsMayDelegate !== "boolean")
     throw new Error("Agent Runtime bootstrap delegation setting must be a boolean.");
   if (
@@ -70,6 +79,7 @@ export async function readAgentRuntimeBootstrap(
     ...(bootstrap.automaticWorkAtOnce === undefined
       ? {}
       : { automaticWorkAtOnce: bootstrap.automaticWorkAtOnce }),
+    ...(bootstrap.hostFilesDir === undefined ? {} : { hostFilesDir: bootstrap.hostFilesDir }),
     ...(bootstrap.modelPolicy === undefined
       ? {}
       : { modelPolicy: ModelPolicySchema.parse(bootstrap.modelPolicy) }),

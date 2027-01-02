@@ -1,7 +1,10 @@
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { AgentRuntimeDeletionImpact } from "../../../shared/agent-runtime-api";
 import type { CodexSidebarSnapshot, CodexSidebarThreadItem, Project } from "../../../shared/types";
-import { render } from "../../test/dom";
+import { agentRuntimeRuntime } from "../../lib/agent-runtime-runtime";
+import { renderWithAppMaitai } from "../../test/app-maitai";
+import { TestQueryProvider } from "../../test/query";
 import { ArchivedChatsSettingsPage } from "./archived-chats-settings-page";
 
 const invoke = vi.fn();
@@ -27,7 +30,8 @@ vi.mock("@/lib/api", () => ({
 
 vi.mock("@/lib/workspace-catalog-commands", () => ({
   workspaceSessionCommands: {
-    delete: (sessionId: string) => workspaceSessionCommand("delete", sessionId),
+    delete: (sessionId: string, input: { readonly keepFiles: boolean }) =>
+      workspaceSessionCommand("delete", sessionId, input),
     unarchive: (sessionId: string) => workspaceSessionCommand("unarchive", sessionId),
   },
 }));
@@ -84,9 +88,24 @@ function snapshot(items: CodexSidebarThreadItem[]): CodexSidebarSnapshot {
 
 const projects = [{ id: "project-a", name: "Nodex" }] as Project[];
 
+const onOpenThread = vi.fn();
+/** What deleting each Session takes along, where a test says so. */
+const impacts = new Map<string, Partial<AgentRuntimeDeletionImpact>>();
+
+/** Opens a confirmation and waits until it knows what the deletion takes along. */
+async function confirmDeletion(view: ReturnType<typeof renderPage>, trigger: string, name: string) {
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: trigger }));
+  });
+  await waitFor(() =>
+    expect(view.getByRole("button", { name }).hasAttribute("disabled")).toBe(false),
+  );
+}
+
 function renderPage() {
-  return render(
+  return renderWithAppMaitai(
     <ArchivedChatsSettingsPage
+      onOpenThread={onOpenThread}
       activeProjectId={null}
       browserAnchor={null}
       browserDetail={null}
@@ -108,6 +127,7 @@ function renderPage() {
       worktreeAutoBranchPrefix="codex/"
       worktreeStartMode="autoBranch"
     />,
+    { wrapper: TestQueryProvider },
   );
 }
 
@@ -120,6 +140,17 @@ describe("Archived chats settings", () => {
     successToast.mockReset();
     infoToast.mockReset();
     dangerToast.mockReset();
+    onOpenThread.mockReset();
+    impacts.clear();
+    vi.spyOn(agentRuntimeRuntime, "deletionImpact").mockImplementation(async ({ sessionIds }) =>
+      sessionIds.map((sessionId) => ({
+        sessionId,
+        forks: [],
+        files: [],
+        historyKeptBy: [],
+        ...impacts.get(sessionId),
+      })),
+    );
   });
 
   test("groups and sorts archived chats with the Settings pickers", async () => {
@@ -201,8 +232,8 @@ describe("Archived chats settings", () => {
       expect(infoToast).toHaveBeenCalledWith("Unarchived chat", expect.anything()),
     );
 
-    fireEvent.click(view.getByRole("button", { name: "Delete archived chat Beta task" }));
-    expect(view.getByRole("dialog")).toBeTruthy();
+    await confirmDeletion(view, "Delete archived chat Beta task", "Delete");
+    expect(view.getByRole("dialog", { name: "Delete “Beta task”?" })).toBeTruthy();
     expect(invoke).not.toHaveBeenCalledWith("codex:thread:delete-archived", "beta");
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: "Delete" }));
@@ -243,12 +274,14 @@ describe("Archived chats settings", () => {
     });
     const deleteView = renderPage();
     expect(await deleteView.findByText("ACP task")).toBeTruthy();
-    fireEvent.click(deleteView.getByRole("button", { name: "Delete archived chat ACP task" }));
+    await confirmDeletion(deleteView, "Delete archived chat ACP task", "Delete");
     await act(async () => {
       fireEvent.click(deleteView.getByRole("button", { name: "Delete" }));
     });
     await waitFor(() =>
-      expect(workspaceSessionCommand).toHaveBeenCalledWith("delete", "session-acp"),
+      expect(workspaceSessionCommand).toHaveBeenCalledWith("delete", "session-acp", {
+        keepFiles: false,
+      }),
     );
     expect(invoke).not.toHaveBeenCalledWith("codex:thread:delete-archived", "acp-thread");
   });
@@ -267,9 +300,7 @@ describe("Archived chats settings", () => {
     });
     const view = renderPage();
     expect(await view.findByText("Chat alpha")).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Delete all" }));
-    });
+    await confirmDeletion(view, "Delete all", "Delete");
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: "Delete" }));
     });
@@ -283,7 +314,7 @@ describe("Archived chats settings", () => {
     }
     await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
     expect(deleted).toEqual(["alpha", "beta", "gamma"]);
-    expect(successToast).toHaveBeenCalledWith("Deleted 3 archived chats");
+    expect(successToast).toHaveBeenCalledWith("Deleted 3 chats", undefined);
     expect(dangerToast).not.toHaveBeenCalled();
   });
 
@@ -308,9 +339,7 @@ describe("Archived chats settings", () => {
     });
     const view = renderPage();
     expect(await view.findByText("Chat alpha")).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Delete all" }));
-    });
+    await confirmDeletion(view, "Delete all", "Delete");
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: "Delete" }));
     });
@@ -327,9 +356,77 @@ describe("Archived chats settings", () => {
     expect(view.queryByText("Chat alpha")).toBeNull();
     expect(view.getByText("Chat beta")).toBeTruthy();
     expect(view.getByText("Chat gamma")).toBeTruthy();
-    expect(dangerToast).toHaveBeenCalledWith("Failed to delete archived chats", {
+    expect(dangerToast).toHaveBeenCalledWith("Couldn’t delete all of the chats", {
       description: "beta is still in use",
     });
     expect(successToast).not.toHaveBeenCalled();
+  });
+
+  const runtimeChat = (id: string) =>
+    chat(`thread-${id}`, { title: `Chat ${id}`, sessionId: id, runtimeBound: true });
+  const fork = (id: string) => ({ sessionId: id, threadId: `thread-${id}`, title: `Chat ${id}` });
+  const sent = (...names: string[]) => names.map((name) => ({ name, sizeBytes: 10 }));
+  const deletions = () =>
+    workspaceSessionCommand.mock.calls.filter(([command]) => command === "delete");
+
+  test("shows the forks that use a chat and deletes them before it, keeping files if asked", async () => {
+    invoke.mockResolvedValue(snapshot([runtimeChat("source")]));
+    impacts.set("source", { forks: [fork("fork"), fork("fork-of-fork")], files: sent("a.txt") });
+    impacts.set("fork", { forks: [fork("fork-of-fork")], files: sent("b.pdf", "c.json") });
+    impacts.set("fork-of-fork", { historyKeptBy: ["Cursor"] });
+    const view = renderPage();
+    await view.findByText("Chat source");
+
+    await confirmDeletion(view, "Delete archived chat Chat source", "Delete all 3 chats");
+    expect(view.getByText(/history Cursor may keep/u)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Open Chat fork" }));
+    });
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("thread-fork");
+    expect(view.queryByRole("dialog")).toBeNull();
+    expect(deletions()).toEqual([]);
+
+    await confirmDeletion(view, "Delete archived chat Chat source", "Delete all 3 chats");
+    const files = view.getByRole("checkbox", { name: /^Also delete the 3 files/u });
+    expect(files.getAttribute("aria-checked")).toBe("true");
+    await act(async () => {
+      fireEvent.click(files);
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Delete all 3 chats" }));
+    });
+    await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
+    expect(deletions()).toEqual(
+      ["fork-of-fork", "fork", "source"].map((id) => ["delete", id, { keepFiles: true }]),
+    );
+    expect(successToast).toHaveBeenCalledWith("Deleted 3 chats", {
+      description: "3 files are now in the Library",
+      action: expect.objectContaining({ label: "View" }),
+    });
+
+    // The next deletion starts from the last choice.
+    await act(async () => view.unmount());
+    const reopened = renderPage();
+    await reopened.findByText("Chat source");
+    await confirmDeletion(reopened, "Delete archived chat Chat source", "Delete all 3 chats");
+    expect(reopened.getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("deletes what it can of a group and names the chats a fork outside it holds", async () => {
+    invoke.mockResolvedValue(snapshot(["source", "fork", "held"].map((id) => runtimeChat(id))));
+    impacts.set("source", { forks: [fork("fork")] });
+    impacts.set("held", { forks: [fork("outside")], files: sent("kept.txt") });
+    const view = renderPage();
+    await view.findByText("Chat source");
+
+    await confirmDeletion(view, "Delete all", "Delete");
+    expect(view.getByText("Used by “Chat outside”")).toBeTruthy();
+    expect(view.queryByRole("checkbox")).toBeNull();
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Delete" }));
+    });
+    await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
+    expect(deletions().map(([, id]) => id)).toEqual(["fork", "source"]);
+    expect(view.getByText("Chat held")).toBeTruthy();
   });
 });

@@ -881,7 +881,7 @@ export interface ProviderAdapterV2ForkThreadInput {
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
 }
 
-/** Disposes only a verified temporary conversation after its execution has stopped. */
+/** A conversation Nodex started, to delete from the Agent's own history once it has stopped. */
 export interface ProviderAdapterV2DiscardThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
@@ -1176,9 +1176,12 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;
+    /** Absent when the Agent cannot delete a conversation from its own history. */
     readonly discardThread?: (
       input: ProviderAdapterV2DiscardThreadInput,
     ) => Effect.Effect<void, ProviderAdapterV2Error>;
+    /** Its protocol leaves deletion to each Agent, and only a running one says whether it can. */
+    readonly discardMayBeUnsupported?: true;
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;

@@ -1,4 +1,3 @@
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -6,11 +5,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
+import { makeDutyCycle } from "./DutyCycle.ts";
 
 // Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
-const SLICE_NANOS = 25_000_000n;
-const FOREGROUND_SHARE = 9;
 
 /**
  * Keeps the execution store's size proportional to its current history. Both lanes wait for
@@ -20,17 +18,6 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-
-    // Keeps maintenance at 10% duty on the writer, including pages that exceed the budget.
-    const makeDutyCycle = Effect.gen(function* () {
-      let sliceStarted = yield* Clock.monotonicTimeNanos;
-      return Effect.gen(function* () {
-        const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
-        if (elapsed < SLICE_NANOS) return;
-        yield* Effect.sleep((Number(elapsed) / 1_000_000) * FOREGROUND_SHARE);
-        sliceStarted = yield* Clock.monotonicTimeNanos;
-      });
-    });
 
     const prune = Effect.gen(function* () {
       const result = yield* maintenance.pruneEventStore(yield* makeDutyCycle);

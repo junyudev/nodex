@@ -41,7 +41,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     /** Next RunAttempt ordinal: never reuse an effect identity when a streak resets. */
     attemptOrdinal: PositiveInt,
   }),
-  Schema.Struct({ type: Schema.Literal("side-chat.discard-native") }),
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
@@ -144,10 +143,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("preview.cleanup"),
   }),
-  Schema.Struct({
-    type: Schema.Literal("attachment.cleanup"),
-    attachmentIds: Schema.Array(Schema.String),
-  }),
   /** Follows a Stop: sends `thread.stop` to every delegated task under the stopped thread. */
   Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
@@ -162,12 +157,10 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "queue.wake",
   "provider-runtime.continue",
   "provider-session.detach",
-  "side-chat.discard-native",
   "provider-thread.rollback",
   "checkpoint.capture",
   "terminal.cleanup",
   "preview.cleanup",
-  "attachment.cleanup",
   "delegated-tasks.stop",
   // Replays after process loss settle the vanished owner; ordinary Stop attempts never retry.
   "provider-task.stop",
@@ -409,7 +402,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           OR (candidate.effect_type = 'runtime-request.respond'
             AND json_extract(candidate.payload_json, '$.providerSessionId') IS NULL)
           OR (
-            (candidate.effect_type IN ('provider-turn.interrupt','provider-task.stop','provider-session.detach','delegated-tasks.stop','checkpoint.capture','side-chat.discard-native') OR NOT ${ExecutionPause.heldSql(sql, sql`candidate.thread_id`)})
+            (candidate.effect_type IN ('provider-turn.interrupt','provider-task.stop','provider-session.detach','delegated-tasks.stop','checkpoint.capture','terminal.cleanup','preview.cleanup') OR NOT ${ExecutionPause.heldSql(sql, sql`candidate.thread_id`)})
             AND (${deadlineNow === undefined ? sql`0` : sql`candidate.available_at > ${deadlineNow}`} OR candidate.effect_type <> 'provider-turn.start'
               OR NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs run
                 WHERE run.run_id = json_extract(candidate.payload_json, '$.runId')

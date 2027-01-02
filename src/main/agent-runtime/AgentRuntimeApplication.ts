@@ -165,7 +165,12 @@ export type {
   AgentRuntimeSessionTarget,
   AgentRuntimeConversation,
 } from "../../shared/agent-runtime-api";
-import { agentExecutionThreadId, isNativeCodexThreadId } from "../../shared/agent-runtime-api";
+import {
+  agentExecutionThreadId,
+  isNativeCodexThreadId,
+  type AgentRuntimeDeletionImpact,
+} from "../../shared/agent-runtime-api";
+import { CHAT_HISTORY_IN_USE } from "../../shared/chat-deletion";
 import { type ConversationIdentity } from "../../shared/conversation-identity";
 import {
   agentRuntimeWorkSelection,
@@ -313,6 +318,12 @@ export interface AgentRuntimeApplicationOptions {
     "claim" | "prepare"
   >;
   readonly presentation?: CodexTurnPresentation["Service"];
+  /** Saves a file the person sent in a chat to the Library, which then owns it. */
+  readonly keepChatFile?: (file: {
+    readonly name: string;
+    readonly mimeType: string;
+    readonly path: string;
+  }) => Effect.Effect<void, unknown>;
   /** Remove empty generated folders handed back by a committed Session deletion. */
   readonly cleanDeletedChatFolders?: (
     folders: readonly import("@nodex/core-protocol").components["schemas"]["ChatFolder"][],
@@ -323,8 +334,8 @@ export interface AgentRuntimeApplicationOptions {
     action: "archive" | "delete",
   ) => Effect.Effect<void>;
   readonly releaseDesktopSession?: (sessionId: string) => Effect.Effect<void>;
-  /** Files and state a deleted chat's replies left in the Profile, such as the views it drew. */
-  readonly forgetReplies?: (chat: {
+  /** What a deleted chat left in the Profile: views its replies drew and what the person typed. */
+  readonly forgetChat?: (chat: {
     readonly sessionId: string;
     readonly threadId: string;
   }) => Effect.Effect<void>;
@@ -4748,7 +4759,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     if (settled?.deletedAt === null)
       return yield* failure("cleanup", "Execution deletion has not committed");
     yield* (
-      options.forgetReplies?.({
+      options.forgetChat?.({
         sessionId: cleanup.session_id,
         threadId: cleanup.runtime_thread_id,
       }) ?? Effect.void
@@ -4968,7 +4979,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     return result;
   });
   const deleteSessionContent = Effect.fn("AgentRuntimeApplication.deleteSessionContent")(function* (
-    command: ProjectSessionDeleteCommandInput,
+    command: Parameters<typeof workspace.deleteProjectSession>[0],
   ) {
     const result = yield* workspace.deleteProjectSession(command);
     yield* options.releaseDesktopSession?.(command.payload.sessionId) ?? Effect.void;
@@ -5005,11 +5016,104 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       yield* clean(unused);
     },
   );
+  /** What deleting a chat takes along, and the chats that keep it from being deleted. */
+  const readDeletion = Effect.fn("AgentRuntimeApplication.readDeletion")(function* (
+    sessionId: string,
+  ) {
+    const binding = yield* lookupDestinationBinding(sessionId);
+    if (!binding) return { forks: [], files: [], historyKeptBy: [] };
+    const connection = yield* options.connect;
+    if (binding.runtime_id !== connection.identity.runtimeId)
+      return yield* failure("delete-session", "Session belongs to another runtime");
+    const impact = yield* connection.request("thread.deletion-impact", {
+      threadId: binding.runtime_thread_id,
+    });
+    const forks = yield* Effect.forEach(
+      impact.forks,
+      (fork) =>
+        Effect.gen(function* () {
+          const found = yield* host(
+            core.workspace.read({
+              kind: "agent_runtime_session_binding_by_execution",
+              runtime_id: connection.identity.runtimeId,
+              runtime_thread_id: fork.threadId,
+            }),
+          );
+          // A fork whose Session is gone is being deleted too; its history waits for that.
+          if (found.value.kind !== "agent_runtime_session_binding" || !found.value.binding)
+            return [];
+          const session = yield* workspace.getProjectSession(found.value.binding.session_id);
+          if (!session) return [];
+          return [{ sessionId: session.id, threadId: fork.threadId, title: session.displayTitle }];
+        }),
+      { concurrency: 4 },
+    );
+    return { forks: forks.flat(), files: impact.files, historyKeptBy: impact.historyKeptBy };
+  });
+  const deletionImpact = Effect.fn("AgentRuntimeApplication.deletionImpact")(function* (input: {
+    readonly sessionIds: readonly string[];
+  }) {
+    const runtimeExists = !options.runtimeExists || (yield* options.runtimeExists);
+    const impacts = yield* Effect.forEach(
+      input.sessionIds,
+      (sessionId) =>
+        Effect.gen(function* () {
+          if (!validId(sessionId)) return yield* failure("session", "Session identity is invalid");
+          yield* authorizeSession(sessionId);
+          return {
+            sessionId,
+            ...(runtimeExists
+              ? yield* readDeletion(sessionId)
+              : { forks: [], files: [], historyKeptBy: [] }),
+          };
+        }),
+      { concurrency: 4 },
+    );
+    const keeping = new Map(
+      impacts.flatMap((impact) =>
+        impact.historyKeptBy.map((agent) => [agent.providerInstanceId, agent.driver] as const),
+      ),
+    );
+    const providers =
+      keeping.size === 0
+        ? []
+        : yield* options.connect.pipe(
+            Effect.flatMap((connection) =>
+              connection.request("providers.read", { instanceIds: [...keeping.keys()] }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
+    const nameOf = (instanceId: string) =>
+      providers.find((provider) => provider.instanceId === instanceId)?.displayName ??
+      agentDefinition(keeping.get(instanceId)!).label;
+    return impacts.map(({ sessionId, forks, files, historyKeptBy }) => ({
+      sessionId,
+      forks,
+      files: files.map(({ name, sizeBytes }) => ({ name, sizeBytes })),
+      historyKeptBy: [...new Set(historyKeptBy.map((agent) => nameOf(agent.providerInstanceId)))],
+    })) satisfies readonly AgentRuntimeDeletionImpact[];
+  });
   const deleteSession = Effect.fn("AgentRuntimeApplication.deleteSession")(function* (
     command: ProjectSessionDeleteCommandInput,
   ) {
-    const result = yield* deleteSessionContent(command);
     const runtimeExists = !options.runtimeExists || (yield* options.runtimeExists);
+    if (runtimeExists) {
+      // Read again here: a fork can appear while the person decides.
+      const { forks, files } = yield* readDeletion(command.payload.sessionId);
+      if (forks.length > 0)
+        return yield* new AgentRuntimeApplicationError({
+          operation: "delete-session",
+          message: CHAT_HISTORY_IN_USE.defaultMessage,
+          displayMessageId: CHAT_HISTORY_IN_USE.id,
+          admissionRejected: true,
+        });
+      if (command.payload.keepFiles)
+        for (const file of files)
+          yield* (
+            options.keepChatFile?.(file) ?? failure("delete-session", "The Library is unavailable")
+          );
+    }
+    const result = yield* deleteSessionContent(command);
     if (runtimeExists)
       yield* afterCommit(
         command.operationId,
@@ -5538,6 +5642,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         command.payload.sessionId,
         archiveSession(command, false),
       ),
+    deletionImpact: (input: Parameters<typeof deletionImpact>[0]) =>
+      ownedOpenRead("deletion-impact", deletionImpact(input)),
     deleteSession: (command: ProjectSessionDeleteCommandInput) =>
       withSessionLifecycle("delete-session", command.payload.sessionId, deleteSession(command)),
     setSessionsSettled: (command: ProjectSessionSettledCommandInput) =>
@@ -5658,7 +5764,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               return yield* failure("delete-side-chat", "Only a side chat can be deleted this way");
             yield* deleteSession({
               operationId: createOperationId("agent-runtime.delete-side-chat"),
-              payload: { sessionId: input.sessionId },
+              payload: { sessionId: input.sessionId, keepFiles: input.keepFiles === true },
             });
             return { deleted: true };
           }),

@@ -254,7 +254,6 @@ it.effect(
           getProjectExecutionActivity: () => Effect.die("unused project activity"),
           getPlan: () => Effect.die("unused"),
           hasUnpairedRunInterruptRequest: () => Effect.die("unused interrupt read"),
-          getThreadAttachmentIds: () => Effect.die("Unused attachment lookup"),
           searchThread: () => Effect.die("unused"),
           searchThreadStream: () => Stream.empty,
           getThreadHistoryPage: () => Effect.die("unused"),
@@ -310,7 +309,6 @@ it.effect(
           busyInstances: Effect.succeed(new Set()),
           busyThreads: Effect.succeed(new Map()),
           shutdown: Effect.void,
-          discardSideChatNative: () => Effect.void,
           open: () => Effect.die("unused open"),
           get: (providerSessionId) =>
             Effect.succeed(

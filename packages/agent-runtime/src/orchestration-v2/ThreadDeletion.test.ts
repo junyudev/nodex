@@ -182,9 +182,6 @@ it.effect("cancels active work without reviving a run while disposing delegated 
     const plan = yield* planThreadDeletion({
       command,
       projection,
-      attachmentIds: projection.messages.flatMap((message) =>
-        message.attachments.map((attachment) => attachment.id),
-      ),
       now: deletedAt,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
     });
@@ -225,7 +222,7 @@ it.effect("cancels active work without reviving a run while disposing delegated 
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
 
-it.effect("queues provider and resource cleanup and preserves an earlier deletion timestamp", () =>
+it.effect("stops what the conversation runs and preserves an earlier deletion timestamp", () =>
   Effect.gen(function* () {
     const base = makeProjection();
     const projection: OrchestrationV2ThreadProjection = {
@@ -243,35 +240,10 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         updatedAt: createdAt,
         lastError: null,
       })),
-      messages: [0, 1].map((index) => ({
-        id: MessageId.make(`message:attachment:${index}`),
-        threadId,
-        createdBy: "user",
-        creationSource: "web",
-        runId: null,
-        nodeId: null,
-        role: "user",
-        text: "Inspect this file",
-        attachments: [
-          {
-            type: "file",
-            id: "shared_file",
-            name: "input.txt",
-            mimeType: "text/plain",
-            sizeBytes: 10,
-          },
-        ],
-        streaming: false,
-        createdAt,
-        updatedAt: createdAt,
-      })),
     };
     const plan = yield* planThreadDeletion({
       command,
       projection,
-      attachmentIds: projection.messages.flatMap((message) =>
-        message.attachments.map((attachment) => attachment.id),
-      ),
       now: deletedAt,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
     });
@@ -292,47 +264,7 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         },
         { type: "terminal.cleanup" },
         { type: "preview.cleanup" },
-        { type: "attachment.cleanup", attachmentIds: ["shared_file"] },
       ],
     );
-  }).pipe(Effect.provide(IdAllocator.layer)),
-);
-
-it.effect("only side-chat deletion retains a retryable native-discard effect", () =>
-  Effect.gen(function* () {
-    const projection = makeProjection();
-    const allocator = yield* IdAllocator.IdAllocatorV2;
-    const ordinary = yield* planThreadDeletion({
-      command,
-      projection,
-      attachmentIds: [],
-      now: deletedAt,
-      idAllocator: allocator,
-    });
-    assert.isFalse(
-      ordinary.effects.some((effect) => effect.request.type === "side-chat.discard-native"),
-    );
-    const side = yield* planThreadDeletion({
-      command,
-      projection: {
-        ...projection,
-        thread: {
-          ...projection.thread,
-          sideChat: {
-            sourceThreadId: ThreadId.make("source"),
-            sourceRunId: null,
-            nativeFork: false,
-          },
-        },
-      },
-      attachmentIds: [],
-      now: deletedAt,
-      idAllocator: allocator,
-    });
-    const cleanup = side.effects.find(
-      (effect) => effect.request.type === "side-chat.discard-native",
-    )!;
-    assert.equal(cleanup.threadId, threadId);
-    assert.equal(cleanup.commandId, command.commandId);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );

@@ -9,7 +9,10 @@ import {
 import { SessionFolders } from "../../agent-backend/SessionFolders";
 import { AgentChatWorktrees } from "../../codex-application/AgentChatWorktrees";
 import { sessionFolderFromCore } from "../../core-client/project-workspace-adapter";
-import { ProjectSessionPlaceCommandSchema } from "../../../shared/schemas/session-order";
+import {
+  ProjectSessionDeleteCommandSchema,
+  ProjectSessionPlaceCommandSchema,
+} from "../../../shared/schemas/session-order";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RcMap from "effect/RcMap";
@@ -660,7 +663,13 @@ export const live: Layer.Layer<
     yield* handleLocalCommitCommand("project-sessions:delete", (event, command) =>
       authorize(event).pipe(
         Effect.andThen(
-          catalogCommand("project-sessions:delete", command, projectSessions.delete(command)),
+          catalogCommand(
+            "project-sessions:delete",
+            command,
+            run("project-sessions:delete", () =>
+              ProjectSessionDeleteCommandSchema.parse(command),
+            ).pipe(Effect.flatMap((parsed) => projectSessions.delete(parsed))),
+          ),
         ),
       ),
     );

@@ -32,6 +32,7 @@ import { CodexAppServerClientFactory } from "../orchestration-v2/Adapters/CodexA
 import { WINDOWS_SANDBOX_NOT_APPLICABLE } from "../provider/CodexWindowsSandbox.ts";
 import { pendingUserQuestionIds } from "./PendingUserQuestions.ts";
 import * as SessionStop from "./SessionStop.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import {
   ImportChatAttachmentsInput,
@@ -163,6 +164,7 @@ import { HostPresence } from "../provider/HostPresence.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as Configuration from "../config.ts";
 import * as ProviderConfiguration from "./ProviderConfiguration.ts";
+import * as DeletionImpact from "./DeletionImpact.ts";
 import * as ExecutionRoots from "./ExecutionRoots.ts";
 import * as StoreCoordinate from "./StoreCoordinate.ts";
 import * as AntigravityHistory from "./AntigravityHistory.ts";
@@ -291,6 +293,7 @@ const AgentRequest = Schema.Union([
   request("workflow-run.read", OrchestrationV2GetWorkflowRunInput),
   request("execution.roots", ExecutionRoots.Input),
   request("execution.workspace-in-use", ExecutionRoots.WorkspaceInUseInput),
+  request("thread.deletion-impact", DeletionImpact.Input),
   request(
     "usage.history.read",
     Schema.Struct({
@@ -1217,6 +1220,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const predictions = Option.getOrUndefined(yield* Effect.serviceOption(ClaudePredictions));
   const readAuthority = yield* Authority.make;
   const readNativeSessionAuthority = yield* Authority.makeNativeSession;
+  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const readWorkflowReport = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
     const handles = task.workflow?.runHandles;
@@ -1690,6 +1694,17 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "execution.workspace-in-use":
         return yield* ExecutionRoots.workspaceInUse(input.input).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
+        );
+      case "thread.deletion-impact":
+        return yield* DeletionImpact.read(input.input).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(Configuration.ServerConfig, configuration),
+          Effect.provideService(
+            ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+            providerAdapters,
+          ),
         );
       case "execution.roots":
         return yield* ExecutionRoots.read(input.input).pipe(
@@ -2219,8 +2234,6 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
               input.input.messageInvocation ?? {},
             ),
           );
-        if (input.input.command.type === "thread.delete")
-          yield* providerSessions.discardSideChatNative(input.input.command.threadId);
         return { sequence: result.sequence };
       }
       case "command.receipt": {

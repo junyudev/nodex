@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { rename } from "node:fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
+import { forgetChatInput } from "../agent-runtime/chat-input";
 import { PersistedAtomStore } from "./persisted-atoms";
+import { PROMPT_HISTORY_STORAGE_KEY } from "../../shared/prompt-history";
 import {
   COMPOSER_DRAFTS_STORAGE_KEY,
   EMPTY_COMPOSER_DRAFT,
@@ -337,6 +339,44 @@ describe("persisted atom local store", () => {
       expect(() => store.removeAtoms(["widget-state", " "], "clear", null)).toThrow();
       expect(() => store.removeAtoms(["widget-state"], " ", null)).toThrow();
       expect(store.readSnapshot()).toEqual(before);
+    });
+  });
+
+  test("forgets what was typed in one chat, in any Space, and nothing else", async () => {
+    await withTempStore(async (store, atomsPath) => {
+      const draft = (prompt: string) => ({ ...EMPTY_COMPOSER_DRAFT, prompt });
+      const team = { spaceId: "team", memberId: "member" };
+      const history = spaceStorageKeyFor(team, PROMPT_HISTORY_STORAGE_KEY);
+      const drafts = spaceStorageKeyFor(team, COMPOSER_DRAFTS_STORAGE_KEY);
+      const unscoped = ["from before histories had scopes"];
+      store.update({ key: PROMPT_HISTORY_STORAGE_KEY, value: unscoped });
+      store.update({
+        key: history,
+        value: {
+          version: 1,
+          histories: { gone: ["first"], "thread:gone": ["second"], kept: ["hello"] },
+        },
+      });
+      store.update({
+        key: drafts,
+        value: {
+          "app/chat:gone": draft("unsent"),
+          "local:thread:gone": draft("unsent"),
+          "session:kept": draft("still here"),
+        },
+      });
+
+      forgetChatInput(store, ["gone", "thread:gone"]);
+      await store.whenDurable();
+
+      expect(readFile(atomsPath)).toEqual({
+        [PROMPT_HISTORY_STORAGE_KEY]: unscoped,
+        [history]: { version: 1, histories: { kept: ["hello"] } },
+        [drafts]: { "session:kept": draft("still here") },
+      });
+      const { revision } = store.readSnapshot();
+      forgetChatInput(store, ["gone", "thread:gone"]);
+      expect(store.readSnapshot().revision).toBe(revision);
     });
   });
 

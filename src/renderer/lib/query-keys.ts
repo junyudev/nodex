@@ -39,6 +39,8 @@ export const queryKeys = {
       spaceQueryKey(["agentRuntime", "threadNow", threadId, follow] as const),
     providers: () => spaceQueryKey(["agentRuntime", "providers"] as const),
     creditWork: () => spaceQueryKey(["agentRuntime", "creditWork"] as const),
+    chatDeletion: (chatIds: readonly string[]) =>
+      spaceQueryKey(["agentRuntime", "chatDeletion", chatIds] as const),
     subscriptionUsage: () => spaceQueryKey(["agentRuntime", "subscriptionUsage"] as const),
     memberActionsAll: () => spaceQueryKey(["agentRuntime", "memberActions"] as const),
     memberActionsOf: (sessionId: string) =>

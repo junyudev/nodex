@@ -21,7 +21,7 @@ import {
   orchestrationEffectQueueWait,
 } from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalization.ts";
-import * as ResourceCleanupService from "./ResourceCleanup.ts";
+import * as ResourceCleanup from "./ResourceCleanup.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -99,7 +99,7 @@ export const layerExecutor: Layer.Layer<
   OrchestrationEffectExecutorV2,
   Effect.gen(function* () {
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
-    const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
+    const resourceCleanup = yield* ResourceCleanup.ResourceCleanupService;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const providerTurnControl = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
@@ -171,17 +171,6 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           }
-          case "side-chat.discard-native":
-            return providerSessions.discardSideChatNative(effect.threadId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
           case "provider-session.detach":
             return providerSessions
               .detach({
@@ -741,17 +730,6 @@ export const layerExecutor: Layer.Layer<
             );
           case "preview.cleanup":
             return resourceCleanup.cleanupPreviews(effect.threadId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
-          case "attachment.cleanup":
-            return resourceCleanup.cleanupAttachments(effect.request.attachmentIds).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({

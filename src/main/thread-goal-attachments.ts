@@ -292,6 +292,8 @@ export class PastedTextAttachmentManager {
     path: string,
   ): Promise<void> {
     await this.#fileSystem.removeFile(path);
+    // Each file has a folder of its own.
+    await this.#fileSystem.removeDirectory(this.#path.dirname(path));
     state.attachmentPaths.delete(path);
     state.pendingRemovalPaths.delete(path);
     state.textExcerptsByPath.delete(path);

@@ -368,7 +368,7 @@ describe("ProjectSessionCommands", () => {
         yield* commands.archive(target);
         yield* commands.unarchive(target);
         yield* commands.setPinned({ ...target, payload: { ...target.payload, pinned: true } });
-        yield* commands.delete(target);
+        yield* commands.delete({ ...target, payload: { ...target.payload, keepFiles: false } });
         assert.deepEqual(
           f.calls.map(({ method }) => method),
           ["rename", "archive", "unarchive", "pin", "delete"],
@@ -387,7 +387,10 @@ describe("ProjectSessionCommands", () => {
       return Effect.gen(function* () {
         const commands = yield* ProjectSessionCommands;
         const result = yield* commands
-          .delete({ operationId: "operation", payload: { sessionId: "session" } })
+          .delete({
+            operationId: "operation",
+            payload: { sessionId: "session", keepFiles: false },
+          })
           .pipe(Effect.result);
         assert.equal(result._tag, "Failure");
         if (result._tag === "Failure")
@@ -405,7 +408,10 @@ describe("ProjectSessionCommands", () => {
       return Effect.gen(function* () {
         const commands = yield* ProjectSessionCommands;
         const result = yield* commands
-          .delete({ operationId: "operation", payload: { sessionId: "session" } })
+          .delete({
+            operationId: "operation",
+            payload: { sessionId: "session", keepFiles: false },
+          })
           .pipe(Effect.result);
         assert.equal(result._tag, "Failure");
         assert.deepEqual(f.browsers, []);

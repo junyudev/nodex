@@ -479,7 +479,15 @@ export interface TemporaryAssetsService {
   ) => Promise<ManagedResourceSaveResult>;
   readonly materializeLocalResource: (localPath: string) => Promise<ManagedResourceSaveResult>;
   readonly readManagedAssetImage: (source: string) => ManagedAssetImageBytes;
+  /**
+   * Deletes the file saved for one draft, named by its source or its path. Anything else stays:
+   * a person's own file, and media shared by its content.
+   */
+  readonly release: (source: string) => Promise<void>;
 }
+
+/** Each upload is saved under an id of its own, so nothing else can hold the same file. */
+const UPLOAD_FILE_NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.[A-Za-z0-9]+)?$/u;
 
 /** Binds all managed-asset operations to one immutable Profile root. */
 export function makeTemporaryAssets(input: {
@@ -498,6 +506,13 @@ export function makeTemporaryAssets(input: {
     saveUploadedResource: (upload) => saveUploadedResourceAtRoot(upload, rootPath),
     materializeLocalResource: (localPath) => materializeLocalResourceAtRoot(localPath, rootPath),
     readManagedAssetImage: (source) => readManagedAssetImageAtRoot(source, rootPath),
+    release: async (source) => {
+      const fileName =
+        parseAssetSource(source)?.fileName ??
+        (path.dirname(source) === rootPath ? path.basename(source) : "");
+      if (UPLOAD_FILE_NAME.test(fileName))
+        await asyncFs.rm(path.join(rootPath, fileName), { force: true });
+    },
   };
   return Object.freeze(service);
 }

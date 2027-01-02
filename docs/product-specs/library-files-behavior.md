@@ -12,6 +12,10 @@ may repeat. A File can exist without a Page relationship. Identical bytes can be
 shared by several independent Files; content deduplication does not merge their
 identities, names or histories.
 
+Files sent in a chat become Library Files when the person keeps them while
+[deleting that chat](codex-workspace-behavior.md#deleting-chats). They belong to no
+Page and appear under `Unused`.
+
 New image imports preserve meaningful filenames. An unnamed image receives a
 default such as `Image.png` or `Pasted image.png`, with an extension for its
 format.

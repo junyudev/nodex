@@ -230,6 +230,8 @@ export interface AgentRuntimeConfiguration {
   readonly automaticWorkAtOnce?: number;
   readonly pausedThreadIds?: ReadonlyArray<string>;
   readonly cwd: string;
+  /** Absolute directory where the Host saves files attached without a path of their own. */
+  readonly hostFilesDir?: string;
   readonly modelPolicy?: ModelPolicy;
   /** Whether subagents may delegate where a conversation has not chosen; defaults to true. */
   readonly subagentsMayDelegate?: boolean;
@@ -696,6 +698,26 @@ export interface AgentRuntimeOperations
   readonly "execution.recent-runs": {
     readonly input: import("../orchestration-v2/RecentRootRuns.ts").RecentRootRunsInput;
     readonly output: import("../orchestration-v2/RecentRootRuns.ts").RecentRootRunsPage;
+  };
+  /** What deleting one conversation takes along, and what keeps it from being deleted. */
+  readonly "thread.deletion-impact": {
+    readonly input: { readonly threadId: string };
+    readonly output: {
+      /** Live conversations that still show its history, each before the ones forked from it. */
+      readonly forks: ReadonlyArray<{ readonly threadId: string; readonly title: string }>;
+      /** Files the person sent in it, at the best copy there is. */
+      readonly files: ReadonlyArray<{
+        readonly name: string;
+        readonly mimeType: string;
+        readonly sizeBytes: number;
+        readonly path: string;
+      }>;
+      /** Agents that keep, or may keep, a history of their own that Nodex cannot delete. */
+      readonly historyKeptBy: ReadonlyArray<{
+        readonly providerInstanceId: string;
+        readonly driver: string;
+      }>;
+    };
   };
   readonly "execution.workspace-in-use": {
     readonly input: { readonly path: string };
