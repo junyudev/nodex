@@ -168,8 +168,8 @@ showed.
 to it, so later edits and deletion reach new chats only, and a team Space's host needs no copy of
 the person's prompts. A started chat's system prompt cannot change; the
 [summary panel](thread-summary-panel-behavior.md#system-prompt) shows it. Forks and side chats keep
-the prompt of the chat they come from. Delegated tasks and the chats an Agent starts have the
-standard one.
+the prompt of the chat they come from. Delegated tasks have the standard one, and so do the chats an
+Agent starts, unless it [names one](agent-interface-behavior.md) for the chat.
 
 **Which Agents can use one.** Claude Code and Codex, which accept a replacement for their main
 prompt. OpenCode, Antigravity and ACP Agents always start from their own. While one of them is

@@ -327,6 +327,10 @@ An explicit branch target can set `onMissing: "create-branch"` to create that ex
 from the repository's default branch when absent. Omitting this option rejects a missing
 branch. Existing branches retain their history; failed worktree creation removes a newly
 created branch only while it still points at the original commit.
+`systemPrompt` starts the chat on one of the
+[system prompts](agent-instructions-behavior.md#system-prompts) offered in that Project, by id or by
+name. A name that fits none or several starts nothing and returns the ones there are. The person's
+choice for a Project's chats applies to the chats they start themselves, not to these.
 Arguments `create_session` accepts are complete: workspace preparation never rejects them
 again. A preparation failure after admission comes from the repository or host, such as a
 missing branch or a failing setup script, and fails that Session's first Run.

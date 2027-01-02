@@ -42,6 +42,20 @@ import { nativeQuestionFixture } from "./native-question-test-fixture";
 import { sessionMessageSchema } from "../../shared/nodex-app-tools/session-message-schema";
 import { createStableOperationId } from "../core-runtime/operation-identity";
 import type { SessionMessageIntakeInput } from "./SessionMessageIntake";
+import type { SystemPromptOption } from "../../shared/system-prompts";
+import { SystemPrompts } from "../system-prompts/SystemPrompts";
+
+const reviewer = {
+  id: "page-tools@nodex-mods/reviewer",
+  prompt: {
+    name: "Code reviewer",
+    text: "Review the change.",
+    nodex: false,
+    mods: false,
+    instructions: true,
+    mod: { id: "page-tools@nodex-mods", name: "Page Tools" },
+  },
+} satisfies SystemPromptOption;
 
 describe("RuntimeSessionCommands", () => {
   const intakeServices = Layer.mergeAll(
@@ -88,6 +102,10 @@ describe("RuntimeSessionCommands", () => {
     Layer.succeed(FileExportRuntime, {} as never),
     Layer.succeed(CodexNativeThreadLookup, {} as never),
     Layer.succeed(TemporaryAssets, {} as never),
+    Layer.mock(SystemPrompts, {
+      options: (projectId) =>
+        Effect.succeed(projectId === "project" ? [reviewer, { ...reviewer, id: "copy" }] : []),
+    }),
   );
   const authority: NodexAgentTurnContext = {
     threadId: "child",
@@ -815,6 +833,32 @@ describe("RuntimeSessionCommands", () => {
         },
       });
       assert.equal(f.calls.filter((call) => call.name === "sendMessage").length, 1);
+    }),
+  );
+
+  it.effect("starts a chat on a system prompt it names, and lists them when none fits", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const execute = yield* f.execute;
+      const create = (systemPrompt: string, target: object) =>
+        execute({
+          caller: f.makeCaller(undefined, systemPrompt),
+          name: "create_session",
+          arguments: { prompt: "Review", systemPrompt, target },
+        });
+      const project = {
+        type: "project",
+        projectId: "project",
+        environment: { type: "local" },
+      };
+      yield* create(reviewer.id, project);
+      const [launch] = f.calls.filter((call) => call.name === "launch");
+      assert.deepEqual((launch!.input as { systemPrompt: unknown }).systemPrompt, reviewer.prompt);
+      // Two share the name, and a chat without the Project has neither.
+      const ambiguous = yield* create("code reviewer", project);
+      assert.include(JSON.stringify(ambiguous.structuredContent), reviewer.id);
+      assert.isTrue((yield* create("Code reviewer", { type: "projectless" })).isError);
+      assert.equal(f.calls.filter((call) => call.name === "launch").length, 1);
     }),
   );
 

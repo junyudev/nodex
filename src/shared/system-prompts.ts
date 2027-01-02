@@ -158,6 +158,18 @@ export const systemPromptOptions = (
   ...fromMods.map((entry) => modOption(entry, intl)),
 ];
 
+/** The one with this id, or else the only one with this name in any letter case. */
+export function namedSystemPrompt(
+  options: readonly SystemPromptOption[],
+  reference: string,
+): SystemPromptOption | undefined {
+  const byId = options.find(({ id }) => id === reference);
+  if (byId) return byId;
+  const name = reference.trim().toLowerCase();
+  const named = options.filter(({ prompt }) => prompt.name.toLowerCase() === name);
+  return named.length === 1 ? named[0] : undefined;
+}
+
 /** The system prompt a new chat is set to start on. */
 export interface StartingSystemPrompt {
   readonly option: SystemPromptOption;
